@@ -2,6 +2,15 @@
 //! checks the representation and the digit interval used here.
 #![feature(proc_macro_hygiene)]
 mod limb_math;
+#[path = "terms.rs"]
+mod term_math;
+#[path = "../src/bounded/terms.rs"]
+mod terms;
+use encoding::Decoded;
+#[path = "../src/bounded/accumulate.rs"]
+mod accumulate;
+#[path = "accumulate.rs"]
+mod accumulate_math;
 #[path = "../src/bounded/limbs.rs"]
 mod limbs;
 use core::cmp::Ordering;
@@ -14,6 +23,8 @@ mod cut;
 mod dpd;
 #[path = "../src/interchange/encoding.rs"]
 mod encoding;
+#[path = "../src/interchange/terms.rs"]
+mod interchange_terms;
 #[path = "../src/interchange/reciprocal.rs"]
 mod reciprocal;
 #[path = "../src/interchange/rounding.rs"]
@@ -47,7 +58,7 @@ use errors::ConversionError;
 use midpoint::Rounding;
 
 /// Model just the U512 layout and the separately checked digit count.
-/// Only the original input needs a digit count. Quotients are read as limbs.
+/// Each constructed value carries a witness for the decimal interval.
 #[derive(Clone, Copy)]
 #[verus_verify]
 struct Wide {
@@ -55,17 +66,9 @@ struct Wide {
     digits: i64,
 }
 
-vstd::prelude::verus! {
-    impl Wide {
-        fn from_limbs(a: [u64; 8]) -> (z: Wide)
-            ensures z.a == a,
-        { Wide { a, digits: 0 } }
-    }
-}
-
 impl Wide {
     #[verus_spec(z => ensures z == self.a)]
-    fn into_limbs(self) -> [u64; 8] {
+    const fn into_limbs(self) -> [u64; 8] {
         self.a
     }
 

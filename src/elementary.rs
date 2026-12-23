@@ -122,7 +122,7 @@ const fn infinity(neg: bool) -> Output {
 }
 
 /// Return a small integer with exponent zero.
-fn integer(neg: bool, n: u128) -> Output {
+const fn integer(neg: bool, n: u128) -> Output {
     Output::Finite(Decoded::finite(neg, n, 0).wide())
 }
 

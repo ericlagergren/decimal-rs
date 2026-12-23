@@ -2,9 +2,11 @@
 //! and a sticky bit. Fixed256 products use a separate full-width FMA finish
 //! so that the compact alignment limit never applies to 154-digit products.
 
+mod accumulate;
 mod cut;
 mod limbs;
 mod scaled;
+mod terms;
 
 use core::cmp::Ordering;
 
@@ -90,11 +92,6 @@ pub(crate) fn isqrt<const B: usize, const L: usize>(n: ruint::Uint<B, L>) -> rui
 }
 
 impl Decoded {
-    /// Converts a finite word to the working precision.
-    pub(crate) fn wide(self) -> Value {
-        Value::new(self.neg, Wide::from(self.coeff), self.exp)
-    }
-
     /// Compares magnitudes, aligning only when the leading positions agree.
     pub(crate) fn magnitude(self, b: Self) -> Ordering {
         if self.kind == Kind::Infinite || b.kind == Kind::Infinite {
@@ -149,60 +146,6 @@ impl Value {
             m,
             e,
             tail: false,
-        }
-    }
-
-    /// Multiply two input coefficients exactly.
-    pub(crate) fn product(a: Decoded, b: Decoded) -> Self {
-        Self::new(
-            a.neg ^ b.neg,
-            Wide::from(a.coeff) * Wide::from(b.coeff),
-            a.exp + b.exp,
-        )
-    }
-
-    /// Add two exact terms. If alignment discards a nonzero fraction on
-    /// subtraction, borrow one unit so the implicit tail stays positive.
-    pub(crate) fn sum(self, b: Self, floor: bool) -> Self {
-        let low = self.e.min(b.e);
-        let cancel = if self.neg == b.neg { self.neg } else { floor };
-        if self.m.is_zero() && b.m.is_zero() {
-            return Self::new(cancel, Wide::ZERO, low);
-        }
-        let lead = |v: Self| {
-            if v.m.is_zero() {
-                i64::MIN
-            } else {
-                v.adjusted()
-            }
-        };
-        let e = low.max(lead(self).max(lead(b)) - 80);
-        let align = |v: Self| {
-            if v.m.is_zero() {
-                (Wide::ZERO, false)
-            } else if v.e >= e {
-                (v.m * ten((v.e - e) as usize), false)
-            } else {
-                let (q, t, _) = v.cut(e - v.e);
-                (q, t)
-            }
-        };
-        let (a, ta) = align(self);
-        let (bmag, tb) = align(b);
-        let (neg, m) = if self.neg == b.neg {
-            (self.neg, a + bmag)
-        } else if a > bmag {
-            (self.neg, a - bmag - Wide::from(tb))
-        } else if bmag > a {
-            (b.neg, bmag - a - Wide::from(ta))
-        } else {
-            (cancel, Wide::ZERO)
-        };
-        Self {
-            neg,
-            m,
-            e,
-            tail: ta || tb,
         }
     }
 
