@@ -11,7 +11,7 @@ use super::{Fixed96, signed};
 #[cfg(feature = "alloc")]
 use crate::Decimal;
 use crate::{
-    ConversionError, Kind, Rounding,
+    ConversionError, Rounding,
     bounded::{Value, Wide, ten},
     interchange::Decoded,
     literal,
@@ -131,7 +131,7 @@ pub(super) fn remainder(a: Value, b: Value) -> Result<Value, ConversionError> {
 
 /// Preserve the preferred scale of exact quotients, with guard digits
 /// for the largest coefficient when the expansion does not terminate.
-fn quotient(a: Decoded, b: Decoded) -> Result<Value, ConversionError> {
+const fn quotient(a: Decoded, b: Decoded) -> Result<Value, ConversionError> {
     if b.coeff == 0 {
         Err(ConversionError::DivisionByZero)
     } else if a.coeff == 0 {
@@ -175,6 +175,59 @@ macro_rules! runtime {
                 match Self::at(v, s, r) {
                     Err(ConversionError::Range) if s > Self::MIN_SCALE => Self::at(v, s - 1, r),
                     result => result,
+                }
+            }
+
+            /// Divide with a preferred quantum and explicit rounding.
+            ///
+            /// # Errors
+            ///
+            /// Rejects a zero divisor or overflow.
+            pub const fn const_div(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
+                match self.const_quotient(b) {
+                    Ok(q) => Self::fit(q, Some(mode)),
+                    Err(e) => Err(e),
+                }
+            }
+
+            /// Evaluate an exact quotient in a constant expression.
+            ///
+            /// # Errors
+            ///
+            /// Rejects a zero divisor, overflow or inexact division.
+            pub const fn const_div_exact(self, b: Self) -> Result<Self, ConversionError> {
+                match self.const_quotient(b) {
+                    Ok(q) => Self::fit(q, None),
+                    Err(e) => Err(e),
+                }
+            }
+
+            /// Divide directly at the requested scale.
+            ///
+            /// # Errors
+            ///
+            /// Rejects a zero divisor or overflow.
+            pub const fn const_div_to(
+                self,
+                b: Self,
+                scale: i32,
+                mode: Rounding,
+            ) -> Result<Self, ConversionError> {
+                match self.const_quotient(b) {
+                    Ok(q) => Self::at(q, scale, Some(mode)),
+                    Err(e) => Err(e),
+                }
+            }
+
+            /// Exact signed remainder at the finer input scale.
+            ///
+            /// # Errors
+            ///
+            /// Rejects a zero divisor.
+            pub const fn const_rem(self, b: Self) -> Result<Self, ConversionError> {
+                match $crate::integer::truncating(self.term(), b.term()).1 {
+                    Ok(r) => Self::fit(r, None),
+                    Err(e) => Err(e),
                 }
             }
 
@@ -224,11 +277,7 @@ macro_rules! runtime {
         impl FromStr for $name {
             type Err = ConversionError;
             fn from_str(s: &str) -> Result<Self, ConversionError> {
-                let (kind, v) = literal::parse(s).map_err(|_| ConversionError::Invalid)?;
-                if kind != Kind::Finite {
-                    return Err(ConversionError::NonFinite);
-                }
-                Self::fit(v, None)
+                Self::parse_exact(s)
             }
         }
     };
@@ -314,13 +363,22 @@ macro_rules! scaled {
                 Self::fit(Value::product(self.fields(), rhs.fields()), None)
             }
 
+            /// Use the compact guarded divider.
+            const fn const_quotient(self, b: Self) -> Result<Value, ConversionError> {
+                quotient(self.fields(), b.fields())
+            }
+
             /// Divide with as many significant digits as fit for inexact results.
             ///
             /// # Errors
             ///
             /// Rejects a zero divisor or overflow.
-            pub fn checked_div(self, rhs: Self, mode: Rounding) -> Result<Self, ConversionError> {
-                Self::fit(quotient(self.fields(), rhs.fields())?, Some(mode))
+            pub const fn checked_div(
+                self,
+                rhs: Self,
+                mode: Rounding,
+            ) -> Result<Self, ConversionError> {
+                self.const_div(rhs, mode)
             }
 
             /// Divide directly to a chosen output scale with one rounding step.
@@ -328,7 +386,7 @@ macro_rules! scaled {
             /// # Errors
             ///
             /// Rejects a zero divisor or overflow.
-            pub fn checked_div_to(
+            pub const fn checked_div_to(
                 self,
                 rhs: Self,
                 scale: i32,
@@ -339,13 +397,19 @@ macro_rules! scaled {
                 if b.coeff == 0 {
                     return Err(ConversionError::DivisionByZero);
                 }
-                let k = a.exp - b.exp + i64::from(scale);
-                if (0..=77).contains(&k) {
+                let k = a.exp - b.exp + scale as i64;
+                if k >= 0 && k <= 77 {
                     let neg = a.neg ^ b.neg;
-                    let n = Value::quotient_at(a.coeff, b.coeff, k as u32, neg, mode)?;
-                    return Self::$construct(signed(n, neg)?, scale);
+                    let n = match Value::quotient_at(a.coeff, b.coeff, k as u32, neg, mode) {
+                        Ok(n) => n,
+                        Err(e) => return Err(e),
+                    };
+                    return match signed(n, neg) {
+                        Ok(z) => Self::$construct(z, scale),
+                        Err(e) => Err(e),
+                    };
                 }
-                Self::at(quotient(a, b)?, scale, Some(mode))
+                self.const_div_to(rhs, scale, mode)
             }
 
             /// Divide without rounding.
@@ -353,8 +417,8 @@ macro_rules! scaled {
             /// # Errors
             ///
             /// Rejects a zero divisor, a repeating expansion or an unrepresentable quotient.
-            pub fn checked_div_exact(self, rhs: Self) -> Result<Self, ConversionError> {
-                Self::fit(quotient(self.fields(), rhs.fields())?, None)
+            pub const fn checked_div_exact(self, rhs: Self) -> Result<Self, ConversionError> {
+                self.const_div_exact(rhs)
             }
 
             /// Exact remainder with the dividend's sign.

@@ -3,8 +3,8 @@
 use core::{fmt::Debug, str::FromStr};
 
 use decimal::{
-    Bid32, Bid64, Bid128, DecimalExpRound, DecimalHyperbolicRound, DecimalTrigRound, Dpd32, Dpd64,
-    Dpd128, Rounding, Status,
+    Bid32, Bid64, Bid128, Bid256, DecimalExpRound, DecimalHyperbolicRound, DecimalTrigRound, Dpd32,
+    Dpd64, Dpd128, Dpd256, Rounding, Status,
 };
 
 const MODES: [Rounding; 8] = [
@@ -87,6 +87,8 @@ fn endpoints() {
     check!(Dpd32);
     check!(Dpd64);
     check!(Dpd128);
+    check!(Bid256);
+    check!(Dpd256);
 }
 
 fn compare<T>(op: &str, x: &str, r: Rounding, expected: &str)
@@ -172,12 +174,16 @@ fn mpfr() {
                     compare::<Bid128>(op, x, mode, want);
                     compare::<Dpd128>(op, x, mode, want);
                 }
+                "70" => {
+                    compare::<Bid256>(op, x, mode, want);
+                    compare::<Dpd256>(op, x, mode, want);
+                }
                 _ => panic!("unknown precision {p}"),
             }
             checked += 2;
         }
         assert!(parts.next().is_none());
     }
-    assert!(checked > 36000);
+    assert_eq!(checked, 222_912);
     println!("Checked {checked} results and status masks against MPFR and libmpdec");
 }
