@@ -300,6 +300,32 @@ macro_rules! fixed {
                 Self::narrow(signed(v.scaled(i32::from(S), r)?, v.neg)?)
             }
 
+            /// At scale S the raw answer is sqrt(raw * 10^S). Once
+            /// the radicand is integral there is no midpoint tie:
+            /// (q + 1/2)^2 = q^2 + q + 1/4. A rounded u128 root is
+            /// at most 2^64, so the cast to i128 is exact.
+            #[inline]
+            pub(crate) const fn rounded_root(
+                m: u128,
+                mode: Rounding,
+            ) -> Result<Self, ConversionError> {
+                let q = if m <= u32::MAX as u128 {
+                    (m as u32).isqrt() as u128
+                } else if m <= u64::MAX as u128 {
+                    (m as u64).isqrt() as u128
+                } else {
+                    m.isqrt()
+                };
+                let rem = m - q * q;
+                let side = if rem > q {
+                    Ordering::Greater
+                } else {
+                    Ordering::Less
+                };
+                let inc = rem != 0 && mode.increment(false, (q % 10) as u8, side);
+                Self::narrow(q as i128 + inc as i128)
+            }
+
             #[cfg(feature = "alloc")]
             /// Converts, rounding to the requested scale.
             ///
