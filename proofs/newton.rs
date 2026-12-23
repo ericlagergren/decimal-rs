@@ -241,7 +241,7 @@ verus! {
     }
 
     // Discharge the input contract for the production Newton divider.
-    pub(super) fn full(f:Format,a:Decoded,b:Decoded,mode:Rounding)
+    pub(super) fn full(f:Format,a:Decoded,b:Decoded,mode:Rounding,narrow:bool)
         -> (out:(Value,Option<(Decoded,Status)>))
         requires contract::format(f), f.p == 34, input(a.coeff as int), input(b.coeff as int),
             term_math::operand(a), term_math::operand(b),
@@ -256,7 +256,7 @@ verus! {
             (z.is_some() ==> contract::round_result(f,out.0,mode,z.unwrap()))
         }),
     {
-        let (q,r,k) = full_division(a.coeff,b.coeff);
+        let (q,r,k) = full_division(a.coeff,b.coeff,narrow);
         proof {
             lemma_fundamental_div_mod_converse(a.coeff as int*pow(10,k as nat),
                                                b.coeff as int,q as int,r as int);

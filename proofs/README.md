@@ -23,7 +23,7 @@ mathematical models.
 | Verus | [Wide shifts](../src/bounded/limbs.rs) | For every eight-limb input and tail, division by any positive u64 gives the exact long division identity and a proper remainder. For every nonnegative i64 shift, the decimal cut gives the floor quotient, lost bit and midpoint relation. Nonpositive shifts pass through unchanged. |
 | Verus | [Value cuts](../src/bounded/cut.rs) | Check adjusted exponent, exact zero, the significand extraction given the derived precision bound, and checked narrowing of the quotient. |
 | Verus | [Format::round](../src/interchange/rounding.rs) | For decimal32, decimal64 and decimal128 in both encodings, checks the selected quantum, carry, signed zero, clamping, directed overflow and complete status mask under the cut contract below. |
-| Verus | [Full decimal128 division](newton.rs) | Given two 34-digit coefficients, the wide-seed Newton step and single correction yield the exact scaled quotient, remainder and decimal shift. |
+| Verus | [Full decimal128 division](newton.rs) | Given two 34-digit coefficients, either reciprocal seed, the Newton step and single correction yield the exact scaled quotient, remainder and decimal shift. |
 | Verus | [Shorter decimal128 division](short_division.rs) | For any two nonzero coefficients up to 34 digits, given their digit counts and decimal powers, the production kernel produces a 34-digit quotient, proper remainder and shift from 0 through 67. |
 | Verus | [Preferred exponents](preferred.rs) | The decimal128 exact shortcut removes only zeros introduced by scaling. Its exponent, coefficient, sign and flags agree with the wide rounding rule on success. |
 | Verus | [Reciprocal division](../src/interchange/reciprocal.rs) | Exact 128 × 128 product and four-limb layout. Both word sizes recover the Euclidean quotient and remainder with one correction given the table and dividend bounds. |
@@ -238,11 +238,24 @@ dispatch remain manual.
 
 ### Division of two 34-digit coefficients
 
-AArch64 selects a separate [narrow-seed divider](../src/interchange/coefficient.rs).
-Its error bounds are manual. Tests compare it with the verified wide-seed
-divider on all targets, including neighbors of seed boundaries.
+AArch64 uses a [64-bit division](../src/interchange/reciprocal.rs)
+to form a lower estimate s of 2^143/b. The [seed proof](narrow.rs)
+bounds the sum of s and the rounded high word h using h·s ≤ 2^63.
+This bounds the initial residual E = 2^143 − s·b and proves that the
+wrapping low-word subtraction recovers all of E.
 
-The [wide-seed divider](../src/interchange/reciprocal.rs) chooses
+Let u = E mod 2^52 and v = (s·floor(E/2^52)) mod 2^62. The first
+refinement gives a seed t satisfying
+
+```text
+2^114 · (2^172 − t·b) = E² + b·(s·u + 2^52·v).
+```
+
+The proof includes both truncations. It establishes 0 ≤ 2^172 − t·b
+< 2^114, the same bound as the wide seed. The caller selects the seed
+with a boolean, so the proof checks both paths regardless of host ISA.
+
+The [shared divider](../src/interchange/reciprocal.rs) chooses
 `k = 34` if `a < b` and 33 otherwise. Verus proves that the returned
 `(q, r, k)` satisfies `a * 10^k = q * b + r`, `r < b` and
 `10^33 <= q < 10^34`. This includes the shifts, both wrapping
