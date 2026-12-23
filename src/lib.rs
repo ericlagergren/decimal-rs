@@ -25,6 +25,7 @@ extern crate alloc;
 
 mod bounded;
 mod capabilities;
+mod decompose;
 mod elementary;
 mod errors;
 mod fused;
@@ -87,6 +88,7 @@ use coeff::Coeff::{self, Small};
 pub use context::{Context, InvalidContext};
 #[cfg(feature = "alloc")]
 pub use convert::Parts;
+pub use decompose::DecimalDecompose;
 #[doc(inline)]
 pub use dpd::{Dpd, Dpd32, Dpd64, Dpd128};
 #[cfg(feature = "alloc")]
@@ -123,12 +125,12 @@ pub use crate::interchange::{Accumulate, ExactDot, ExactSum};
 pub mod prelude {
     pub use crate::{
         Bid32, Bid64, Bid128, Compact64, ConversionError, DecimalArithmetic, DecimalClassify,
-        DecimalConvert, DecimalDivRem, DecimalEncoding, DecimalExp, DecimalExpRound, DecimalFixed,
-        DecimalFloat, DecimalFused, DecimalHyperbolic, DecimalHyperbolicRound, DecimalInspect,
-        DecimalInterchange, DecimalMath, DecimalOperand, DecimalRoots, DecimalRound, DecimalTrig,
-        DecimalTrigRound, Digits, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96,
-        Fixed128, Fixed256, InterchangeContext, Rounding, Scaled96, Scaled128, Scaled256, Status,
-        d32, d64, d128,
+        DecimalConvert, DecimalDecompose, DecimalDivRem, DecimalEncoding, DecimalExp,
+        DecimalExpRound, DecimalFixed, DecimalFloat, DecimalFused, DecimalHyperbolic,
+        DecimalHyperbolicRound, DecimalInspect, DecimalInterchange, DecimalMath, DecimalOperand,
+        DecimalRoots, DecimalRound, DecimalTrig, DecimalTrigRound, Digits, DotNetDecimal, Dpd32,
+        Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Rounding,
+        Scaled96, Scaled128, Scaled256, Status, d32, d64, d128,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};

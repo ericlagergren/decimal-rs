@@ -73,6 +73,15 @@ fn scaled_division() {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     scaled_division();
     let x = "123.45".parse::<d64>()?;
+    measure("d64 split", || black_box(x).split());
+    measure("d64 significand", || black_box(x).significand());
+    measure("Fixed256 split", || black_box(Fixed256::<52>::MIN).split());
+    measure("Scaled128 reduce", || {
+        black_box(Scaled128::new(123000000, 5)).reduce()
+    });
+    measure("Fixed64 ratio", || {
+        black_box(Fixed64::<6>::from_raw(-123125)).to_ratio()
+    });
     measure("d64 digit at", || black_box(x).digit_at(-2));
     measure("d64 digits", || {
         black_box(x).digits().map(u32::from).sum::<u32>()
