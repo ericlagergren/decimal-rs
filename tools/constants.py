@@ -16,12 +16,12 @@ def constants(precision):
             ("LN10", mp.ln(10), "Natural logarithm of ten."),
             ("E", mp.e, "Natural exponential of one."),
         ]:
-            yield f"/// {doc}\npub(super) const {name}: U1024 = uint!({int(scale * value)}_U1024);\n"
+            yield f"/// {doc}\npub(crate) const {name}: U1024 = uint!({int(scale * value)}_U1024);\n"
         # Fixed scale i16::MIN has exponent 32768. Each window
         # needs 160 digits, including room for the coefficient.
         digits = mp.nstr(1 / (2 * mp.pi), 33001)[2:33002]
         yield "/// Fractional digits of the reciprocal of a full turn."
-        yield 'pub(super) const TURNS: &[u8; 33000] = b"\\'
+        yield 'pub(crate) const TURNS: &[u8; 33000] = b"\\'
         for start in range(0, len(digits), 90):
             yield digits[start : start + 90] + "\\"
         yield '";'

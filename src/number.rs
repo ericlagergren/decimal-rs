@@ -398,26 +398,41 @@ macro_rules! math {
         Ok(ctx.$op($($arg),*))
     }};
     (ieee, sin_cos, $x:ident) => {{
-        let x = $x.fields();
-        if Self::DIGITS <= 16
-            && let Some((s, c)) = elementary::try_sin_cos(x, Self::DIGITS)
-        {
-            Ok((Self::encode(s), Self::encode(c)))
+        let ((s, sf), (c, cf)) = $x.sin_cos_round(Rounding::HalfEven);
+        if (sf | cf).contains(crate::Status::INSUFFICIENT_STORAGE) {
+            Err(ConversionError::Range)
         } else {
-            math!(bounded, sin_cos, $x)
+            Ok((s, c))
         }
     }};
-    (ieee, sin, $x:ident) => { math!(@trig $x, Sin, sin) };
-    (ieee, cos, $x:ident) => { math!(@trig $x, Cos, cos) };
-    (ieee, tan, $x:ident) => { math!(@trig $x, Tan, tan) };
-    (@trig $x:ident, $kind:ident, $op:ident) => {{
-        let x = $x.fields();
-        if Self::DIGITS <= 16
-            && let Some(v) = elementary::try_trig(elementary::Trig::$kind, x, Self::DIGITS)
-        {
-            Ok(Self::encode(v))
+    (ieee, exp, $x:ident) => { math!(@rounded $x, exp_round) };
+    (ieee, exp2, $x:ident) => { math!(@rounded $x, exp2_round) };
+    (ieee, exp_m1, $x:ident) => { math!(@rounded $x, exp_m1_round) };
+    (ieee, ln, $x:ident) => { math!(@rounded $x, ln_round) };
+    (ieee, ln_1p, $x:ident) => { math!(@rounded $x, ln_1p_round) };
+    (ieee, log2, $x:ident) => { math!(@rounded $x, log2_round) };
+    (ieee, log10, $x:ident) => { math!(@rounded $x, log10_round) };
+    (ieee, sin, $x:ident) => { math!(@rounded $x, sin_round) };
+    (ieee, cos, $x:ident) => { math!(@rounded $x, cos_round) };
+    (ieee, tan, $x:ident) => { math!(@rounded $x, tan_round) };
+    (ieee, sin_pi, $x:ident) => { math!(@rounded $x, sin_pi_round) };
+    (ieee, cos_pi, $x:ident) => { math!(@rounded $x, cos_pi_round) };
+    (ieee, asin, $x:ident) => { math!(@rounded $x, asin_round) };
+    (ieee, acos, $x:ident) => { math!(@rounded $x, acos_round) };
+    (ieee, atan, $x:ident) => { math!(@rounded $x, atan_round) };
+    (ieee, sinh, $x:ident) => { math!(@rounded $x, sinh_round) };
+    (ieee, cosh, $x:ident) => { math!(@rounded $x, cosh_round) };
+    (ieee, tanh, $x:ident) => { math!(@rounded $x, tanh_round) };
+    (ieee, asinh, $x:ident) => { math!(@rounded $x, asinh_round) };
+    (ieee, acosh, $x:ident) => { math!(@rounded $x, acosh_round) };
+    (ieee, atanh, $x:ident) => { math!(@rounded $x, atanh_round) };
+    (ieee, atan2, $y:ident, $x:ident) => { math!(@rounded $y, atan2_round, $x) };
+    (@rounded $x:ident, $op:ident $(, $other:ident)?) => {{
+        let (value, flags) = $x.$op($(*$other,)? Rounding::HalfEven);
+        if flags.contains(crate::Status::INSUFFICIENT_STORAGE) {
+            Err(ConversionError::Range)
         } else {
-            Self::finish_math(elementary::$op(elementary::Input::from(x)))
+            Ok(value)
         }
     }};
     (ieee, $op:ident $(, $arg:ident)*) => {

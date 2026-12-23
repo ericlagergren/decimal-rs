@@ -5,7 +5,8 @@ use crate::{DecimalInterchange, Rounding, Status};
 /// Rounding direction, deferred traps and sticky status for BID and DPD.
 /// The operand type supplies precision and exponent bounds. Operations
 /// return their ordinary IEEE result even when the trap mask matches.
-/// Call [`Self::check`] at the desired error boundary.
+/// Use [`Self::checked`] for an automatic trap check at the end of a block.
+/// Use [`Self::record`] to include a result from a directed math operation.
 ///
 /// ```
 /// use decimal::{Bid64, InterchangeContext, Rounding, Status};
@@ -87,6 +88,26 @@ impl InterchangeContext {
         let value = f(&mut child);
         self.raise(child.flags);
         (value, child.flags)
+    }
+
+    /// Run a group of operations with a fresh status and check its traps.
+    /// Merge the block's flags into this context even on error.
+    ///
+    /// # Errors
+    ///
+    /// Reports new conditions selected by the parent trap mask.
+    ///
+    /// ```
+    /// use decimal::{Bid64, InterchangeContext, Rounding, Status};
+    /// let mut cx = InterchangeContext::new(Rounding::Floor);
+    /// cx.traps = Status::DIVISION_BY_ZERO;
+    /// let result = cx.checked(|c| c.record(Bid64::ZERO.ln_round(c.rounding)));
+    /// assert_eq!(result, Err(Status::DIVISION_BY_ZERO));
+    /// ```
+    pub fn checked<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> Result<T, Status> {
+        let (value, flags) = self.scope(f);
+        flags.check_traps(self.traps)?;
+        Ok(value)
     }
 
     operations! {

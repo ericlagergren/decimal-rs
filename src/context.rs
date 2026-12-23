@@ -20,6 +20,9 @@ impl core::error::Error for InvalidContext {}
 
 /// Precision, exponent limits, rounding mode and sticky conditions.
 ///
+/// Use [`Self::eval`] for operator expressions or [`Self::checked`]
+/// for a block with an automatic trap check.
+///
 /// Arithmetic accumulates conditions in [`Self::status`]. A trap
 /// selects which of these conditions [`Self::check`] reports. It
 /// does not cause an immediate panic. Copying a context also

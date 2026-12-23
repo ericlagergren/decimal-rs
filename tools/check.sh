@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# From the crate root, with Python 3, mpmath, GCC (BID) and a Rust toolchain.
+# Requires Python 3, mpmath, GNU MPFR 4.2 (libmpfr6), GCC (BID) and Rust.
 set -euo pipefail
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
@@ -34,6 +34,8 @@ python3 tools/oracle.py > "$dir/arithmetic"
 python3 tools/oracle.py trig > "$dir/trig"
 python3 tools/oracle.py fixed-trig > "$dir/fixed-trig"
 python3 tools/extended.py > "$dir/extended"
+python3 tools/transcendental.py > "$dir/mpfr"
+MPFR_VECTORS="$dir/mpfr" cargo test --locked --release --test transcendental -- --ignored --nocapture
 python3 tools/fixed.py > "$dir/fixed"
 gcc -std=gnu11 -O2 -Wall -Wextra -Werror tools/bid.c -o "$dir/gcc-bid"
 "$dir/gcc-bid" > "$dir/bid"

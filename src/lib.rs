@@ -42,6 +42,8 @@ mod context;
 #[cfg(feature = "alloc")]
 mod convert;
 pub mod dpd;
+#[cfg(feature = "alloc")]
+mod expression;
 pub mod fixed;
 #[cfg(feature = "alloc")]
 mod logical;
@@ -85,10 +87,13 @@ pub use convert::Parts;
 #[doc(inline)]
 pub use dpd::{Dpd, Dpd32, Dpd64, Dpd128};
 pub use errors::{ConversionError, ParseError};
+#[cfg(feature = "alloc")]
+pub use expression::Expression;
 pub use fixed::{
     DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, PostgresNumeric, Scaled96,
     Scaled128,
 };
+pub use interchange::{DecimalExpRound, DecimalHyperbolicRound, DecimalTrigRound};
 pub use interchange_context::InterchangeContext;
 pub use midpoint::Rounding;
 #[cfg(feature = "alloc")]
@@ -110,10 +115,11 @@ pub use crate::interchange::{Accumulate, ExactDot, ExactSum};
 pub mod prelude {
     pub use crate::{
         Bid32, Bid64, Bid128, ConversionError, DecimalArithmetic, DecimalClassify, DecimalConvert,
-        DecimalEncoding, DecimalExp, DecimalFixed, DecimalFloat, DecimalHyperbolic,
-        DecimalInterchange, DecimalMath, DecimalOperand, DecimalRoots, DecimalRound, DecimalTrig,
-        DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
-        InterchangeContext, Rounding, Scaled96, Scaled128, Status, d32, d64, d128,
+        DecimalEncoding, DecimalExp, DecimalExpRound, DecimalFixed, DecimalFloat,
+        DecimalHyperbolic, DecimalHyperbolicRound, DecimalInterchange, DecimalMath, DecimalOperand,
+        DecimalRoots, DecimalRound, DecimalTrig, DecimalTrigRound, DotNetDecimal, Dpd32, Dpd64,
+        Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Rounding,
+        Scaled96, Scaled128, Status, d32, d64, d128,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};
