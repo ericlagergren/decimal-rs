@@ -85,6 +85,37 @@ impl Context {
         flags: Status::EMPTY,
     };
 
+    /// The basic default context of the General Decimal Arithmetic
+    /// specification. It keeps nine digits, rounds ties away from zero and
+    /// traps every condition except [`Status::INEXACT`], [`Status::ROUNDED`],
+    /// [`Status::SUBNORMAL`] and [`Status::LOST_DIGITS`].
+    ///
+    /// The extended default contexts have no traps. For decimal64, use
+    /// `Context::DECIMAL64.with_traps(Status::EMPTY)`.
+    ///
+    /// ```
+    /// use decimal::{Context, Decimal, Status};
+    ///
+    /// let mut ctx = Context::BASIC;
+    /// let one = Decimal::ONE;
+    /// let third = ctx.eval(|d| d(&one) / 3)?;
+    /// assert_eq!(third.to_string(), "0.333333333");
+    /// assert_eq!(ctx.eval(|d| d(&one) / 0), Err(Status::DIVISION_BY_ZERO));
+    /// # Ok::<(), Status>(())
+    /// ```
+    pub const BASIC: Self = Self {
+        p: 9,
+        rounding: Rounding::HalfUp,
+        traps: Status(
+            Status::ALL.0
+                & !(Status::ROUNDED.0
+                    | Status::INEXACT.0
+                    | Status::SUBNORMAL.0
+                    | Status::LOST_DIGITS.0),
+        ),
+        ..Self::DEFAULT
+    };
+
     /// decimal32 arithmetic, including exponent clamping.
     pub const DECIMAL32: Self = Self::ieee(7, 96);
 
@@ -245,6 +276,28 @@ impl Context {
     /// when nonempty.
     pub const fn check(&self) -> Result<(), Status> {
         self.flags.check_traps(self.traps)
+    }
+
+    /// Whether a value is finite, nonzero and at least as large as the
+    /// smallest normal number of this context.
+    pub fn is_normal(&self, x: &Decimal) -> bool {
+        x.is_finite() && !x.is_zero() && x.adjusted() >= self.emin
+    }
+
+    /// Whether a nonzero finite value lies below the smallest normal number
+    /// of this context.
+    pub fn is_subnormal(&self, x: &Decimal) -> bool {
+        x.is_finite() && !x.is_zero() && x.adjusted() < self.emin
+    }
+
+    /// The radix of the arithmetic. This is `10`, or `1E+1` when the
+    /// precision is a single digit.
+    pub const fn radix(&self) -> Decimal {
+        if self.p == 1 {
+            Decimal::raw(false, Small(1), 1)
+        } else {
+            Decimal::raw(false, Small(10), 0)
+        }
     }
 
     /// Returns the GDA class in this context.
@@ -430,14 +483,16 @@ impl Context {
     /// Parses a literal and rounds it in this context.
     ///
     /// An invalid literal returns a quiet NaN and raises
-    /// [`Status::CONVERSION_SYNTAX`]. Use `s.parse::<Decimal>()`
-    /// to parse exactly and handle a syntax error as a `Result`.
+    /// [`Status::CONVERSION_SYNTAX`] with [`Status::INVALID_OPERATION`].
+    /// An exponent of any length is valid and can overflow or underflow.
+    /// Use `s.parse::<Decimal>()` to parse exactly and handle a syntax
+    /// error or an unsupported exponent as a `Result`.
     pub fn parse(&mut self, s: &str) -> Decimal {
-        match s.parse::<Decimal>() {
+        match Decimal::scan(s) {
             Ok(x) if x.is_nan() => {
                 if x.coeff != Small(0) && x.precision() > self.p - usize::from(self.clamp) {
                     self.flags |= Status::CONVERSION_SYNTAX;
-                    Decimal::NAN
+                    self.invalid()
                 } else {
                     x
                 }
@@ -445,7 +500,7 @@ impl Context {
             Ok(x) => self.finish(x, false),
             Err(_) => {
                 self.flags |= Status::CONVERSION_SYNTAX;
-                Decimal::NAN
+                self.invalid()
             }
         }
     }
