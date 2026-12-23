@@ -9,12 +9,15 @@ The default build uses `core` and fixed-size integer storage. The two opt-ins
 |---|---|
 | None | All twenty-one fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
 | `std` | Same numeric types with standard library support |
-| `alloc` | Adds `Decimal`, `Context`, arbitrary-precision conversions and series, and adaptive decimal96, decimal128 and decimal256 exact reductions. Works with `no_std` |
+| `alloc` | Adds `Decimal`, `Context`, arbitrary-precision conversions and series, and adaptive decimal256 exact reductions. Works with `no_std` |
 | `alloc, std` | Also enables standard library support in the arbitrary-precision integer dependencies |
 | `alloc, serde` | String serialization for all twenty-two numeric types |
 | `serde` without `alloc` | String serialization for all twenty-one fixed-width numeric types |
 | `large-dpd-tables` | Use 8 KiB of additional read-only lookup tables when decoding DPD64, DPD96 and DPD128 |
 | `num-traits` | `Bounded` on fixed-width types. `Zero`, `One` and `MulAdd` on floating types |
+
+With `alloc`, streaming sums and dot products for decimal96 and decimal128
+also use [adaptive storage](#decimal256-resource-bounds).
 
 Cargo unifies features across dependents. The benchmark comparison package
 requests `alloc`. Use the [standalone client](tools/noalloc) to check the
