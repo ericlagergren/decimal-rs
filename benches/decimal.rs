@@ -35,12 +35,35 @@ fn bench<T>(name: &str, mut f: impl FnMut() -> T) {
 }
 
 fn main() {
+    let mut wide = Context::new(10_000).unwrap();
+    let a = Decimal::from(10101);
+    let b = Decimal::from(11);
+    let digits = "10".repeat(512);
+    let large = digits.parse::<Decimal>().unwrap();
+    bench("wide precision XOR", || {
+        wide.xor(black_box(&a), black_box(&b))
+    });
+    bench("large XOR", || wide.xor(black_box(&large), black_box(&b)));
+    bench("1024 digit parse", || {
+        black_box(&digits).parse::<Decimal>().unwrap()
+    });
     let x = Decimal::new(12345, 2);
     let y = Decimal::new(6789, 2);
     let mut c = Context::default();
     bench("Decimal add", || c.add(black_box(&x), black_box(&y)));
     bench("Decimal mul", || c.mul(black_box(&x), black_box(&y)));
     bench("Decimal div", || c.div(black_box(&x), black_box(&y)));
+    let numerator = "9876543210".repeat(102).parse::<Decimal>().unwrap();
+    let divisor = "1234567890".repeat(51).parse::<Decimal>().unwrap();
+    let mut large_ctx = Context::new(1200).unwrap();
+    bench("large display", || black_box(&numerator).to_string());
+    bench("large digits", || black_box(&numerator).digits());
+    bench("large div_rem", || {
+        large_ctx.div_rem(black_box(&numerator), black_box(&divisor))
+    });
+    bench("large rem_near", || {
+        large_ctx.rem_near(black_box(&numerator), black_box(&divisor))
+    });
     let one = Decimal::from(1);
     let large = Decimal::from(decimal::BigUint::from(2u8).pow(512));
     for (name, divisor) in [
