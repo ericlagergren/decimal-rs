@@ -139,7 +139,24 @@ fn decimal256_reductions() {
     }
 }
 
+/// Scan a working set larger than the inner caches. Report one batch per iteration.
+fn scaled128_layout() {
+    let values: Vec<_> = (0..262144)
+        .map(|i| Scaled128::new((i128::from(i) << 70) - 451, i % 9))
+        .collect();
+    measure("Scaled128 scan 262144", || {
+        black_box(values.as_slice()).iter().fold(0i128, |acc, x| {
+            acc.wrapping_add(x.coefficient())
+                .wrapping_add(i128::from(x.scale()))
+        })
+    });
+    measure("Scaled128 pack", || {
+        Scaled128::new(black_box(i128::MIN + 7), black_box(-3))
+    });
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    scaled128_layout();
     radian_reduction()?;
     #[cfg(feature = "alloc")]
     decimal256_reductions();
