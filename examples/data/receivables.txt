@@ -1,0 +1,10 @@
+# One export through 2025-12-31. Invoices and payments are synthetic.
+# issue date invoice currency face_amount
+# paid  date invoice amount_settled_in_invoice_currency euro_receipts
+issue 2025-12-01 INV-121 USD 18000.00
+issue 2025-12-06 INV-122 GBP 2475.35
+paid  2025-12-09 INV-121 5000.00 4280.85
+issue 2025-12-15 INV-123 JPY 982500
+paid  2025-12-19 INV-122 2475.35 2821.30
+paid  2025-12-23 INV-121 3000.00 2541.00
+issue 2025-12-27 INV-124 USD 850.05

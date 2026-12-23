@@ -118,6 +118,10 @@ test = true
 harness = false
 
 [[example]]
+name = "fx_close"
+test = true
+
+[[example]]
 name = "json_import"
 test = true
 harness = false
@@ -143,6 +147,11 @@ harness = false
 name = "toolpath"
 test = true
 harness = false
+
+[[example]]
+name = "treasury_bills"
+test = true
+required-features = ["alloc"]
 
 [[example]]
 name = "usage_invoice"
