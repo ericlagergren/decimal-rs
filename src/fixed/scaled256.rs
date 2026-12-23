@@ -124,6 +124,7 @@ impl Scaled256 {
     /// # Errors
     ///
     /// Rejects the minimum coefficient.
+    #[inline]
     pub const fn checked_neg(self) -> Result<Self, ConversionError> {
         match self.fixed().checked_neg() {
             Ok(coefficient) => Ok(Self::new(coefficient.raw(), self.scale)),
