@@ -15,6 +15,7 @@ use crate::{
 mod arithmetic;
 mod coefficient;
 mod encoding;
+mod fast;
 mod reciprocal;
 mod rounding;
 mod terms;
