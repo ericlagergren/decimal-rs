@@ -416,12 +416,28 @@ impl Ord for DotNetDecimal {
     }
 }
 
+impl DotNetDecimal {
+    /// Reverse the sign, including the sign of zero.
+    ///
+    /// # Errors
+    ///
+    /// Always succeeds. The sign occupies a separate bit.
+    pub const fn checked_neg(self) -> Result<Self, ConversionError> {
+        Ok(self.flip_sign())
+    }
+
+    /// Preserve every magnitude and scale bit.
+    const fn flip_sign(mut self) -> Self {
+        self.0[3] ^= 1 << 31;
+        self
+    }
+}
+
 impl ops::Neg for DotNetDecimal {
     type Output = Self;
 
-    fn neg(mut self) -> Self {
-        self.0[3] ^= 1 << 31;
-        self
+    fn neg(self) -> Self {
+        self.flip_sign()
     }
 }
 

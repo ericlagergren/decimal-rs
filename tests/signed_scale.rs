@@ -1,7 +1,6 @@
 //! Negative and extreme fixed scales.
 use decimal::{
-    ConversionError, DecimalArithmetic, DecimalConvert, DecimalExp, DecimalTrig, Fixed64, Fixed96,
-    Fixed128, Rounding,
+    ConversionError, DecimalArithmetic, DecimalConvert, Fixed64, Fixed96, Fixed128, Rounding,
 };
 
 #[test]

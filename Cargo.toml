@@ -177,6 +177,10 @@ name = "interchange"
 harness = false
 
 [[bench]]
+name = "math"
+harness = false
+
+[[bench]]
 name = "mixed"
 harness = false
 

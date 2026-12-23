@@ -2,7 +2,12 @@
 
 /// Smaller interchange formats can decide most roundings with two native words.
 mod compact;
+mod gamma;
+mod gaussian;
+mod stirling;
 pub(crate) use compact::{try_sin_cos, try_trig};
+pub(crate) use gamma::gamma;
+pub(crate) use gaussian::{erf, erfc};
 
 /// Precomputed range reduction constants.
 pub(crate) mod constants;
@@ -400,12 +405,15 @@ fn reduce(x: Input) -> (u8, Int) {
 }
 
 /// Extend the fixed kernel with a packed reciprocal window when enabled.
-pub(crate) fn radians(x: Input) -> Option<(u8, Int)> {
+pub(crate) fn radians<const EXTENDED: bool>(x: Input) -> Option<(u8, Int)> {
     if can_reduce(x) {
         return Some(reduce(x));
     }
     #[cfg(feature = "alloc")]
     {
+        if !EXTENDED {
+            return None;
+        }
         let m = crate::math::window::fixed(x.exp)?;
         // The leading overlap contributes only whole turns. The modulo
         // operation in from_turns discards them after multiplication.
@@ -452,7 +460,7 @@ fn large_output(pair: &crate::math::Reduced, op: Trig) -> Output {
 
 /// Simultaneous sine and cosine. Reflect about pi/4 to avoid cancellation
 /// at odd multiples of pi/2.
-fn trig(op: Trig, x: Input) -> Output {
+fn trig<const EXTENDED: bool>(op: Trig, x: Input) -> Output {
     if x.kind >= Kind::Quiet {
         return quiet(x);
     }
@@ -462,7 +470,7 @@ fn trig(op: Trig, x: Input) -> Output {
     // A runtime scale can exceed the stored range reduction digits.
     if !x.coeff.is_zero() && !can_reduce(x) {
         #[cfg(feature = "alloc")]
-        if let Some(pair) = x.large(100) {
+        if EXTENDED && let Some(pair) = x.large(100) {
             return large_output(&pair, op);
         }
         return Output::Range;
@@ -613,80 +621,26 @@ fn diagnostic(x: Input, y: Input) -> Option<Output> {
     }
 }
 
+/// The generator truncates both irrational constants at 128 decimal
+/// places. All retained digits fit in eight limbs. The tail is nonzero.
+const fn irrational(m: Int) -> Value {
+    let [a, b, c, d, e, f, g, h, ..] = m.into_limbs();
+    Value {
+        neg: false,
+        m: Wide::from_limbs([a, b, c, d, e, f, g, h]),
+        e: -PLACES,
+        tail: true,
+    }
+}
+
 /// Circle constant at working precision.
-pub(crate) fn pi() -> Output {
-    result(false, PI, 0)
+pub(crate) const fn pi() -> Value {
+    irrational(PI)
 }
 
 /// Euler's number at working precision.
-pub(crate) fn e() -> Output {
-    result(false, E, 0)
-}
-
-/// Align squared 256-bit coefficients at an even exponent. At least
-/// 158 leading places keep the integer root and its guard digit explicit.
-/// A scale gap never determines the amount of storage used.
-fn wide_norm<const N: usize>(args: [Input; N]) -> Output {
-    let squares = args.map(|a| Value::new(false, a.coeff * a.coeff, 2 * a.exp));
-    let Some(top) = squares
-        .iter()
-        .filter(|a| !a.m.is_zero())
-        .map(|a| a.adjusted())
-        .max()
-    else {
-        return integer(false, 0);
-    };
-    let e = (top - 157).div_euclid(2) * 2;
-    let mut n = Int::ZERO;
-    let mut tail = false;
-    for a in squares {
-        if a.m.is_zero() {
-            continue;
-        }
-        if a.e >= e {
-            n += Int::from(a.m) * Int::from(10).pow(Int::from(a.e - e));
-        } else {
-            let (q, lost, _) = a.cut(e - a.e);
-            n += Int::from(q);
-            tail |= lost;
-        }
-    }
-    let r = isqrt(n);
-    let mut v = Value::new(false, Wide::from(r), e / 2);
-    v.tail = tail || r * r != n;
-    if !v.tail {
-        v.strip(80)
-    }
-    Output::Finite(v)
-}
-
-/// A norm is infinite when one operand is infinite, even when the
-/// other is a quiet NaN. Signaling diagnostics still take precedence.
-pub(crate) fn hypot(x: Input, y: Input) -> Output {
-    if (x.kind == Kind::Infinite || y.kind == Kind::Infinite)
-        && x.kind != Kind::Signaling
-        && y.kind != Kind::Signaling
-    {
-        return infinity(false);
-    }
-    if let Some(z) = diagnostic(x, y) {
-        return z;
-    }
-    if x.precision == 77 {
-        if x.exp != y.exp {
-            return wide_norm([x, y]);
-        }
-        // Fixed256 inputs always share a scale. Both squares and their
-        // sum fit in 512 bits, including two minimum signed integers.
-        let m = x.coeff * x.coeff + y.coeff * y.coeff;
-        return Output::Finite(Value::new(false, m, 2 * x.exp).sqrt(77));
-    }
-    let (x, y) = (x.compact(), y.compact());
-    Output::Finite(
-        Value::product(x, x)
-            .sum(Value::product(y, y), false)
-            .sqrt(40),
-    )
+pub(crate) const fn e() -> Value {
+    irrational(E)
 }
 
 /// Natural exponential with explicit handling outside the series range.
@@ -739,18 +693,18 @@ pub(crate) fn log10(x: Input) -> Output {
 }
 
 /// Sine in radians.
-pub(crate) fn sin(x: Input) -> Output {
-    trig(Trig::Sin, x)
+pub(crate) fn sin<const EXTENDED: bool>(x: Input) -> Output {
+    trig::<EXTENDED>(Trig::Sin, x)
 }
 
 /// Cosine in radians.
-pub(crate) fn cos(x: Input) -> Output {
-    trig(Trig::Cos, x)
+pub(crate) fn cos<const EXTENDED: bool>(x: Input) -> Output {
+    trig::<EXTENDED>(Trig::Cos, x)
 }
 
 /// Tangent in radians.
-pub(crate) fn tan(x: Input) -> Output {
-    trig(Trig::Tan, x)
+pub(crate) fn tan<const EXTENDED: bool>(x: Input) -> Output {
+    trig::<EXTENDED>(Trig::Tan, x)
 }
 
 /// Inverse sine in radians.
@@ -774,41 +728,6 @@ pub(crate) fn atan(x: Input) -> Output {
     )
 }
 
-/// Take the integer cube root after making the exponent a multiple of
-/// three. At least 41 digits of root fit in the 512-bit radicand.
-pub(crate) fn cbrt(x: Input) -> Output {
-    if x.kind >= Kind::Quiet {
-        return quiet(x);
-    }
-    if x.kind == Kind::Infinite {
-        return infinity(x.neg);
-    }
-    let e = x.exp.div_euclid(3);
-    if x.coeff.is_zero() {
-        return Output::Finite(Decoded::finite(x.neg, 0, e).wide());
-    }
-    // A 78-digit root including its guard needs up to 234 digits
-    // under the radical. Keep the radicand in the series workspace.
-    let rem = x.exp.rem_euclid(3);
-    let digits = crate::bounded::digits(x.coeff) + rem;
-    let shift = x.precision + 1 - (digits + 2) / 3;
-    let n = Int::from(x.coeff) * ten(3 * shift + rem);
-    let mut q = Int::ONE << n.bit_len().div_ceil(3);
-    loop {
-        let next = (q + q + n / (q * q)) / Int::from(3);
-        if next >= q {
-            break;
-        }
-        q = next;
-    }
-    let mut v = Value::new(x.neg, Wide::from(q), e - shift);
-    v.tail = q * q * q != n;
-    if !v.tail {
-        v.strip(shift);
-    }
-    Output::Finite(v)
-}
-
 /// Reuse integer power handling when the exponent is integral.
 pub(crate) fn exp2(x: Input) -> Output {
     let two = Input {
@@ -818,10 +737,33 @@ pub(crate) fn exp2(x: Input) -> Output {
     pow(two, x)
 }
 
+/// log2(m * 10^e) is an integer precisely when every factor
+/// other than two cancels. Strip just the twos and fives of m.
+pub(crate) fn binary_power<const B: usize, const L: usize>(
+    coeff: ruint::Uint<B, L>,
+    exp: i64,
+) -> Option<i64> {
+    if coeff.is_zero() {
+        return None;
+    }
+    let twos = coeff.trailing_zeros();
+    let mut m = coeff >> twos;
+    let mut fives = 0;
+    let five = ruint::Uint::<B, L>::from(5);
+    while (m % five).is_zero() {
+        m /= five;
+        fives += 1;
+    }
+    (m == ruint::Uint::<B, L>::ONE && exp == -fives).then_some(twos as i64 + exp)
+}
+
 /// Base two logarithm, evaluated before narrowing the significand.
 pub(crate) fn log2(x: Input) -> Output {
     if x.kind != Kind::Finite || x.coeff.is_zero() || x.neg {
         return ln(x);
+    }
+    if let Some(k) = binary_power(x.coeff, x.exp) {
+        return integer(k < 0, k.unsigned_abs() as u128);
     }
     let (neg, m) = logarithm(x, false);
     result(neg, div(m, LN2), 0)
@@ -890,7 +832,7 @@ pub(crate) fn ln_1p(x: Input) -> Output {
     if x.coeff.is_zero() || x.wide().adjusted() < -45 {
         return Output::Finite(x.wide());
     }
-    if x.wide().adjusted() > 41 {
+    if x.wide().adjusted() > if x.precision == 77 { 80 } else { 41 } {
         return ln(x);
     }
     let a = scaled(Int::from(x.coeff), x.exp);
@@ -1074,10 +1016,10 @@ pub(crate) fn series(negative: bool, q: u8, mut a: Int) -> (bool, Int, bool, Int
 }
 
 /// One reduction and one series evaluation supply both results.
-pub(crate) fn sin_cos(x: Input) -> (Output, Output) {
+pub(crate) fn sin_cos<const EXTENDED: bool>(x: Input) -> (Output, Output) {
     if x.kind == Kind::Finite && !x.coeff.is_zero() && !can_reduce(x) {
         #[cfg(feature = "alloc")]
-        if let Some(pair) = x.large(100) {
+        if EXTENDED && let Some(pair) = x.large(100) {
             return (
                 large_output(&pair, Trig::Sin),
                 large_output(&pair, Trig::Cos),
@@ -1086,7 +1028,7 @@ pub(crate) fn sin_cos(x: Input) -> (Output, Output) {
         return (Output::Range, Output::Range);
     }
     if x.kind != Kind::Finite || x.coeff.is_zero() || x.wide().adjusted() < -45 {
-        return (sin(x), cos(x));
+        return (sin::<EXTENDED>(x), cos::<EXTENDED>(x));
     }
     let (q, a) = reduce(x);
     let (sn, s, cn, c) = series(x.neg, q, a);
@@ -1158,6 +1100,19 @@ pub(crate) fn log_base(x: Input, b: Input) -> Output {
     {
         return INVALID;
     }
+    if x.kind == Kind::Finite
+        && !x.coeff.is_zero()
+        && let (Some(n), Some(d)) = (binary_power(x.coeff, x.exp), binary_power(b.coeff, b.exp))
+    {
+        if n == 0 {
+            return integer(false, 0);
+        }
+        // The domain check already excluded b = 1. Preserve the
+        // remainder of a rational log, including exact half ties.
+        let num = Decoded::finite(n < 0, n.unsigned_abs() as u128, 0);
+        let den = Decoded::finite(d < 0, d.unsigned_abs() as u128, 0);
+        return Output::Finite(Value::quotient(num, den, 84));
+    }
     let (bn, den) = logarithm(b, false);
     if x.kind == Kind::Infinite {
         return infinity(bn);
@@ -1171,53 +1126,4 @@ pub(crate) fn log_base(x: Input, b: Input) -> Output {
     let (xn, num) = logarithm(x, false);
     let quotient = div(num, den);
     result(xn ^ bn, quotient, 0)
-}
-
-/// Keep 146 leading places in the aligned sum. A distant positive
-/// square still breaks a midpoint tie even when all its digits fall
-/// outside the retained window.
-pub(crate) fn hypot3(x: Input, y: Input, z: Input) -> Output {
-    let args = [x, y, z];
-    if let Some(a) = args.iter().find(|a| a.kind == Kind::Signaling) {
-        return quiet(*a);
-    }
-    if args.iter().any(|a| a.kind == Kind::Infinite) {
-        return infinity(false);
-    }
-    if let Some(a) = args.iter().find(|a| a.kind == Kind::Quiet) {
-        return quiet(*a);
-    }
-    if x.precision == 77 {
-        if x.exp != y.exp || x.exp != z.exp {
-            return wide_norm(args);
-        }
-        // The three inputs share a scale. Even 3 * 2^510 fits in 512 bits.
-        let m = x.coeff * x.coeff + y.coeff * y.coeff + z.coeff * z.coeff;
-        return Output::Finite(Value::new(false, m, 2 * x.exp).sqrt(77));
-    }
-    let squares = args.map(|a| Value::product(a.compact(), a.compact()));
-    let Some(top) = squares
-        .iter()
-        .filter(|a| !a.m.is_zero())
-        .map(|a| a.adjusted())
-        .max()
-    else {
-        return integer(false, 0);
-    };
-    let low = squares.iter().map(|a| a.e).min().unwrap_or(top);
-    let e = low.max(top - 145);
-    let mut sum = Value::new(false, Wide::ZERO, e);
-    for a in squares {
-        if a.m.is_zero() {
-            continue;
-        }
-        if a.e >= e {
-            sum.m += a.m * crate::bounded::ten((a.e - e) as usize);
-        } else {
-            let (q, lost, _) = a.cut(e - a.e);
-            sum.m += q;
-            sum.tail |= lost;
-        }
-    }
-    Output::Finite(sum.sqrt(40))
 }

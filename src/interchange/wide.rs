@@ -10,7 +10,7 @@ pub use ruint::aliases::U256 as Bits256;
 use super::{Decoded, Format};
 use crate::{
     ConversionError, Kind, Rounding, Status,
-    bounded::{POWERS, Value, Wide, digits, last_digit, product_256, scale_256, ten},
+    bounded::{POWERS, Value, Wide, digits, product_256, scale_256, ten},
     dpd::{DECODE, ENCODE},
 };
 
@@ -246,8 +246,8 @@ impl Fields {
         digits(self.wide().m) as usize
     }
     /// Test integrality without expanding positive exponents.
-    pub(crate) fn integer(self) -> bool {
-        self.kind == Kind::Finite && (self.exp >= 0 || !self.wide().cut(-self.exp).1)
+    pub(crate) const fn integer(self) -> bool {
+        matches!(self.kind, Kind::Finite) && (self.exp >= 0 || !self.wide().cut(-self.exp).1)
     }
     /// Reject nonfinite and fractional operands during primitive conversion.
     pub(crate) fn integer_magnitude(self) -> Result<u128, ConversionError> {
@@ -523,28 +523,28 @@ impl Format256 {
         self.round(Value::new(a.neg, m, e), r)
     }
     /// Integer square root with an explicit guard digit and remainder.
-    pub(super) fn sqrt(self, x: Fields, r: Rounding) -> (Fields, Status) {
+    pub(super) const fn sqrt(self, x: Fields, r: Rounding) -> (Fields, Status) {
         if let Some(z) = nan(&[x]) {
             return z;
         }
-        if x.neg && (x.kind == Kind::Infinite || !x.coeff.is_zero()) {
+        if x.neg && (matches!(x.kind, Kind::Infinite) || x.coeff.bit_len() != 0) {
             return INVALID;
         }
-        if x.kind == Kind::Infinite {
+        if matches!(x.kind, Kind::Infinite) {
             return (x, Status::EMPTY);
         }
         self.round(x.wide().sqrt(70), r)
     }
     /// Force the requested quantum and detect coefficient overflow.
-    pub(super) fn quantize(self, x: Fields, scale: i64, r: Rounding) -> (Fields, Status) {
+    pub(super) const fn quantize(self, x: Fields, scale: i64, r: Rounding) -> (Fields, Status) {
         if let Some(z) = nan(&[x]) {
             return z;
         }
         let e = scale.saturating_neg();
-        if x.kind == Kind::Infinite || e < self.etiny() || e > SPEC.emax {
+        if matches!(x.kind, Kind::Infinite) || e < self.etiny() || e > SPEC.emax {
             return INVALID;
         }
-        if x.coeff.is_zero() {
+        if x.coeff.bit_len() == 0 {
             return self.round(Value::new(x.neg, Wide::ZERO, e), r);
         }
         if x.wide().adjusted() - e >= SPEC.p as i64 {
@@ -552,22 +552,22 @@ impl Format256 {
         }
         let (v, lost) = if e <= x.exp {
             (
-                Value::new(x.neg, x.wide().m * ten((x.exp - e) as usize), e),
+                Value::new(x.neg, scale_256(x.wide().m, (x.exp - e) as u32), e),
                 false,
             )
         } else {
-            let (q, lost) = rounded_cut(x.wide(), e - x.exp, r);
+            let (q, lost) = crate::round::rounded_cut(x.wide(), e - x.exp, r);
             (Value::new(x.neg, q, e), lost)
         };
-        if v.m >= ten(SPEC.p) || (!v.m.is_zero() && v.adjusted() > SPEC.emax) {
+        if digits(v.m) > SPEC.p as i64 || (v.m.bit_len() != 0 && v.adjusted() > SPEC.emax) {
             return INVALID;
         }
         let (z, mut flags) = self.round(v, r);
         if e > x.exp {
-            flags |= Status::ROUNDED;
+            flags.0 |= Status::ROUNDED.0;
         }
         if lost {
-            flags |= Status::INEXACT;
+            flags.0 |= Status::INEXACT.0;
         }
         (z, flags)
     }
@@ -633,14 +633,6 @@ impl Fields {
         )
     }
 }
-/// Discard low digits once, preserving the midpoint and sticky tail.
-const fn rounded_cut(v: Value, cut: i64, r: Rounding) -> (Wide, bool) {
-    let (mut m, lost, half) = v.cut(cut);
-    if lost && r.increment(v.neg, last_digit(m), half) {
-        m = m.wrapping_add(Wide::ONE)
-    }
-    (m, lost)
-}
 impl Format256 {
     /// Lowest stored exponent.
     pub(super) const fn etiny(self) -> i64 {
@@ -673,7 +665,7 @@ impl Format256 {
         let lower = if v.e < low { low } else { v.e };
         let mut e = if lower < adj - 69 { adj - 69 } else { lower };
         let cut = e - v.e;
-        let (mut m, lost) = rounded_cut(v, cut, r);
+        let (mut m, lost) = crate::round::rounded_cut(v, cut, r);
         if m.const_eq(&POWERS[70]) {
             m = POWERS[69];
             e += 1;

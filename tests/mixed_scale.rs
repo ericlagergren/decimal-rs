@@ -142,3 +142,61 @@ fn carry_and_ticks() {
         Err(ConversionError::Invalid)
     );
 }
+
+#[test]
+fn natural_scales_match_full_width_ratio() {
+    macro_rules! check {
+        ($t:ident) => {{
+            let one = "1".parse::<$t<0>>().unwrap();
+            for mode in [
+                Rounding::HalfEven,
+                Rounding::HalfUp,
+                Rounding::HalfDown,
+                Rounding::Up,
+                Rounding::Down,
+                Rounding::Floor,
+                Rounding::Ceiling,
+                Rounding::ZeroFiveUp,
+            ] {
+                for a in [
+                    $t::<2>::MIN,
+                    $t::MAX,
+                    $t::ZERO,
+                    "0.05".parse().unwrap(),
+                    "-0.07".parse().unwrap(),
+                ] {
+                    for b in [
+                        $t::<-1>::MIN,
+                        $t::MAX,
+                        $t::ZERO,
+                        "-10".parse().unwrap(),
+                        "20".parse().unwrap(),
+                    ] {
+                        assert_eq!(
+                            a.checked_mul_to::<-1, 1>(b, mode),
+                            a.checked_mul_div_to::<-1, 0, 1>(b, one, mode)
+                        );
+                        assert_eq!(
+                            a.checked_div_to::<-1, 3>(b, mode),
+                            a.checked_mul_div_to::<0, -1, 3>(one, b, mode)
+                        );
+                    }
+                }
+            }
+        }};
+    }
+    check!(Fixed32);
+    check!(Fixed64);
+    check!(Fixed96);
+    check!(Fixed128);
+    let x = Fixed64::<{ i16::MIN }>::from_raw(1);
+    let y = Fixed64::<{ i16::MAX }>::from_raw(2);
+    assert_eq!(
+        x.checked_mul_to::<{ i16::MAX }, -1>(y, Rounding::Up),
+        Ok(Fixed64::from_raw(2))
+    );
+    assert_eq!(
+        y.checked_mul_to::<1, { i16::MIN }>(Fixed64::from_raw(1), Rounding::Down),
+        Ok(Fixed64::ZERO)
+    );
+}

@@ -58,8 +58,10 @@ mod parquet;
 pub use numeric::{Numeric, NumericPrecision};
 pub use parquet::{ParquetDecimal, ParquetStorage};
 mod postgres;
+mod products;
 mod scaled;
 mod scaled256;
+mod sign;
 mod wide;
 #[doc(inline)]
 pub use dotnet::DotNetDecimal;
@@ -294,7 +296,7 @@ impl<const S: i16> Fixed128<S> {
 
 /// Define the arithmetic common to signed fixed scales.
 macro_rules! fixed {
-    ($name:ident) => {
+    ($name:ident, $tiny:literal, $overflow:literal) => {
         impl<const S: i16> $name<S> {
             /// Signed decimal scale. Negative scales count places left of the point.
             pub const SCALE: i16 = S;
@@ -433,12 +435,25 @@ macro_rules! fixed {
             /// coefficient cannot be represented.
             pub fn checked_mul(self, rhs: Self, r: Rounding) -> Result<Self, ConversionError> {
                 let (a, b) = (i128::from(self.raw()), i128::from(rhs.raw()));
+                if S == 0 {
+                    return Self::narrow(a.checked_mul(b).ok_or(ConversionError::Range)?);
+                }
                 let neg = (a < 0) ^ (b < 0);
+                // For a signed w-bit coefficient, |a*b| <= 2^(2w-2).
+                // At this scale every nonzero product lies below half a unit.
+                if S >= $tiny {
+                    let up = a != 0 && b != 0 && r.increment(neg, 0, Ordering::Less);
+                    return Self::narrow(if neg { -i128::from(up) } else { i128::from(up) });
+                }
                 if S < 0 {
                     // Restoring a negative scale only appends zeros. Every
                     // nonzero intermediate must fit the signed result.
                     if a == 0 || b == 0 {
                         return Self::narrow(0);
+                    }
+                    // Even one unit expands past the magnitude of MIN.
+                    if S <= -$overflow {
+                        return Err(ConversionError::Range);
                     }
                     let m = 10i128
                         .checked_pow(u32::from(S.unsigned_abs()))
@@ -580,7 +595,8 @@ macro_rules! fixed {
     };
 }
 
-fixed!(Fixed32);
-fixed!(Fixed64);
-fixed!(Fixed96);
-fixed!(Fixed128);
+// First scales with 10^tiny > 2^(2w-1) and 10^overflow > 2^(w-1).
+fixed!(Fixed32, 19, 10);
+fixed!(Fixed64, 39, 19);
+fixed!(Fixed96, 58, 29);
+fixed!(Fixed128, 77, 39);

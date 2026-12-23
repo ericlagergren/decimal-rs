@@ -1,10 +1,7 @@
 //! Runtime-scale arithmetic across scale and coefficient boundaries.
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use decimal::{
-    ConversionError, DecimalArithmetic, DecimalConvert, DecimalExp, DecimalTrig, Rounding,
-    Scaled96, Scaled128,
-};
+use decimal::{ConversionError, DecimalArithmetic, DecimalConvert, Rounding, Scaled96, Scaled128};
 
 fn hash(x: impl Hash) -> u64 {
     let mut h = DefaultHasher::new();
