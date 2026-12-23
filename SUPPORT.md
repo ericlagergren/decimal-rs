@@ -527,3 +527,19 @@ All fixed-width types provide a const `try_cbrt()` for both positive and
 negative inputs. For directed rounding use `try_cbrt_round(mode)` on
 fixed-point numbers, or `cbrt_round(mode)` on IEEE words. IEEE `cbrt()`
 preserves the sign of a zero or infinity.
+
+## Inherent elementary functions
+
+Concrete calls to every `try_*` method of `DecimalRoots`, `DecimalExp`,
+`DecimalTrig` and `DecimalHyperbolic` work without importing traits.
+Generic callers should continue to specify those traits or `DecimalMath`.
+On the 21 fixed-width types the root methods and `try_pi()` and `try_e()`
+are const. The remaining functions use runtime series, division or range
+reduction. The arbitrary-precision methods use the default context.
+
+IEEE words also have `PI`, `E`, `pi_round`, `e_round` and nearest-even
+shortcuts for the directed elementary functions, such as `x.ln()`,
+`x.sin_cos()` and `x.atan2(y)`. Shortcuts discard status, including
+insufficient storage. Use the corresponding `_round` method to inspect it.
+Fixed-point constants accept explicit rounding through `try_pi_round`
+and `try_e_round`.

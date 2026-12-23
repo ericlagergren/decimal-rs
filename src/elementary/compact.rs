@@ -298,7 +298,7 @@ pub(crate) fn try_sin_cos(x: Decoded, p: usize) -> Option<(Decoded, Decoded)> {
 mod tests {
     use super::{AXIS_LIMIT, Trig, near_axis, reduce, try_sin_cos, try_trig};
     use crate::{
-        DecimalTrig, Dpd32, Dpd64, d32, d64,
+        Dpd32, Dpd64, d32, d64,
         elementary::{self, Output},
         interchange::Decoded,
     };

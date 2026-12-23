@@ -33,6 +33,7 @@ mod decompose;
 mod elementary;
 mod errors;
 mod fused;
+mod inherent;
 mod inspect;
 mod integer;
 mod interchange;
