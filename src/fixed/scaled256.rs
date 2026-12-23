@@ -22,7 +22,8 @@ use crate::{
 };
 
 /// A signed 256-bit coefficient times ten raised to the negative scale.
-/// Equality and hashing ignore trailing decimal zeros.
+/// Equality and hashing ignore trailing decimal zeros. Each value occupies
+/// 36 bytes including the scale. Use [`Self::raw`] for portable limb order.
 ///
 /// ```
 /// use decimal::{Scaled128, Scaled256};
@@ -31,12 +32,24 @@ use crate::{
 /// assert_eq!(total.to_string(), "15.00");
 /// # Ok::<(), decimal::ConversionError>(())
 /// ```
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Default)]
 pub struct Scaled256 {
-    /// Signed coefficient, before scaling.
-    coefficient: Fixed256<0>,
+    /// Least significant word first, native byte order within each word.
+    /// Byte storage avoids the trailing padding of an aligned u64 array.
+    coefficient: [[u8; 8]; 4],
     /// Signed decimal places.
     scale: i32,
+}
+
+const _: () = assert!(size_of::<Scaled256>() == 36);
+
+impl fmt::Debug for Scaled256 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Scaled256")
+            .field("coefficient", &self.fixed())
+            .field("scale", &self.scale)
+            .finish()
+    }
 }
 
 impl Scaled128 {
@@ -58,34 +71,41 @@ runtime!(Scaled256, 77, i32);
 
 impl Scaled256 {
     /// Most negative representable number.
-    pub const MIN: Self = Self {
-        coefficient: Fixed256::MIN,
-        scale: i32::MIN,
-    };
+    pub const MIN: Self = Self::new(Fixed256::<0>::MIN.raw(), i32::MIN);
     /// Largest representable number.
-    pub const MAX: Self = Self {
-        coefficient: Fixed256::MAX,
-        scale: i32::MIN,
-    };
+    pub const MAX: Self = Self::new(Fixed256::<0>::MAX.raw(), i32::MIN);
     /// Zero at scale zero.
     pub const ZERO: Self = Self::from_i128(0, 0);
     /// Construct from little-endian two's-complement limbs and a decimal scale.
     pub const fn new(words: [u64; 4], scale: i32) -> Self {
+        let [a, b, c, d] = words;
         Self {
-            coefficient: Fixed256::from_raw(words),
+            coefficient: [
+                a.to_ne_bytes(),
+                b.to_ne_bytes(),
+                c.to_ne_bytes(),
+                d.to_ne_bytes(),
+            ],
             scale,
         }
     }
     /// Sign-extend the coefficient without rescaling.
     pub const fn from_i128(coefficient: i128, scale: i32) -> Self {
-        Self {
-            coefficient: Fixed256::from_i128(coefficient),
-            scale,
-        }
+        Self::new(Fixed256::<0>::from_i128(coefficient).raw(), scale)
+    }
+    /// Reuse the fixed-width coefficient kernels without storing their alignment.
+    const fn fixed(self) -> Fixed256<0> {
+        Fixed256::from_raw(self.coefficient())
     }
     /// Little-endian two's-complement coefficient words.
     pub const fn coefficient(self) -> [u64; 4] {
-        self.coefficient.raw()
+        let [a, b, c, d] = self.coefficient;
+        [
+            u64::from_ne_bytes(a),
+            u64::from_ne_bytes(b),
+            u64::from_ne_bytes(c),
+            u64::from_ne_bytes(d),
+        ]
     }
     /// Alias for [`Self::coefficient`].
     pub const fn raw(self) -> [u64; 4] {
@@ -97,25 +117,23 @@ impl Scaled256 {
     }
     /// Sign bit of the coefficient.
     pub const fn is_sign_negative(self) -> bool {
-        self.coefficient.is_sign_negative()
+        self.fixed().is_sign_negative()
     }
     /// Negate while preserving the quantum.
     ///
     /// # Errors
     ///
     /// Rejects the minimum coefficient.
+    #[inline]
     pub const fn checked_neg(self) -> Result<Self, ConversionError> {
-        match self.coefficient.checked_neg() {
-            Ok(coefficient) => Ok(Self {
-                coefficient,
-                ..self
-            }),
+        match self.fixed().checked_neg() {
+            Ok(coefficient) => Ok(Self::new(coefficient.raw(), self.scale)),
             Err(e) => Err(e),
         }
     }
     /// Input to generic operations.
     pub(crate) const fn fields(self) -> Value {
-        let mut v = self.coefficient.fields();
+        let mut v = self.fixed().fields();
         v.e = -(self.scale as i64);
         v
     }
@@ -129,11 +147,11 @@ impl Scaled256 {
     }
     /// Round from the original, including any guard and sticky information.
     const fn at(v: Value, scale: i32, mode: Option<Rounding>) -> Result<Self, ConversionError> {
-        let coefficient = match Fixed256::finish_at(v, Fixed256::ZERO, mode, scale) {
+        let coefficient = match Fixed256::<0>::finish_at(v, Fixed256::ZERO, mode, scale) {
             Ok(n) => n,
             Err(e) => return Err(e),
         };
-        Ok(Self { coefficient, scale })
+        Ok(Self::new(coefficient.raw(), scale))
     }
     /// Multiply, rounding once if needed to fit the result.
     ///
@@ -242,10 +260,10 @@ impl Scaled256 {
             Self::MAX_SCALE,
         )?;
         let at = |scale| {
-            Ok(Self {
-                coefficient: Fixed256::convert_at(x, mode, scale)?,
+            Ok(Self::new(
+                Fixed256::<0>::convert_at(x, mode, scale)?.raw(),
                 scale,
-            })
+            ))
         };
         match at(s) {
             Err(ConversionError::Range) if s > i32::MIN => at(s - 1),
@@ -412,7 +430,7 @@ impl fmt::Display for Scaled256 {
 #[cfg(feature = "alloc")]
 impl From<Scaled256> for Decimal {
     fn from(x: Scaled256) -> Self {
-        let mut d = Self::from(x.coefficient);
+        let mut d = Self::from(x.fixed());
         d.exp = -i64::from(x.scale);
         d
     }
@@ -436,4 +454,17 @@ fn scaled256_layout() {
     assert_eq!(x.coefficient(), words);
     assert_eq!(x.scale(), scale);
     assert_eq!(x.is_sign_negative(), (words[3] as i64) < 0);
+}
+
+/// Every stored bit pattern is canonical, including the sign and scale.
+#[cfg(kani)]
+#[kani::proof]
+fn scaled256_storage() {
+    let x = Scaled256 {
+        coefficient: kani::any(),
+        scale: kani::any(),
+    };
+    let y = Scaled256::new(x.fixed().raw(), x.scale());
+    assert_eq!(y.coefficient, x.coefficient);
+    assert_eq!(y.scale, x.scale);
 }

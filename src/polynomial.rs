@@ -182,8 +182,8 @@ macro_rules! dispatch {
             }
         }
     };
-    ($t:ident $(<$($s:ident),+>)?, $kind:ident) => {
-        impl$(<$(const $s:i16),+>)? DecimalPolynomial for $t$(<$($s),+>)? {
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $kind:ident) => {
+        impl$(<$(const $s:i16),+>)? DecimalPolynomial for $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn try_polyval_round(&self, c: &[Self], mode: Rounding) -> Result<Self, ConversionError> {
                 Ok(horner::<false, _, _>(c, Self::ZERO, |a, b| a.try_mul_add_round(self, b, mode))?.0)
             }

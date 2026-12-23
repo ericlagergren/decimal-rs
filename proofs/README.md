@@ -45,12 +45,43 @@ comparisons, and 33 or 65 for bytewise comparisons of 32- or 64-byte
 coefficients. Unwinding assertions stay enabled. Other
 fixed scales are separate instantiations outside the scale-2 harnesses.
 
+The Scaled128 storage harness checks reconstruction from arbitrary native
+coefficient bytes and an independent scale, including the inverse of the
+constructor. A compile-time assertion checks the 20-byte array stride.
+
 The runtime candidate proof quantifies over every preferred i64 scale, an
 arbitrary competing i32 scale and every adjusted exponent at least
 `i64::MIN + 39`. This leaves headroom for subtraction in the digit budget.
 The budget is 29 or 39 decimal digits. A signed binary coefficient can
 still overflow at that scale. The retry bound below concerns capacity,
 leaving the choice of when to retry and the exactness error to be verified.
+
+The [Scaled256 harnesses](../src/fixed/scaled256.rs) check both directions
+between four arbitrary words and the four native byte arrays, preserving
+every signed scale. A compile-time size assertion checks the 36-byte stride
+on each target. The bytes within a word are private to the target.
+
+### Numeric coefficient storage
+
+The [storage harness](../src/fixed/numeric.rs) takes arbitrary 256-bit
+words and checks truncation and sign extension against a shift specification
+at one precision for every byte width from 1 through 32. Packing and
+unpacking depend only on width and the choice of compact or wide path.
+The 38-digit harness checks construction, addition, subtraction and negation
+against checked signed arithmetic and the decimal bound. The 76-digit
+harness checks the full-width acceptance condition. The
+[regression test](../tests/numeric.rs) checks both endpoints and the
+minimal signed byte count for each of the 76 precisions. These arithmetic
+harnesses cover selected precisions, not every operation at every precision.
+
+[Numeric.lean](Numeric.lean) shows that every in-range rounded magnitude
+through 38 digits fits the signed compact kernel and that remainder stays
+within the dividend's precision. The Kani boundary harness compares the
+compact and wide precision checks on arbitrary i128 results at 1, 9, 18,
+19 and 38 digits and verifies signed and magnitude ordering on accepted inputs.
+For wider division the equal input scales cancel, leaving the output scale
+as the shift in [MixedScale.lean](MixedScale.lean). These arguments assume
+the shared kernels round correctly. Differential tests check their composition.
 
 ### Fixed256 fused addition
 

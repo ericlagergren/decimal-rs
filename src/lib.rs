@@ -112,8 +112,8 @@ pub use errors::{ConversionError, ParseError};
 pub use expression::Expression;
 pub use fixed::{
     ArrowDecimal, ByteOrder, Compact64, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128,
-    Fixed256, Numeric, ParquetDecimal, ParquetStorage, PostgresNumeric, Scaled96, Scaled128,
-    Scaled256, read_cbor_decimal, write_cbor_decimal,
+    Fixed256, Numeric, NumericPrecision, ParquetDecimal, ParquetStorage, PostgresNumeric, Scaled96,
+    Scaled128, Scaled256, read_cbor_decimal, write_cbor_decimal,
 };
 pub use fraction::{ContinuedFraction, Convergents, DecimalFraction};
 pub use fused::DecimalFused;
@@ -153,8 +153,8 @@ pub mod prelude {
         DecimalQuadrature, DecimalRoots, DecimalRound, DecimalSpacing, DecimalTrig,
         DecimalTrigRound, DecimalWeightedMean, Digits, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128,
         Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Interval,
-        IntervalEndpoint, Numeric, Rounding, Scaled96, Scaled128, Scaled256, Status, Ulps, d32,
-        d64, d96, d128, d256,
+        IntervalEndpoint, Numeric, NumericPrecision, Rounding, Scaled96, Scaled128, Scaled256,
+        Status, Ulps, d32, d64, d96, d128, d256,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};

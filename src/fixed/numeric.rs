@@ -1,21 +1,75 @@
 //! Fixed decimals with a declared decimal precision.
 use core::{cmp::Ordering, fmt, str::FromStr};
 
-use super::Fixed256;
+use hybrid_array::{Array, ArraySize, typenum::U};
+use ruint::aliases::U256;
+
+use super::{Fixed128, Fixed256};
 #[cfg(feature = "alloc")]
 use crate::Decimal;
 use crate::{
-    ConversionError, DecimalRound, Rounding,
+    ConversionError, DecimalFixed, DecimalRound, Rounding,
     bounded::{POWERS, Value, Wide},
 };
+
+/// A supported decimal precision. Generic callers use `where (): NumericPrecision<P>`.
+/// The crate provides exactly the implementations for 1 through 76.
+///
+/// ```
+/// use decimal::{Numeric, NumericPrecision};
+///
+/// const fn zero<const P: i16>() -> Numeric<P, 2>
+/// where
+///     (): NumericPrecision<P>,
+/// {
+///     Numeric::ZERO
+/// }
+/// assert_eq!(zero::<9>(), Numeric::<9, 2>::ZERO);
+/// ```
+pub trait NumericPrecision<const P: i16> {
+    /// Minimum number of bytes that hold the signed coefficient.
+    #[doc(hidden)]
+    type Width: ArraySize<ArrayType<u8>: Copy + Send + Sync>;
+    /// Inline storage initialized to zero for constant evaluation.
+    #[doc(hidden)]
+    const ZERO: Array<u8, Self::Width>;
+}
+
+/// A P-digit magnitude needs bit_len(10^P) bits because 10^P is never
+/// a power of two for positive P. Reserve one more bit for the sign.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "only called with literal precisions 1 through 76"
+)]
+const fn width(p: usize) -> usize {
+    (POWERS[p].bit_len() + 1).div_ceil(8)
+}
+
+/// Evaluate widths on literals so stable Rust never needs a generic const expression.
+macro_rules! precisions {
+    ($($p:literal),+ $(,)?) => {$(
+        impl NumericPrecision<$p> for () {
+            type Width = U<{width($p)}>;
+            const ZERO: Array<u8, Self::Width> = Array([0; width($p)]);
+        }
+    )+};
+}
+precisions!(
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
+    27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50,
+    51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74,
+    75, 76,
+);
 
 /// A signed coefficient with at most `P` decimal digits and scale `S`.
 ///
 /// Precision is checked after rounding. Parsing is exact. The range is
 /// symmetric, from `-(10^P - 1)` through `10^P - 1` in units of `10^-S`.
 /// Negative scales and scales greater than precision are allowed.
-/// Each value uses the same 32 bytes as [`Fixed256`]. Constructing a value
-/// requires a compile-time precision in `1..=76`.
+/// Storage takes the smallest whole number of bytes that can hold every
+/// signed coefficient at precision `P` (1 through 76). A generic precision
+/// requires the bound `(): NumericPrecision<P>`. The raw API always uses
+/// four sign-extended words, independent of the storage width.
 ///
 /// ```
 /// use decimal::{ConversionError, DecimalConvert, Numeric, Rounding, Scaled96};
@@ -29,11 +83,51 @@ use crate::{
 /// ```compile_fail
 /// let _ = decimal::Numeric::<77, 0>::ZERO;
 /// ```
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(Clone, Copy, Eq, PartialEq, Hash)]
 #[repr(transparent)]
-pub struct Numeric<const P: i16, const S: i16>(Fixed256<S>);
+pub struct Numeric<const P: i16, const S: i16>(Array<u8, <() as NumericPrecision<P>>::Width>)
+where
+    (): NumericPrecision<P>;
 
-impl<const P: i16, const S: i16> Numeric<P, S> {
+impl<const P: i16, const S: i16> fmt::Debug for Numeric<P, S>
+where
+    (): NumericPrecision<P>,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Numeric").field(&self.into_fixed()).finish()
+    }
+}
+
+impl<const P: i16, const S: i16> Ord for Numeric<P, S>
+where
+    (): NumericPrecision<P>,
+{
+    fn cmp(&self, other: &Self) -> Ordering {
+        // Both magnitudes are below 10^18 < 2^63. Avoid comparing
+        // redundant sign words on targets with 64-bit registers.
+        if P <= 18 {
+            return (self.compact() as i64).cmp(&(other.compact() as i64));
+        }
+        if P <= 38 {
+            return self.compact().cmp(&other.compact());
+        }
+        self.into_fixed().cmp(&other.into_fixed())
+    }
+}
+
+impl<const P: i16, const S: i16> PartialOrd for Numeric<P, S>
+where
+    (): NumericPrecision<P>,
+{
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<const P: i16, const S: i16> Numeric<P, S>
+where
+    (): NumericPrecision<P>,
+{
     /// Declared decimal precision, including zeros after the decimal point.
     pub const PRECISION: i16 = {
         assert!(P >= 1 && P <= 76, "precision must be in 1..=76");
@@ -50,18 +144,24 @@ impl<const P: i16, const S: i16> Numeric<P, S> {
     /// Largest positive value at the declared scale.
     pub const MAX: Self = {
         let [a, b, c, d, ..] = Self::LIMIT.wrapping_sub(Wide::ONE).into_limbs();
-        Self(Fixed256::from_raw([a, b, c, d]))
+        Self::pack([a, b, c, d])
     };
     /// Smallest negative value at the declared scale.
     pub const MIN: Self = {
         let [a, b, c, d, ..] = Wide::ONE.wrapping_sub(Self::LIMIT).into_limbs();
-        Self(Fixed256::from_raw([a, b, c, d]))
+        Self::pack([a, b, c, d])
     };
     /// Zero at the declared scale.
-    pub const ZERO: Self = {
-        let _ = Self::PRECISION;
-        Self(Fixed256::ZERO)
-    };
+    pub const ZERO: Self = Self(<() as NumericPrecision<P>>::ZERO);
+
+    /// Drop only redundant sign bytes after checking the decimal bound.
+    const fn pack(words: [u64; 4]) -> Self {
+        let src = U256::from_limbs(words).to_le_bytes::<32>();
+        let mut out = Self::ZERO;
+        let bytes = out.0.as_mut_slice();
+        bytes.copy_from_slice(src.split_at(bytes.len()).0);
+        out
+    }
 
     /// Construct from four little-endian two's-complement words.
     ///
@@ -77,23 +177,42 @@ impl<const P: i16, const S: i16> Numeric<P, S> {
     ///
     /// Rejects a coefficient with more than P digits.
     pub const fn from_i128(n: i128) -> Result<Self, ConversionError> {
-        Self::checked(Fixed256::from_i128(n))
+        if P <= 38 && n.unsigned_abs() >= const { 10u128.saturating_pow(P as u32) } {
+            return Err(ConversionError::Range);
+        }
+        Ok(Self::pack(Fixed256::<S>::from_i128(n).raw()))
     }
+    /// Load at most 16 bytes and extend the top stored bit arithmetically.
+    /// Callers select this path only for precisions through 38.
+    const fn compact(self) -> i128 {
+        let bytes = self.0.as_slice();
+        let mut out = [0; 16];
+        out.split_at_mut(bytes.len()).0.copy_from_slice(bytes);
+        let shift = (16 - bytes.len()) * 8;
+        (i128::from_le_bytes(out) << shift) >> shift
+    }
+
     /// The coefficient in little-endian two's-complement words.
     pub const fn raw(self) -> [u64; 4] {
-        self.0.raw()
+        if P <= 38 {
+            return Fixed256::<S>::from_i128(self.compact()).raw();
+        }
+        let bytes = self.0.as_slice();
+        let mut out = [if self.is_sign_negative() { 0xff } else { 0 }; 32];
+        out.split_at_mut(bytes.len()).0.copy_from_slice(bytes);
+        U256::from_le_bytes(out).into_limbs()
     }
     /// Sign of the coefficient.
     pub const fn is_sign_negative(self) -> bool {
-        self.0.is_sign_negative()
+        matches!(self.0.as_slice().last(), Some(0x80..=0xff))
     }
     /// Unconstrained fixed-point representation.
     pub const fn into_fixed(self) -> Fixed256<S> {
-        self.0
+        Fixed256::from_raw(self.raw())
     }
     /// Full-width input to generic arithmetic.
     pub(crate) const fn fields(self) -> Value {
-        self.0.fields()
+        self.into_fixed().fields()
     }
     /// Input to mixed-scale arithmetic.
     pub(super) const fn mixed_term(self) -> Value {
@@ -101,12 +220,24 @@ impl<const P: i16, const S: i16> Numeric<P, S> {
     }
     /// Both operands have the same scale.
     pub(crate) fn cmp_abs(self, b: Self) -> Ordering {
+        if P <= 38 {
+            return self
+                .compact()
+                .unsigned_abs()
+                .cmp(&b.compact().unsigned_abs());
+        }
         self.fields().m.cmp(&b.fields().m)
     }
-    /// All result paths converge on the same post-rounding check.
+    /// Every valid coefficient for P <= 38 fits in i128. Fixed128 rounds
+    /// wide intermediates before narrowing, so a signed overflow there
+    /// also exceeds the decimal bound. Check the tighter bound on success.
+    const fn fixed128(self) -> Fixed128<S> {
+        Fixed128::from_raw(self.compact())
+    }
+    /// Check a result from the wide coefficient kernel.
     const fn checked(x: Fixed256<S>) -> Result<Self, ConversionError> {
         if crate::bounded::greater(Self::LIMIT, x.fields().m) {
-            Ok(Self(x))
+            Ok(Self::pack(x.raw()))
         } else {
             Err(ConversionError::Range)
         }
@@ -123,24 +254,51 @@ impl<const P: i16, const S: i16> Numeric<P, S> {
     /// # Errors
     ///
     /// The checked signature is shared with the other fixed-point types.
-    pub fn checked_neg(self) -> Result<Self, ConversionError> {
-        Self::checked(self.0.checked_neg()?)
+    pub const fn checked_neg(self) -> Result<Self, ConversionError> {
+        if P <= 38 {
+            return match self.compact().checked_neg() {
+                Some(n) => Self::from_i128(n),
+                None => Err(ConversionError::Range),
+            };
+        }
+        match self.into_fixed().checked_neg() {
+            Ok(x) => Self::checked(x),
+            Err(e) => Err(e),
+        }
     }
     /// Exact sum.
     ///
     /// # Errors
     ///
     /// Rejects overflow.
-    pub fn checked_add(self, b: Self) -> Result<Self, ConversionError> {
-        Self::checked(self.0.checked_add(b.0)?)
+    pub const fn checked_add(self, b: Self) -> Result<Self, ConversionError> {
+        if P <= 38 {
+            return match self.compact().checked_add(b.compact()) {
+                Some(n) => Self::from_i128(n),
+                None => Err(ConversionError::Range),
+            };
+        }
+        match self.into_fixed().checked_add(b.into_fixed()) {
+            Ok(x) => Self::checked(x),
+            Err(e) => Err(e),
+        }
     }
     /// Exact difference.
     ///
     /// # Errors
     ///
     /// Rejects overflow.
-    pub fn checked_sub(self, b: Self) -> Result<Self, ConversionError> {
-        Self::checked(self.0.checked_sub(b.0)?)
+    pub const fn checked_sub(self, b: Self) -> Result<Self, ConversionError> {
+        if P <= 38 {
+            return match self.compact().checked_sub(b.compact()) {
+                Some(n) => Self::from_i128(n),
+                None => Err(ConversionError::Range),
+            };
+        }
+        match self.into_fixed().checked_sub(b.into_fixed()) {
+            Ok(x) => Self::checked(x),
+            Err(e) => Err(e),
+        }
     }
     /// Round a product at scale S.
     ///
@@ -148,7 +306,10 @@ impl<const P: i16, const S: i16> Numeric<P, S> {
     ///
     /// Rejects overflow.
     pub fn checked_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
-        Self::checked(self.0.checked_mul(b.0, mode)?)
+        if P <= 38 {
+            return Self::from_i128(self.fixed128().checked_mul(b.fixed128(), mode)?.raw());
+        }
+        Self::checked(self.into_fixed().checked_mul(b.into_fixed(), mode)?)
     }
     /// Apply the precision check only to the final fused result.
     ///
@@ -161,7 +322,16 @@ impl<const P: i16, const S: i16> Numeric<P, S> {
         c: Self,
         mode: Rounding,
     ) -> Result<Self, ConversionError> {
-        Self::checked(self.0.checked_mul_add(b.0, c.0, mode)?)
+        if P <= 38 {
+            let z = self
+                .fixed128()
+                .try_mul_add_round(&b.fixed128(), &c.fixed128(), mode)?;
+            return Self::from_i128(z.raw());
+        }
+        Self::checked(
+            self.into_fixed()
+                .checked_mul_add(b.into_fixed(), c.into_fixed(), mode)?,
+        )
     }
     /// Round the quotient at scale S.
     ///
@@ -169,7 +339,12 @@ impl<const P: i16, const S: i16> Numeric<P, S> {
     ///
     /// Rejects a zero divisor or overflow.
     pub fn checked_div(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
-        Self::checked(self.0.checked_div(b.0, mode)?)
+        if P <= 38 {
+            return Self::from_i128(self.fixed128().checked_div(b.fixed128(), mode)?.raw());
+        }
+        // Ask the mixed-scale kernel for exactly S places. It rounds
+        // using the remainder of a single 512-bit division.
+        self.checked_div_to(b, mode)
     }
     /// Signed remainder.
     ///
@@ -177,7 +352,13 @@ impl<const P: i16, const S: i16> Numeric<P, S> {
     ///
     /// Rejects a zero divisor.
     pub fn checked_rem(self, b: Self) -> Result<Self, ConversionError> {
-        Self::checked(self.0.checked_rem(b.0)?)
+        if P <= 38 {
+            return Self::from_i128(self.fixed128().checked_rem(b.fixed128())?.raw());
+        }
+        // The remainder magnitude cannot exceed that of the dividend.
+        Ok(Self::pack(
+            self.into_fixed().checked_rem(b.into_fixed())?.raw(),
+        ))
     }
     #[cfg(feature = "alloc")]
     /// Round an arbitrary decimal to this precision and scale.
@@ -189,41 +370,59 @@ impl<const P: i16, const S: i16> Numeric<P, S> {
         Self::checked(Fixed256::round_from(x, mode)?)
     }
 }
-impl<const P: i16, const S: i16> DecimalRound for Numeric<P, S> {
+impl<const P: i16, const S: i16> DecimalRound for Numeric<P, S>
+where
+    (): NumericPrecision<P>,
+{
     fn try_scaleb(&self, power: i32, mode: Rounding) -> Result<Self, ConversionError> {
-        Self::checked(self.0.try_scaleb(power, mode)?)
+        Self::checked(self.into_fixed().try_scaleb(power, mode)?)
     }
     fn try_quantize(&self, scale: i64, mode: Rounding) -> Result<Self, ConversionError> {
-        Self::checked(self.0.try_quantize(scale, mode)?)
+        Self::checked(self.into_fixed().try_quantize(scale, mode)?)
     }
     fn try_round_to_int(&self, mode: Rounding) -> Result<Self, ConversionError> {
-        Self::checked(self.0.try_round_to_int(mode)?)
+        Self::checked(self.into_fixed().try_round_to_int(mode)?)
     }
 }
-impl<const P: i16, const S: i16> Default for Numeric<P, S> {
+impl<const P: i16, const S: i16> Default for Numeric<P, S>
+where
+    (): NumericPrecision<P>,
+{
     fn default() -> Self {
         Self::ZERO
     }
 }
-impl<const P: i16, const S: i16> FromStr for Numeric<P, S> {
+impl<const P: i16, const S: i16> FromStr for Numeric<P, S>
+where
+    (): NumericPrecision<P>,
+{
     type Err = ConversionError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Self::checked(s.parse()?)
     }
 }
-impl<const P: i16, const S: i16> fmt::Display for Numeric<P, S> {
+impl<const P: i16, const S: i16> fmt::Display for Numeric<P, S>
+where
+    (): NumericPrecision<P>,
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
+        self.into_fixed().fmt(f)
     }
 }
 #[cfg(feature = "alloc")]
-impl<const P: i16, const S: i16> From<Numeric<P, S>> for Decimal {
+impl<const P: i16, const S: i16> From<Numeric<P, S>> for Decimal
+where
+    (): NumericPrecision<P>,
+{
     fn from(x: Numeric<P, S>) -> Self {
-        x.0.into()
+        x.into_fixed().into()
     }
 }
 #[cfg(feature = "alloc")]
-impl<const P: i16, const S: i16> TryFrom<&Decimal> for Numeric<P, S> {
+impl<const P: i16, const S: i16> TryFrom<&Decimal> for Numeric<P, S>
+where
+    (): NumericPrecision<P>,
+{
     type Error = ConversionError;
     fn try_from(x: &Decimal) -> Result<Self, Self::Error> {
         Self::checked(Fixed256::try_from(x)?)
@@ -248,4 +447,75 @@ fn numeric_bounds() {
         assert_eq!(v.raw(), words);
         assert!(v.checked_neg().is_ok());
     }
+}
+
+/// Prove that packing followed by reading the signed raw words is exactly
+/// truncation and sign extension at each of the 32 possible byte widths.
+/// This checks even bit patterns outside the public decimal bounds.
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(33)]
+fn numeric_sign_extension() {
+    let words: [u64; 4] = kani::any();
+    macro_rules! verify {
+        ($($p:literal),+ $(,)?) => {$({
+            type N = Numeric<$p, -2>;
+            let shift = 256 - size_of::<N>() * 8;
+            let expected = U256::from_limbs(words).wrapping_shl(shift).arithmetic_shr(shift);
+            let x = N::pack(words);
+            assert_eq!(x.raw(), expected.into_limbs());
+            assert_eq!(x.is_sign_negative(), expected.bit(255));
+        })+};
+    }
+    verify!(
+        1, 3, 5, 7, 10, 12, 15, 17, 19, 22, 24, 27, 29, 32, 34, 36, 39, 41, 44, 46, 48, 51, 53, 56,
+        58, 60, 63, 65, 68, 70, 72, 75,
+    );
+}
+
+/// Compare the compact arithmetic path with signed arithmetic at the
+/// largest compact precision, where even a native addition can overflow.
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(33)]
+fn numeric_compact_arithmetic() {
+    type N = Numeric<38, 4>;
+    let (a, b): (i128, i128) = kani::any();
+    let reference = |n: Option<i128>| {
+        n.filter(|x| x.unsigned_abs() < 10u128.pow(38))
+            .map(|x| Fixed256::<4>::from_i128(x).raw())
+            .ok_or(ConversionError::Range)
+    };
+    assert_eq!(N::from_i128(a).map(N::raw), reference(Some(a)));
+    if let (Ok(x), Ok(y)) = (N::from_i128(a), N::from_i128(b)) {
+        assert_eq!(x.checked_add(y).map(N::raw), reference(a.checked_add(b)));
+        assert_eq!(x.checked_sub(y).map(N::raw), reference(a.checked_sub(b)));
+        assert_eq!(x.checked_neg().map(N::raw), reference(a.checked_neg()));
+    }
+}
+
+/// Compare the compact and wide round-result gates at representative
+/// signed byte widths. Include i128::MIN and out-of-precision results.
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(33)]
+fn numeric_kernel_boundary() {
+    let (a, b): (i128, i128) = kani::any();
+    macro_rules! check {
+        ($p:literal) => {{
+            type N = Numeric<$p, 2>;
+            let x = N::from_i128(a);
+            assert_eq!(x, N::checked(Fixed256::from_i128(a)));
+            if let (Ok(x), Ok(y)) = (x, N::from_i128(b)) {
+                assert_eq!(x.fixed128().raw(), a);
+                assert_eq!(x.cmp(&y), a.cmp(&b));
+                assert_eq!(x.cmp_abs(y), a.unsigned_abs().cmp(&b.unsigned_abs()));
+            }
+        }};
+    }
+    check!(1);
+    check!(9);
+    check!(18);
+    check!(19);
+    check!(38);
 }

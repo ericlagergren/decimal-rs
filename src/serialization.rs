@@ -30,14 +30,14 @@ where
 
 /// Use the same text representation for every numeric format.
 macro_rules! decimal_string {
-    ($ty:ident $(<$($s:ident),+>)?) => {
-        impl$(<$(const $s: i16),+>)? Serialize for $ty$(<$($s),+>)? {
+    ($ty:ident $(<$($s:ident),+>)? $(where $prec:ident)?) => {
+        impl$(<$(const $s: i16),+>)? Serialize for $ty$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn serialize<T: Serializer>(&self, s: T) -> Result<T::Ok, T::Error> {
                 s.collect_str(self)
             }
         }
 
-        impl<'de $( $(, const $s: i16)+ )?> Deserialize<'de> for $ty$(<$($s),+>)? {
+        impl<'de $( $(, const $s: i16)+ )?> Deserialize<'de> for $ty$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
                 d.deserialize_str(DecimalVisitor(PhantomData))
             }
@@ -62,7 +62,7 @@ decimal_string!(Fixed64<S>);
 decimal_string!(Fixed96<S>);
 decimal_string!(Fixed128<S>);
 decimal_string!(Fixed256<S>);
-decimal_string!(Numeric<P,S>);
+decimal_string!(Numeric<P,S> where P);
 decimal_string!(DotNetDecimal);
 #[cfg(feature = "alloc")]
 use crate::Decimal;

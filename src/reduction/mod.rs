@@ -54,8 +54,8 @@ pub trait DecimalMean: Sized {
 
 /// Forward concrete methods to generic callers.
 macro_rules! forward {
-    ($t:ident $(<$($s:ident),+>)?) => {
-        impl$(<$(const $s:i16),+>)? DecimalMean for $t$(<$($s),+>)? {
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?) => {
+        impl$(<$(const $s:i16),+>)? DecimalMean for $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn try_mean(xs:&[Self])->Result<Self,ConversionError>{Self::mean(xs)}
             fn try_mean_round(xs:&[Self],mode:Rounding)->Rounded<Self>{Self::mean_round(xs,mode)}
             fn try_mean_exact(xs:&[Self])->Result<Self,ConversionError>{Self::mean_exact(xs)}
@@ -65,8 +65,8 @@ macro_rules! forward {
 
 /// Validate once, then replay only occupied windows, even for signed i32 scales.
 macro_rules! bounded {
-    ($t:ident $(<$($s:ident),+>)?, $kind:ident) => {
-        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? {
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $kind:ident) => {
+        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             /// Use the same final narrowing as finite arithmetic.
             pub(crate) const fn finish_reduction(v:Value,mode:Rounding)->Rounded<Self>{
                 bounded!(@finish $kind,v,mode)
@@ -118,7 +118,7 @@ macro_rules! bounded {
                 Self::finish_reduction(head.divide(xs.len() as u64).value(neg,low),mode)
             }
         }
-        forward!($t$(<$($s),+>)?);
+        forward!($t$(<$($s),+>)? $(where $prec)?);
     };
     (@finish ieee,$v:ident,$mode:ident)=>{ Ok(Self::reduction_round($v,$mode)) };
     (@finish $kind:ident,$v:ident,$mode:ident)=>{{

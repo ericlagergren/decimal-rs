@@ -341,8 +341,8 @@ expansion!(big, BigInt, BigUint,);
 
 /// Forward the same operations to generic callers.
 macro_rules! forward {
-    ($t:ident $(<$($s:ident),+>)?, $i:ty) => {
-        impl$(<$(const $s:i16),+>)? DecimalFraction for $t$(<$($s),+>)? {
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $i:ty) => {
+        impl$(<$(const $s:i16),+>)? DecimalFraction for $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             type Integer = $i;
             type Terms = ContinuedFraction<$i>;
             type Prefixes = Convergents<$i>;
@@ -363,8 +363,8 @@ macro_rules! forward {
 
 /// Preserve the exact decomposition limits of each storage format.
 macro_rules! bounded {
-    ($t:ident $(<$($s:ident),+>)?, $kind:ident) => {
-        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? {
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $kind:ident) => {
+        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             /// Expand the exact value into regular continued fraction terms.
             ///
             /// # Errors
@@ -414,7 +414,7 @@ macro_rules! bounded {
                 }
             }
         }
-        forward!($t$(<$($s),+>)?, Int);
+        forward!($t$(<$($s),+>)? $(where $prec)?, Int);
     };
 }
 crate::decompose::formats!(bounded);

@@ -323,7 +323,7 @@ mod tests {
                         (Trig::Cos, c),
                         (Trig::Tan, a.try_tan().unwrap()),
                     ] {
-                        let Output::Finite(wide) = elementary::trig(op, x.into()) else {
+                        let Output::Finite(wide) = elementary::trig::<false>(op, x.into()) else {
                             panic!("expected a finite reference result");
                         };
                         let expected = <$bid>::rounded(wide);
@@ -369,7 +369,8 @@ mod tests {
                     (Trig::Cos, a.try_cos().unwrap()),
                     (Trig::Tan, a.try_tan().unwrap()),
                 ] {
-                    let Output::Finite(wide) = elementary::trig(op, a.fields().into()) else {
+                    let Output::Finite(wide) = elementary::trig::<false>(op, a.fields().into())
+                    else {
                         panic!("expected a finite result");
                     };
                     assert_eq!(value.to_bits(), d64::rounded(wide).to_bits(), "{op:?}({a})");

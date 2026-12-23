@@ -207,3 +207,25 @@ fn rational_quotients() {
         }
     }
 }
+
+#[test]
+fn compact_scaled128_storage() {
+    const EDGE: Scaled128 = Scaled128::new(i128::MIN + 7, i32::MAX);
+    const RAW: i128 = EDGE.coefficient();
+    assert_eq!(RAW, i128::MIN + 7);
+    assert_eq!(size_of::<[Scaled128; 3]>(), 60);
+    assert_eq!(Scaled128::default(), Scaled128::ZERO);
+    assert_eq!(Scaled128::MIN.raw(), i128::MIN);
+    assert_eq!(Scaled128::MAX.raw(), i128::MAX);
+    for bit in 0..128 {
+        let c = 1i128 << bit;
+        let pair = [Scaled128::new(c, i32::MIN), Scaled128::new(!c, i32::MAX)];
+        assert_eq!((pair[0].raw(), pair[0].scale()), (c, i32::MIN));
+        assert_eq!((pair[1].raw(), pair[1].scale()), (!c, i32::MAX));
+    }
+    let x = Scaled128::new(-123, 4);
+    assert_eq!(
+        format!("{x:?}"),
+        "Scaled128 { coefficient: -123, scale: 4 }"
+    );
+}

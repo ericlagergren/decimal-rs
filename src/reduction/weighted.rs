@@ -129,8 +129,8 @@ enum Sum {
 
 /// Generic dispatch to the concrete implementation.
 macro_rules! forward {
-    ($t:ident $(<$($s:ident),+>)?) => {
-        impl$(<$(const $s:i16),+>)? DecimalWeightedMean for $t$(<$($s),+>)? {
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?) => {
+        impl$(<$(const $s:i16),+>)? DecimalWeightedMean for $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn try_weighted_mean(xs:&[Self],w:&[Self])->Result<Self,ConversionError>{Self::weighted_mean(xs,w)}
             fn try_weighted_mean_round(xs:&[Self],w:&[Self],mode:Rounding)->Rounded<Self>{Self::weighted_mean_round(xs,w,mode)}
             fn try_weighted_mean_exact(xs:&[Self],w:&[Self])->Result<Self,ConversionError>{Self::weighted_mean_exact(xs,w)}
@@ -140,8 +140,8 @@ macro_rules! forward {
 
 /// Concrete const slice access with one shared arithmetic kernel.
 macro_rules! bounded {
-    ($t:ident $(<$($s:ident),+>)?, $kind:ident) => {
-        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? {
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $kind:ident) => {
+        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             /// Inputs were checked for length and finiteness before this pass.
             const fn weighted_sum(xs:&[Self],weights:&[Self],what:Sum,low:i64,mode:Rounding)->Value{
                 let mut bins=Bins::new(low);
@@ -230,7 +230,7 @@ macro_rules! bounded {
                 Self::finish_reduction(trim(q,dot-low),mode)
             }
         }
-        forward!($t$(<$($s),+>)?);
+        forward!($t$(<$($s),+>)? $(where $prec)?);
     };
 }
 formats!(bounded);

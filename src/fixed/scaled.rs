@@ -463,12 +463,25 @@ scaled!(Scaled96, 29, new, i32);
 /// A signed 128-bit coefficient and a signed 32-bit decimal scale.
 ///
 /// Arithmetic follows [`Scaled96`]. Every `i128` is a valid coefficient.
-#[derive(Clone, Copy, Debug, Default)]
+/// Each value occupies 20 bytes, including its scale.
+#[derive(Clone, Copy, Default)]
 pub struct Scaled128 {
-    /// Signed integer before applying the decimal scale.
-    coefficient: i128,
+    /// Native bytes avoid i128 alignment padding in arrays. This is private
+    /// storage, so the byte order never crosses a serialization boundary.
+    coefficient: [u8; 16],
     /// Decimal places, including negative scales.
     scale: i32,
+}
+
+const _: () = assert!(size_of::<Scaled128>() == 20);
+
+impl fmt::Debug for Scaled128 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Scaled128")
+            .field("coefficient", &self.coefficient())
+            .field("scale", &self.scale)
+            .finish()
+    }
 }
 
 impl Scaled128 {
@@ -478,29 +491,23 @@ impl Scaled128 {
     }
 
     /// Most negative representable value.
-    pub const MIN: Self = Self {
-        coefficient: i128::MIN,
-        scale: i32::MIN,
-    };
+    pub const MIN: Self = Self::new(i128::MIN, i32::MIN);
     /// Largest representable value.
-    pub const MAX: Self = Self {
-        coefficient: i128::MAX,
-        scale: i32::MIN,
-    };
+    pub const MAX: Self = Self::new(i128::MAX, i32::MIN);
     /// Zero at scale zero.
-    pub const ZERO: Self = Self {
-        coefficient: 0,
-        scale: 0,
-    };
+    pub const ZERO: Self = Self::new(0, 0);
 
     /// Construct `coefficient × 10^(-scale)` exactly.
     pub const fn new(coefficient: i128, scale: i32) -> Self {
-        Self { coefficient, scale }
+        Self {
+            coefficient: coefficient.to_ne_bytes(),
+            scale,
+        }
     }
 
     /// Return the signed coefficient without rescaling.
     pub const fn coefficient(self) -> i128 {
-        self.coefficient
+        i128::from_ne_bytes(self.coefficient)
     }
 
     /// The full signed word needs no additional range check.

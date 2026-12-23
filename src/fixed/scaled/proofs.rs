@@ -109,3 +109,15 @@ fn compact64_roundtrip() {
         Ok(bits)
     );
 }
+
+/// No two coefficient byte strings alias, even at the extreme scales.
+#[kani::proof]
+fn scaled128_storage() {
+    let coefficient: [u8; 16] = kani::any();
+    let scale: i32 = kani::any();
+    let x = Scaled128 { coefficient, scale };
+    let y = Scaled128::new(x.raw(), x.scale());
+    assert_eq!(y.coefficient, coefficient);
+    assert_eq!(y.scale, scale);
+    assert_eq!(x.raw(), i128::from_ne_bytes(coefficient));
+}

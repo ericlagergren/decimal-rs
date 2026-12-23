@@ -430,10 +430,25 @@ pub(crate) fn extended(x: &impl DecimalOperand) -> Option<Value> {
 /// Resolve the backend and operand count at compile time. In particular,
 /// unary calls never construct or decode a placeholder second operand.
 macro_rules! math {
-    (bounded, sin_cos, $x:ident) => {{
-        let (s, c) = elementary::sin_cos($x.fields().into());
+    // Fixed and Numeric scales fit i16. Compact64 uses i8 and DotNetDecimal
+    // has nonnegative scale. Only the i32 scales need extended reduction.
+    (@extended Scaled96) => { true };
+    (@extended Scaled128) => { true };
+    (@extended Scaled256) => { true };
+    (@extended $t:ident) => {{
+        const { assert!(32768 + 210 <= elementary::constants::TURNS.len()); }
+        false
+    }};
+    (@trig bounded, $t:ident, sin_cos, $x:ident) => {{
+        let (s, c) = elementary::sin_cos::<{ math!(@extended $t) }>($x.fields().into());
         Ok((Self::finish_math(s)?, Self::finish_math(c)?))
     }};
+    (@trig bounded, $t:ident, $op:ident, $x:ident) => {
+        Self::finish_math(elementary::$op::<{ math!(@extended $t) }>($x.fields().into()))
+    };
+    (@trig $backend:ident, $t:ident, $op:ident, $x:ident) => {
+        math!($backend, $op, $x)
+    };
     (context, powi, $x:ident, $n:ident) => {
         Ok(Context::default().powi($x, $n))
     };
@@ -494,8 +509,8 @@ macro_rules! math {
     (bounded, $op:ident $(, $arg:ident)*) => {
         Self::finish_math(elementary::$op($(elementary::Input::from($arg.fields())),*))
     };
-    (@impl $backend:ident, $root:ident, $t:ident $(<$($scale:ident),+>)?) => {
-        impl$(<$(const $scale: i16),+>)? DecimalRoots for $t$(<$($scale),+>)? {
+    (@impl $backend:ident, $root:ident, $t:ident $(<$($scale:ident),+>)? $(where $prec:ident)?) => {
+        impl$(<$(const $scale: i16),+>)? DecimalRoots for $t$(<$($scale),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn try_sqrt(&self) -> Result<Self, ConversionError> {
                 math!($root, self)
             }
@@ -510,7 +525,7 @@ macro_rules! math {
             );
         }
 
-        impl$(<$(const $scale: i16),+>)? DecimalExp for $t$(<$($scale),+>)? {
+        impl$(<$(const $scale: i16),+>)? DecimalExp for $t$(<$($scale),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn try_e() -> Result<Self, ConversionError> {
                 math!($backend, e)
             }
@@ -532,21 +547,30 @@ macro_rules! math {
             );
         }
 
-        impl$(<$(const $scale: i16),+>)? DecimalTrig for $t$(<$($scale),+>)? {
+        impl$(<$(const $scale: i16),+>)? DecimalTrig for $t$(<$($scale),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn try_pi() -> Result<Self, ConversionError> {
                 math!($backend, pi)
             }
 
+            fn try_sin(&self) -> Result<Self, ConversionError> {
+                math!(@trig $backend, $t, sin, self)
+            }
+
+            fn try_cos(&self) -> Result<Self, ConversionError> {
+                math!(@trig $backend, $t, cos, self)
+            }
+
+            fn try_tan(&self) -> Result<Self, ConversionError> {
+                math!(@trig $backend, $t, tan, self)
+            }
+
             fn try_sin_cos(&self) -> Result<(Self, Self), ConversionError> {
-                math!($backend, sin_cos, self)
+                math!(@trig $backend, $t, sin_cos, self)
             }
 
             math!(@methods $backend;
-                try_sin => sin;
-                try_cos => cos;
                 try_sin_pi => sin_pi;
                 try_cos_pi => cos_pi;
-                try_tan => tan;
                 try_asin => asin;
                 try_acos => acos;
                 try_atan => atan;
@@ -554,7 +578,7 @@ macro_rules! math {
             );
         }
 
-        impl$(<$(const $scale: i16),+>)? DecimalHyperbolic for $t$(<$($scale),+>)? {
+        impl$(<$(const $scale: i16),+>)? DecimalHyperbolic for $t$(<$($scale),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             math!(@methods $backend;
                 try_sinh => sinh;
                 try_cosh => cosh;
@@ -743,8 +767,12 @@ impl DecimalOperand for Scaled256 {
     }
 }
 
-impl<const P: i16, const S: i16> SealedOperand for Numeric<P, S> {}
-impl<const P: i16, const S: i16> DecimalOperand for Numeric<P, S> {
+impl<const P: i16, const S: i16> SealedOperand for Numeric<P, S> where (): crate::NumericPrecision<P>
+{}
+impl<const P: i16, const S: i16> DecimalOperand for Numeric<P, S>
+where
+    (): crate::NumericPrecision<P>,
+{
     fn extended(&self) -> Option<([u64; 4], i32)> {
         Some((self.raw(), i32::from(S)))
     }
@@ -769,9 +797,9 @@ impl<const S: i16> DecimalOperand for Fixed256<S> {
 /// Keep checked arithmetic on the native coefficient paths. In particular,
 /// a fixed product must be rounded directly to the requested scale.
 macro_rules! fixed {
-    ($t:ident $(<$($scale:ident),+>)?, $neg:expr $(, $round:expr)?) => {
+    ($t:ident $(<$($scale:ident),+>)? $(where $prec:ident)?, $neg:expr $(, $round:expr)?) => {
         fixed!(@operand $t$(<$($scale),+>)?);
-        fixed!(@impl $t$(<$($scale),+>)?, $neg $(, $round)?);
+        fixed!(@impl $t$(<$($scale),+>)? $(where $prec)?, $neg $(, $round)?);
     };
     (@operand Fixed256<S>) => {};
     (@operand Numeric<P,S>) => {};
@@ -791,8 +819,8 @@ macro_rules! fixed {
         }
 
     };
-    (@impl $t:ident $(<$($scale:ident),+>)?, $neg:expr $(, $round:expr)?) => {
-        impl$(<$(const $scale: i16),+>)? $t$(<$($scale),+>)? {
+    (@impl $t:ident $(<$($scale:ident),+>)? $(where $prec:ident)?, $neg:expr $(, $round:expr)?) => {
+        impl$(<$(const $scale: i16),+>)? $t$(<$($scale),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             /// Apply the destination scale once and reject special values.
             const fn finish_math(z: Output) -> Result<Self, ConversionError> {
                 match z {
@@ -803,9 +831,9 @@ macro_rules! fixed {
             }
         }
 
-        math!(@impl bounded, fixed_root, $t$(<$($scale),+>)?);
+        math!(@impl bounded, fixed_root, $t$(<$($scale),+>)? $(where $prec)?);
 
-        impl$(<$(const $scale: i16),+>)? DecimalConvert for $t$(<$($scale),+>)? {
+        impl$(<$(const $scale: i16),+>)? DecimalConvert for $t$(<$($scale),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn try_from_exact(x: &impl DecimalOperand) -> Result<Self, ConversionError> {
                 Self::from_operand(x, None)
             }
@@ -815,7 +843,7 @@ macro_rules! fixed {
             }
         }
 
-        impl$(<$(const $scale: i16),+>)? $t$(<$($scale),+>)? {
+        impl$(<$(const $scale: i16),+>)? $t$(<$($scale),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             /// Keep the original coefficient until the destination has chosen
             /// a scale. In particular, a Fixed256 input may need all four limbs.
             fn from_operand(x: &impl DecimalOperand, mode: Option<Rounding>) -> Result<Self, ConversionError> {
@@ -847,7 +875,7 @@ macro_rules! fixed {
             }
         }
 
-        impl$(<$(const $scale: i16),+>)? DecimalArithmetic for $t$(<$($scale),+>)? {
+        impl$(<$(const $scale: i16),+>)? DecimalArithmetic for $t$(<$($scale),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn try_mul_add(&self, b: &Self, c: &Self) -> Result<Self, ConversionError> {
                 crate::DecimalFixed::try_mul_add_round(self, b, c, Rounding::HalfEven)
             }
@@ -883,7 +911,7 @@ fixed!(Fixed32<S>, Self::checked_neg, Rounding::HalfEven);
 fixed!(Fixed64<S>, Self::checked_neg, Rounding::HalfEven);
 fixed!(Fixed96<S>, Self::checked_neg, Rounding::HalfEven);
 fixed!(Fixed256<S>, Self::checked_neg, Rounding::HalfEven);
-fixed!(Numeric<P,S>, Self::checked_neg, Rounding::HalfEven);
+fixed!(Numeric<P,S> where P, Self::checked_neg, Rounding::HalfEven);
 fixed!(Fixed128<S>, Self::checked_neg, Rounding::HalfEven);
 fixed!(Scaled96, Self::checked_neg, Rounding::HalfEven);
 fixed!(Scaled128, Self::checked_neg, Rounding::HalfEven);
