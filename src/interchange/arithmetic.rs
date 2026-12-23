@@ -415,14 +415,14 @@ impl Format {
     /// smaller formats the scaled radicand fits in 128 bits. For an
     /// integer root q, the midpoint is q² + q + 1/4, so no tie occurs.
     #[inline(always)]
-    pub(super) fn sqrt(self, x: Word, r: Rounding) -> (Word, Status) {
-        if x.kind >= Kind::Quiet {
+    pub(super) const fn sqrt(self, x: Word, r: Rounding) -> (Word, Status) {
+        if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
             return (
                 Word {
                     kind: Kind::Quiet,
                     ..x
                 },
-                if x.kind == Kind::Signaling {
+                if matches!(x.kind, Kind::Signaling) {
                     Status::INVALID_OPERATION
                 } else {
                     Status::EMPTY
@@ -430,13 +430,13 @@ impl Format {
             );
         }
         let e = x.exp.div_euclid(2);
-        if x.kind == Kind::Finite && x.coeff == 0 {
+        if matches!(x.kind, Kind::Finite) && x.coeff == 0 {
             return (Word::finite(x.neg, 0, e), Status::EMPTY);
         }
         if x.neg {
             return INVALID;
         }
-        if x.kind == Kind::Infinite {
+        if matches!(x.kind, Kind::Infinite) {
             return (x, Status::EMPTY);
         }
         let m = x.coeff * if x.exp % 2 != 0 { 10 } else { 1 };
@@ -459,17 +459,17 @@ impl Format {
         // At the top of the decade the radicand is at most
         // 10^(2p) - 10^p, just below the final midpoint squared.
         // Only directed rounding can carry into the next decade.
-        let mut exp = e - i64::from(shift);
-        let flags = Status::ROUNDED | Status::INEXACT;
-        if r == Rounding::HalfEven {
-            return (Word::finite(false, q + u128::from(rem > q), exp), flags);
+        let mut exp = e - shift as i64;
+        let flags = Status(Status::ROUNDED.0 | Status::INEXACT.0);
+        if matches!(r, Rounding::HalfEven) {
+            return (Word::finite(false, q + (rem > q) as u128, exp), flags);
         }
         let half = if rem > q {
             Ordering::Greater
         } else {
             Ordering::Less
         };
-        let mut z = q + u128::from(r.increment(false, (q % 10) as u8, half));
+        let mut z = q + r.increment(false, (q % 10) as u8, half) as u128;
         if z == 10u128.pow(self.p as u32) {
             z /= 10;
             exp += 1;
@@ -479,41 +479,44 @@ impl Format {
 
     /// Set a quantum without double rounding. Quantize can signal
     /// Subnormal but never Underflow.
-    pub(super) fn quantize(self, x: Word, scale: i64, r: Rounding) -> (Word, Status) {
+    pub(super) const fn quantize(self, x: Word, scale: i64, r: Rounding) -> (Word, Status) {
         if let Some(z) = nan(&[x]) {
             return z;
         }
         let e = scale.saturating_neg();
-        if x.kind == Kind::Infinite || e < self.etiny() || e > self.emax {
+        if matches!(x.kind, Kind::Infinite) || e < self.etiny() || e > self.emax {
             return INVALID;
         }
         if x.coeff == 0 {
             return self.round(Value::new(x.neg, Wide::ZERO, e), r);
         }
-        if x.exp + i64::from(x.coeff.ilog10()) - e >= self.p as i64 {
+        if x.exp + x.coeff.ilog10() as i64 - e >= self.p as i64 {
             return INVALID;
         }
         let (v, lost) = if e <= x.exp {
             (
                 Value::new(
                     x.neg,
-                    Wide::from(x.coeff * 10u128.pow((x.exp - e) as u32)),
+                    crate::integer::extend(x.coeff * 10u128.pow((x.exp - e) as u32)),
                     e,
                 ),
                 false,
             )
         } else {
-            x.round_to(e, r)
+            let (m, lost) = crate::round::rounded_cut(x.wide(), e - x.exp, r);
+            (Value::new(x.neg, m, e), lost)
         };
-        if v.m >= ten(self.p) || (!v.m.is_zero() && v.adjusted() > self.emax) {
+        if crate::bounded::digits(v.m) > self.p as i64
+            || (v.m.bit_len() != 0 && v.adjusted() > self.emax)
+        {
             return INVALID;
         }
         let (z, mut flags) = self.round(v, r);
         if e > x.exp {
-            flags |= Status::ROUNDED;
+            flags.0 |= Status::ROUNDED.0;
         }
         if lost {
-            flags |= Status::INEXACT;
+            flags.0 |= Status::INEXACT.0;
         }
         (z, flags)
     }

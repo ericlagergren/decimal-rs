@@ -494,13 +494,23 @@ macro_rules! numeric {
 
             /// Square root rounded to nearest, ties to even.
             #[inline]
-            pub fn sqrt(self) -> Self {
+            pub const fn sqrt(self) -> Self {
                 self.sqrt_round(Rounding::HalfEven).0
+            }
+
+            /// Square root with the same signature as [`crate::DecimalRoots::try_sqrt`].
+            ///
+            /// # Errors
+            ///
+            /// Invalid operands produce an IEEE NaN inside `Ok`.
+            #[inline]
+            pub const fn try_sqrt(&self) -> Result<Self, crate::ConversionError> {
+                Ok(self.sqrt())
             }
 
             /// Square root in the requested rounding direction, with conditions.
             #[inline]
-            pub fn sqrt_round(self, mode: Rounding) -> (Self, Status) {
+            pub const fn sqrt_round(self, mode: Rounding) -> (Self, Status) {
                 Self::result(Self::FORMAT.sqrt(self.fields(), mode))
             }
 
@@ -514,35 +524,42 @@ macro_rules! numeric {
             }
 
             /// Multiply by a power of ten and round once to the word format.
-            pub fn scaleb_round(self, power: i32, mode: Rounding) -> (Self, Status) {
+            pub const fn scaleb_round(self, power: i32, mode: Rounding) -> (Self, Status) {
                 let x = self.fields();
-                if x.kind != Kind::Finite {
+                if !matches!(x.kind, Kind::Finite) {
                     return self.round_to_int(mode);
                 }
                 let mut v = x.wide();
-                v.e += i64::from(power);
+                v.e += power as i64;
                 Self::result(Self::FORMAT.round(v, mode))
             }
 
             /// Round to the requested number of fractional places.
-            pub fn quantize_round(self, scale: i64, mode: Rounding) -> (Self, Status) {
+            pub const fn quantize_round(self, scale: i64, mode: Rounding) -> (Self, Status) {
                 Self::result(Self::FORMAT.quantize(self.fields(), scale, mode))
             }
 
             /// Round to an integer, preserving positive exponents and infinities.
-            pub fn round_to_int(self, mode: Rounding) -> (Self, Status) {
+            pub const fn round_to_int(self, mode: Rounding) -> (Self, Status) {
                 let x = self.fields();
-                if x.kind == Kind::Infinite || (x.kind == Kind::Finite && x.exp >= 0) {
+                if matches!(x.kind, Kind::Infinite)
+                    || (matches!(x.kind, Kind::Finite) && x.exp >= 0)
+                {
                     return (Self::encode(x), Status::EMPTY);
                 }
                 Self::result(Self::FORMAT.quantize(x, 0, mode))
             }
 
+            // Specialize before erasing the format. Even wide coefficients need at most 210 places.
+            const EXTENDED_TRIG: bool =
+                Self::EMAX + 210 > crate::elementary::constants::TURNS.len() as i64;
+
             /// Compute sine and cosine in radians with one reduction.
             /// Each result carries its own conditions, including
             /// [`Status::INSUFFICIENT_STORAGE`] if rounding was undecidable.
             pub fn sin_cos_round(self, mode: Rounding) -> ((Self, Status), (Self, Status)) {
-                let (s, c) = Self::MATH.sin_cos(self.fields().into(), mode);
+                let (s, c) =
+                    Self::MATH.sin_cos::<{ Self::EXTENDED_TRIG }>(self.fields().into(), mode);
                 (Self::math_result(s), Self::math_result(c))
             }
 

@@ -249,6 +249,89 @@ use a workspace with 128 fractional digits and a separate decimal exponent.
 Guard digits do not guarantee correct rounding for transcendental functions.
 `Dpd<T>` compares raw bits. Use `.numeric()` for arithmetic in DPD.
 
+## Rational approximations
+
+Recover a short ratio from a measured decimal, for example when choosing
+a gear ratio with a limited denominator.
+
+```rust
+use decimal::{Fixed256, d64};
+
+let x = "3.141592653589793".parse::<d64>()?;
+let int = Fixed256::<0>::from_i128;
+assert!(x.continued_fraction()?.take(4).eq([3, 7, 15, 1].map(int)));
+assert_eq!(x.convergents()?.nth(3), Some((int(355), int(113))));
+assert_eq!(x.limit_denominator(100)?, (int(311), int(99)));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+The nearest fraction under a cap can be an intermediate fraction such
+as 311/99. Equal errors favor the smaller denominator, then the smaller
+numerator. Bounded formats use signed `Fixed256<0>` integers and support
+constant evaluation. Exact expansions have the same limits as `to_ratio`.
+With `alloc`, `Decimal` uses `BigInt` terms and `(BigInt, BigUint)` ratios.
+For generalized continued fractions supplied as a sequence of terms, use
+`Context::wallis` or `Context::lentz` with an iteration limit.
+
+## Polynomial evaluation
+
+Pass coefficients in descending order. For example, the calibration
+curve `2x² − 3x + 1` at `x = 1.5` has value 1 and slope 3.
+
+```rust
+use decimal::{DecimalPolynomial, d64};
+
+let x = "1.5".parse::<d64>()?;
+let c = ["2".parse()?, "-3".parse()?, d64::ONE];
+let (value, slope) = x.try_polyval_with_derivative(&c)?;
+assert_eq!((value, slope), (d64::ONE, "3".parse()?));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Use `try_polyval` to skip the derivative. Each Horner step rounds its
+fused multiply-add once. For sticky flags and a chosen rounding mode, use
+`InterchangeContext::polyval` or `Context::polyval`.
+
+### Real roots
+
+`T::try_polyroot(&coefficients, lower, upper, limit)` returns a closed
+bracket, an iteration count and a stopping reason. The endpoints must
+bracket a sign change or include an exact root. An inconclusive interval
+sign leaves the last valid bracket intact. Use `RootStop::Exact` to
+distinguish a proved zero from a narrow bracket.
+
+## Integrating samples
+
+Use `T::try_integrate(&samples, step, Quadrature::Simpson)` for an odd
+number of equally spaced samples, or `Quadrature::Trapezoid` for any
+count of at least two. A negative step reverses orientation. Only the
+weighted sum times the step divided by the rule divisor is rounded.
+Quadrature error depends on the function and grid.
+
+## Linear interpolation
+
+`x.try_interpolate(&a, &b)` evaluates the line through two coordinate
+pairs, including extrapolation. For repeated lookups on an irregular
+grid, `LinearTable::new(&points)` validates a borrowed slice once.
+`table.at(&x)` uses binary search and rejects points outside its domain.
+
+## Gaussian error functions
+
+`try_erf` and `try_erfc` use a power series near the origin and a
+backwards continued fraction in the positive tail. For small Gaussian
+tail probabilities use `try_erfc` directly. Both are guard-digit
+approximations. `Context::erf` and `Context::erfc` use the selected
+precision and record conditions.
+
+## Real gamma
+
+`x.try_gamma()` and `Context::gamma` support positive arguments and
+negative nonintegers. Small positive integers use exact factorials.
+Other values use recurrence, reflection and a shifted Stirling expansion
+with guard digits. Negative integers are poles. The arbitrary-precision
+series path supports up to 4096 requested digits because the coefficient
+workspace grows quadratically. Correct rounding is not guaranteed.
+
 ## Semantics
 
 - Parsing a `Decimal` preserves trailing zeros, signed zeros and NaN diagnostics.

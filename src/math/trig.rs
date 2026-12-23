@@ -26,7 +26,7 @@ impl Work {
     }
 
     /// Evaluate Machin's formula at the working scale.
-    fn pi(&self) -> BigInt {
+    pub(super) fn pi(&self) -> BigInt {
         self.atan_series(&self.unit / 5) * 16 - self.atan_series(&self.unit / 239) * 4
     }
 
@@ -194,17 +194,17 @@ impl Context {
 
     /// Sine of an angle in radians.
     pub fn sin(&mut self, x: &impl DecimalOperand) -> Decimal {
-        self.trig(&x.as_decimal(), Trig::Sin)
+        self.trig::<true>(&x.as_decimal(), Trig::Sin)
     }
 
     /// Cosine of an angle in radians.
     pub fn cos(&mut self, x: &impl DecimalOperand) -> Decimal {
-        self.trig(&x.as_decimal(), Trig::Cos)
+        self.trig::<true>(&x.as_decimal(), Trig::Cos)
     }
 
     /// Tangent of an angle in radians.
     pub fn tan(&mut self, x: &impl DecimalOperand) -> Decimal {
-        self.trig(&x.as_decimal(), Trig::Tan)
+        self.trig::<true>(&x.as_decimal(), Trig::Tan)
     }
 
     /// Sine and cosine in radians with the conditions of both calls.
@@ -219,7 +219,10 @@ impl Context {
                 pair.round(self, Component::Cos),
             );
         }
-        (self.trig(&x, Trig::Sin), self.trig(&x, Trig::Cos))
+        (
+            self.trig::<true>(&x, Trig::Sin),
+            self.trig::<true>(&x, Trig::Cos),
+        )
     }
 
     /// Avoid carrying all the integer digits through Machin and Taylor.
@@ -232,21 +235,21 @@ impl Context {
 
     /// Inverse sine in radians.
     pub fn asin(&mut self, x: &impl DecimalOperand) -> Decimal {
-        self.trig(&x.as_decimal(), Trig::Asin)
+        self.trig::<false>(&x.as_decimal(), Trig::Asin)
     }
 
     /// Inverse cosine in radians.
     pub fn acos(&mut self, x: &impl DecimalOperand) -> Decimal {
-        self.trig(&x.as_decimal(), Trig::Acos)
+        self.trig::<false>(&x.as_decimal(), Trig::Acos)
     }
 
     /// Inverse tangent in radians.
     pub fn atan(&mut self, x: &impl DecimalOperand) -> Decimal {
-        self.trig(&x.as_decimal(), Trig::Atan)
+        self.trig::<false>(&x.as_decimal(), Trig::Atan)
     }
 
     /// Handle special values and choose enough places for argument reduction.
-    fn trig(&mut self, x: &Decimal, kind: Trig) -> Decimal {
+    fn trig<const DIRECT: bool>(&mut self, x: &Decimal, kind: Trig) -> Decimal {
         if let Some(n) = self.nan(&[x]) {
             return n;
         }
@@ -267,7 +270,7 @@ impl Context {
             };
         }
         let adj = x.adjusted();
-        if adj >= 1024 && matches!(kind, Trig::Sin | Trig::Cos | Trig::Tan) {
+        if DIRECT && adj >= 1024 {
             let Some(pair) = self.reduce_large(x) else {
                 return self.limit();
             };
@@ -383,7 +386,19 @@ impl Context {
         if (y.is_zero() || x.is_infinite() && !y.is_infinite()) && !x.neg {
             return Decimal::ZERO.with_sign(y.neg);
         }
-        let Some(w) = self.math_work(0) else {
+        // A small ratio in the first quadrant needs its leading zeros on
+        // top of the working precision. Smaller ones take the quotient path.
+        let gap = if x.neg || !x.is_finite() || !y.is_finite() || x.is_zero() || y.is_zero() {
+            0
+        } else {
+            (x.adjusted() - y.adjusted() + 1).max(0)
+        };
+        let extra = if gap > self.p as i64 + 33 {
+            0
+        } else {
+            gap as usize
+        };
+        let Some(w) = self.math_work(extra) else {
             return Decimal::NAN;
         };
         let pi = w.pi();

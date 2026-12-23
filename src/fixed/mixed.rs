@@ -61,7 +61,7 @@ impl<const S: i16> Fixed256<S> {
 
 /// Generate the same methods for the four compact layouts and Fixed256.
 macro_rules! mixed {
-    ($ty:ident $(<$p:ident>)?) => {
+    ($ty:ident $(<$p:ident>)? $(, $raw:ident)?) => {
         impl<$(const $p:i16,)?const S:i16> $ty<$($p,)?S> $(where (): crate::NumericPrecision<$p>)? {
             /// Change scale with a single rounding operation.
             ///
@@ -105,6 +105,16 @@ macro_rules! mixed {
                 rhs: $ty<$($p,)?B>,
                 mode: Rounding,
             ) -> Result<$ty<$($p,)?OUT>, ConversionError> {
+                // When the natural product scale is requested, there is no
+                // rounding that could bring an overflowing product back in range.
+                $(
+                    if i32::from(S) + i32::from(B) == i32::from(OUT) {
+                        let product = i128::from(self.$raw())
+                            .checked_mul(i128::from(rhs.$raw()))
+                            .ok_or(ConversionError::Range)?;
+                        return $ty::<OUT>::narrow(product);
+                    }
+                )?
                 $ty::fit(product(self.mixed_term(), rhs.mixed_term()), Some(mode))
             }
 
@@ -118,6 +128,16 @@ macro_rules! mixed {
                 rhs: $ty<$($p,)?B>,
                 mode: Rounding,
             ) -> Result<$ty<$($p,)?OUT>, ConversionError> {
+                // Both shifts in ratio are zero. Preserve the full unsigned
+                // magnitude of MIN and round the quotient exactly once.
+                $(
+                    if i32::from(S) - i32::from(B) == i32::from(OUT) {
+                        let (a, b) = (i128::from(self.$raw()), i128::from(rhs.$raw()));
+                        let neg = (a < 0) ^ (b < 0);
+                        let q = super::quick(a.unsigned_abs(), b.unsigned_abs(), neg, mode)?;
+                        return $ty::<OUT>::narrow(super::signed(q, neg)?);
+                    }
+                )?
                 $ty::fit(ratio(self.mixed_term(), rhs.mixed_term(), OUT, mode)?, None)
             }
 
@@ -158,10 +178,10 @@ macro_rules! mixed {
     };
 }
 
-mixed!(Fixed32);
-mixed!(Fixed64);
-mixed!(Fixed96);
-mixed!(Fixed128);
+mixed!(Fixed32, raw);
+mixed!(Fixed64, raw);
+mixed!(Fixed96, raw);
+mixed!(Fixed128, raw);
 mixed!(Fixed256);
 
 mixed!(Numeric<P>);
