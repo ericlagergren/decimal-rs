@@ -371,3 +371,6 @@ impl Scaled128 {
 }
 
 scaled!(Scaled128, 39, narrow);
+
+#[cfg(kani)]
+mod proofs;

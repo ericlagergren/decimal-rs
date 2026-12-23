@@ -301,3 +301,6 @@ impl<const S: i16> fmt::Display for Fixed256<S> {
         literal::finite(self.fields(), f, true)
     }
 }
+
+#[cfg(kani)]
+mod proofs;
