@@ -49,7 +49,7 @@ final value fits in a word. Enabling this feature leaves fixed-width
 arithmetic on its bounded implementation.
 
 - `std` enables standard library support in the enabled integer dependencies.
-- `serde` serializes all numeric types as strings, preserving signed
+- `serde` serializes all numeric types as strings or bytes, preserving signed
   zero, the exponent and diagnostic digits.
 
 # Rounding guarantees

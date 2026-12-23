@@ -10,10 +10,10 @@ The default build uses `core` and fixed-size integer storage. Enabling
 | None | All twenty-one fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
 | `std` | All of `alloc` plus standard library support in the crate and its arbitrary-precision dependencies |
 | `alloc` | Adds `Decimal`, `Context`, arbitrary-precision conversions and series, and adaptive decimal256 exact reductions. Works with `no_std` |
-| `alloc, serde` | String serialization for all twenty-two numeric types |
-| `serde` without `alloc` | String serialization for all twenty-one fixed-width numeric types |
+| `alloc, serde` | [Serialization](#serde-representation) for all twenty-two numeric types |
+| `serde` without `alloc` | [Serialization](#serde-representation) for all twenty-one fixed-width numeric types |
 | `large-dpd-tables` | Use 8 KiB of additional read-only lookup tables when decoding DPD64, DPD96 and DPD128 |
-| `num-traits` | `Bounded` on fixed-width types. `Zero`, `One` and `MulAdd` on floating types |
+| `num-traits` | `Num`, `Signed`, `ConstZero`, `ConstOne` and `MulAdd` on floating types. `Bounded` on fixed-width types. `FromPrimitive` and `ToPrimitive` on all types |
 
 With `alloc`, streaming sums and dot products for decimal96 and decimal128
 also use [adaptive storage](#decimal256-resource-bounds).
@@ -434,7 +434,8 @@ slice operations above.
 
 | Interface | Payload |
 | --- | --- |
-| `PostgresNumeric` | Exact binary NUMERIC fields on all eleven fixed-point types |
+| `PostgresNumeric` | Exact binary NUMERIC fields on all twenty-one fixed-width types |
+| `Decimal::to_pg_numeric`, `Decimal::from_pg_numeric` | The same fields at any precision with `alloc` |
 | `Decimal::postgres_text`, `Parts` | Text formatting and database components with `alloc` |
 | `ArrowDecimal`, `ByteOrder` | Scalar fields of 4, 8, 16 or 32 bytes in the declared byte order |
 | `ParquetDecimal`, `ParquetStorage` | Integer, fixed-length or variable-length byte payloads |
@@ -443,6 +444,78 @@ slice operations above.
 The caller supplies buffers and handles nulls, transport and framing.
 With `serde`, use `deserialize_exact` on BID or DPD fields to reject
 loss of numerical precision during string deserialization.
+
+## Integrations
+
+Every feature has the name of the package that defines the traits.
+
+| Feature | Provides |
+| --- | --- |
+| `arbitrary` | `Arbitrary` for all numeric types |
+| `bytemuck` | `Pod` for IEEE words, `Fixed*`, `Compact64`, `Dpd` and `Bits96`. `NoUninit` and `Zeroable` for `DotNetDecimal`, which has invalid bit patterns |
+| `ctutils` | `CtAssign` and `CtSelect` for all fixed-width types. `CtEq`, `CtGt` and `CtLt` for `Fixed*` and `Numeric`. `CtEq` for the raw words `Dpd` and `Bits96` |
+| `postgres-types` | `ToSql` and `FromSql` between NUMERIC and all numeric types, for the `postgres` and `tokio-postgres` drivers. Enables `std` |
+| `proptest` | `Arbitrary` for all numeric types, shrinking toward zero |
+| `rand` | `StandardUniform` for IEEE types and `random_range` for `Fixed*` and `Numeric` |
+| `zeroize` | `Zeroize` for all fixed-width types |
+
+`arbitrary` and `proptest` share one distribution. It favors small exponents,
+trailing zeros, powers of ten, midpoints and the largest coefficients. The
+IEEE types also produce signed zeros, subnormals, infinities, NaNs with
+diagnostics and redundant encodings. Exponents of `Decimal` stay within
+±6200, because its exact operators would expand anything larger.
+
+`Numeric` is not `Pod` because its bytes must stay within the declared
+precision. Cast slices use the native byte order.
+
+Only the `ctutils` operations avoid branches on the operands. Arithmetic,
+conversion, parsing and formatting take variable time. The types without
+`CtEq` have several encodings of equal numbers. Compare their raw bits
+instead if that is the intended meaning.
+
+With `rand`, an IEEE type samples `[0, 1)` in steps of `10^-DIGITS`. A fixed
+scale samples every coefficient of a range with equal probability. Runtime
+scales have no canonical spacing, so they have neither distribution.
+
+`zeroize` clears the value itself, not copies left by arithmetic. `Decimal`
+has no implementation because `BigUint` does not expose its buffer.
+
+With `num-traits`, conversions to an integer truncate as `as` does for
+`f64`. Conversions from an integer round for a floating type and must be
+exact for a fixed-point type. Conversions from `f32` and `f64` round the
+exact binary value once, to nearest even. There is no `NumCast`, because its
+only source interface would send one decimal through `f64` to reach another.
+Use `DecimalConvert`. The checked traits require infallible operators, which
+fixed-point types do not have.
+
+NUMERIC conversions never round. A value with more digits than the
+destination is an error in both directions. A fixed scale cannot hold NaN
+or infinity, and PostgreSQL drops the sign and payload of a NaN.
+
+## Serde representation
+
+A human-readable format such as JSON holds the `Display` string. Any other
+format holds a byte string. Both preserve signed zeros, trailing zeros and
+NaN diagnostics.
+
+| Types | Bytes, most significant first |
+| --- | --- |
+| `Bid*`, `Dpd*` | Raw interchange word, equal to `to_be_bytes` |
+| `Compact64` | `to_bits` |
+| `DotNetDecimal` | The four `to_bits` words, flags first |
+| `Fixed*`, `Numeric`, `Scaled*`, `Decimal` | Header, exponent, coefficient |
+
+In the header, bits 0–3 count the exponent bytes. Bits 4–5 are 0 for
+finite, 1 for infinity, 2 for a quiet NaN and 3 for a signaling NaN. Bit 6
+must be zero and bit 7 is the sign. The exponent is in two's complement and
+the coefficient, or NaN payload, is unsigned. Both use as few bytes as
+possible, and zero uses none. The value 123.45 as a `Fixed64<2>` takes four
+bytes, `01 fe 30 39`.
+
+Because the exponent is always present, a field can move to a different
+scale or to another type in the last row. A value that does not fit exactly
+is an error. BID and DPD words do not identify their encoding or width.
+Readers must use the same type as the writer.
 
 ## Decimal256 resource bounds
 

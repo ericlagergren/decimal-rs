@@ -785,6 +785,7 @@ macro_rules! interchange {
     (name=$name:ident, encoding=$encoding:literal, dpd=$dpd:literal,storage=Bits256,exponent_bits=$eb:literal,digits=$p:literal,emax=$emax:literal,context=$ctx:ident,) => {
         #[doc=concat!("Decimal256 in ",$encoding," encoding, with 70 significant digits.")]
         #[repr(transparent)]
+        #[cfg_attr(feature = "bytemuck", derive(bytemuck::Pod, bytemuck::Zeroable))]
         #[derive(Debug, Clone, Copy)]
         #[must_use]
         pub struct $name(Bits256);
@@ -942,6 +943,7 @@ macro_rules! interchange {
         /// For decimal operands, use [`Self::try_from_with_status`] or
         /// [`crate::DecimalConvert::try_from_exact`].
         #[repr(transparent)]
+        #[cfg_attr(feature = "bytemuck", derive(bytemuck::Pod, bytemuck::Zeroable))]
         #[derive(Copy, Clone, Debug)]
         #[must_use]
         pub struct $name($storage);

@@ -379,37 +379,57 @@ const fn integral(y: Input) -> Option<(bool, Option<u32>)> {
     Some((e == 0 && m.as_limbs()[0] & 1 != 0, small))
 }
 
-/// A product of two 512-bit factors fits exactly in the workspace.
-/// Check the width before each further multiplication.
-const fn exact_power(m: Wide, mut n: u32) -> Option<Wide> {
-    if m.bit_len() <= 128 {
+/// Small powers fit natively. For the rest, each exponent prefix is
+/// at most n, so overflow of a prefix rules out a 153-digit answer.
+const fn exact_power(m: Wide, n: u32) -> Option<Wide> {
+    use crate::bounded::{POWERS, greater};
+    let bits = m.bit_len();
+    if bits <= 128 {
         let [a, b, ..] = m.into_limbs();
-        if let Some(z) = (a as u128 | ((b as u128) << 64)).checked_pow(n) {
+        let x = a as u128 | ((b as u128) << 64);
+        let z = if n == 2 {
+            x.checked_mul(x)
+        } else {
+            x.checked_pow(n)
+        };
+        if let Some(z) = z {
             return Some(Decoded::finite(false, z, 0).wide().m);
         }
     }
-    let mut factor = extend(m);
-    let mut z = Int::ONE;
-    while n != 0 {
-        if n & 1 != 0 {
-            z = product(z, factor);
-            if z.bit_len() > 512 {
-                return None;
-            }
-        }
-        n >>= 1;
-        if n != 0 {
-            factor = product(factor, factor);
-            if factor.bit_len() > 512 {
-                return None;
-            }
-        }
+    if n == 0 {
+        return Some(Wide::ONE);
     }
-    if lt(z, ten(153)) {
-        Some(narrow(z))
+    // m >= 2^(bits-1). Skip powers too large even at this lower bound.
+    let limit = POWERS[153];
+    if (bits.saturating_sub(1) as u64) * n as u64 >= limit.bit_len() as u64 {
+        return None;
+    }
+    // ruint has a shift fast path for powers of two in a single limb.
+    let z = if bits <= 64 && m.as_limbs()[0].is_power_of_two() {
+        let Some(z) = m.checked_pow(Wide::from_limbs_slice(&[n as u64])) else {
+            return None;
+        };
+        z
     } else {
-        None
-    }
+        // Start with the leading one bit. No final unused square.
+        let mut z = m;
+        let mut bit = n.ilog2();
+        while bit > 0 {
+            bit -= 1;
+            let Some(square) = z.checked_mul(z) else {
+                return None;
+            };
+            z = square;
+            if n >> bit & 1 != 0 {
+                let Some(product) = z.checked_mul(m) else {
+                    return None;
+                };
+                z = product;
+            }
+        }
+        z
+    };
+    if greater(limit, z) { Some(z) } else { None }
 }
 
 /// Handle exact powers before using exp(y log |x|).
@@ -1460,4 +1480,53 @@ pub(crate) const fn log_base(x: Input, b: Input) -> Output {
     let (xn, num, xk) = logarithm(x, false);
     let quotient = div(num, den);
     result(xn ^ bn, quotient, xk - bk)
+}
+
+#[cfg(test)]
+mod power_tests {
+    use super::{Int, Wide, exact_power};
+    use crate::bounded::POWERS;
+
+    #[test]
+    fn exact_power_cutoff() {
+        const AT: Option<Wide> = exact_power(POWERS[1], 153);
+        const LAST: Option<Wide> = exact_power(Wide::from_limbs_slice(&[2]), 508);
+        assert_eq!(AT, None);
+        assert_eq!(LAST, Some(Wide::ONE << 508usize));
+        assert_eq!(exact_power(Wide::from(2), 509), None);
+        assert_eq!(
+            exact_power(POWERS[153] - Wide::ONE, 1),
+            Some(POWERS[153] - Wide::ONE)
+        );
+        assert_eq!(exact_power(POWERS[153], 1), None);
+        assert_eq!(exact_power(Wide::MAX, 0), Some(Wide::ONE));
+    }
+
+    #[test]
+    fn exact_power_matches_repeated_products() {
+        // Multiplying an accepted prefix by any Wide fits in 1024 bits.
+        let limit = Int::from(10).pow(Int::from(153));
+        for base in [
+            Wide::ZERO,
+            Wide::ONE,
+            Wide::from(2),
+            Wide::from(3),
+            Wide::from(9),
+            Wide::from(10),
+            Wide::from(123456789u64),
+            Wide::ONE << 63usize,
+            Wide::from(u64::MAX),
+            Wide::ONE << 64usize,
+            Wide::from(u128::MAX),
+            Wide::ONE << 128usize,
+            POWERS[76] - Wide::ONE,
+            Wide::MAX,
+        ] {
+            let mut z = Some(Int::ONE);
+            for n in 0..=512 {
+                assert_eq!(exact_power(base, n).map(Int::from), z, "{base}^{n}");
+                z = z.map(|v| v * Int::from(base)).filter(|v| *v < limit);
+            }
+        }
+    }
 }
