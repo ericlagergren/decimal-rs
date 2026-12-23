@@ -21,6 +21,7 @@ The crate forbids unsafe code.
 | `Scaled96` | 16 bytes | Signed 96-bit coefficient, runtime i32 scale |
 | `Scaled128` | i128 + i32 (layout depends on target) | Signed 128-bit coefficient, runtime i32 scale |
 | `Scaled256` | 256 bits + i32 (target-dependent padding) | Signed 256-bit coefficient, runtime i32 scale |
+| `Numeric<P, S>` | 32 | Precision 1–76, signed compile-time scale |
 | `Compact64` | 8 | Signed 56-bit coefficient, runtime i8 scale |
 | `DotNetDecimal` | 16 bytes | Unsigned 96-bit coefficient, separate sign and scale 0 to 28 |
 

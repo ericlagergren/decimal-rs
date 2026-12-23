@@ -6,7 +6,7 @@ use core::{
     str::FromStr,
 };
 
-use ruint::aliases::U1024;
+use ruint::Uint;
 
 use super::{
     Fixed256, Scaled128,
@@ -114,13 +114,13 @@ impl Scaled256 {
         }
     }
     /// Input to generic operations.
-    pub(crate) fn fields(self) -> Value {
+    pub(crate) const fn fields(self) -> Value {
         let mut v = self.coefficient.fields();
-        v.e = -i64::from(self.scale);
+        v.e = -(self.scale as i64);
         v
     }
     /// Input to shared runtime scaling.
-    fn term(self) -> Value {
+    const fn term(self) -> Value {
         self.fields()
     }
     /// Preserve an exact zero's scale.
@@ -128,8 +128,11 @@ impl Scaled256 {
         Ok(Self::from_i128(0, s))
     }
     /// Round from the original, including any guard and sticky information.
-    fn at(v: Value, scale: i32, mode: Option<Rounding>) -> Result<Self, ConversionError> {
-        let coefficient = Fixed256::finish_at(v, Fixed256::ZERO, mode, scale)?;
+    const fn at(v: Value, scale: i32, mode: Option<Rounding>) -> Result<Self, ConversionError> {
+        let coefficient = match Fixed256::finish_at(v, Fixed256::ZERO, mode, scale) {
+            Ok(n) => n,
+            Err(e) => return Err(e),
+        };
         Ok(Self { coefficient, scale })
     }
     /// Multiply, rounding once if needed to fit the result.
@@ -260,52 +263,106 @@ impl Scaled256 {
     }
 }
 
+/// Nine limbs fit the 157 aligned positions plus a carry.
+type Aligned = Uint<576, 9>;
+
+/// Append at most 19 decimal places per pass. The alignment bound keeps
+/// the final carry inside the ninth limb.
+const fn align(v: Value, e: i64) -> (Aligned, bool) {
+    if v.exact_zero() {
+        return (Aligned::ZERO, false);
+    }
+    let (m, tail, _) = v.cut(e - v.e);
+    let [a, b, c, d, f, g, h, i] = m.into_limbs();
+    let mut words = [a, b, c, d, f, g, h, i, 0];
+    let mut n = v.e - e;
+    while n > 0 {
+        let k = if n > 19 { 19 } else { n };
+        let power = 10u128.pow(k as u32);
+        let mut carry = 0;
+        let mut digits: &mut [u64] = &mut words;
+        while let [digit, rest @ ..] = digits {
+            let w = *digit as u128 * power + carry;
+            *digit = w as u64;
+            carry = w >> 64;
+            digits = rest;
+        }
+        n -= k;
+    }
+    (Aligned::from_limbs(words), tail)
+}
+
+/// Above 512 bits the value has at least 155 digits. Drop four at once
+/// to leave at most 154, still far more than the 77-digit destination.
+const fn shrink(n: Aligned, mut e: i64, mut tail: bool) -> Value {
+    let mut words = n.into_limbs();
+    if n.bit_len() > 512 {
+        let mut carry = 0;
+        let mut digits: &mut [u64] = &mut words;
+        while let [rest @ .., digit] = digits {
+            let w = (carry << 64) | *digit as u128;
+            *digit = (w / 10000) as u64;
+            carry = w % 10000;
+            digits = rest;
+        }
+        tail |= carry != 0;
+        e += 4;
+    }
+    let [a, b, c, d, f, g, h, i, _] = words;
+    Value {
+        neg: false,
+        m: Wide::from_limbs([a, b, c, d, f, g, h, i]),
+        e,
+        tail,
+    }
+}
+
 /// The leading term has at most 154 digits. Keeping 157 positions
 /// makes it exact. Only the smaller term can have a fractional tail,
 /// in which case cancellation cannot consume the guard digits.
-fn fused_sum(a: Value, b: Value) -> Value {
-    if a.m.bit_len() <= 256 {
+pub(crate) const fn fused_sum(a: Value, b: Value) -> Value {
+    if a.m.bit_len() <= 256 && b.m.bit_len() <= 256 {
         return a.sum(b, false);
     }
-    let top = if b.m.is_zero() {
+    let x_top = if a.exact_zero() {
+        i64::MIN
+    } else {
         a.adjusted()
+    };
+    let y_top = if b.exact_zero() {
+        i64::MIN
     } else {
-        a.adjusted().max(b.adjusted())
+        b.adjusted()
     };
-    let mut e = a.e.min(b.e).max(top - 156);
-    let align = |v: Value| {
-        if v.m.is_zero() {
-            return (U1024::ZERO, false);
-        }
-        if v.e >= e {
-            return (
-                U1024::from(v.m) * U1024::from(10).pow(U1024::from(v.e - e)),
-                false,
-            );
-        }
-        let (q, lost, _) = v.cut(e - v.e);
-        (U1024::from(q), lost)
-    };
-    let ((x, tx), (y, ty)) = (align(a), align(b));
-    let (neg, mut n) = if a.neg == b.neg {
-        (a.neg, x + y)
-    } else if x >= y {
-        (a.neg, x - y - U1024::from(ty))
+    let top = if x_top > y_top { x_top } else { y_top };
+    let low = if a.e < b.e { a.e } else { b.e };
+    let e = if low > top - 156 { low } else { top - 156 };
+    let ((x, tx), (y, ty)) = (align(a, e), align(b, e));
+    let (neg, n) = if a.neg == b.neg {
+        (a.neg, x.wrapping_add(y))
+    } else if let Some(diff) = x.checked_sub(y) {
+        (
+            a.neg,
+            if ty {
+                diff.wrapping_sub(Aligned::ONE)
+            } else {
+                diff
+            },
+        )
     } else {
-        (b.neg, y - x - U1024::from(tx))
+        let diff = y.wrapping_sub(x);
+        (
+            b.neg,
+            if tx {
+                diff.wrapping_sub(Aligned::ONE)
+            } else {
+                diff
+            },
+        )
     };
-    let mut tail = tx || ty;
-    while n.bit_len() > 512 {
-        let (q, r) = n.div_rem(U1024::from(10));
-        tail |= !r.is_zero();
-        n = q;
-        e += 1;
-    }
     Value {
         neg,
-        m: Wide::from(n),
-        e,
-        tail,
+        ..shrink(n, e, tx || ty)
     }
 }
 

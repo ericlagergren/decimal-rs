@@ -19,8 +19,9 @@ Use `numeric()` on a raw [`Dpd`] word to keep the bits for arithmetic.
 
 Parsing a [`Decimal`] preserves all the digits. Addition, subtraction,
 multiplication, remainder and fused multiply-add use [`Context::UNLIMITED`].
-Division and generic elementary functions use [`Context::DEFAULT`]
-(16 significant digits).
+The `/` operator and generic elementary functions use [`Context::DEFAULT`]
+(16 significant digits). Use [`Decimal::checked_div_exact`] to require an
+exact finite quotient and distinguish a repeating expansion from a resource limit.
 For other precisions or rounding modes, call the methods on
 a context directly.
 

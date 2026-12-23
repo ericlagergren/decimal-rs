@@ -1,7 +1,7 @@
 //! The public bound accepts all crate representations, including raw DPD.
 use decimal::{
     Bid32, Bid64, Bid96, Bid128, Compact64, DecimalConvert, DecimalOperand, DotNetDecimal, Dpd,
-    Dpd32, Dpd64, Dpd96, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Scaled96,
+    Dpd32, Dpd64, Dpd96, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96,
     Scaled128, Scaled256,
 };
 
@@ -31,7 +31,7 @@ fn generic_bound() {
         Fixed64<2>,
         Fixed96<2>,
         Fixed128<2>,
-        Fixed256<2>,
+        Fixed256<2>,Numeric<5,2>,
         Scaled96,
         Scaled128,
         Scaled256,

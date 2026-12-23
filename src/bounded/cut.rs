@@ -18,7 +18,7 @@ impl Value {
         requires 1 <= self.m.digits <= 155, self.e <= i64::MAX - 155,
         ensures a == self.e + self.m.digits - 1,
     ))]
-    pub(crate) fn adjusted(self) -> i64 {
+    pub(crate) const fn adjusted(self) -> i64 {
         self.e + digits(self.m) - 1
     }
 
@@ -47,8 +47,10 @@ impl Value {
     #[cfg_attr(verus_keep_ghost, verus_spec(z =>
         ensures z == (high(self.m.a,0) == 0 && !self.tail),
     ))]
-    pub(crate) fn exact_zero(self) -> bool {
-        self.m.is_zero() && !self.tail
+    pub(crate) const fn exact_zero(self) -> bool {
+        #[cfg(verus_keep_ghost)]
+        vstd::prelude::proof! { crate::limb_math::bounds(self.m.a); }
+        matches!(limbs::narrow(self.m.into_limbs()), Some(0)) && !self.tail
     }
 
     /// Return None for an out-of-range quotient before rounding.
