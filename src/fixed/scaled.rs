@@ -11,7 +11,7 @@ use super::{Fixed96, signed};
 #[cfg(feature = "alloc")]
 use crate::Decimal;
 use crate::{
-    ConversionError, Kind, Rounding,
+    ConversionError, Rounding,
     bounded::{Value, Wide, ten},
     interchange::Decoded,
     literal,
@@ -224,11 +224,7 @@ macro_rules! runtime {
         impl FromStr for $name {
             type Err = ConversionError;
             fn from_str(s: &str) -> Result<Self, ConversionError> {
-                let (kind, v) = literal::parse(s).map_err(|_| ConversionError::Invalid)?;
-                if kind != Kind::Finite {
-                    return Err(ConversionError::NonFinite);
-                }
-                Self::fit(v, None)
+                Self::parse_exact(s)
             }
         }
     };

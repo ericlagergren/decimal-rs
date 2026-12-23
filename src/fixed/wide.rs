@@ -7,7 +7,7 @@ use ruint::aliases::U256;
 #[cfg(feature = "alloc")]
 use crate::{BigUint, Decimal};
 use crate::{
-    ConversionError, Kind, Rounding,
+    ConversionError, Rounding,
     bounded::{Value, Wide, digits, greater, last_digit, scale_256},
     literal,
 };
@@ -340,11 +340,7 @@ impl<const S: i16> PartialOrd for Fixed256<S> {
 impl<const S: i16> FromStr for Fixed256<S> {
     type Err = ConversionError;
     fn from_str(s: &str) -> Result<Self, ConversionError> {
-        let (kind, v) = literal::parse(s).map_err(|_| ConversionError::Invalid)?;
-        if kind != Kind::Finite {
-            return Err(ConversionError::NonFinite);
-        }
-        Self::fit(v, None)
+        Self::parse_exact(s)
     }
 }
 

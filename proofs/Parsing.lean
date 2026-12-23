@@ -22,4 +22,17 @@ theorem exact (q r tail n d : Nat) :
   have hz : r * 10^n = 0 ↔ r = 0 := by rw [Nat.mul_eq_zero]; omega
   omega
 
+-- A partial block and its scale factor fit one unsigned word.
+theorem word (k : Nat) (hk : k ≤ 19) : 10^k < 2^64 := by
+  exact Nat.lt_of_le_of_lt (Nat.pow_le_pow_right (by decide) hk) (by decide)
+
+-- Joining a block preserves the head bound, including a short final block.
+theorem append (x y n k : Nat) (hx : x < 10^n) (hy : y < 10^k)
+    (h : n+k ≤ 78) : x * 10^k + y < 10^78 := by
+  calc
+    x * 10^k + y < (x+1) * 10^k := by rw [Nat.add_mul, Nat.one_mul]; omega
+    _ ≤ 10^n * 10^k := Nat.mul_le_mul_right _ hx
+    _ = 10^(n+k) := by rw [Nat.pow_add]
+    _ ≤ 10^78 := Nat.pow_le_pow_right (by decide) h
+
 end Decimal.Parsing

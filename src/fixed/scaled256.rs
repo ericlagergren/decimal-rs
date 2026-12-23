@@ -16,7 +16,7 @@ use super::{
 #[cfg(feature = "alloc")]
 use crate::Decimal;
 use crate::{
-    ConversionError, Kind, Rounding,
+    ConversionError, Rounding,
     bounded::{Value, Wide, ten},
     literal,
 };

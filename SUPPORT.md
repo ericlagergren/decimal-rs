@@ -464,7 +464,23 @@ trait calls return `ConversionError::Range`.
 Run `cargo bench --locked --features alloc --bench fixed` for the adjacent
 windows, maximum inputs, a near-pole retry and a sweep of 64 exponents.
 
-## Auditing IEEE input
+## Auditing decimal input
+
+All 21 bounded types support `parse_exact`, `parse_quantum` and
+`parse_round` in constant expressions. On fixed-point types, `FromStr`
+and `parse_exact` require the value to fit exactly. `parse_quantum`
+also requires the stored exponent and sign of zero to survive.
+`parse_round` returns the rounded value or a conversion error.
+
+```rust
+use decimal::{ConversionError, Fixed64, Rounding};
+type Cents = Fixed64<2>;
+const PRICE: Result<Cents, ConversionError> = Cents::parse_exact("12.340");
+const TIE: Result<Cents, ConversionError> =
+    Cents::parse_round("12.345", Rounding::HalfEven);
+assert_eq!(PRICE, TIE);
+assert_eq!(Cents::parse_quantum("12.340"), Err(ConversionError::Inexact));
+```
 
 All ten IEEE types and `DecimalInterchange` expose `parse_round(text, mode)`
 with flags, `parse_exact` for an unchanged numerical value, and
