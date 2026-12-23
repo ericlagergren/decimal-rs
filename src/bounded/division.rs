@@ -9,6 +9,7 @@ use vstd::{
 };
 
 use super::{Decoded, Value, Wide, accumulate, digits, limbs};
+use crate::{ConversionError, Rounding};
 #[cfg(verus_keep_ghost)]
 use crate::{
     limb_math::{high, unchanged},
@@ -134,23 +135,39 @@ use vstd::arithmetic::power::pow;
     requires d > 0, k <= 123, a as int*pow(10,k as nat) < pow(10,124),
     ensures ({
         let m = a as int*pow(10,k as nat);
-        high(z.0,0) == m/(d as int) && z.1 == (m%(d as int) != 0)
+        high(z.0,0) == m/(d as int) && z.1 == m%(d as int) && z.1 < d
     }),
 ))]
-fn scaled_div(a: u128, d: u128, k: u32) -> ([u64; 8], bool) {
+fn scaled_div(a: u128, d: u128, k: u32) -> ([u64; 8], u128) {
     if k <= 38 {
         let scale = crate::midpoint::power_of_ten(k);
         if let Some(m) = a.checked_mul(scale) {
-            return (limbs::expand(m / d), m % d != 0);
+            return (limbs::expand(m / d), m % d);
         }
     }
-    let m = accumulate::scale(limbs::expand(a), k);
+    // Near the 39-digit guard budget the shift is usually 39 or 40.
+    // Form the first 38 places as one compact product, then append the
+    // remaining digits with a single word multiply.
+    let m = if matches!(k, 38..=57) {
+        let t = accumulate::product(a, crate::midpoint::power_of_ten(38));
+        let f = crate::midpoint::power_of_ten(k - 38);
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            if k == 38 { vstd::arithmetic::power::lemma_pow0(10); }
+            else { crate::limb_math::divisor((k-38) as nat); }
+            crate::accumulate_math::grow(a as int,k as nat,(k-38) as nat,38);
+            reveal_with_fuel(high,9);
+        }
+        accumulate::combine(t, f as u64, [0; 8], false, false)
+    } else {
+        accumulate::scale(limbs::expand(a), k)
+    };
     let (q, r) = divide(m, d);
     #[cfg(verus_keep_ghost)]
     proof! {
         vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(high(m,0),d as int,high(q,0),r as int);
     }
-    (q, r != 0)
+    (q, r)
 }
 
 /// Remove only trailing zeros introduced by the shift. Stop at the
@@ -193,6 +210,33 @@ const fn trim(a: [u64; 8], k: u32) -> ([u64; 8], u32) {
 
 #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_verify)]
 impl Value {
+    /// Divide at a known quantum. Keep the exact remainder until the only
+    /// rounding decision, including for ties at the signed range boundary.
+    #[cfg_attr(verus_keep_ghost, verus_spec(z =>
+        requires d > 0, k <= 77,
+        ensures math::target(a as int,d as int,k as nat,neg,mode,z),
+    ))]
+    pub(crate) fn quotient_at(
+        a: u128,
+        d: u128,
+        k: u32,
+        neg: bool,
+        mode: Rounding,
+    ) -> Result<u128, ConversionError> {
+        #[cfg(verus_keep_ghost)]
+        proof! { math::capacity(a as int,k as nat); }
+        let (words, r) = scaled_div(a, d, k);
+        #[cfg(verus_keep_ghost)]
+        proof! { crate::limb_math::bounds(words); }
+        let Some(q) = limbs::narrow(words) else {
+            return Err(ConversionError::Range);
+        };
+        match crate::midpoint::round_parts(q, r, d, neg, mode) {
+            Some(n) => Ok(n),
+            None => Err(ConversionError::Range),
+        }
+    }
+
     /// Generate an explicit guard digit, preserving the preferred
     /// exponent of an exact quotient whenever possible.
     #[cfg_attr(verus_keep_ghost, verus_spec(z =>
@@ -202,12 +246,27 @@ impl Value {
             math::quotient(a,b,z),
     ))]
     pub(crate) fn quotient(a: Decoded, b: Decoded, precision: i64) -> Self {
+        // No shift or trailing-zero scan is needed at the preferred exponent.
+        if a.coeff == b.coeff {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                vstd::arithmetic::power::lemma_pow0(10);
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(a.coeff as int,b.coeff as int,1,0);
+            }
+            return Self {
+                neg: a.neg ^ b.neg,
+                m: Wide::from_limbs(limbs::expand(1)),
+                e: a.exp - b.exp,
+                tail: false,
+            };
+        }
         let da = digits(a.wide().m);
         let db = digits(b.wide().m);
         let k = (precision + 1 + db - da).max(0) as u32;
         #[cfg(verus_keep_ghost)]
         proof! { math::guard(a.coeff as int,b.coeff as int,da as int,db as int,precision as nat,k as nat); }
-        let (q, tail) = scaled_div(a.coeff, b.coeff, k);
+        let (q, remainder) = scaled_div(a.coeff, b.coeff, k);
+        let tail = remainder != 0;
         let (words, removed) = if tail { (q, 0) } else { trim(q, k) };
         #[cfg(verus_keep_ghost)]
         proof! {
