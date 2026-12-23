@@ -66,6 +66,7 @@ representation. `try_powi` takes an `i32` and `try_sin_cos` returns a pair.
 | `DecimalRound` | `try_quantize`, `try_scaleb`, `try_round_to_int`, `try_floor`, `try_ceil`, `try_trunc` |
 | `DecimalDivRem` | `try_div_rem`, `try_div_int`, `try_div_floor`, `try_div_ceil`, `try_div_euclid`, `try_rem_euclid`, `try_div_rem_euclid`, `try_rem_near`, `try_is_multiple_of` |
 | `DecimalFused` | `cmp_products`, `try_mul_add_mul`, `try_mul_sub_mul` and both arithmetic methods with a `_round` suffix |
+| `DecimalFraction` | `try_continued_fraction`, `try_convergents`, `try_limit_denominator` |
 | `DecimalMean` | `try_mean`, `try_mean_round`, `try_mean_exact` |
 | `DecimalWeightedMean` | `try_weighted_mean`, `try_weighted_mean_round`, `try_weighted_mean_exact` |
 | `DecimalNorm` | `try_norm_l1`, `try_norm_l2`, `try_norm_inf`, `try_sum_squares`, `try_mean_square`, `try_rms`, each with `_round` and `_exact` variants |

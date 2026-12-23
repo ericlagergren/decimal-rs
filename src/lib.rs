@@ -32,6 +32,7 @@ mod capabilities;
 mod decompose;
 mod elementary;
 mod errors;
+mod fraction;
 mod fused;
 mod inspect;
 mod integer;
@@ -112,6 +113,7 @@ pub use fixed::{
     Fixed256, Numeric, ParquetDecimal, ParquetStorage, PostgresNumeric, Scaled96, Scaled128,
     Scaled256, read_cbor_decimal, write_cbor_decimal,
 };
+pub use fraction::{ContinuedFraction, Convergents, DecimalFraction};
 pub use fused::DecimalFused;
 pub use inspect::{DecimalInspect, Digits};
 pub use integer::DecimalDivRem;
@@ -141,13 +143,13 @@ pub mod prelude {
     pub use crate::{
         Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DecimalArithmetic,
         DecimalClassify, DecimalConvert, DecimalDecompose, DecimalDivRem, DecimalEncoding,
-        DecimalExp, DecimalExpRound, DecimalFixed, DecimalFloat, DecimalFused, DecimalHyperbolic,
-        DecimalHyperbolicRound, DecimalInspect, DecimalInterchange, DecimalMath, DecimalMean,
-        DecimalNorm, DecimalOperand, DecimalRoots, DecimalRound, DecimalSpacing, DecimalTrig,
-        DecimalTrigRound, DecimalWeightedMean, Digits, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128,
-        Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Interval,
-        IntervalEndpoint, Numeric, Rounding, Scaled96, Scaled128, Scaled256, Status, Ulps, d32,
-        d64, d96, d128, d256,
+        DecimalExp, DecimalExpRound, DecimalFixed, DecimalFloat, DecimalFraction, DecimalFused,
+        DecimalHyperbolic, DecimalHyperbolicRound, DecimalInspect, DecimalInterchange, DecimalMath,
+        DecimalMean, DecimalNorm, DecimalOperand, DecimalRoots, DecimalRound, DecimalSpacing,
+        DecimalTrig, DecimalTrigRound, DecimalWeightedMean, Digits, DotNetDecimal, Dpd32, Dpd64,
+        Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext,
+        Interval, IntervalEndpoint, Numeric, Rounding, Scaled96, Scaled128, Scaled256, Status,
+        Ulps, d32, d64, d96, d128, d256,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};
