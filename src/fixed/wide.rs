@@ -90,7 +90,7 @@ impl<const S: i16> Fixed256<S> {
     /// which way to round. A borrow complements the fractional remainder.
     fn finish(v: Value, add: Self, mode: Option<Rounding>) -> Result<Self, ConversionError> {
         let k = v.e + i64::from(S);
-        let (mut q, lost, mut half) = v.cut(-k);
+        let (mut q, lost, half) = v.cut(-k);
         if k > 0 && !q.is_zero() {
             // Even a cancelling addend cannot remove an entire 78th digit.
             if k > 77 {
@@ -100,8 +100,26 @@ impl<const S: i16> Fixed256<S> {
                 .checked_mul(ten(k as usize))
                 .ok_or(ConversionError::Range)?;
         }
-        let mut neg = v.neg;
-        let b = add.fields();
+        let (neg, mut q, half) = Self::combine(q, v.neg, add.fields(), lost, half)?;
+        if lost {
+            let r = mode.ok_or(ConversionError::Inexact)?;
+            if r.increment(neg, (q % Wide::from(10)).wrapping_to(), half) {
+                q = q.checked_add(Wide::ONE).ok_or(ConversionError::Range)?;
+            }
+        }
+        Self::narrow(q, neg)
+    }
+
+    /// Add an exact integer to a signed magnitude with a fractional tail.
+    /// A nonzero tail survives addition, possibly complemented by a borrow.
+    #[inline]
+    fn combine(
+        mut q: Wide,
+        mut neg: bool,
+        b: Value,
+        lost: bool,
+        mut half: Ordering,
+    ) -> Result<(bool, Wide, Ordering), ConversionError> {
         if neg == b.neg {
             q = q.checked_add(b.m).ok_or(ConversionError::Range)?;
         } else if q >= b.m {
@@ -111,13 +129,7 @@ impl<const S: i16> Fixed256<S> {
             q = b.m - q - Wide::from(lost);
             half = half.reverse();
         }
-        if lost {
-            let r = mode.ok_or(ConversionError::Inexact)?;
-            if r.increment(neg, (q % Wide::from(10)).wrapping_to(), half) {
-                q = q.checked_add(Wide::ONE).ok_or(ConversionError::Range)?;
-            }
-        }
-        Self::narrow(q, neg)
+        Ok((neg, q, half))
     }
 
     /// Round to the destination quantum with no addend.

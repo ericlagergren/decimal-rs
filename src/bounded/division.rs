@@ -11,37 +11,34 @@ use vstd::{
 use super::{Decoded, Value, Wide, accumulate, digits, limbs};
 #[cfg(verus_keep_ghost)]
 use crate::{
-    limb_math::{append, high, unchanged},
+    limb_math::{high, unchanged},
     quotient_math as math,
 };
 
 /// Append one word to the remainder. Estimate the digit from the high
 /// limb of the normalized divisor and correct it using the low limb.
 #[inline]
-#[cfg_attr(verus_keep_ghost,verus_spec(z =>
-    requires d > u64::MAX, carry < d, 0 < s <= u64::MAX, d as int*s <= u128::MAX,
-    ensures z.1 < d, carry as int * 18446744073709551616 + word == z.0 as int*d + z.1,
+#[cfg_attr(verus_keep_ghost, verus_spec(z =>
+    requires v > u64::MAX, carry as int + s <= v, 0 < s <= u64::MAX,
+    ensures z.1 < v, carry as int * 18446744073709551616 + word as int*s == z.0 as int*v + z.1,
 ))]
-const fn step(carry: u128, word: u64, d: u128, s: u128) -> (u64, u128) {
+const fn step(carry: u128, word: u64, v: u128, s: u128) -> (u64, u128) {
     let b = 18_446_744_073_709_551_616u128;
     #[cfg(verus_keep_ghost)]
-    proof! { math::normalize(carry as int,word as int,d as int,s as int); }
+    proof! { math::normalize(carry as int,word as int,v as int,s as int); }
     let scaled = word as u128 * s;
-    let n = carry * s + scaled / b;
+    let n = carry + scaled / b;
     let l = scaled % b;
-    let v = d * s;
     let hi = v / b;
     let lo = v % b;
-    #[cfg(verus_keep_ghost)]
-    proof! { vstd::arithmetic::mul::lemma_mul_increases(s as int,d as int); }
     let guess = n / hi;
     let mut q = if guess < b { guess } else { b - 1 };
     #[cfg(verus_keep_ghost)]
     proof! { math::start(n as int,l as int,v as int,q as int); }
     let mut h = n - q * hi;
-    #[cfg_attr(verus_keep_ghost,verus_spec(
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            0 < s, v == d as int*s, n as int*b+l == (carry as int*b+word)*s,
+            n as int*b+l == carry as int*b+word as int*s,
             q < b, b == 18446744073709551616, b <= v, hi == v as int/(b as int),
             lo == v as int%(b as int), l < b,
             math::estimate(n as int,l as int,v as int,q as int,h as int),
@@ -61,9 +58,8 @@ const fn step(carry: u128, word: u64, d: u128, s: u128) -> (u64, u128) {
             #[cfg(verus_keep_ghost)]
             proof! {
                 assert(r as int == h as int*b+l-correction);
-                math::unscale(carry as int,word as int,d as int,s as int,q as int,r as int);
             }
-            return (q as u64, r / s);
+            return (q as u64, r);
         }
         #[cfg(verus_keep_ghost)]
         proof! { math::reduce(n as int,l as int,v as int,q as int,h as int); }
@@ -77,7 +73,7 @@ const fn step(carry: u128, word: u64, d: u128, s: u128) -> (u64, u128) {
     clippy::indexing_slicing,
     reason = "the loop counts down from eight before each access"
 )]
-#[cfg_attr(verus_keep_ghost,verus_spec(z =>
+#[cfg_attr(verus_keep_ghost, verus_spec(z =>
     requires d > 0,
     ensures z.1 < d, high(a,0) == high(z.0,0)*d+z.1,
 ))]
@@ -90,39 +86,51 @@ const fn divide(a: [u64; 8], d: u128) -> ([u64; 8], u128) {
     let s = u128::MAX / d;
     #[cfg(verus_keep_ghost)]
     proof! { math::factor(d as int); }
+    // Keep the remainder normalized across the entire loop.
+    let v = d * s;
     let mut q = [0u64; 8];
     let mut r = 0u128;
     let mut i = 8usize;
-    #[cfg_attr(verus_keep_ghost,verus_spec(
-        invariant i <= 8, r < d, d > u64::MAX, 0 < s <= u64::MAX, d as int*s <= u128::MAX,
-            high(a,i as int) == high(q,i as int)*d + r,
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= 8, r < v, d > u64::MAX, 0 < s <= u64::MAX,
+            v == d as int*s, v > u64::MAX,
+            high(a,i as int)*s == high(q,i as int)*v + r,
         decreases i,
     ))]
     while i > 0 {
         i -= 1;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            math::unscale(high(a,i+1),d as int,s as int,high(q,i+1),r as int);
+            math::normalize(0,a[i as int] as int,v as int,s as int);
+            vstd::arithmetic::mul::lemma_mul_strict_inequality(a[i as int] as int,d as int,s as int);
+        }
         let (digit, rem) = if r == 0 {
-            (0, a[i] as u128)
+            (0, a[i] as u128 * s)
         } else {
-            step(r, a[i], d, s)
+            step(r, a[i], v, s)
         };
         #[cfg(verus_keep_ghost)]
         proof_decl! {
             let ghost prev = q;
-            append(high(a,i+1), high(q,i+1), r as int,d as int,a[i as int] as int,digit as int,rem as int);
+            math::append(high(a,i+1),high(q,i+1),r as int,v as int,s as int,
+                a[i as int] as int,digit as int,rem as int);
         }
         q[i] = digit;
         #[cfg(verus_keep_ghost)]
         proof! { unchanged(prev,q,i+1); }
         r = rem;
     }
-    (q, r)
+    #[cfg(verus_keep_ghost)]
+    proof! { math::unscale(high(a,0),d as int,s as int,high(q,0),r as int); }
+    (q, r / s)
 }
 
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power::pow;
 
 /// Keep the u128 fast path when the scaled numerator fits.
-#[cfg_attr(verus_keep_ghost,verus_spec(z =>
+#[cfg_attr(verus_keep_ghost, verus_spec(z =>
     requires d > 0, k <= 123, a as int*pow(10,k as nat) < pow(10,124),
     ensures ({
         let m = a as int*pow(10,k as nat);
@@ -147,7 +155,7 @@ fn scaled_div(a: u128, d: u128, k: u32) -> ([u64; 8], bool) {
 
 /// Remove only trailing zeros introduced by the shift. Stop at the
 /// preferred exponent or at the first nonzero remainder.
-#[cfg_attr(verus_keep_ghost,verus_spec(z =>
+#[cfg_attr(verus_keep_ghost, verus_spec(z =>
     ensures z.1 <= k, high(a,0) == high(z.0,0)*pow(10,z.1 as nat),
         z.1 < k ==> high(z.0,0)%10 != 0,
 ))]
@@ -156,7 +164,7 @@ const fn trim(a: [u64; 8], k: u32) -> ([u64; 8], u32) {
     let mut n = 0u32;
     #[cfg(verus_keep_ghost)]
     proof! {vstd::arithmetic::power::lemma_pow0(10);}
-    #[cfg_attr(verus_keep_ghost,verus_spec(
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant n <= k, high(a,0) == high(q,0)*pow(10,n as nat),
         decreases k-n,
     ))]
@@ -187,7 +195,7 @@ const fn trim(a: [u64; 8], k: u32) -> ([u64; 8], u32) {
 impl Value {
     /// Generate an explicit guard digit, preserving the preferred
     /// exponent of an exact quotient whenever possible.
-    #[cfg_attr(verus_keep_ghost,verus_spec(z =>
+    #[cfg_attr(verus_keep_ghost, verus_spec(z =>
         requires crate::term_math::operand(a),crate::term_math::operand(b),
             a.coeff > 0,b.coeff > 0,1 <= precision <= 84,
         ensures crate::term_math::guarded(z,precision as nat),
@@ -226,8 +234,9 @@ mod tests {
         let d = 175569905297389388292811726081903229578;
         let carry = 165262099306193703133091845924049865775;
         let word = 4135309405365011888;
+        assert_eq!(u128::MAX / d, 1);
         assert_eq!(
-            step(carry, word, d, u128::MAX / d),
+            step(carry, word, d, 1),
             (
                 17363725553200819777,
                 165878889805697112165897809572165590182

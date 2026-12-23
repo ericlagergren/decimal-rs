@@ -15,18 +15,25 @@ use vstd::{
 verus! {
     pub(super) open spec fn radix()->int { 18446744073709551616 }
 
-    pub(super) proof fn normalize(c:int,w:int,d:int,s:int)
-        requires 0 <= c < d, 0 <= w < radix(), 0 < s < radix(), d*s <= u128::MAX,
-        ensures 0 <= c*s, 0 <= w*s <= u128::MAX,
-            0 <= c*s + (w*s)/radix() < d*s,
-            (c*s + (w*s)/radix())*radix() + (w*s)%radix() == (c*radix()+w)*s,
+    pub(super) proof fn normalize(c:int,w:int,v:int,s:int)
+        requires 0 <= c, c+s <= v, v <= u128::MAX, 0 <= w < radix(), 0 < s < radix(),
+        ensures 0 <= w*s <= u128::MAX, 0 <= c + (w*s)/radix() < v,
+            (c + (w*s)/radix())*radix() + (w*s)%radix() == c*radix()+w*s,
     {
         let b = radix();
-        assert(0 <= c*s && 0 <= w*s < b*b && c*s+s <= d*s && w*s < b*s)
-            by(nonlinear_arith) requires 0 <= c < d, 0 <= w < b, 0 < s < b;
+        assert(0 <= w*s < b*b && w*s < b*s)
+            by(nonlinear_arith) requires 0 <= w < b, 0 < s < b;
         lemma_multiply_divide_lt(w*s,b,s);
         lemma_fundamental_div_mod(w*s,b);
-        assert((c*b+w)*s == c*s*b+w*s) by(nonlinear_arith);
+    }
+
+    pub(super) proof fn append(x:int,q:int,r:int,v:int,s:int,w:int,digit:int,rem:int)
+        requires x*s == q*v+r, r*18446744073709551616+w*s == digit*v+rem,
+        ensures (x*18446744073709551616+w)*s == (q*18446744073709551616+digit)*v+rem,
+    {
+        assert((x*18446744073709551616+w)*s == (q*18446744073709551616+digit)*v+rem)
+            by(nonlinear_arith)
+            requires x*s == q*v+r, r*18446744073709551616+w*s == digit*v+rem;
     }
 
     pub(super) open spec fn estimate(n:int,l:int,v:int,q:int,h:int)->bool {
@@ -88,14 +95,14 @@ verus! {
             requires q > 0, hi >= 0, h == n-q*hi;
     }
 
-    pub(super) proof fn unscale(c:int,w:int,d:int,s:int,q:int,r:int)
-        requires d > 0, s > 0, (c*radix()+w)*s == q*(d*s)+r, 0 <= r < d*s,
-        ensures c*radix()+w == q*d + r/s, 0 <= r/s < d,
+    pub(super) proof fn unscale(x:int,d:int,s:int,q:int,r:int)
+        requires d > 0, s > 0, x*s == q*(d*s)+r, 0 <= r < d*s,
+        ensures x == q*d + r/s, 0 <= r/s < d, r+s <= d*s,
     {
-        let x = c*radix()+w;
         assert(r == (x-q*d)*s) by(nonlinear_arith) requires x*s == q*(d*s)+r;
         lemma_fundamental_div_mod_converse(r,s,x-q*d,0);
-        assert(x-q*d < d) by(nonlinear_arith) requires s>0, (x-q*d)*s < d*s;
+        assert(x-q*d < d && r+s <= d*s) by(nonlinear_arith)
+            requires s>0, (x-q*d)*s == r, r < d*s;
     }
 }
 
