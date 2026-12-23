@@ -397,6 +397,14 @@ macro_rules! interchange {
             }
 
             /// Narrow a bounded intermediate directly to the target word.
+            pub(crate) const fn reduction_round(
+                v: crate::bounded::Value,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.round(v, mode))
+            }
+
+            /// Round a bounded result to nearest with ties to even.
             pub(crate) const fn rounded(v: crate::bounded::Value) -> Self {
                 Self::result(Self::FORMAT.round(v, Rounding::HalfEven)).0
             }

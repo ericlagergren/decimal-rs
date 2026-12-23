@@ -60,6 +60,7 @@ mod operators;
 mod serialization;
 #[cfg(feature = "serde")]
 pub use serialization::deserialize_exact;
+mod reduction;
 #[cfg(feature = "alloc")]
 mod series;
 #[cfg(feature = "alloc")]
@@ -113,6 +114,7 @@ pub use number::{
     DecimalArithmetic, DecimalConvert, DecimalExp, DecimalHyperbolic, DecimalMath, DecimalOperand,
     DecimalRoots, DecimalTrig,
 };
+pub use reduction::DecimalMean;
 #[cfg(feature = "alloc")]
 pub use series::{Factors, Term};
 #[cfg(feature = "alloc")]
@@ -129,9 +131,9 @@ pub mod prelude {
         Bid32, Bid64, Bid128, Compact64, ConversionError, DecimalArithmetic, DecimalClassify,
         DecimalConvert, DecimalDecompose, DecimalDivRem, DecimalEncoding, DecimalExp,
         DecimalExpRound, DecimalFixed, DecimalFloat, DecimalFused, DecimalHyperbolic,
-        DecimalHyperbolicRound, DecimalInspect, DecimalInterchange, DecimalMath, DecimalOperand,
-        DecimalRoots, DecimalRound, DecimalSpacing, DecimalTrig, DecimalTrigRound, Digits,
-        DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
+        DecimalHyperbolicRound, DecimalInspect, DecimalInterchange, DecimalMath, DecimalMean,
+        DecimalOperand, DecimalRoots, DecimalRound, DecimalSpacing, DecimalTrig, DecimalTrigRound,
+        Digits, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
         InterchangeContext, Rounding, Scaled96, Scaled128, Scaled256, Status, Ulps, d32, d64, d128,
     };
     #[cfg(feature = "alloc")]

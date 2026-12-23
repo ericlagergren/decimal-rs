@@ -73,6 +73,13 @@ fn scaled_division() {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     scaled_division();
     let x = "123.45".parse::<d64>()?;
+    measure("d64 mean 32", || d64::mean(black_box(&[x; 32])));
+    measure("Fixed256 mean 8", || {
+        Fixed256::<2>::mean(black_box(&[Fixed256::MAX; 8]))
+    });
+    measure("Scaled128 sparse mean", || {
+        Scaled128::mean(black_box(&[Scaled128::MAX, Scaled128::new(1, i32::MAX)]))
+    });
     measure("d64 quantum", || black_box(x).quantum());
     measure("d64 spacing", || black_box(d64::ONE).spacing_down());
     measure("d64 next up 1", || black_box(x).next_up_by(1));
