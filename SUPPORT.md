@@ -7,12 +7,12 @@ The default build uses `core` and fixed-size integer storage. The two opt-ins
 
 | Features | Available API |
 |---|---|
-| None | All eighteen fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
+| None | All twenty-one fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
 | `std` | Same numeric types with standard library support |
 | `alloc` | Adds `Decimal`, `Context`, arbitrary-precision conversions and series, still usable with `no_std` |
 | `alloc, std` | Also enables standard library support in the arbitrary-precision integer dependencies |
-| `alloc, serde` | String serialization for all nineteen numeric types |
-| `serde` without `alloc` | String serialization for all eighteen fixed-width numeric types |
+| `alloc, serde` | String serialization for all twenty-two numeric types |
+| `serde` without `alloc` | String serialization for all twenty-one fixed-width numeric types |
 | `large-dpd-tables` | Use 8 KiB of additional read-only lookup tables when decoding DPD64, DPD96 and DPD128 |
 | `num-traits` | `Bounded` on fixed-width types. `Zero`, `One` and `MulAdd` on floating types |
 
@@ -37,13 +37,14 @@ default dependency independently of other workspace packages.
 | `Scaled96` | Signed 96-bit coefficient, runtime i32 scale | Checked methods, generic math | Numeric `Eq`, `Ord`, `Hash` |
 | `Scaled128` | Signed 128-bit coefficient, runtime i32 scale | Checked methods, generic math | Numeric `Eq`, `Ord`, `Hash` |
 | `Scaled256` | Signed 256-bit coefficient, runtime i32 scale | Checked methods, generic math | Numeric `Eq`, `Ord`, `Hash` |
+| `Numeric<P, S>` | Precision-limited signed coefficient, scale S | Checked methods, generic math | `Eq`, `Ord`, `Hash` |
 | `Compact64` | Signed 56-bit coefficient, runtime i8 scale | Checked methods, generic math | Numeric `Eq`, `Ord`, `Hash` |
 | `DotNetDecimal` | 96-bit magnitude, separate sign, scale 0…28 in four words | Checked methods, unary `-`, generic math | Numeric `Eq`, `Ord`, `Hash` |
 | `Decimal` (alloc) | Inline `u128` or `BigUint`, signed exponent | Operators, generic math, configurable `Context` | Partial, `total_cmp`, `total_cmp_abs` |
 
-All nineteen implement `Clone`, `Debug`, `Default`, `PartialEq`, `PartialOrd`,
+All twenty-two implement `Clone`, `Debug`, `Default`, `PartialEq`, `PartialOrd`,
 `FromStr`, `Display`, [`DecimalOperand` and `DecimalMath`](src/number.rs).
-The eighteen fixed-width numeric types are also `Copy`. All nineteen implement
+The twenty-one fixed-width numeric types are also `Copy`. All twenty-two implement
 `LowerExp` and `UpperExp`. All fixed-width numbers support exact
 `TryFrom` conversions to and from every primitive integer width.
 These conversions reject fractions, nonfinite values and range errors.
@@ -51,7 +52,7 @@ These conversions reject fractions, nonfinite values and range errors.
 ## Shared arithmetic
 
 Each row names the trait to import for a concrete method. A generic
-`T: DecimalMath` includes all eight groups. Algorithms can also ask for
+`T: DecimalMath` includes all groups. Algorithms can also ask for
 one group or a combination like `DecimalArithmetic + DecimalRoots`.
 Every `try_*` returns a `Result` with `ConversionError`. Arithmetic takes
 same-type operands, including the scale parameter, and returns the same
@@ -63,6 +64,8 @@ representation. `try_powi` takes an `i32` and `try_sin_cos` returns a pair.
 | `DecimalClassify` | `is_sign_negative`, `is_finite`, `is_infinite`, `is_nan`, `is_signaling`, `is_zero`, `is_integer`, `exponent`, `precision`, `adjusted`, `same_quantum`, `total_cmp`, `total_cmp_abs` |
 | `DecimalArithmetic` | `try_abs`, `try_neg`, `try_copy_sign`, `try_add`, `try_sub`, `try_mul`, `try_div`, `try_rem`, `try_mul_add` |
 | `DecimalRound` | `try_quantize`, `try_scaleb`, `try_round_to_int`, `try_floor`, `try_ceil`, `try_trunc` |
+| `DecimalDivRem` | `try_div_rem`, `try_div_int`, `try_div_floor`, `try_div_ceil`, `try_div_euclid`, `try_rem_euclid`, `try_div_rem_euclid`, `try_rem_near`, `try_is_multiple_of` |
+| `DecimalFused` | `cmp_products`, `try_mul_add_mul`, `try_mul_sub_mul` and both arithmetic methods with a `_round` suffix |
 | `DecimalRoots` | `try_sqrt`, `try_cbrt`, `try_hypot`, `try_hypot3` |
 | `DecimalExp` | `try_e`, `try_pow`, `try_powi`, `try_exp`, `try_exp2`, `try_exp_m1`, `try_ln`, `try_ln_1p`, `try_log2`, `try_log10`, `try_log` |
 | `DecimalTrig` | `try_pi`, `try_sin`, `try_cos`, `try_sin_cos`, `try_tan`, `try_asin`, `try_acos`, `try_atan`, `try_atan2` in radians. `try_sin_pi` and `try_cos_pi` in half-turns |
@@ -113,7 +116,7 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
 
 ## Operators, rounding and formats
 
-- [Floating-point operators](src/operators.rs) on `Decimal` and the eight
+- [Floating-point operators](src/operators.rs) on `Decimal` and the ten
   IEEE types cover `+`, `-`, `*`, `/`, `%`, unary negation, the five compound
   assignments, `Sum` and `Product`, including borrowed inputs. Binary operators,
   assignments, fused multiply-add and their explicit rounding variants take
@@ -140,6 +143,10 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   `from_raw` and `raw` use `[u64; 4]`. `from_i128` sign-extends a raw
   coefficient. `checked_mul_add` takes a rounding mode. Fused operations
   retain all product digits through cancellation.
+- `Numeric<P, S>` uses `Fixed256<S>` storage. Precision P is 1 through 76.
+  Operations check the decimal bound after rounding. Fused operations
+  and exact reductions check only the final result. Mixed-scale methods
+  retain P. Use `DecimalConvert` to change both P and S at once.
 - `Compact64` uses the same runtime arithmetic with a signed 56-bit
   coefficient in the upper bits and an i8 scale in the low byte.
   `new` and explicit rescaling reject out-of-range scales. Arithmetic
@@ -173,6 +180,18 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
 `Down`, `Up`, `Ceiling`, `Floor` and `ZeroFiveUp`.
 [Status](src/status.rs) represents 14 conditions. It supports `contains`,
 `intersects`, `is_empty`, union, intersection and complement.
+
+## Pairs of products
+
+For all numeric types, `a.cmp_products(&b, &c, &d)` compares the exact
+products, including those outside the representable range. Signed zeros
+compare equal. A NaN or zero times infinity is unordered.
+`try_mul_add_mul` and `try_mul_sub_mul` round only the sum or difference.
+Use `mul_add_mul` or `mul_sub_mul` on either context to collect conditions.
+The IEEE methods also accept mixed encodings of the same width and return
+flags with the `_round` suffix. As for FMA, zero times infinity signals
+invalid before propagating NaNs. Otherwise the first signaling NaN takes
+precedence over quiet NaNs, without changing its sign for subtraction.
 
 ## Directed elementary functions
 
@@ -211,7 +230,7 @@ Enable `alloc` to use this section. `Decimal` parses exactly. The operators
 use `Context::UNLIMITED`. Division and elementary functions use
 `Context::DEFAULT` with 16 significant digits. For
 a different result precision or observable flags use a mutable context.
-For allocation-free sticky status and deferred traps on the eight native
+For allocation-free sticky status and deferred traps on the ten native
 IEEE types, use `InterchangeContext`. Its `scope` method also reports
 conditions raised again while the parent already holds those flags.
 
@@ -248,7 +267,7 @@ exact `From<f32>` and `From<f64>`, `to_f64` with an exactness indicator,
 `compose` and `decompose` with `Parts`, `to_engineering_string`, `from_json`
 and `postgres_text`. The JSON reader is independent of Serde.
 
-All eighteen fixed-width numeric types support `From<T> for Decimal`,
+All twenty-one fixed-width numeric types support `From<T> for Decimal`,
 `TryFrom<&Decimal>` and `round_from` with a rounding mode. BID and DPD types
 also provide `to_decimal` and return flags from `round_from`.
 
@@ -263,16 +282,51 @@ guard precision and can signal `INSUFFICIENT_STORAGE` for very large
 precision requests. Special functions such as gamma and erf are outside
 the current API.
 
-## Auditing IEEE input
+## Constant evaluation of fused operations
 
-All ten IEEE types and `DecimalInterchange` expose `parse_round(text, mode)`
-with flags, `parse_exact` for an unchanged numerical value, and
-`parse_quantum` for unchanged value and exponent. An exact subnormal is
-accepted by both strict methods. Both allow explicit infinities and NaNs.
-Use `is_finite()` for a finite-only field. With Serde, opt into exact input
-with `#[serde(deserialize_with = "decimal::deserialize_exact")]`.
+The concrete IEEE types have same-encoding `const_mul_add_mul`,
+`const_mul_sub_mul`, their `_round` variants with flags, and
+`const_cmp_products`. For mixed BID and DPD arguments, use the regular
+methods. Both paths enter the same unpacked arithmetic kernels.
 
-### Decimal256 resource bounds
+All fixed and runtime scales and DotNetDecimal have const
+`checked_mul_add_mul` and `checked_mul_sub_mul` with an explicit rounding
+mode, plus `const_cmp_products`. The generic traits remain runtime APIs.
+
+```rust
+use decimal::{ConversionError, Fixed64, Rounding};
+type Cents = Fixed64<2>;
+const X: Cents = Cents::from_raw(5);
+const Y: Cents = Cents::from_raw(10);
+const CENT: Result<Cents, ConversionError> =
+    X.checked_mul_add_mul(Y, X, Y, Rounding::HalfEven);
+assert_eq!(CENT?.raw(), 1);
+# Ok::<(), ConversionError>(())
+```
+
+## Checked integer division
+
+Use the `checked_` prefix for concrete types. All bounded methods are
+`const fn`. Generic code uses the corresponding `try_` methods.
+The checked API accepts only finite operands and a nonzero divisor.
+It preserves the exact identity `a = q*b + r` when returning a pair.
+The existing floating operators and context methods retain their own
+special-value and status behavior.
+
+The quotient is an integer in the operand type. IEEE and runtime-scale
+quotients must fit at scale zero. A const-scale quotient must fit at its
+declared scale, so a negative scale may reject small integers. Request
+the remainder alone to avoid requiring a representable quotient.
+Euclidean remainders must be exact, even for negative dividends tiny
+compared with the divisor. If necessary, the operation reports an error.
+
+| Operation on −10 and 6 | Quotient | Remainder |
+|---|---:|---:|
+| Truncating pair | −1 | −4 |
+| Euclidean pair | −2 | 2 |
+| Nearest remainder, ties to even | −2 | 2 |
+
+## Decimal256 resource bounds
 
 Both encodings use the general interchange layout with 23 declets or 233
 coefficient bits. `Bits256` is an unsigned four-limb integer. Use the explicit
@@ -286,9 +340,9 @@ uses 174768 eight-byte bins and `ExactDot<Bid256>` uses 349535, with the
 same capacities for DPD. Allow stack space for copies, particularly in
 debug builds. Ordinary arithmetic needs neither of these accumulators.
 
-### Closed intervals
+## Closed intervals
 
-`Interval<T>` supports all 20 fixed-width numeric endpoint types, including
+`Interval<T>` supports all 21 fixed-width numeric endpoint types, including
 signed compile-time scales. Both endpoints must be finite and ordered.
 Use `singleton` for a stored value or `enclose` to convert another decimal
 outward. A disjoint intersection returns `None`. A zero-containing divisor
@@ -301,3 +355,12 @@ lower bound of zero when the input straddles zero. `try_sqrt` requires a
 nonnegative domain. IEEE endpoints also support `try_exp` and `try_ln` with
 directed rounding. Unrepresentable finite bounds or undecidable elementary
 rounding produce an error. No operation silently clips the domain.
+
+## Auditing IEEE input
+
+All ten IEEE types and `DecimalInterchange` expose `parse_round(text, mode)`
+with flags, `parse_exact` for an unchanged numerical value, and
+`parse_quantum` for unchanged value and exponent. An exact subnormal is
+accepted by both strict methods. Both allow explicit infinities and NaNs.
+Use `is_finite()` for a finite-only field. With Serde, opt into exact input
+with `#[serde(deserialize_with = "decimal::deserialize_exact")]`.

@@ -43,7 +43,7 @@ impl<T: DecimalArithmetic + DecimalConvert + Copy + sealed::Directed> IntervalEn
 mod sealed {
     use crate::{
         Compact64, ConversionError, DecimalFixed, DecimalInterchange, DotNetDecimal, Fixed32,
-        Fixed64, Fixed96, Fixed128, Fixed256, Rounding, Scaled96, Scaled128, Scaled256,
+        Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Rounding, Scaled96, Scaled128, Scaled256,
     };
 
     /// Endpoints are finite and all operations are fallible.
@@ -97,8 +97,8 @@ mod sealed {
     macro_rules! fixed {
         (@term $x:ident, compact) => { $x.fields().wide() };
         (@term $x:ident, wide) => { $x.fields() };
-        ($t:ident $(<$s:ident>)?, $width:ident) => {
-            impl$(<const $s: i16>)? Directed for $t$(<$s>)? {
+        ($t:ident $(<$($s:ident),+>)?, $width:ident) => {
+            impl$(<$(const $s: i16),+>)? Directed for $t$(<$($s),+>)? {
                 const ORIGIN: Self = Self::ZERO;
 
                 fn sum_bound(self, b: Self, sub: bool, r: Rounding) -> Result<Self, ConversionError> {
@@ -135,6 +135,7 @@ mod sealed {
     fixed!(Fixed96<S>, compact);
     fixed!(Fixed128<S>, compact);
     fixed!(Fixed256<S>, wide);
+    fixed!(Numeric<P,S>, wide);
     fixed!(Compact64, compact);
     fixed!(DotNetDecimal, compact);
     fixed!(Scaled96, compact);

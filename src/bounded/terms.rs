@@ -52,12 +52,28 @@ impl Value {
         }
     }
 
+    /// Combine two exact products. Subtraction is folded into the last sign
+    /// by the caller, after inspecting special values.
+    #[cfg_attr(verus_keep_ghost, verus_spec(z =>
+        requires math::operand(a), math::operand(b), math::operand(c), math::operand(d),
+        ensures math::guarded(z,79),
+    ))]
+    pub(crate) const fn products(
+        a: Decoded,
+        b: Decoded,
+        c: Decoded,
+        d: Decoded,
+        floor: bool,
+    ) -> Self {
+        Self::product(a, b).sum(Self::product(c, d), floor)
+    }
+
     /// A zero term constrains the preferred exponent but has no leading digit.
     #[cfg_attr(verus_keep_ghost, verus_spec(z =>
         requires math::exact(self), ensures z == math::lead(self),
     ))]
-    fn lead(self) -> i64 {
-        if self.m.is_zero() {
+    const fn lead(self) -> i64 {
+        if self.exact_zero() {
             i64::MIN
         } else {
             self.adjusted()
@@ -69,8 +85,8 @@ impl Value {
         requires math::exact(self), -5000000080 <= e <= 5000000080, math::lead(self) <= e+80,
         ensures math::aligned(self,e,high(z.0,0),z.1),
     ))]
-    fn align(self, e: i64) -> ([u64; 8], bool) {
-        if self.m.is_zero() {
+    const fn align(self, e: i64) -> ([u64; 8], bool) {
+        if self.exact_zero() {
             #[cfg(verus_keep_ghost)]
             proof! {
                 reveal_with_fuel(high,9);
@@ -99,13 +115,14 @@ impl Value {
         requires math::exact(self),math::exact(b),
         ensures math::sum(self,b,floor,z), math::guarded(z,79),
     ))]
-    pub(crate) fn sum(self, b: Self, floor: bool) -> Self {
-        let low = self.e.min(b.e);
-        let top = self.lead().max(b.lead());
-        let e = if top == i64::MIN {
+    pub(crate) const fn sum(self, b: Self, floor: bool) -> Self {
+        let low = if self.e < b.e { self.e } else { b.e };
+        let (x, y) = (self.lead(), b.lead());
+        let top = if x > y { x } else { y };
+        let e = if top == i64::MIN || low > top - 80 {
             low
         } else {
-            low.max(top - 80)
+            top - 80
         };
         let (x, ta) = self.align(e);
         let (y, tb) = b.align(e);

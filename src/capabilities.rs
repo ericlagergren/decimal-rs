@@ -5,7 +5,8 @@ use core::cmp::Ordering;
 use crate::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DecimalArithmetic,
     DecimalConvert, DecimalOperand, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32,
-    Fixed64, Fixed96, Fixed128, Fixed256, Kind, Rounding, Scaled96, Scaled128, Scaled256, Status,
+    Fixed64, Fixed96, Fixed128, Fixed256, Kind, Numeric, Rounding, Scaled96, Scaled128, Scaled256,
+    Status,
     bounded::{Value, Wide},
     interchange::Decoded,
 };
@@ -175,7 +176,7 @@ pub trait DecimalEncoding: crate::interchange::Sealed + Copy {
 /// assert_eq!(flags, Status::DIVISION_BY_ZERO);
 /// ```
 pub trait DecimalInterchange:
-    DecimalFloat + DecimalArithmetic + DecimalConvert + DecimalEncoding
+    DecimalFloat + DecimalArithmetic + DecimalConvert + DecimalEncoding + crate::DecimalFused
 {
     /// Number of significant decimal digits.
     const DIGITS: usize;
@@ -273,6 +274,22 @@ pub trait DecimalInterchange:
         c: impl DecimalEncoding<Bits = Self::Bits>,
         mode: Rounding,
     ) -> (Self, Status);
+    /// Compute `self * b + c * d` with one rounding and flags.
+    fn mul_add_mul_round(
+        self,
+        b: impl DecimalEncoding<Bits = Self::Bits>,
+        c: impl DecimalEncoding<Bits = Self::Bits>,
+        d: impl DecimalEncoding<Bits = Self::Bits>,
+        mode: Rounding,
+    ) -> (Self, Status);
+    /// Compute `self * b - c * d` with one rounding and flags.
+    fn mul_sub_mul_round(
+        self,
+        b: impl DecimalEncoding<Bits = Self::Bits>,
+        c: impl DecimalEncoding<Bits = Self::Bits>,
+        d: impl DecimalEncoding<Bits = Self::Bits>,
+        mode: Rounding,
+    ) -> (Self, Status);
     /// Adjust the decimal exponent with rounding and flags.
     fn scaleb_round(self, power: i32, mode: Rounding) -> (Self, Status);
     /// Round to a fixed number of fractional places.
@@ -282,7 +299,9 @@ pub trait DecimalInterchange:
 }
 
 /// Operations for finite fixed-point numbers, including variable scale.
-pub trait DecimalFixed: DecimalRound + DecimalArithmetic + Ord + Copy {
+pub trait DecimalFixed:
+    DecimalRound + DecimalArithmetic + crate::DecimalFused + Ord + Copy
+{
     /// Number of fractional decimal places in this representation.
     fn scale(&self) -> i32;
 
@@ -552,6 +571,26 @@ macro_rules! floating {
                 self.mul_add_round(b, c, mode)
             }
 
+            fn mul_add_mul_round(
+                self,
+                b: impl DecimalEncoding<Bits = Self::Bits>,
+                c: impl DecimalEncoding<Bits = Self::Bits>,
+                d: impl DecimalEncoding<Bits = Self::Bits>,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                self.mul_add_mul_round(b, c, d, mode)
+            }
+
+            fn mul_sub_mul_round(
+                self,
+                b: impl DecimalEncoding<Bits = Self::Bits>,
+                c: impl DecimalEncoding<Bits = Self::Bits>,
+                d: impl DecimalEncoding<Bits = Self::Bits>,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                self.mul_sub_mul_round(b, c, d, mode)
+            }
+
             fn scaleb_round(self, power: i32, mode: Rounding) -> (Self, Status) {
                 self.scaleb_round(power, mode)
             }
@@ -803,8 +842,8 @@ impl<const S: i16> Fixed256<S> {
 }
 /// Both wide representations use full-width terms throughout.
 macro_rules! wide_fixed {
-    ($t:ident $(<$s:ident>)?) => {
-        impl$(<const $s: i16>)? DecimalClassify for $t$(<$s>)? {
+    ($t:ident $(<$($s:ident),+>)?) => {
+        impl$(<$(const $s: i16),+>)? DecimalClassify for $t$(<$($s),+>)? {
             fn is_sign_negative(&self) -> bool {
                 Self::is_sign_negative(*self)
             }
@@ -850,7 +889,7 @@ macro_rules! wide_fixed {
             }
         }
 
-        impl$(<const $s: i16>)? DecimalFixed for $t$(<$s>)? {
+        impl$(<$(const $s: i16),+>)? DecimalFixed for $t$(<$($s),+>)? {
             fn scale(&self) -> i32 {
                 (-self.fields().e) as i32
             }
@@ -882,6 +921,7 @@ macro_rules! wide_fixed {
     };
 }
 wide_fixed!(Fixed256<S>);
+wide_fixed!(Numeric<P,S>);
 wide_fixed!(Scaled256);
 
 impl DecimalRound for Scaled256 {

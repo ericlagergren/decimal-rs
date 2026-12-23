@@ -324,3 +324,81 @@ fn decimal128_root_and_status() {
         }
     }
 }
+
+/// Exercise both sides of the 34-place alignment limit, the 69th
+/// digit, cancellation down to zero or one unit, and exponent limits.
+#[test]
+fn wide_fused128_matches_single_rounding() {
+    use super::{Bid128, Decoded, Dpd128};
+
+    let f = Bid128::FORMAT;
+    let limit = 10u128.pow(34);
+    let leading = limit / 10;
+    let max = limit - 1;
+    for (x, y, z, gap) in [
+        (max, max, max, 0),
+        (max, max, max, 33),
+        (max, max, max, 34),
+        (max, max, 1, 34),
+        (max, max, 2, 34),
+        (max, max, max - 1, 34),
+        (leading, max, max, 33),
+        (leading, leading, leading, 33),
+        (max, leading, leading, 0),
+        (max, leading, leading / 2 - 1, 0),
+        (max, leading, leading / 2, 0),
+        (max, leading, leading / 2 + 1, 0),
+        (max, max, max, -1),
+        (leading, leading + 1, 1, -35),
+        (leading * 5, leading + 1, 1, -34),
+        (leading * 5, leading + 1, 10, -1),
+        (max, max, max, 35),
+        (max, max, leading, 35),
+        (max, max, leading * 5, 35),
+        (max, max, 1, 35),
+        (leading * 5 - 1, leading, max - 1, 67),
+        (leading * 5, leading, max - 1, 67),
+        (leading * 5 + 1, leading, max - 1, 67),
+        (max, max, max, 68),
+        (max, max, max, 69),
+        (max, max, max, 6000),
+    ] {
+        for e in [f.etiny() - 33, f.etiny(), -66, 0, f.etop() - 34] {
+            if !(f.etiny()..=f.etop()).contains(&(e + gap)) {
+                continue;
+            }
+            for neg in [false, true] {
+                let a = Decoded::finite(neg, x, e / 2);
+                let b = Decoded::finite(false, y, e - e / 2);
+                for sign in [false, true] {
+                    let c = Decoded::finite(sign, z, e + gap);
+                    for mode in [
+                        Rounding::HalfEven,
+                        Rounding::HalfUp,
+                        Rounding::HalfDown,
+                        Rounding::Floor,
+                        Rounding::Ceiling,
+                        Rounding::Up,
+                        Rounding::Down,
+                        Rounding::ZeroFiveUp,
+                    ] {
+                        let (expected, flags) = f.round_product(a, b, Some(c), mode);
+                        let want = (Bid128::encode(expected).to_bits(), flags);
+                        let (v, s) = Bid128::encode(a).mul_add_round(
+                            Bid128::encode(b),
+                            Bid128::encode(c),
+                            mode,
+                        );
+                        assert_eq!((v.to_bits(), s), want, "{a:?} * {b:?} + {c:?} {mode:?}");
+                        let (v, s) = Dpd128::encode(a).mul_add_round(
+                            Dpd128::encode(b),
+                            Dpd128::encode(c),
+                            mode,
+                        );
+                        assert_eq!((v.to_bid_bits(), s), want);
+                    }
+                }
+            }
+        }
+    }
+}

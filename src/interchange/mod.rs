@@ -56,7 +56,24 @@ pub trait Sealed {
     const DPD: bool;
 }
 
+impl Fields {
+    /// Preserve every payload digit after checking the destination bound.
+    const fn diagnostic(x: Self) -> Self {
+        x
+    }
+}
 impl Decoded {
+    /// The destination payload bound guarantees at most 33 digits.
+    const fn diagnostic(x: Fields) -> Self {
+        let [lo, hi, ..] = x.coeff.into_limbs();
+        Self {
+            neg: x.neg,
+            kind: x.kind,
+            exp: 0,
+            coeff: lo as u128 | ((hi as u128) << 64),
+        }
+    }
+
     /// Display using the compact formatter.
     fn display(self, f: &mut fmt::Formatter<'_>, _: Option<char>) -> fmt::Result {
         literal::display(self, f, false)
@@ -230,38 +247,36 @@ macro_rules! numeric {
             }
 
             /// Narrow a bounded intermediate directly to the target word.
-            pub(crate) fn rounded(v: crate::bounded::Value) -> Self {
+            pub(crate) const fn rounded(v: crate::bounded::Value) -> Self {
                 Self::result(Self::FORMAT.round(v, Rounding::HalfEven)).0
             }
 
             /// Check that a cross-format conversion is numerically exact.
-            pub(crate) fn exact(x: Decoded) -> Result<Self, ConversionError> {
-                if x.kind != Kind::Finite {
-                    if x.coeff >= 10u128.pow($p - 1) {
-                        return Err(ConversionError::Inexact);
-                    }
-                    return Ok(Self::result((x.into(), Status::EMPTY)).0);
+            pub(crate) const fn exact(x: Decoded) -> Result<Self, ConversionError> {
+                if matches!(x.kind, Kind::Finite) {
+                    return Self::exact_finite(x.wide());
                 }
-                Self::exact_finite(x.wide())
+                Self::exact_wide(Fields {
+                    kind: x.kind,
+                    ..Fields::finite(x.neg, x.coeff, 0)
+                })
             }
 
             /// Preserve the full diagnostic across an exact conversion.
-            pub(crate) fn exact_wide(x: Fields) -> Result<Self, ConversionError> {
-                if x.kind == Kind::Finite {
+            pub(crate) const fn exact_wide(x: Fields) -> Result<Self, ConversionError> {
+                if matches!(x.kind, Kind::Finite) {
                     return Self::exact_finite(x.wide());
                 }
-                if x.wide().m >= crate::bounded::ten($p - 1) {
+                if !crate::bounded::greater(crate::bounded::POWERS[$p - 1], x.wide().m) {
                     return Err(ConversionError::Inexact);
                 }
-                Ok(Self::encode($fields {
-                    kind: x.kind,
-                    neg: x.neg,
-                    exp: 0,
-                    coeff: x.coeff.wrapping_to(),
-                }))
+                Ok(Self::encode($fields::diagnostic(x)))
             }
+
             /// Preserve the preferred quantum until the format requires a shift.
-            pub(crate) fn exact_finite(v: crate::bounded::Value) -> Result<Self, ConversionError> {
+            pub(crate) const fn exact_finite(
+                v: crate::bounded::Value,
+            ) -> Result<Self, ConversionError> {
                 Self::exact_result(
                     Self::result(Self::FORMAT.round(v, Rounding::HalfEven)),
                     false,
@@ -345,6 +360,126 @@ macro_rules! numeric {
                     Self::operand(b),
                     Some(Self::operand(d)),
                     r,
+                ))
+            }
+
+            /// Same-encoding comparison of two unrounded products in a constant expression.
+            pub const fn const_cmp_products(self, b: Self, c: Self, d: Self) -> Option<Ordering> {
+                Self::FORMAT.compare_products([self.fields(), b.fields(), c.fields(), d.fields()])
+            }
+
+            /// Compute `self * b + c * d` in a constant expression, ties to even.
+            pub const fn const_mul_add_mul(self, b: Self, c: Self, d: Self) -> Self {
+                self.const_mul_add_mul_round(b, c, d, Rounding::HalfEven).0
+            }
+
+            /// Same-encoding `mul_add_mul_round` for constant expressions.
+            pub const fn const_mul_add_mul_round(
+                self,
+                b: Self,
+                c: Self,
+                d: Self,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.products(
+                    [self.fields(), b.fields(), c.fields(), d.fields()],
+                    false,
+                    mode,
+                ))
+            }
+
+            /// Compute `self * b - c * d` in a constant expression, ties to even.
+            pub const fn const_mul_sub_mul(self, b: Self, c: Self, d: Self) -> Self {
+                self.const_mul_sub_mul_round(b, c, d, Rounding::HalfEven).0
+            }
+
+            /// Same-encoding `mul_sub_mul_round` for constant expressions.
+            pub const fn const_mul_sub_mul_round(
+                self,
+                b: Self,
+                c: Self,
+                d: Self,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.products(
+                    [self.fields(), b.fields(), c.fields(), d.fields()],
+                    true,
+                    mode,
+                ))
+            }
+
+            /// Compare two exact products. NaNs and zero times infinity are unordered.
+            pub fn cmp_products(
+                &self,
+                b: &impl DecimalEncoding<Bits = $storage>,
+                c: &impl DecimalEncoding<Bits = $storage>,
+                d: &impl DecimalEncoding<Bits = $storage>,
+            ) -> Option<Ordering> {
+                Self::FORMAT.compare_products([
+                    self.fields(),
+                    Self::operand(*b),
+                    Self::operand(*c),
+                    Self::operand(*d),
+                ])
+            }
+
+            /// Compute `self * b + c * d`, rounding once to nearest, ties to even.
+            pub fn mul_add_mul(
+                self,
+                b: impl DecimalEncoding<Bits = $storage>,
+                c: impl DecimalEncoding<Bits = $storage>,
+                d: impl DecimalEncoding<Bits = $storage>,
+            ) -> Self {
+                self.mul_add_mul_round(b, c, d, Rounding::HalfEven).0
+            }
+
+            /// Compute `self * b + c * d`, returning only the final rounding conditions.
+            pub fn mul_add_mul_round(
+                self,
+                b: impl DecimalEncoding<Bits = $storage>,
+                c: impl DecimalEncoding<Bits = $storage>,
+                d: impl DecimalEncoding<Bits = $storage>,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.products(
+                    [
+                        self.fields(),
+                        Self::operand(b),
+                        Self::operand(c),
+                        Self::operand(d),
+                    ],
+                    false,
+                    mode,
+                ))
+            }
+
+            /// Compute `self * b - c * d`, rounding once to nearest, ties to even.
+            pub fn mul_sub_mul(
+                self,
+                b: impl DecimalEncoding<Bits = $storage>,
+                c: impl DecimalEncoding<Bits = $storage>,
+                d: impl DecimalEncoding<Bits = $storage>,
+            ) -> Self {
+                self.mul_sub_mul_round(b, c, d, Rounding::HalfEven).0
+            }
+
+            /// Compute `self * b - c * d`, returning only the final rounding conditions.
+            pub fn mul_sub_mul_round(
+                self,
+                b: impl DecimalEncoding<Bits = $storage>,
+                c: impl DecimalEncoding<Bits = $storage>,
+                d: impl DecimalEncoding<Bits = $storage>,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.products(
+                    [
+                        self.fields(),
+                        Self::operand(b),
+                        Self::operand(c),
+                        Self::operand(d),
+                    ],
+                    true,
+                    mode,
                 ))
             }
 

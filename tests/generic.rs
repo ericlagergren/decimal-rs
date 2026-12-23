@@ -5,7 +5,7 @@ use core::{fmt::Debug, str::FromStr};
 use decimal::{
     Compact64, ConversionError, DecimalArithmetic, DecimalConvert, DecimalExp, DecimalMath,
     DecimalRoots, DecimalTrig, DotNetDecimal, Dpd, Dpd32, Dpd64, Dpd96, Dpd128, Fixed32, Fixed64,
-    Fixed96, Fixed128, Fixed256, Scaled96, Scaled128, Scaled256, d32, d64, d96, d128,
+    Fixed96, Fixed128, Fixed256, Numeric, Scaled96, Scaled128, Scaled256, d32, d64, d96, d128,
 };
 #[cfg(feature = "alloc")]
 use decimal::{Context, Decimal, Rounding, Status};
@@ -61,6 +61,7 @@ fn same_type_math() {
     arithmetic::<Fixed64<4>>();
     arithmetic::<Fixed96<8>>();
     arithmetic::<Fixed256<60>>();
+    arithmetic::<Numeric<76, 60>>();
     arithmetic::<Fixed128<18>>();
     arithmetic::<Scaled96>();
     arithmetic::<Scaled128>();

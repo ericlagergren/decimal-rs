@@ -4,7 +4,7 @@ use ruint::aliases::U256;
 
 use super::{
     encoding::{Decoded as Word, Format},
-    reciprocal::{power, product_words, split, split_words},
+    reciprocal::{full_division, power, product_words, split, split_words},
 };
 use crate::{Rounding, Status, bounded::compact::compact_digits};
 
@@ -55,37 +55,6 @@ pub(super) fn sqrt128(m: u128, shift: usize) -> (u128, u128) {
 #[inline]
 const fn split_wide(m: U256, k: usize) -> (u128, u128) {
     split_words(m.into_limbs(), power(k))
-}
-
-/// Divide two 34-digit coefficients. Their ratio lies strictly between
-/// 0.1 and 10, so one comparison chooses the decimal shift. For the
-/// scaled dividend m we have 10^33 <= m/b < 10^34.
-///
-/// Approximate 2^236/b from below. Rounding b up to a multiple of 2^50
-/// and truncating the seed each lose less than 2^-59 in relative terms
-/// (both the rounded high word and the seed exceed 2^59). One Newton
-/// step squares the combined error. Before flooring the correction the
-/// remaining error in m/b is below 10^34 * 2^-116 < 1/8.
-///
-/// Dropping 108 bits of m costs less than 2^108/b < 1/3. Flooring the
-/// reciprocal correction costs less than 2^118/2^128 = 1/1024 because
-/// m < 10^68 < 2^226. Thus the estimate is exact or one low.
-#[inline]
-fn full_division(a: u128, b: u128) -> (u128, u128, usize) {
-    let k = if a < b { 34 } else { 33 };
-    let m = widening_mul(a, power(k).divisor);
-    let high = ((b - 1) >> 50) + 1;
-    let seed = (1u128 << 122) / high;
-    // The actual residual 2^172 - seed*b is nonnegative and below
-    // 2^(172-58), so its low 128 bits give the whole residual.
-    let residual = seed.wrapping_mul(b).wrapping_neg();
-    let correction = (widening_mul(seed, residual) >> 108usize).wrapping_to::<u128>();
-    let reciprocal = (seed << 64) + correction;
-    let n = (m >> 108usize).wrapping_to::<u128>();
-    let q = (widening_mul(n, reciprocal) >> 128usize).wrapping_to::<u128>();
-    // The exact residual is below 2b, which also fits in one word.
-    let r = m.wrapping_to::<u128>().wrapping_sub(q.wrapping_mul(b));
-    if r >= b { (q + 1, r - b, k) } else { (q, r, k) }
 }
 
 /// For digit counts A and B, start with k = 33+B-A. The dividend has
@@ -246,6 +215,117 @@ impl Format {
     }
 }
 
+impl Format {
+    /// A full-width addend dominates when its exponent is at least
+    /// 35 places higher. Split the product at the addend's quantum.
+    /// Keep one extra decimal place for the sticky bit so an exact
+    /// midpoint remains distinguishable from either neighbor.
+    fn dominant_addend(
+        self,
+        x: U256,
+        neg: bool,
+        c: Word,
+        gap: i64,
+        mode: Rounding,
+    ) -> Option<(Word, Status)> {
+        const LIMIT: u128 = 10u128.pow(34);
+        if c.coeff < LIMIT / 10 {
+            return None;
+        }
+        let (hi, rem, d) = if gap > 68 {
+            // The nonzero product contributes less than a tenth of a unit.
+            (0, 1, 10)
+        } else {
+            let (q, r) = split_wide(x, 34);
+            let scale = power((gap - 34) as usize).divisor;
+            (q / scale, 10 * (q % scale) + u128::from(r != 0), 10 * scale)
+        };
+        // hi < 10^33. Borrow a unit for a nonzero negative fraction.
+        let (m, rem) = if neg == c.neg {
+            (c.coeff + hi, rem)
+        } else if rem == 0 {
+            (c.coeff - hi, 0)
+        } else {
+            (c.coeff - hi - 1, d - rem)
+        };
+        if !(LIMIT / 10..LIMIT).contains(&m) {
+            // A change of decade needs a different rounding quantum.
+            return None;
+        }
+        self.round_reduced(c.neg, c.exp, m, rem, d, mode)
+    }
+
+    /// Fuse finite decimal128 terms when the product exceeds u128.
+    /// With 0 <= gap <= 34, each term is below 10^68 and their sum
+    /// fits in 227 bits. No digit is discarded before cancellation.
+    pub(super) fn fused128(
+        self,
+        a: Word,
+        b: Word,
+        c: Word,
+        mode: Rounding,
+    ) -> Option<(Word, Status)> {
+        let e = a.exp + b.exp;
+        let gap = c.exp - e;
+        let x = widening_mul(a.coeff, b.coeff);
+        let neg = a.neg ^ b.neg;
+        if gap > 34 {
+            return self.dominant_addend(x, neg, c, gap, mode);
+        }
+        let (y, tail) = if gap < 0 {
+            // The product exceeds u128 and the addend contributes
+            // less than 10^33 units. The product determines the sign
+            // and at least one whole digit must still be dropped.
+            let d = power((-gap).min(34) as usize).divisor;
+            let tail = !c.coeff.is_multiple_of(d);
+            let borrow = neg != c.neg && tail;
+            (U256::from(c.coeff / d + u128::from(borrow)), tail)
+        } else {
+            (widening_mul(c.coeff, power(gap as usize).divisor), false)
+        };
+        let (m, neg) = if neg == c.neg {
+            (x + y, neg)
+        } else if x == y {
+            return Some(self.round_exact(mode == Rounding::Floor, 0, e, mode));
+        } else if x > y {
+            (x - y, neg)
+        } else {
+            (y - x, c.neg)
+        };
+
+        const LIMIT: u128 = 10u128.pow(34);
+        if m < U256::from(LIMIT) {
+            return Some(self.round_exact(neg, m.wrapping_to(), e, mode));
+        }
+        let carry = widening_mul(LIMIT, LIMIT);
+        if m >= carry {
+            // A 69th digit needs a 35-place cut. Subtract the leading
+            // 10^68 to stay in split_wide's domain. Fold the final
+            // digit into the remainder before the only rounding.
+            let (q, r) = split_wide(m - carry, 34);
+            return self.round_reduced(
+                neg,
+                e + 35,
+                LIMIT / 10 + q / 10,
+                (q % 10) * LIMIT + r,
+                10 * LIMIT,
+                mode,
+            );
+        }
+        let k = product_cut(m);
+        let (q, rem) = split_wide(m, k);
+        let d = power(k).divisor;
+        // A positive fraction below one unit changes the decision
+        // only at an exact division or an exact tie.
+        let rem = if tail && (rem == 0 || rem == d / 2) {
+            rem + 1
+        } else {
+            rem
+        };
+        self.round_reduced(neg, e + k as i64, q, rem, d, mode)
+    }
+}
+
 /// Exponent gaps through 38 can fit in a single u128.
 #[inline]
 pub(super) const fn align_power(k: usize) -> u128 {
@@ -338,6 +418,16 @@ mod tests {
         for _ in 0..4096 {
             check(next(), next());
         }
+    }
+
+    /// An odd factor in the denominator makes the reciprocal inexact.
+    /// Both scaled dividends have zero low words. The estimate is one
+    /// low, so subtracting its product wraps and leaves exactly b.
+    #[test]
+    fn division_correction_across_word_boundary() {
+        let a = 3u128 << 109;
+        assert_eq!(super::full_division(a, 2 * a), (5 * 10u128.pow(33), 0, 34));
+        assert_eq!(super::full_division(2 * a, a), (2 * 10u128.pow(33), 0, 33));
     }
 
     /// Check the defining identity and floor bound across all input

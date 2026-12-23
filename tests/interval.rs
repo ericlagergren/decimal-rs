@@ -144,6 +144,7 @@ fn endpoints() {
     check::<Fixed96<2>>();
     check::<Fixed128<2>>();
     check::<Fixed256<2>>();
+    check::<decimal::Numeric<5, 2>>();
     check::<Compact64>();
     check::<Scaled96>();
     check::<Scaled128>();

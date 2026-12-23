@@ -27,6 +27,41 @@ jobs:
             cargo test --locked --features "$features"
             cargo test --locked --features "${features:+$features,}num-traits"
           done
+  # Keep the exhaustive feature and MSRV matrix on x86-64 Linux.
+  runtime:
+    name: Runtime (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: ubuntu-24.04
+            target: i686-unknown-linux-gnu
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup default stable
+      - name: Verify native Apple Silicon
+        if: runner.os == 'macOS'
+        run: |
+          test "$(uname -m)" = arm64
+          rustc -vV | grep -Fx "host: $CARGO_BUILD_TARGET"
+      - name: Install 32-bit Linux linker and runtime
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add "$CARGO_BUILD_TARGET"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-multilib
+      - name: Run fixed-width tests without default features
+        run: cargo test --locked --no-default-features --lib --tests
+      - name: Run tests with arbitrary precision and large DPD tables
+        run: cargo test --locked --all-features --lib --tests
+      - name: Check fixed-width allocation counts
+        run: cargo run --locked --release --manifest-path tools/noalloc/Cargo.toml --features count
   checks:
     runs-on: ubuntu-latest
     steps:
@@ -66,7 +101,8 @@ jobs:
       - name: Check fixed-width allocation counts with arbitrary precision enabled
         run: cargo run --locked --release --manifest-path tools/noalloc/Cargo.toml --features count
       - run: cargo test --locked --release --features alloc --test bounded
-      - run: cargo check --locked --all-features --target aarch64-apple-darwin
+      - name: Cross-check Apple Silicon from Linux (compile only)
+        run: cargo check --locked --all-features --target aarch64-apple-darwin
       - run: cargo doc --locked --no-deps
       - run: cargo doc --locked --no-deps --all-features
   conformance:

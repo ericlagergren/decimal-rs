@@ -41,6 +41,22 @@ fn main() {
     bench("Decimal add", || c.add(black_box(&x), black_box(&y)));
     bench("Decimal mul", || c.mul(black_box(&x), black_box(&y)));
     bench("Decimal div", || c.div(black_box(&x), black_box(&y)));
+    let one = Decimal::from(1);
+    let large = Decimal::from(decimal::BigUint::from(2u8).pow(512));
+    for (name, divisor) in [
+        ("small", Decimal::from(8)),
+        ("repeating", Decimal::from(3)),
+        ("2^512", large.clone()),
+        ("3 * 2^512", &large * &Decimal::from(3)),
+    ] {
+        let mut exact = Context::UNLIMITED;
+        bench(&format!("exact div {name}"), || {
+            black_box(&one).checked_div_exact(black_box(&divisor))
+        });
+        bench(&format!("unlimited div {name}"), || {
+            exact.div(black_box(&one), black_box(&divisor))
+        });
+    }
     bench("Decimal parse", || {
         black_box("-123456789.12500").parse::<Decimal>().unwrap()
     });

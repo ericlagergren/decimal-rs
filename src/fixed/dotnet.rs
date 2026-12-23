@@ -116,21 +116,34 @@ impl DotNetDecimal {
 
     /// Round directly from the exact intermediate. At most two candidate
     /// scales can fit a 29-digit coefficient near the 96-bit boundary.
-    pub(crate) fn fit(v: Value, r: Option<Rounding>) -> Result<Self, ConversionError> {
-        let mut s = (-v.e).clamp(0, 28) as u8;
-        if !v.m.is_zero() {
+    pub(crate) const fn fit(v: Value, r: Option<Rounding>) -> Result<Self, ConversionError> {
+        let mut s = if v.e >= 0 {
+            0
+        } else if v.e < -28 {
+            28
+        } else {
+            -v.e as u8
+        };
+        if !v.exact_zero() {
             let adj = v.adjusted();
             if adj > 28 {
                 return Err(ConversionError::Range);
             }
-            s = s.min((28 - adj).min(28) as u8);
+            if 28 - adj < s as i64 {
+                s = (28 - adj) as u8;
+            }
         }
-        for scale in (0..=s).rev() {
-            match v.scaled(i32::from(scale), r) {
+        let mut scale = s;
+        loop {
+            match v.scaled(scale as i32, r) {
                 Ok(m) if m <= Self::MAX_COEFFICIENT => return Self::new(v.neg, m, scale),
                 Err(ConversionError::Inexact) => return Err(ConversionError::Inexact),
                 _ => {}
             }
+            if scale == 0 {
+                break;
+            }
+            scale -= 1;
         }
         Err(ConversionError::Range)
     }
@@ -215,7 +228,7 @@ impl DotNetDecimal {
     ///
     /// Returns [`ConversionError::Range`] if the rounded product exceeds the
     /// coefficient range.
-    pub fn checked_mul(self, b: Self) -> Result<Self, ConversionError> {
+    pub const fn checked_mul(self, b: Self) -> Result<Self, ConversionError> {
         self.checked_mul_round(b, Rounding::HalfEven)
     }
 
@@ -224,7 +237,7 @@ impl DotNetDecimal {
     /// # Errors
     ///
     /// Rejects overflow.
-    pub fn checked_mul_round(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
+    pub const fn checked_mul_round(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
         let scale = self.scale() + b.scale();
         if scale <= 28
             && let Some(m) = self.coefficient().checked_mul(b.coefficient())

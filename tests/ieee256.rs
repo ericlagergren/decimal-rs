@@ -56,6 +56,11 @@ fn conversions() {
         B::try_from(u128::MAX).and_then(u128::try_from),
         Ok(u128::MAX)
     );
+    for text in ["-sNaN123", "NaN999999"] {
+        let small = decimal::Bid32::parse_exact(text).unwrap();
+        assert_eq!(B::try_from_exact(&small).unwrap().to_string(), text);
+        assert_eq!(D::try_from_exact(&small).unwrap().to_string(), text);
+    }
     let name = format!("-sNaN{}", "7".repeat(69));
     let d = D::parse_exact(&name).unwrap();
     assert_eq!(B::from(d).to_string(), name);
@@ -235,6 +240,16 @@ fn compare_with_arbitrary_precision() {
                         );
                     }};
                 }
+                compare!(
+                    plus,
+                    a.mul_add_mul_round(b, a, a, mode),
+                    cx.mul_add_mul(&a, &b, &a, &a)
+                );
+                compare!(
+                    minus,
+                    a.mul_sub_mul_round(b, b, a, mode),
+                    cx.mul_sub_mul(&a, &b, &b, &a)
+                );
                 compare!(mul, a.mul_round(b, mode), cx.mul(&a, &b));
                 compare!(div, a.div_round(b, mode), cx.div(&a, &b));
                 compare!(add, a.add_round(b, mode), cx.add(&a, &b));
@@ -242,4 +257,21 @@ fn compare_with_arbitrary_precision() {
             }
         }
     }
+}
+
+#[test]
+fn wide_products_and_spacing() {
+    const CANCEL: (B, Status) = B::MAX.const_mul_sub_mul_round(B::MAX, B::MAX, B::MAX, Floor);
+    assert_eq!(CANCEL.0, B::ZERO);
+    assert!(CANCEL.0.is_sign_negative());
+    assert_eq!(CANCEL.1, Status::CLAMPED);
+    const NEXT: Result<D, ConversionError> = D::ONE.next_up_by(1);
+    assert_eq!(NEXT.unwrap(), D::ONE.next_up());
+    assert_eq!(D::MAX.coefficient_digits(), 70);
+    assert_eq!(D::MAX.checked_div_int(D::MAX), Ok(D::ONE));
+    assert_eq!(B::MAX.fract().unwrap(), B::ZERO);
+    assert_eq!(
+        B::MAX.const_cmp_products(B::MAX, B::MAX, B::MAX),
+        Some(core::cmp::Ordering::Equal)
+    );
 }
