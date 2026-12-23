@@ -1,7 +1,7 @@
 //! Runtime-scale arithmetic across scale and coefficient boundaries.
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use decimal::{ConversionError, DecimalMath, Rounding, Scaled96};
+use decimal::{ConversionError, DecimalMath, Rounding, Scaled96, Scaled128};
 
 fn hash(x: impl Hash) -> u64 {
     let mut h = DefaultHasher::new();
@@ -10,11 +10,11 @@ fn hash(x: impl Hash) -> u64 {
 }
 
 macro_rules! cases {
-    ($test:ident, $t:ident, $min:expr, $max:expr) => {
+    ($test:ident, $t:ident, $make:expr, $min:expr, $max:expr) => {
         #[test]
         fn $test() -> Result<(), ConversionError> {
             type T = $t;
-            let n = T::new;
+            let n = $make;
             let x = n(12345, 2)?;
             let y = n(6789, 3)?;
             assert_eq!(x.try_add(&y)?.to_string(), "130.239");
@@ -74,4 +74,37 @@ macro_rules! cases {
     };
 }
 
-cases!(scaled96, Scaled96, -(1i128 << 95), (1i128 << 95) - 1);
+cases!(
+    scaled96,
+    Scaled96,
+    Scaled96::new,
+    -(1i128 << 95),
+    (1i128 << 95) - 1
+);
+
+cases!(
+    scaled128,
+    Scaled128,
+    |m, s| Ok::<_, ConversionError>(Scaled128::new(m, s)),
+    i128::MIN,
+    i128::MAX
+);
+
+#[test]
+fn full_coefficient() -> Result<(), ConversionError> {
+    let large = Scaled128::new(i128::MAX, 8);
+    let tiny = Scaled128::new(1, 8);
+    assert_eq!(large.checked_mul_exact(tiny)?.coefficient(), i128::MAX);
+    assert_eq!(large.checked_div_exact(tiny)?.coefficient(), i128::MAX);
+    assert_eq!(
+        large.checked_mul_exact(large),
+        Err(ConversionError::Inexact)
+    );
+    assert_eq!(large.try_mul_add(&Scaled128::new(-1, 0), &large)?.raw(), 0);
+    let x = Scaled96::new(42, i32::MIN)?;
+    assert_eq!(
+        Scaled96::try_from_exact(&Scaled128::try_from_exact(&x)?)?,
+        x
+    );
+    Ok(())
+}

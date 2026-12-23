@@ -13,7 +13,7 @@ use core::{
 
 use decimal::{
     DecimalMath, DotNetDecimal, Dpd, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128,
-    Scaled96, d32, d64, d128,
+    Scaled96, Scaled128, d32, d64, d128,
 };
 
 #[cfg(not(feature = "count"))]
@@ -105,6 +105,7 @@ pub extern "C" fn exercise_decimals() {
     exercise::<Fixed96<6>>();
     exercise::<Fixed128<18>>();
     exercise::<Scaled96>();
+    exercise::<Scaled128>();
     exercise::<DotNetDecimal>();
     let _ = black_box(d64::try_from_exact(&Dpd(black_box(1u32))));
     let _ = black_box(d128::try_from_exact(&Dpd(black_box(1u64))));
