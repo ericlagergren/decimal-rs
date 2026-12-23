@@ -249,6 +249,22 @@ use a workspace with 128 fractional digits and a separate decimal exponent.
 Guard digits do not guarantee correct rounding for transcendental functions.
 `Dpd<T>` compares raw bits. Use `.numeric()` for arithmetic in DPD.
 
+Concrete bounded types support `try_pow`, `try_powi` and `try_log` in constant
+expressions, including their directed variants. Fixed-point types also support
+`try_exp`, `try_exp2`, `try_exp_m1`, `try_ln`, `try_ln_1p`, `try_log2` and
+`try_log10` with either nearest-even or explicit rounding. Trait calls and
+arbitrary-precision operations run at runtime.
+
+```rust
+use decimal::{ConversionError, Fixed64, Rounding};
+
+type F = Fixed64<4>;
+const TWO: F = F::from_raw(20_000);
+const LN2: Result<F, ConversionError> = TWO.try_ln_round(Rounding::Ceiling);
+assert_eq!(LN2?.raw(), 6_932);
+# Ok::<(), ConversionError>(())
+```
+
 ## Rational approximations
 
 Recover a short ratio from a measured decimal, for example when choosing

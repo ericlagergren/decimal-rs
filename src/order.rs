@@ -18,7 +18,7 @@ const fn rank(kind: Kind) -> u8 {
 }
 
 /// Numeric order for two exact magnitudes, also used for diagnostic payloads.
-const fn magnitude(mut x: Value, mut y: Value) -> Ordering {
+pub(crate) const fn magnitude(mut x: Value, mut y: Value) -> Ordering {
     if x.e != y.e && !x.exact_zero() && !y.exact_zero() {
         let (a, b) = (x.adjusted(), y.adjusted());
         if a < b {
