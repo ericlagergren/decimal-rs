@@ -133,22 +133,6 @@ pub(crate) const fn digits(m: Wide) -> i64 {
     let n = ((m.bit_len() - 1) * 1233) >> 12;
     n as i64 + 1 + (!accumulate::greater(POWERS[n + 1].into_limbs(), m.into_limbs())) as i64
 }
-
-/// Integer square root by monotone Newton iteration from above.
-pub(crate) fn isqrt<const B: usize, const L: usize>(n: ruint::Uint<B, L>) -> ruint::Uint<B, L> {
-    if n.bit_len() <= 128 {
-        return ruint::Uint::<B, L>::from(n.wrapping_to::<u128>().isqrt());
-    }
-    let mut x = ruint::Uint::<B, L>::ONE << n.bit_len().div_ceil(2);
-    loop {
-        let next = (x + n / x) >> 1usize;
-        if next >= x {
-            return x;
-        }
-        x = next;
-    }
-}
-
 impl Decoded {
     /// Compares magnitudes, aligning only when the leading positions agree.
     pub(crate) fn magnitude(self, b: Self) -> Ordering {
@@ -226,15 +210,16 @@ impl Value {
     }
 
     /// Strip up to n low zeros without changing the value.
-    pub(crate) fn strip(&mut self, n: i64) {
-        let d = Wide::from(10);
-        for _ in 0..n {
-            let (q, r) = self.m.div_rem(d);
-            if !r.is_zero() {
+    pub(crate) const fn strip(&mut self, n: i64) {
+        let mut count = 0;
+        while count < n {
+            let (q, r) = div_small(self.m, 10);
+            if r != 0 {
                 break;
             }
             self.m = q;
             self.e += 1;
+            count += 1;
         }
     }
 }
