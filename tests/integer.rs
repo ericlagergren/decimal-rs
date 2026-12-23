@@ -153,3 +153,31 @@ fn wide_against_big_integers() -> Result {
     }
     Ok(())
 }
+
+#[cfg(feature = "alloc")]
+#[test]
+fn remainder_survives_quotient_overflow() -> Result {
+    use decimal::{Context, Decimal, Status};
+
+    // 10^6 is 1 modulo 7. The exponent is 5 modulo 6, so the
+    // residue is 5, even though the quotient is far too large.
+    let a: Decimal = "1e4294967297".parse()?;
+    let b = Decimal::from(7);
+    assert_eq!(a.checked_div_int(&b), Err(ConversionError::Range));
+    assert_eq!(a.checked_div_rem(&b), Err(ConversionError::Range));
+    assert_eq!(a.checked_rem_euclid(&b)?, Decimal::from(5));
+    assert_eq!((-&a).checked_rem_euclid(&-&b)?, Decimal::from(2));
+    assert_eq!(a.checked_rem_near(&-&b)?, Decimal::from(-2));
+    assert_eq!((-&a).checked_rem_near(&b)?, Decimal::from(2));
+    assert!(!a.checked_is_multiple_of(&b)?);
+    let z = (-&a).checked_rem_near(&"2.00".parse()?)?;
+    assert!(z.is_zero() && z.is_sign_negative());
+    assert_eq!(z.exponent(), -2);
+    assert!(a.checked_is_multiple_of(&Decimal::from(8))?);
+
+    // Context arithmetic still requires a representable quotient.
+    let mut cx = Context::UNLIMITED;
+    assert!(cx.rem_near(&a, &b).is_nan());
+    assert!(cx.status().contains(Status::DIVISION_IMPOSSIBLE));
+    Ok(())
+}

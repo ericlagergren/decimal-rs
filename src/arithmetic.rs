@@ -387,9 +387,10 @@ impl Context {
             b /= g;
             // A reduced fraction terminates in base ten iff
             // the denominator divides some power of ten.
-            let twos = b.trailing_zeros().unwrap_or(0) as usize;
+            // Shift by the full bit count, even on 32-bit targets.
+            let twos = b.trailing_zeros().unwrap_or(0);
             b >>= twos;
-            let mut fives = 0;
+            let mut fives = 0u64;
             while &b % 5u8 == BigUint::ZERO {
                 b /= 5u8;
                 fives += 1;
@@ -398,11 +399,11 @@ impl Context {
                 return Err(ExactDivisionError::NonTerminating);
             }
             let k = twos.max(fives);
-            if k > MAX_PRECISION {
+            if k > MAX_PRECISION as u64 {
                 return Err(ExactDivisionError::Limit);
             }
             a <<= k - twos;
-            a *= BigUint::from(5u8).pow((k - fives) as u32);
+            a *= num_traits::Pow::pow(BigUint::from(5u8), k - fives);
             return Ok((Decimal::raw(neg, a.into(), exp - k as i64), false));
         }
 

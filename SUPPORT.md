@@ -85,7 +85,7 @@ whose semantics depend on the representation.
   equal width. For concrete types, import `DecimalEncoding` to use its
   methods through trait syntax.
 - `DecimalFixed` adds `scale`, `try_mul_round`, `try_div_round`,
-  `try_mul_add_round` and `try_sqrt_round`. All eight fixed-point types
+  `try_mul_add_round` and `try_sqrt_round`. All fixed-point types
   expose a signed scale as an `i32` through the trait and keep checked arithmetic because finite coefficients can overflow.
 
 Floating-point arithmetic can return `Ok(NaN)` or `Ok(Infinity)`. Fixed-point
@@ -122,7 +122,7 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   assignments, fused multiply-add and their explicit rounding variants take
   either encoding of a given IEEE width. The left operand determines the
   result encoding. For different widths or fixed-point scales, choose a
-  destination with `DecimalConvert` or use a context. All seven floating
+  destination with `DecimalConvert` or use a context. All floating
   types support signed zero, infinities,
   quiet and signaling NaNs, `abs`, `copy_sign`, `with_sign`, `is_sign_negative`,
   `is_finite`, `is_infinite`, `is_zero`, `is_nan` and `is_signaling`.
@@ -364,3 +364,27 @@ with flags, `parse_exact` for an unchanged numerical value, and
 accepted by both strict methods. Both allow explicit infinities and NaNs.
 Use `is_finite()` for a finite-only field. With Serde, opt into exact input
 with `#[serde(deserialize_with = "decimal::deserialize_exact")]`.
+
+### Arrow decimal scalars
+
+`ArrowDecimal::new(width, precision, scale, order)` uses widths in bytes.
+The precision limits for 4, 8, 16 and 32 bytes are 9, 18, 38 and 76 digits.
+Use `write` for exact conversion to a caller-owned slice and `read` to
+recover a `Scaled256`. Both byte orders and negative scales are supported.
+Supply the schema metadata and handle nulls outside the scalar codec.
+
+### Parquet DECIMAL scalars
+
+`ParquetDecimal` handles PLAIN INT32 and INT64 payloads, fixed-length
+byte arrays and minimally encoded variable-length byte arrays. Supply
+the payload without a length prefix or page metadata. Precision is
+limited to 76 digits and physical width to 32 bytes. Scale must be
+between zero and precision. All conversions are exact.
+
+### CBOR decimal fractions
+
+`write_cbor_decimal` encodes a finite operand as tag 4 with a preferred
+integer or bignum mantissa. A 42-byte buffer suffices. `read_cbor_decimal`
+accepts a single definite-length item with an exponent representable as
+a signed i32 scale and a signed 256-bit coefficient. Indefinite arrays
+and strings, wider bignums, special values and trailing items are rejected.

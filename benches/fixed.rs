@@ -269,6 +269,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Rounding::HalfEven,
         )
     });
+    {
+        let mut buf = [0u8; 32];
+        let x = Numeric::<76, 2>::MIN;
+        let codec = decimal::ArrowDecimal::new(32, 76, 2, decimal::ByteOrder::Little)?;
+        codec.write(black_box(&x), &mut buf)?;
+        let original = buf;
+        measure("Arrow Decimal256 write", || {
+            codec
+                .write(black_box(&x), &mut buf)
+                .map(|()| black_box(buf))
+        });
+        measure("Arrow Decimal256 read", || codec.read(black_box(&original)));
+    }
+    {
+        let mut buf = [0; 32];
+        let codec = decimal::ParquetDecimal::new(decimal::ParquetStorage::Bytes, 76, 2)?;
+        let x = Numeric::<76, 2>::MIN;
+        let mut original = [0; 32];
+        let bytes = codec.write(&x, &mut original)?;
+        measure("Parquet bytes write", || {
+            codec
+                .write(black_box(&x), black_box(&mut buf))
+                .map(|b| black_box(b).len())
+        });
+        measure("Parquet bytes read", || codec.read(black_box(bytes)));
+    }
+    {
+        let mut buf = [0; 42];
+        let mut original = [0; 42];
+        let x = Scaled256::MIN;
+        let bytes = decimal::write_cbor_decimal(&x, &mut original)?;
+        measure("CBOR tag 4 write", || {
+            decimal::write_cbor_decimal(black_box(&x), black_box(&mut buf))
+                .map(|b| black_box(b).len())
+        });
+        measure("CBOR tag 4 read", || {
+            decimal::read_cbor_decimal(black_box(bytes))
+        });
+    }
     compare!(Compact64);
     compare!(Scaled96);
     compare!(Fixed64<2>);

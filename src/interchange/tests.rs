@@ -230,6 +230,13 @@ fn divide128_rounding() {
         (low, 2 * low),
         (3 * low, 2 * low),
         (low - 1, low),
+        (1, max),
+        (max, 1),
+        (max, 9999),
+        (max, 10000),
+        (2 * low + 1, 2),
+        (2 * low + 1, 20000),
+        (2 * low + 3, 20000),
         (low, low - 1),
         (low, 3 * low),
         (2 * low + 1, 4 * low),
@@ -265,6 +272,60 @@ fn divide128_rounding() {
                 }
             }
         }
+    }
+}
+
+/// Exercise each possible number of removable zeros at both shifts.
+/// The exact shortcut includes Emin and Etop and defers beyond them.
+#[test]
+fn exact_division_preferred_exponent() {
+    use super::{Bid128, Decoded, Dpd128};
+
+    let f = Bid128::FORMAT;
+    let low = 10u128.pow(33);
+    let emin = 1 - f.emax;
+    for zeros in 0..=33 {
+        let factor = 10u128.pow(zeros);
+        let above = low + factor;
+        let below = if zeros == 33 { low } else { above };
+        for (x, y, coeff, shift) in [
+            (above, low, above / factor, 33),
+            (below, 2 * low, 5 * below / factor, 34),
+        ] {
+            let places = shift - i64::from(zeros);
+            for e in [emin - 1, emin, 0, f.etop(), f.etop() + 1] {
+                let a = Decoded::finite(true, x, e.min(f.etop()));
+                let b = Decoded::finite(false, y, a.exp - e - places);
+                let mode = Rounding::HalfEven;
+                let direct = f.divide128(a, b, mode);
+                assert_eq!(direct.is_some(), (emin..=f.etop()).contains(&e));
+                if let Some((v, flags)) = direct {
+                    assert_eq!(
+                        (v.neg, v.coeff, v.exp, flags),
+                        (true, coeff, e, Status::EMPTY)
+                    );
+                }
+                let (w, flags) = f.round_quotient(a, b, mode);
+                let bid = Bid128::encode(a).div_round(Bid128::encode(b), mode);
+                let dpd = Dpd128::encode(a).div_round(Dpd128::encode(b), mode);
+                assert_eq!(
+                    (bid.0.to_bits(), bid.1),
+                    (Bid128::encode(w).to_bits(), flags)
+                );
+                assert_eq!(
+                    (dpd.0.to_bits(), dpd.1),
+                    (Dpd128::encode(w).to_bits(), flags)
+                );
+            }
+        }
+        // Existing trailing zeros at the preferred exponent must survive.
+        let a = Decoded::finite(false, factor, -3);
+        let b = Decoded::finite(true, 1, 2);
+        let got = f.divide128(a, b, Rounding::Up);
+        assert_eq!(
+            got.map(|(v, s)| (v.neg, v.coeff, v.exp, s)),
+            Some((true, factor, -5, Status::EMPTY))
+        );
     }
 }
 

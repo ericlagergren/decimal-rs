@@ -25,7 +25,13 @@ pub(crate) fn ten(n: usize) -> BigUint {
     }
 
     // Avoid repeated general-purpose exponentiation by squaring for 2^n.
-    BigUint::from(5u8).pow(n as u32) << n
+    num_traits::Pow::pow(BigUint::from(5u8), n) << n
+}
+
+/// Each removable decimal zero needs a factor of two. A bit count
+/// can exceed usize even when the limb array fits in memory.
+fn strip_limit(twos: u64, limit: usize) -> usize {
+    usize::try_from(twos).unwrap_or(usize::MAX).min(limit)
 }
 
 impl From<BigUint> for Coeff {
@@ -286,7 +292,7 @@ impl Coeff {
             Large(n) => {
                 let mut i = 0;
                 // Test blocks from largest to smallest for long runs of trailing zeros.
-                let max = limit.min(n.trailing_zeros().unwrap_or(0) as usize);
+                let max = strip_limit(n.trailing_zeros().unwrap_or(0), limit);
                 if max != 0 {
                     for bit in (0..=max.ilog2()).rev() {
                         let k = 1usize << bit;
@@ -306,5 +312,29 @@ impl Coeff {
                 i
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BigUint, Coeff, Small, strip_limit, ten};
+
+    #[test]
+    fn binary_zero_count_can_exceed_a_word() {
+        // Simulate the count without constructing a 512 MiB coefficient.
+        for twos in [1u64 << 32, (1u64 << 32) + 1, u64::MAX] {
+            assert_eq!(strip_limit(twos, 73), 73);
+            assert_eq!(strip_limit(twos, 0), 0);
+        }
+        assert_eq!(strip_limit(17, 73), 17);
+    }
+
+    #[test]
+    fn strip_across_multiple_limbs() {
+        let mut n = Coeff::from(BigUint::from(10u8).pow(150) * 8u8);
+        assert_eq!(n.strip(73), 73);
+        assert_eq!(n, Coeff::from(ten(77) * 8u8));
+        assert_eq!(n.strip(100), 77);
+        assert_eq!(n, Small(8));
     }
 }

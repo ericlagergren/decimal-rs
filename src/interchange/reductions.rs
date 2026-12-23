@@ -203,6 +203,9 @@ accumulator!(
     /// The empty IEEE sum is +0. Cancellation gives -0 under Floor.
     /// A sum of only negative zeros preserves that sign in every mode.
     ///
+    /// Decimal256 stores 174,768 signed 64-bit bins inline (about 1.33 MiB).
+    /// Allow additional stack space for temporaries and copies.
+    ///
     /// ```
     /// use decimal::{Bid64, ExactSum, Rounding};
     /// let mut sum = ExactSum::<Bid64>::new();
@@ -216,8 +219,9 @@ accumulator!(
 );
 accumulator!(
     /// Exact sum of finite products. Neither products nor partial sums
-    /// are rounded. Storage is inline and depends on the format. The largest
-    /// workspace, decimal128, uses 1,371 signed 64-bit bins plus metadata.
+    /// are rounded. Storage is inline and depends on the format. Decimal128
+    /// uses 1,371 signed 64-bit bins. Decimal256 uses 349,535 (about 2.67 MiB),
+    /// which can exceed a thread's stack even before temporaries and copies.
     ExactDot, Dot, DOT
 );
 
