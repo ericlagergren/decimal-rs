@@ -108,6 +108,11 @@ test = true
 harness = false
 
 [[example]]
+name = "clock_drift"
+test = true
+required-features = ["alloc"]
+
+[[example]]
 name = "dotnet"
 test = true
 harness = false
@@ -138,6 +143,10 @@ harness = false
 name = "toolpath"
 test = true
 harness = false
+
+[[example]]
+name = "usage_invoice"
+test = true
 
 [[example]]
 name = "vwap"

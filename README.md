@@ -98,7 +98,15 @@ assert_eq!(y.to_bits(), [12340, 0, 0, 0x8003_0000]);
 
 ## Runnable examples
 
-From the repository root, use the name in the first column with `cargo run --example`.
+For programs that accept a file or stdin, see the [batch reports](examples/README.md).
+Run these from the repository root with the included sample data.
+
+```sh
+cargo run --example usage_invoice
+cargo run --features alloc --example clock_drift
+```
+
+For shorter examples, use the name in the first column with `cargo run --example`.
 
 | Example | Features | What it demonstrates |
 | --- | --- | --- |
