@@ -288,7 +288,7 @@ impl Decimal {
     /// Iterate the coefficient from the leading digit.
     pub fn digits(&self) -> alloc::vec::IntoIter<u8> {
         if self.is_finite() {
-            self.coefficient().to_radix_be(10).into_iter()
+            self.coeff.as_big().to_radix_be(10).into_iter()
         } else {
             Vec::new().into_iter()
         }
@@ -335,6 +335,9 @@ impl Decimal {
         }
         if self.exp > 0 {
             return Some(false);
+        }
+        if self.exp == 0 {
+            return Some(self.coeff.odd());
         }
         let (q, lost, _) = self.coeff.discard(-self.exp, false);
         if lost { None } else { Some(q.odd()) }
