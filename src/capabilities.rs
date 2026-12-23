@@ -216,6 +216,24 @@ pub trait DecimalInterchange:
         x: &impl DecimalOperand,
         mode: Rounding,
     ) -> Result<(Self, Status), ConversionError>;
+    /// Parse with an explicit rounding mode and observable flags.
+    ///
+    /// # Errors
+    ///
+    /// Rejects malformed input and unsupported exponents or payloads.
+    fn parse_round(s: &str, mode: Rounding) -> Result<(Self, Status), crate::ParseError>;
+    /// Parse an exact numerical value.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid input, overflow and inexact values.
+    fn parse_exact(s: &str) -> Result<Self, ConversionError>;
+    /// Parse while preserving both value and exponent.
+    ///
+    /// # Errors
+    ///
+    /// Also rejects exact adjustments to the exponent.
+    fn parse_quantum(s: &str) -> Result<Self, ConversionError>;
     /// Addition with rounding and flags.
     fn add_round(
         self,
@@ -454,6 +472,16 @@ macro_rules! floating {
                 mode: Rounding,
             ) -> Result<(Self, Status), ConversionError> {
                 Self::try_from_with_status(x, mode)
+            }
+
+            fn parse_round(s: &str, mode: Rounding) -> Result<(Self, Status), crate::ParseError> {
+                Self::parse_round(s, mode)
+            }
+            fn parse_exact(s: &str) -> Result<Self, ConversionError> {
+                Self::parse_exact(s)
+            }
+            fn parse_quantum(s: &str) -> Result<Self, ConversionError> {
+                Self::parse_quantum(s)
             }
 
             fn add_round(

@@ -144,6 +144,20 @@ macro_rules! width {
             paired(&format!("{bits},{case},sin_cos"), bid, dpd);
         }
 
+        for (case, s) in [("exact", $full), ("tail", concat!($full, "501"))] {
+            let bid = || <$bid>::parse_round(black_box(s), decimal::Rounding::HalfEven);
+            let dpd = || <$dpd>::parse_round(black_box(s), decimal::Rounding::HalfEven);
+            let (b, bf) = bid()?;
+            let (d, df) = dpd()?;
+            assert_eq!((b.to_bits(), bf), (d.to_bid_bits(), df));
+            paired(&format!("{bits},{case},parse_round"), bid, dpd);
+            paired(
+                &format!("{bits},{case},parse_exact"),
+                || <$bid>::parse_exact(black_box(s)),
+                || <$dpd>::parse_exact(black_box(s)),
+            );
+        }
+
         // Both inputs have at most three digits. Even decimal32
         // represents their product exactly with the input quantum sum.
         let (x, y) = ("-9.97".parse::<$bid>()?, "8.93".parse::<$bid>()?);
