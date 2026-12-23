@@ -57,8 +57,12 @@ eight unrelated conditions and the two reserved bits stay clear.
 | Underflow | Tiny before rounding and inexact |
 | Overflow | Rounded magnitude outside the finite range, including carry past the largest finite coefficient |
 
-For fixed scales, the contract covers every i64 exponent and u8 scale, both
-signs, all modes and exact conversion. An oversized quotient takes precedence
+For fixed scales, the contract covers every i64 exponent and signed i32 scale, both
+signs, all modes and exact conversion. The specification forms the sum
+of the exponent and scale in mathematical integers. The code checks both
+bounds before addition, including extreme inputs whose sum would overflow
+i64 in either direction. This covers the sign-extended i16 fixed scales,
+the i32 runtime scales and the 0 through 28 scale of DotNetDecimal. An oversized quotient takes precedence
 over inexactness. If the quotient fits, exact conversion rejects a nonzero
 remainder with `Inexact`. Rounded conversion checks for overflow again on the
 increment. `Value::scaled` returns an unsigned magnitude or a conversion error.

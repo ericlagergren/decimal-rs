@@ -55,17 +55,6 @@ pub(crate) fn signed(n: u128, neg: bool) -> Result<i128, ConversionError> {
     Ok(if neg { -v } else { v })
 }
 
-/// Shift the quantum before using the common integer rounding kernel.
-/// Saturation only affects exponents already outside the meaningful range.
-pub(super) fn at_scale(
-    mut v: Value,
-    scale: i32,
-    mode: Option<Rounding>,
-) -> Result<u128, ConversionError> {
-    v.e = v.e.saturating_add(i64::from(scale));
-    v.scaled(0, mode)
-}
-
 /// Divide compact magnitudes and report zero divisors or rounding overflow.
 #[inline]
 fn quick(a: u128, b: u128, neg: bool, mode: Rounding) -> Result<u128, ConversionError> {
@@ -240,7 +229,7 @@ macro_rules! fixed {
 
             /// Narrow a bounded result directly to the destination scale.
             pub(crate) fn fit(v: Value, r: Option<Rounding>) -> Result<Self, ConversionError> {
-                Self::narrow(signed(at_scale(v, i32::from(S), r)?, v.neg)?)
+                Self::narrow(signed(v.scaled(i32::from(S), r)?, v.neg)?)
             }
 
             #[cfg(feature = "alloc")]
