@@ -39,6 +39,12 @@ pub(crate) const fn scale_256(m: Wide, n: u32) -> Wide {
     Wide::from_limbs(accumulate::scale(m.into_limbs(), n))
 }
 
+/// Divide a wide magnitude by one nonzero limb and retain the remainder.
+pub(crate) const fn div_small(m: Wide, d: u64) -> (Wide, u64) {
+    let (q, r) = limbs::divide(m.into_limbs(), d);
+    (Wide::from_limbs(q), r)
+}
+
 /// Decimal units digit for directed rounding.
 pub(crate) const fn last_digit(m: Wide) -> u8 {
     limbs::divide(m.into_limbs(), 10).1 as u8

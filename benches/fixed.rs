@@ -73,6 +73,19 @@ fn scaled_division() {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     scaled_division();
     let x = "123.45".parse::<d64>()?;
+    measure("d64 digit at", || black_box(x).digit_at(-2));
+    measure("d64 digits", || {
+        black_box(x).digits().map(u32::from).sum::<u32>()
+    });
+    measure("Scaled128 precision scale", || {
+        black_box(Scaled128::new(12000, 4)).fits_precision_scale(7, 2)
+    });
+    measure("Fixed256 digits", || {
+        black_box(Fixed256::<0>::MIN)
+            .digits()
+            .map(u32::from)
+            .sum::<u32>()
+    });
     let y = "2.50".parse::<d64>()?;
     let m = "9.999999999999999e384".parse::<d64>()?;
     measure("d32 add", || black_box(d32::ONE) + black_box(d32::ONE));
