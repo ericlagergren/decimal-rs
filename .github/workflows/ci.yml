@@ -51,17 +51,8 @@ jobs:
               exit 1
             fi
           done
-      - run: cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
-      - name: Lint each combination without workspace feature unification
-        run: |
-          for features in "" alloc std serde alloc,std alloc,serde std,serde alloc,std,serde; do
-            cargo clippy --locked -p decimal --all-targets --no-default-features --features "$features" -- -D warnings
-          done
-      - name: Lint standalone client configurations
-        run: |
-          cargo clippy --locked --manifest-path tools/noalloc/Cargo.toml --release --target wasm32-unknown-unknown -- -D warnings
-          cargo clippy --locked --manifest-path tools/noalloc/Cargo.toml --release --features serde --target wasm32-unknown-unknown -- -D warnings
-          cargo clippy --locked --manifest-path tools/noalloc/Cargo.toml --release --features count -- -D warnings
+      - name: Deny lint warnings across all feature combinations and standalone clients
+        run: tools/lint.sh
       - name: Link the default build without std or an allocator
         run: |
           cargo build --manifest-path tools/noalloc/Cargo.toml --locked --release --target wasm32-unknown-unknown

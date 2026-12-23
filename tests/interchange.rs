@@ -28,6 +28,8 @@ fn native_words() {
             assert_eq!(x, x.canonical());
             assert_ne!(raw, raw.canonical());
             assert_eq!(Dpd::from(x), raw);
+            assert_eq!(<$bid>::from(raw).to_bits(), x.to_bid_bits());
+            assert_eq!(Dpd::from(<$bid>::from(raw)), raw.canonical());
             assert_eq!((-x).abs().to_bits(), x.to_bits());
             assert_eq!(x.copy_sign(<$dpd>::NEG_INFINITY).to_bits(), (-x).to_bits());
             assert_eq!(

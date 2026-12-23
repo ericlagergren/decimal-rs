@@ -119,6 +119,20 @@ macro_rules! dpd {
             }
         }
 
+        impl From<Dpd<$t>> for $decimal {
+            /// Transcode to canonical BID, preserving the sign and quantum.
+            fn from(raw: Dpd<$t>) -> Self {
+                raw.decode()
+            }
+        }
+
+        impl From<$decimal> for Dpd<$t> {
+            /// Transcode to canonical DPD, preserving the sign and quantum.
+            fn from(x: $decimal) -> Self {
+                Self::from_bid(x)
+            }
+        }
+
         impl From<Dpd<$t>> for $numeric {
             fn from(raw: Dpd<$t>) -> Self {
                 raw.numeric()
@@ -135,6 +149,7 @@ macro_rules! dpd {
             fn bounded(&self) -> Option<crate::interchange::Decoded> {
                 Some(self.numeric().fields())
             }
+
             #[cfg(feature = "alloc")]
             fn as_decimal(&self) -> Cow<'_, Decimal> {
                 Cow::Owned(self.numeric().to_decimal())

@@ -109,6 +109,8 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   `with_sign`, `is_sign_negative` and unary negation. Sign changes preserve
   redundant encodings. Call `numeric()` to keep the same DPD bits with
   numeric semantics, or `decode()` to convert to canonical BID.
+  `From` works in both directions for either matching numeric type.
+  Going through BID canonicalizes the word.
 
 [Rounding](src/midpoint.rs) has eight modes, `HalfEven`, `HalfUp`, `HalfDown`,
 `Down`, `Up`, `Ceiling`, `Floor` and `ZeroFiveUp`.

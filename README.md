@@ -215,7 +215,8 @@ in `rust-nightly.txt` for crate-level import grouping.
 ```sh
 rustup toolchain install "$(cat rust-nightly.txt)" --profile minimal --component rustfmt
 tools/fmt.sh --check
-cargo clippy --workspace --locked --all-features --all-targets -- -D warnings
+rustup target add wasm32-unknown-unknown
+tools/lint.sh
 ```
 
 ```sh
@@ -223,6 +224,7 @@ cargo test --locked --all-features
 cargo test --locked
 cargo test --locked --features alloc
 cargo bench --bench fixed
+cargo bench --bench interchange
 cargo run --features alloc --example amount
 cargo bench --features alloc --bench decimal
 cargo doc --no-deps --all-features --open

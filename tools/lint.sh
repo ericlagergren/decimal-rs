@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Run from the workspace root with the wasm32-unknown-unknown target installed.
+set -euo pipefail
+
+export CARGO_BUILD_WARNINGS=deny
+export CARGO_TERM_COLOR=never
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+
+# Some Cargo diagnostics, including unused manifest keys, still exit
+# successfully even with build.warnings=deny. Check their headers too.
+lint() {
+  cargo clippy --locked "$@" -- -D warnings 2>&1 | tee "$log"
+  if grep -Eq '^warning(:|\[)' "$log"; then
+    echo "Unexpected warning from cargo clippy $*" >&2
+    exit 1
+  fi
+}
+
+lint --workspace --all-features --all-targets
+
+# The comparison package enables alloc through feature unification.
+# Build the library separately to check each combination on its own.
+for features in "" alloc std serde alloc,std alloc,serde std,serde alloc,std,serde; do
+  lint -p decimal --all-targets --no-default-features --features "$features"
+done
+
+client=(--manifest-path tools/noalloc/Cargo.toml --release)
+lint "${client[@]}" --target wasm32-unknown-unknown
+lint "${client[@]}" --target wasm32-unknown-unknown --features serde
+lint "${client[@]}" --features count
