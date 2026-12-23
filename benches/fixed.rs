@@ -3,8 +3,8 @@
 use std::{hint::black_box, time::Instant};
 
 use decimal::{
-    DecimalMath, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Rounding, Scaled96, Scaled128,
-    d32, d64, d128,
+    DecimalMath, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Rounding, Scaled96,
+    Scaled128, d32, d64, d128,
 };
 
 fn measure<T: core::fmt::Debug>(name: &str, mut f: impl FnMut() -> T) {
@@ -67,6 +67,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("Scaled128 mul", || black_box(a).try_mul(&black_box(b)));
     measure("Scaled128 div", || black_box(a).try_div(&black_box(b)));
     measure("Scaled128 fma", || {
+        black_box(a).try_mul_add(&black_box(b), &black_box(a))
+    });
+    let a =
+        "3.141592653589793238462643383279502884197169399375105820974944".parse::<Fixed256<60>>()?;
+    let b = "2.125".parse::<Fixed256<60>>()?;
+    measure("Fixed256 add", || black_box(a).try_add(&black_box(b)));
+    measure("Fixed256 mul", || black_box(a).try_mul(&black_box(b)));
+    measure("Fixed256 div", || black_box(a).try_div(&black_box(b)));
+    measure("Fixed256 sqrt", || black_box(a).try_sqrt());
+    measure("Fixed256 fma", || {
         black_box(a).try_mul_add(&black_box(b), &black_box(a))
     });
     let x = Fixed32::<2>::from_raw(12345);

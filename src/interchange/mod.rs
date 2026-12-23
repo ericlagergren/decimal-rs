@@ -313,7 +313,12 @@ macro_rules! interchange {
                     }
                     return Ok(Self::result((x, Status::EMPTY)).0);
                 }
-                let (v, f) = Self::result(Self::FORMAT.round(x.wide(), Rounding::HalfEven));
+                Self::exact_finite(x.wide())
+            }
+
+            /// Preserve the preferred quantum until the format requires a shift.
+            pub(crate) fn exact_finite(x: crate::bounded::Value) -> Result<Self, ConversionError> {
+                let (v, f) = Self::result(Self::FORMAT.round(x, Rounding::HalfEven));
                 if f.contains(Status::OVERFLOW) {
                     Err(ConversionError::Range)
                 } else if f.contains(Status::INEXACT) {
