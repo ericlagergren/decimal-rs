@@ -56,7 +56,7 @@ mod wide;
 #[doc(inline)]
 pub use dotnet::DotNetDecimal;
 pub use postgres::PostgresNumeric;
-pub use scaled::{Scaled96, Scaled128};
+pub use scaled::{Compact64, Scaled96, Scaled128};
 pub use scaled256::Scaled256;
 pub use wide::Fixed256;
 

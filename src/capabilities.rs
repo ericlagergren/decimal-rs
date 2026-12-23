@@ -3,9 +3,9 @@
 use core::cmp::Ordering;
 
 use crate::{
-    Bid32, Bid64, Bid128, ConversionError, DecimalArithmetic, DecimalConvert, DecimalOperand,
-    DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Kind,
-    Rounding, Scaled96, Scaled128, Scaled256, Status,
+    Bid32, Bid64, Bid128, Compact64, ConversionError, DecimalArithmetic, DecimalConvert,
+    DecimalOperand, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128,
+    Fixed256, Kind, Rounding, Scaled96, Scaled128, Scaled256, Status,
     bounded::{Value, Wide},
     interchange::Decoded,
 };
@@ -687,6 +687,7 @@ macro_rules! fixed {
 fixed!(Fixed32<S>, S, checked_mul, checked_div);
 fixed!(Scaled96, runtime, checked_mul, checked_div);
 fixed!(Scaled128, runtime, checked_mul, checked_div);
+fixed!(Compact64, runtime, checked_mul, checked_div);
 fixed!(Fixed64<S>, S, checked_mul, checked_div);
 fixed!(Fixed96<S>, S, checked_mul, checked_div);
 fixed!(Fixed128<S>, S, checked_mul, checked_div);
