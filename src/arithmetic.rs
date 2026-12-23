@@ -164,6 +164,20 @@ impl Context {
         if y.coeff == Small(1) {
             return self.finish(D::raw(neg, x.coeff.clone(), exp), false);
         }
+        if let Small(d) = y.coeff {
+            if let Some((q, places)) = x.coeff.terminating(d) {
+                return self.finish(D::raw(neg, q, exp - i64::from(places)), false);
+            }
+        } else if let (crate::Coeff::Large(a), crate::Coeff::Large(b)) = (&x.coeff, &y.coeff) {
+            // For high precision, try a single unscaled division before
+            // constructing a much larger scaled dividend.
+            if self.p >= 128 && a >= b {
+                let (q, r) = a.div_rem(b);
+                if r == BigUint::ZERO {
+                    return self.finish(D::raw(neg, q.into(), exp), false);
+                }
+            }
+        }
         if self.exact {
             let (mut a, mut b) = (x.coefficient(), y.coefficient());
             let g = a.gcd(&b);

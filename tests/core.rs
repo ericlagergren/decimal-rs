@@ -397,3 +397,52 @@ fn invalid_product_precedes_fma_addend_and_div_rem_unions_flags() {
     assert!(c.rem(&D::ONE, &D::ZERO).is_nan());
     assert_eq!(c.clear_status(), S::INVALID_OPERATION);
 }
+
+#[test]
+fn digit_boundaries_and_binary_divisors() {
+    for k in 0..=128 {
+        let n = BigUint::from(1u8) << k as usize;
+        for coeff in [&n - 1u8, n.clone(), &n + 1u8] {
+            let v = D::from(coeff.clone());
+            assert_eq!(v.precision(), coeff.to_string().len());
+        }
+    }
+    for k in [1usize, 3, 39, 95, 127] {
+        let denominator = BigUint::from(1u8) << k;
+        let y = D::from(denominator);
+        for a in ["1.00", "-17", "99999999999999999999999999999999999999999"] {
+            let x = d(a);
+            let mut exact = Context::UNLIMITED;
+            let q = exact.div(&x, &y);
+            assert_eq!(exact.mul(&q, &y), x);
+            assert!(exact.status().is_empty());
+            for p in [1, 7, 16, 34, 80, 128] {
+                let mut c = Context::new(p).unwrap();
+                let mut r = c;
+                assert_eq!(c.div(&x, &y).to_string(), r.round(&q).to_string());
+                assert_eq!(c.status(), r.status());
+            }
+        }
+    }
+}
+
+#[test]
+fn directed_tiny_angles_keep_the_cubic_correction() {
+    let mut c = Context::new(3).unwrap().with_rounding(R::Down);
+    let x = d("1.00000000000000000000000000000001E-10");
+    assert_eq!(c.sin(&x), d("9.99E-11"));
+    assert_eq!(c.atan(&x), d("9.99E-11"));
+    assert_eq!(c.atan2(&d("1E-100"), &D::ONE), d("9.99E-101"));
+    assert!(c.status().contains(S::INEXACT));
+}
+
+#[test]
+fn power_does_not_report_an_intermediate_clamp() {
+    let mut c = Context::new(7)
+        .unwrap()
+        .with_exponents(-6, 7)
+        .unwrap()
+        .with_clamp(true);
+    assert_eq!(c.pow(&d("4E+6"), &d("0.5")).to_string(), "2000.000");
+    assert_eq!(c.status(), S::INEXACT | S::ROUNDED);
+}

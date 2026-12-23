@@ -11,7 +11,7 @@ pub(crate) enum Coeff {
 }
 use Coeff::*;
 
-const POW10: [u128; 39] = {
+pub(crate) const POW10: [u128; 39] = {
     let mut p = [1; 39];
     let mut i = 1;
     while i < 39 {
@@ -20,6 +20,16 @@ const POW10: [u128; 39] = {
     }
     p
 };
+#[inline]
+pub(crate) fn compact_digits(v: u128) -> usize {
+    // Estimate the decimal length from the binary length, then
+    // correct against a single power of ten. As in rdfp, setting
+    // the low bit handles zero without crossing a power of ten.
+    let v = v | 1;
+    let k = (((128 - v.leading_zeros()) * 1233) >> 12) as usize;
+    k + usize::from(v >= POW10[k])
+}
+
 pub(crate) fn ten(n: usize) -> BigUint {
     if n < 39 {
         return POW10[n].into();
@@ -58,10 +68,10 @@ impl Coeff {
             Large(v) => v.clone(),
         }
     }
+    #[inline]
     pub fn digits(&self) -> usize {
         match self {
-            Small(0) => 1,
-            Small(v) => v.ilog10() as usize + 1,
+            Small(v) => compact_digits(*v),
             Large(v) => {
                 // floor(log10(2) * 2^48). The estimate for the top bit is at most one digit low.
                 let d = (((v.bits() - 1) as u128 * 84732411018727) >> 48) as usize + 1;
@@ -98,7 +108,11 @@ impl Coeff {
                 return Small(z);
             }
         }
-        (self.big() + b.big()).into()
+        match (self, b) {
+            (Large(n), Small(m)) | (Small(m), Large(n)) => Large(n + *m),
+            (Large(n), Large(m)) => Large(n + m),
+            _ => (self.big() + b.big()).into(),
+        }
     }
     pub fn sub(&self, b: &Self) -> Self {
         if let (Small(x), Small(y)) = (self, b) {
@@ -112,7 +126,69 @@ impl Coeff {
                 return Small(z);
             }
         }
-        (self.big() * b.big()).into()
+        match (self, b) {
+            (Large(n), Small(m)) | (Small(m), Large(n)) => {
+                if *m == 0 {
+                    Small(0)
+                } else if let Ok(m) = u64::try_from(*m) {
+                    Large(n * m)
+                } else {
+                    Large(n * *m)
+                }
+            }
+            (Large(n), Large(m)) => Large(n * m),
+            _ => (self.big() * b.big()).into(),
+        }
+    }
+    // Try an exact quotient without allocating the requested precision.
+    // After common factors cancel, a finite decimal denominator has only
+    // twos and fives. The binary case can use a shift instead of a gcd.
+    pub fn terminating(&self, d: u128) -> Option<(Self, u32)> {
+        debug_assert!(d != 0);
+        let k = d.trailing_zeros();
+        if !d.is_power_of_two() {
+            let Small(n) = self else { return None };
+            if (*n).is_multiple_of(d) {
+                return Some((Small(n / d), 0));
+            }
+            if !d.is_multiple_of(5) {
+                return None;
+            }
+            let common = u128::gcd(n, &d);
+            let (numerator, denominator) = (*n / common, d / common);
+            let twos = denominator.trailing_zeros();
+            let mut odd = denominator >> twos;
+            let mut fives = 0;
+            while odd.is_multiple_of(5) {
+                odd /= 5;
+                fives += 1;
+            }
+            if odd != 1 {
+                return None;
+            }
+            let places = twos.max(fives);
+            let factor = 5u128
+                .checked_pow(places - fives)?
+                .checked_mul(1u128 << (places - twos))?;
+            return Some((Small(numerator.checked_mul(factor)?), places));
+        }
+        match self {
+            Small(n) => {
+                let common = n.trailing_zeros().min(k);
+                let shift = k - common;
+                let m = (n >> common).checked_mul(5u128.checked_pow(shift)?)?;
+                Some((Small(m), shift))
+            }
+            Large(n) => {
+                let common = n.trailing_zeros().unwrap_or(0).min(u64::from(k)) as u32;
+                let shift = k - common;
+                let mut m = n >> common;
+                if shift > 0 {
+                    m *= BigUint::from(5u8).pow(shift);
+                }
+                Some((m.into(), shift))
+            }
+        }
     }
     // Generate the quotient in chunks when multiplying by 10^n would
     // overflow u128. Each remainder is strictly smaller than the divisor.

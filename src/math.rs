@@ -375,6 +375,9 @@ impl Context {
         if *y == D::new(5, 1) {
             let mut c = *self;
             c.flags = S::EMPTY;
+            // Padding to the full power precision already places the result
+            // below Etop. Do not signal a clamp on the intermediate root.
+            c.clamp = false;
             let mut z = c.sqrt_with(x, self.rounding);
             if z.is_finite() && !z.is_zero() {
                 let add = (self.p - z.precision()).min((z.exp - self.etiny()) as usize);
@@ -535,7 +538,11 @@ impl Context {
             return if kind == Cos { D::ONE } else { x.clone() };
         }
         let adj = x.adjusted();
-        if adj < -(self.p as i64) - 4 && kind != Acos {
+        // For tiny x, |f(x) - x| < |x|^3 for these odd functions.
+        // Only substitute a signed sticky tail if that bound lies below
+        // the input quantum. A long mantissa can straddle a boundary.
+        let below_quantum = 3 * (adj + 1) <= x.exp;
+        if adj < -(self.p as i64) - 4 && kind != Acos && (kind == Cos || below_quantum) {
             // The first correction is too small to affect the retained digits
             // except at a boundary. Retain its sign for directed rounding.
             let base = if kind == Cos { D::ONE } else { x.clone() };
@@ -554,7 +561,14 @@ impl Context {
         let extra = match kind {
             Sin | Cos | Tan => adj.unsigned_abs().saturating_add(x.precision() as u64),
             Asin | Acos => x.precision() as u64 + (-adj).max(0).min(self.p as i64 + 5) as u64,
-            Atan => (-adj).max(0) as u64,
+            Atan => {
+                (-adj).max(0) as u64
+                    + if below_quantum {
+                        0
+                    } else {
+                        x.precision() as u64
+                    }
+            }
         };
         let Some(w) = self.math_work(extra.min(100001) as usize) else {
             return D::NAN;
@@ -630,7 +644,10 @@ impl Context {
                 if ratio.adjusted() > w.places as i64 || ratio.is_infinite() {
                     &pi / 2
                 } else if ratio.adjusted() < -(w.places as i64) && !x.neg {
-                    return self.div(y, x);
+                    if c.status().contains(S::INEXACT) {
+                        return self.div(y, x);
+                    }
+                    return self.atan(&ratio.with_sign(y.neg));
                 } else {
                     w.atan_pos(w.fixed(&ratio), &pi)
                 }

@@ -328,6 +328,16 @@ impl Context {
             }
             return x;
         }
+        // ceil(log10(2) * 2^48) gives an upper bound. If every
+        // possible digit count fits, avoid building a large power of ten.
+        if !sticky && x.exp >= self.emin && x.exp <= self.etop() {
+            if let crate::Coeff::Large(n) = &x.coeff {
+                let upper = ((u128::from(n.bits()) * 84_732_411_018_728) >> 48) as i64 + 1;
+                if upper <= self.p as i64 && x.exp + upper - 1 <= self.emax {
+                    return x;
+                }
+            }
+        }
         let digits = x.precision() as i64;
         let mut adjusted = x.exp + digits - 1;
         let tiny = adjusted < self.emin;

@@ -144,3 +144,13 @@ fn signed_magnitudes() {
         assert_eq!(m < 0, neg && n != 0);
     }
 }
+
+#[kani::proof]
+fn compact_digits() {
+    let x: u128 = kani::any();
+    let digits = crate::coeff::compact_digits(x);
+    assert!((1..=39).contains(&digits));
+    // These are the defining inequalities for the base-ten digit count.
+    assert!(digits == 1 || x >= crate::coeff::POW10[digits - 1]);
+    assert!(digits == 39 || x < crate::coeff::POW10[digits]);
+}

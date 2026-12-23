@@ -41,6 +41,8 @@ if not differences or sum(map(int, re.findall(r'": (\d+)', summary))) != len(dif
     raise SystemExit("incomplete failure log")
 counts = Counter()
 unresolved = 0
+powers_checked = 0
+power_differences = 0
 with open(cases) as source:
     for tokens, p, e, lo, mode, clamp in vectors(source):
         index, op = tokens[:2]
@@ -58,6 +60,25 @@ with open(cases) as source:
         oracle = tokens[arrow + 1], flags(tokens[arrow + 2:])
         side = "Rust" if reference == rust else "decNumber" if reference == oracle else "neither"
         counts[side] += 1
+        # Avoid using the power implementation to arbitrate disagreements
+        # about power. The stress generator uses small integers and 1/2.
+        if (op == "power" and args[0].is_finite() and args[0] and
+                os.getenv("PROFILE") == "stress"):
+            x, y = args
+            wide = d.Context(prec=2000, Emax=99999, Emin=-99999)
+            if y == d.Decimal("0.5"):
+                # These mismatches involve perfect squares. Require an
+                # exact root before using it as a reference.
+                wide.traps[d.Inexact] = True
+                expected = c.plus(wide.sqrt(x))
+            else:
+                wide.traps[d.Inexact] = True
+                product = d.Decimal(1)
+                for _ in range(abs(int(y))):
+                    product = wide.multiply(product, x)
+                expected = c.divide(d.Decimal(1), product) if y < 0 else c.plus(product)
+            powers_checked += 1
+            power_differences += int(expected != d.Decimal(rust[0]))
         # Only resolve a last-place math disagreement when flags match
         # and both direct and higher-precision libmpdec agree with Rust.
         ok = False
@@ -78,5 +99,7 @@ if differences:
     raise SystemExit("unmatched diagnostic")
 print(summary)
 print("libmpdec agrees with", dict(counts), "unresolved", unresolved)
-if unresolved or os.getenv("STRICT"):
+if powers_checked:
+    print("independent power checks", powers_checked, "numeric discrepancies", power_differences)
+if unresolved or power_differences or os.getenv("STRICT"):
     raise SystemExit(1)

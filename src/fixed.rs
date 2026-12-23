@@ -326,6 +326,12 @@ impl DotNetDecimal {
         let preferred = self.scale().saturating_sub(b.scale());
         let a = Small(self.coefficient());
         let d = Small(b.coefficient());
+        if let Some((Small(q), places)) = a.terminating(b.coefficient()) {
+            let scale = i32::from(self.scale()) - i32::from(b.scale()) + places as i32;
+            if (0..=28).contains(&scale) && q <= Self::MAX_COEFFICIENT {
+                return Self::new(neg, q, scale as u8);
+            }
+        }
         // An order estimate is at most one digit high. A 96-bit integer
         // has at most 29 decimal digits, so at most three scales need testing.
         let order =

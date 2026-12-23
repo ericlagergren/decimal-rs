@@ -181,3 +181,18 @@ product yields its own NaN before processing the addend. Combined division
 and remainder report both conditions for a nonzero finite dividend and
 zero divisor. The ordinary remainder operation still reports only invalid
 operation in that case.
+
+For the 152 finite, nonzero power inputs among the 741 stress disagreements,
+the triage tool also compared numerical values using exact repeated products,
+a single rounded reciprocal for negative powers, or a square root verified
+to be exact before rounding. All 152 matched numerically. This check does
+not adjudicate every flag or trailing zero. Seven next-toward results at
+precision one agreed on signed zero while all three implementations differed
+on conditions. The remaining three-way difference is a directed power with
+exponent one half.
+
+Separate directed-rounding tests found that a tiny argument with a long
+mantissa could cross a rounding boundary after subtracting its cubic
+correction. The short path now requires the correction to fall below
+the operand quantum. Tiny exact ratios in atan2 use atan, and raising to
+one half no longer leaks an intermediate square-root clamp.
