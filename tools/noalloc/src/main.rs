@@ -59,6 +59,11 @@ fn exercise<T: DecimalMath + Display + FromStr + fmt::LowerExp + fmt::UpperExp>(
     let _ = black_box(a.total_cmp_abs(&b));
     let _ = black_box(a.same_quantum(&b));
     let _ = black_box(a.is_integer());
+    let _ = black_box(a.try_split());
+    let _ = black_box(a.try_fract());
+    let _ = black_box(a.try_reduce());
+    let _ = black_box(a.try_significand());
+    let _ = black_box(a.try_to_ratio());
     let _ = black_box(a.digits().next_back());
     let _ = black_box(a.digit_at(-1));
     let _ = black_box(a.fits_precision_scale(4, 2));
