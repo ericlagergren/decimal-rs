@@ -17,7 +17,7 @@ pub(super) const fn product(a: Value, b: Value) -> Value {
 /// Compute the full aligned numerator if it fits. A missing result
 /// requests a wide retry. Only the rounded result can be out of range.
 #[inline]
-pub(super) const fn short(
+const fn short(
     a: i128,
     b: i128,
     c: i128,

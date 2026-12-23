@@ -387,8 +387,13 @@ macro_rules! fixed {
                 let a = i128::from(self.raw());
                 let b = i128::from(b.raw());
                 let c = i128::from(c.raw());
-                if let Some(sum) = products::short(a, b, c, d, mode) {
-                    return Self::narrow(sum?);
+                if let Some(sum) = a
+                    .checked_mul(b)
+                    .and_then(|p| p.checked_add(c.checked_mul(d)?))
+                {
+                    let neg = sum < 0;
+                    let m = quick(sum.unsigned_abs(), d as u128, neg, mode)?;
+                    return Self::narrow(signed(m, neg)?);
                 }
                 Self::narrow(wide_fma(a, b, c, d as u128, mode)?)
             }
