@@ -53,3 +53,50 @@ fn decimal_round_trip() -> Result<(), ConversionError> {
     assert_eq!(Decimal::from(y), Decimal::from(-160));
     Ok(())
 }
+
+#[test]
+fn negative_scale_rounding() -> Result<(), ConversionError> {
+    type T = Fixed128<-1>;
+    for r in [
+        Rounding::HalfEven,
+        Rounding::HalfUp,
+        Rounding::HalfDown,
+        Rounding::Up,
+        Rounding::Down,
+        Rounding::Floor,
+        Rounding::Ceiling,
+        Rounding::ZeroFiveUp,
+    ] {
+        for a in [0, 1, -1, 49, 50, 51, 55, 110, -110, i128::MAX, i128::MIN] {
+            for b in [-2, -1, 0, 1, 2, i128::MAX / 5, i128::MAX / 5 + 1, i128::MIN] {
+                let x = T::from_raw(a);
+                let y = T::from_raw(b);
+                // Fixed256 has enough room even for the scaled divisor.
+                let u = decimal::Fixed256::<-1>::try_from_exact(&x)?;
+                let v = decimal::Fixed256::<-1>::try_from_exact(&y)?;
+                let want = u.checked_div(v, r).and_then(|z| T::try_from_exact(&z));
+                assert_eq!(x.checked_div(y, r), want, "{a} / {b} ({r:?})");
+                let product = a
+                    .checked_mul(b)
+                    .and_then(|z| z.checked_mul(10))
+                    .map(T::from_raw)
+                    .ok_or(ConversionError::Range);
+                assert_eq!(x.checked_mul(y, r), product);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn oversized_factor() -> Result<(), ConversionError> {
+    type T = Fixed128<{ i16::MIN }>;
+    let a = T::from_raw(i128::MIN);
+    let z = T::from_raw(0);
+    assert_eq!(a.try_mul(&z)?, z);
+    assert_eq!(z.try_mul(&a)?, z);
+    assert_eq!(z.try_div(&z), Err(ConversionError::DivisionByZero));
+    assert_eq!(a.checked_div(T::from_raw(1), Rounding::Floor)?.raw(), -1);
+    assert_eq!(a.checked_div(a, Rounding::ZeroFiveUp)?.raw(), 1);
+    Ok(())
+}
