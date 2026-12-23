@@ -269,9 +269,11 @@ enabled, `Bid256`, `Dpd256`, `Scaled96`, `Scaled128` and `Scaled256` use
 runtime radian methods to preserve adaptive reduction for large exponents.
 Cargo feature unification can enable this path through another dependency.
 
-`try_erf`, `try_erfc` and `try_gamma` also support constant evaluation on
-all bounded types. The complementary error function uses up to 512
-continued-fraction levels. Large constant tables can be expensive to compile.
+For constant evaluation on bounded types use `const_try_erf`,
+`const_try_erfc` and `try_gamma`. At runtime, `try_erf` and `try_erfc` use
+a faster integer divider for Gaussian tails. Both paths evaluate the same
+continued fraction with up to 512 levels. Large constant tables can be
+expensive to compile.
 Trait calls and arbitrary-precision operations run at runtime.
 
 ```rust

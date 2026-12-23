@@ -85,6 +85,10 @@ representation. `try_powi` takes an `i32` and `try_sin_cos` returns a pair.
 | `DecimalTrig` | `try_pi`, `try_sin`, `try_cos`, `try_sin_cos`, `try_tan`, `try_asin`, `try_acos`, `try_atan`, `try_atan2` in radians. `try_sin_pi` and `try_cos_pi` in half-turns |
 | `DecimalHyperbolic` | `try_sinh`, `try_cosh`, `try_tanh`, `try_asinh`, `try_acosh`, `try_atanh` |
 
+For constant expressions, all bounded types expose `const_try_erf` and
+`const_try_erfc`. Use the ordinary `try_erf` and `try_erfc` methods at
+runtime. The inherent `try_gamma` works in both settings.
+
 The [format-specific traits](src/capabilities.rs) expose operations
 whose semantics depend on the representation.
 
