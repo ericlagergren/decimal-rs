@@ -377,3 +377,10 @@ digit recurrence, the bound from a maximal trial digit and preservation
 of the floor root under a fractional tail. These are arithmetic models.
 The correspondence to the Rust window traversal, quotient estimate
 and digit selection loops remains open.
+
+[ReductionWindow.lean](ReductionWindow.lean) models decimal256 storage
+growth with `alloc`. It checks that clipping and centering retain the
+union of the two ranges, copying preserves each bin's decimal weight,
+and the alignment, count and rounding guard digits fit. The model assumes
+successful memory reservation. The Rust tests compare adaptive storage
+with dense arrays and exercise full-span merges on a 128 KiB stack.

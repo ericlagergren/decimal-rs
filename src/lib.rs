@@ -5,7 +5,8 @@
 //! [`Dpd32`], [`Dpd64`], [`Dpd96`], [`Dpd128`], [`Dpd256`],
 //! [`Fixed32`], [`Fixed64`], [`Fixed96`], [`Fixed128`], [`Fixed256`], [`Numeric`],
 //! [`Scaled96`], [`Scaled128`], [`Compact64`], [`Scaled256`] and [`DotNetDecimal`]. Use [`Dpd`] to preserve raw densely packed encodings.
-//! Enable `alloc` for arbitrary precision and contexts. Enable `std` separately
+//! Enable `alloc` for arbitrary precision, contexts and adaptive decimal256
+//! storage in [`ExactSum`] and [`ExactDot`]. Enable `std` separately
 //! for standard library support. Enable `serde` for string serialization
 //! of all numeric types. Enable `num-traits` for numeric identities, bounds
 //! and fused multiply-add where supported.

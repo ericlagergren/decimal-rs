@@ -4,7 +4,14 @@
 
 use core::fmt::Debug;
 
-use self::sealed::Layout;
+use self::sealed::{Bins, Layout};
+#[cfg(feature = "alloc")]
+mod window;
+#[cfg(feature = "alloc")]
+use self::window::Window as Decimal256Bins;
+#[cfg(not(feature = "alloc"))]
+/// Allocator-free builds retain full inline capacity.
+type Decimal256Bins<const N: usize> = [i64; N];
 use crate::{
     Bid32, Bid64, Bid96, Bid128, Bid256, ConversionError, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256,
     Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Rounding, Status,
@@ -31,13 +38,41 @@ const fn accumulate(slot: &mut i64, add: i64) -> i64 {
 
 /// Internal shape of the two workspaces for a single input format.
 mod sealed {
-    use super::Debug;
+    use super::{ConversionError, Debug};
+
+    /// Logical indices refer to the complete format, even when only
+    /// part of the exponent range is materialized.
+    pub trait Bins: AsRef<[i64]> + AsMut<[i64]> + Clone + Debug {
+        /// Construct without allocating, including in const contexts.
+        const EMPTY: Self;
+        /// Logical index of the first stored bin.
+        fn first(&self) -> usize {
+            0
+        }
+        /// Occupied range with carry and rounding headroom, excluding spare capacity.
+        fn source(&self) -> (usize, &[i64]) {
+            (self.first(), self.as_ref())
+        }
+        /// Make room for a term starting at index and its carries.
+        fn prepare(&mut self, _index: usize) -> Result<(), ConversionError> {
+            Ok(())
+        }
+        /// Include the other accumulator's half-open range before merging.
+        fn cover(&mut self, _first: usize, _end: usize) -> Result<(), ConversionError> {
+            Ok(())
+        }
+    }
+
+    impl<const N: usize> Bins for [i64; N] {
+        const EMPTY: Self = [0; N];
+    }
+
     /// Bins are sized by exponent range, precision and the count bound.
     pub trait Layout {
         /// Storage for sums.
-        type Sum: AsMut<[i64]> + AsRef<[i64]> + Clone + Debug;
+        type Sum: Bins;
         /// Storage for exact products.
-        type Dot: AsMut<[i64]> + AsRef<[i64]> + Clone + Debug;
+        type Dot: Bins;
         /// Empty sum.
         const SUM: Self::Sum;
         /// Empty dot product.
@@ -65,7 +100,14 @@ struct State<B> {
     signs: u8,
 }
 
-impl<B: AsMut<[i64]> + AsRef<[i64]>> State<B> {
+impl<const N: usize> State<[i64; N]> {
+    /// Dense storage starts at the format's minimum exponent.
+    const fn mean_bins(&self) -> (&[i64], i64) {
+        (&self.bins, 0)
+    }
+}
+
+impl<B: Bins> State<B> {
     /// Start with all bins zero.
     const fn new(bins: B) -> Self {
         Self {
@@ -78,17 +120,22 @@ impl<B: AsMut<[i64]> + AsRef<[i64]>> State<B> {
 
     /// Align a complete finite coefficient and propagate only live carries.
     fn insert(&mut self, x: Value, low: i64) -> Result<(), ConversionError> {
-        self.len = self.len.checked_add(1).ok_or(ConversionError::Range)?;
+        let len = self.len.checked_add(1).ok_or(ConversionError::Range)?;
+        let offset = (x.e - low) as usize;
+        if !x.m.is_zero() {
+            self.bins.prepare(offset / 18)?;
+        }
+        self.len = len;
         self.quantum = self.quantum.min(x.e);
         self.signs |= if x.neg { 2 } else { 1 };
         if x.m.is_zero() {
             return Ok(());
         }
-        let offset = (x.e - low) as usize;
         // A decimal256 product can need 157 digits after alignment.
         // Split off the low bin before multiplying the shorter prefix.
         let shift = offset % 18;
-        let mut slots = self.bins.as_mut().iter_mut().skip(offset / 18);
+        let index = offset / 18 - self.bins.first();
+        let mut slots = self.bins.as_mut().iter_mut().skip(index);
         let mut m = if x.m.bit_len() > 450 && shift != 0 {
             let (prefix, low) = x.m.div_rem(ten(18 - shift));
             let digit = (low * ten(shift)).wrapping_to::<u64>() as i64;
@@ -118,16 +165,33 @@ impl<B: AsMut<[i64]> + AsRef<[i64]>> State<B> {
 
     /// Combine equal layouts. A count overflow leaves both states intact.
     fn merge(&mut self, other: &Self) -> Result<(), ConversionError> {
-        self.len = self
+        let len = self
             .len
             .checked_add(other.len)
             .ok_or(ConversionError::Range)?;
+        let (first, rhs) = other.bins.source();
+        self.bins.cover(first, first + rhs.len())?;
+        self.len = len;
         self.quantum = self.quantum.min(other.quantum);
         self.signs |= other.signs;
-        let mut carry = 0;
-        for (slot, rhs) in self.bins.as_mut().iter_mut().zip(other.bins.as_ref()) {
-            carry = accumulate(slot, *rhs + carry);
+        if rhs.is_empty() {
+            return Ok(());
         }
+        let skip = first - self.bins.first();
+        let mut slots = self.bins.as_mut().iter_mut().skip(skip);
+        let mut carry = 0;
+        for (digit, slot) in rhs.iter().zip(slots.by_ref()) {
+            carry = accumulate(slot, *digit + carry);
+        }
+        // The source can end before the destination. Propagate any
+        // remaining carry beyond the last source bin.
+        for slot in slots {
+            if carry == 0 {
+                break;
+            }
+            carry = accumulate(slot, carry);
+        }
+        debug_assert_eq!(carry, 0);
         Ok(())
     }
 
@@ -135,6 +199,7 @@ impl<B: AsMut<[i64]> + AsRef<[i64]>> State<B> {
     /// (at least 91 digits when a bin is discarded) and a sticky bit.
     /// Every destination needs at most 77 digits plus a guard digit.
     fn finish(mut self, low: i64, mode: Rounding) -> Value {
+        let low = low + 18 * self.bins.first() as i64;
         let bins = self.bins.as_mut();
         let Some(high) = bins.iter().rev().find(|v| **v != 0) else {
             let neg = self.signs == 2 || (self.signs == 3 && mode == Rounding::Floor);
@@ -180,7 +245,7 @@ macro_rules! accumulator {
             fn default() -> Self { Self::new() }
         }
         impl<T: Accumulate> $name<T> {
-            /// Start an empty accumulator with inline storage.
+            /// Start an empty accumulator without allocating.
             pub const fn new() -> Self { Self(State::new(T::$zero)) }
             /// Number of accepted inputs, including zeros.
             pub const fn len(&self) -> u64 { self.0.len }
@@ -190,7 +255,7 @@ macro_rules! accumulator {
             ///
             /// # Errors
             ///
-            /// Rejects count overflow before changing the accumulator.
+            /// Rejects count overflow or a failed storage reservation before changing the accumulator.
             pub fn merge(&mut self, other: &Self) -> Result<(), ConversionError> {
                 self.0.merge(&other.0)
             }
@@ -202,6 +267,10 @@ accumulator!(
     /// Exact sum of up to `u64::MAX` finite terms. Round once at the end.
     /// The empty IEEE sum is +0. Cancellation gives -0 under Floor.
     /// A sum of only negative zeros preserves that sign in every mode.
+    ///
+    /// With `alloc`, decimal256 keeps nearby exponents inline and grows a
+    /// heap buffer for wider spans. Without `alloc`, it stores 174,768
+    /// signed 64-bit bins inline (1.33 MiB before temporaries and copies).
     ///
     /// ```
     /// use decimal::{Bid64, ExactSum, Rounding};
@@ -216,19 +285,23 @@ accumulator!(
 );
 accumulator!(
     /// Exact sum of finite products. Neither products nor partial sums
-    /// are rounded. Storage is inline and depends on the format. The largest
-    /// workspace, decimal128, uses 1,371 signed 64-bit bins plus metadata.
+    /// are rounded. With `alloc`, decimal256 grows from a small inline buffer
+    /// onto the heap as the exponent span increases. Without `alloc`, it uses
+    /// 349,535 inline bins (2.67 MiB before temporaries and copies).
+    /// Other formats always use inline storage.
     ExactDot, Dot, DOT
 );
 
 /// Choose capacity for the entire exponent span and 20 extra count digits.
 macro_rules! layout {
-    ($t:ident $(<$($s:ident),+>)?, $n:expr,$m:expr,$lo:expr) => {
+    (@bins $n:expr) => { [i64; $n] };
+    (@bins $n:expr, $storage:ident) => { $storage<$n> };
+    ($t:ident $(<$($s:ident),+>)?, $n:expr,$m:expr,$lo:expr $(,$storage:ident)?) => {
         impl$(<$(const $s: i16),+>)? Layout for $t$(<$($s),+>)? {
-            type Sum = [i64; $n];
-            type Dot = [i64; $m];
-            const SUM: Self::Sum = [0; $n];
-            const DOT: Self::Dot = [0; $m];
+            type Sum = layout!(@bins $n $(,$storage)?);
+            type Dot = layout!(@bins $m $(,$storage)?);
+            const SUM: Self::Sum = Self::Sum::EMPTY;
+            const DOT: Self::Dot = Self::Dot::EMPTY;
             const LOW: i64 = $lo;
         }
     };
@@ -242,8 +315,8 @@ impl super::Decoded {
 }
 /// Use the native IEEE final rounding and status kernel for each encoding.
 macro_rules! ieee {
-    ($t:ident,$n:literal,$m:literal) => {
-        layout!($t, $n, $m, $t::FORMAT.etiny());
+    ($t:ident,$n:literal,$m:literal $(,$storage:ident)?) => {
+        layout!($t, $n, $m, $t::FORMAT.etiny() $(,$storage)?);
         impl ExactSum<$t> {
             /// Divide the exact sum by its count and round only the result.
             ///
@@ -257,10 +330,11 @@ macro_rules! ieee {
                 if self.0.len == 0 {
                     return Err(ConversionError::Invalid);
                 }
+                let (words, offset) = self.0.mean_bins();
                 let v = crate::reduction::stream_mean(
-                    &self.0.bins,
+                    words,
                     self.0.len,
-                    $t::LOW,
+                    $t::LOW + offset,
                     self.0.quantum,
                     self.0.signs,
                     mode,
@@ -272,7 +346,7 @@ macro_rules! ieee {
             ///
             /// # Errors
             ///
-            /// Rejects nonfinite values or count overflow without mutation.
+            /// Rejects nonfinite values, count overflow or a failed storage reservation without mutation.
             pub fn push(&mut self, x: $t) -> Result<(), ConversionError> {
                 if !x.is_finite() {
                     return Err(ConversionError::NonFinite);
@@ -289,7 +363,7 @@ macro_rules! ieee {
             ///
             /// # Errors
             ///
-            /// Rejects nonfinite values or count overflow without mutation.
+            /// Rejects nonfinite values, count overflow or a failed storage reservation without mutation.
             pub fn add_product(&mut self, a: $t, b: $t) -> Result<(), ConversionError> {
                 if !a.is_finite() || !b.is_finite() {
                     return Err(ConversionError::NonFinite);
@@ -309,10 +383,10 @@ ieee!(Bid64, 45, 89);
 ieee!(Dpd64, 45, 89);
 ieee!(Bid96, 175, 347);
 ieee!(Bid128, 686, 1371);
-ieee!(Bid256, 174768, 349535);
+ieee!(Bid256, 174768, 349535, Decimal256Bins);
 ieee!(Dpd96, 175, 347);
 ieee!(Dpd128, 686, 1371);
-ieee!(Dpd256, 174768, 349535);
+ieee!(Dpd256, 174768, 349535, Decimal256Bins);
 
 /// Fixed-point products always share the exponent -2S.
 macro_rules! fixed {
