@@ -57,10 +57,8 @@ with open(sys.argv[1]) as pairs:
     for tag, bits, case, kind, op, trial, count, a, b in csv.reader(pairs):
         assert tag == 'PAIR' and int(trial) == len(rows[kind, case, op])
         rows[kind, case, op].append((int(a) / int(count), int(b) / int(count)))
-assert sum(op in ("mul", "decode") for _, _, op in rows) == 30
-for op in ("fma", "div"):
-    if any(k[2] == op for k in rows):
-        assert sum(k[2] == op for k in rows) == 12
+assert sum(op in ("mul", "decode") for _, _, op in rows) == 39
+assert sum(op == "fma" for _, _, op in rows) == 12
 for (kind, case, op), values in rows.items():
     assert len(values) == 24
     left, right = map(statistics.median, zip(*values))

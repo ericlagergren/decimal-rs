@@ -1,7 +1,9 @@
 //! Same-width arithmetic across BID and DPD encodings.
 use std::{hint::black_box, time::Instant};
 
-use decimal::{Bid32, Bid64, Bid128, Dpd32, Dpd64, Dpd128};
+use decimal::{
+    Bid32, Bid64, Bid128, DecimalConvert, DecimalOperand, Dpd32, Dpd64, Dpd128, Fixed64, Fixed256,
+};
 
 /// Time a batch large enough to amortize the timer.
 fn sample<T>(label: &str, f: impl Fn() -> T) {
@@ -43,8 +45,20 @@ macro_rules! pair {
     }};
 }
 
+/// Exercise the public generic bound with inline and wide coefficients.
+fn cents<T: DecimalOperand>(label: &str, x: &T) {
+    let convert = || Fixed64::<2>::try_from_exact(black_box(x));
+    assert_eq!(convert(), Ok(Fixed64::from_raw(12345)));
+    sample(label, convert);
+}
+
 fn main() -> Result<(), decimal::ParseError> {
     println!("left,operation,iterations,ns");
+    cents("Bid64,operand_to_cents", &"123.45".parse::<Bid64>()?);
+    cents(
+        "Fixed256,operand_to_cents",
+        &Fixed256::<2>::from_raw([12345, 0, 0, 0]),
+    );
     pair!(Bid32, Dpd32);
     pair!(Dpd32, Bid32);
     pair!(Bid64, Dpd64);

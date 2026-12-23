@@ -118,43 +118,63 @@ fn product_cut(m: U256) -> usize {
 }
 
 impl Format {
-    /// Only non-fused finite products can discard digits here.
-    #[inline]
-    pub(super) fn reduce_product(
-        self,
-        a: Word,
-        b: Word,
-        small: Option<u128>,
-        mode: Rounding,
-    ) -> Option<(Word, Status)> {
-        let (q, rem, k) = if self.p <= 16 {
-            let m = small?;
-            let limit = power(self.p).divisor;
-            if m < limit {
-                return None;
-            }
-            let k = if m >= (limit / 10) * (limit / 10) {
-                self.p - usize::from(m < limit * (limit / 10))
-            } else {
-                m.ilog10() as usize + 1 - self.p
-            };
-            let (q, rem) = split(m, k);
-            (u128::from(q), u128::from(rem), k)
-        } else {
-            let m = match small {
-                Some(v) if v < 10u128.pow(34) => return None,
-                Some(v) => U256::from(v),
-                None => widening_mul(a.coeff, b.coeff),
-            };
-            let k = product_cut(m);
-            let (q, rem) = split_wide(m, k);
-            (q, rem, k)
-        };
-        self.round_reduced(
+    /// Only decimal128 products can overflow u128. Their 39 to 68 digits
+    /// always require reduction. Keep the wide temporaries out of the
+    /// caller and retain the exact operands for range-boundary rounding.
+    #[inline(never)]
+    pub(super) fn wide_product(self, a: Word, b: Word, mode: Rounding) -> (Word, Status) {
+        let m = widening_mul(a.coeff, b.coeff);
+        let k = product_cut(m);
+        let (q, rem) = split_wide(m, k);
+        if let Some(z) = self.round_reduced(
             a.neg ^ b.neg,
             a.exp + b.exp + k as i64,
             q,
             rem,
+            power(k).divisor,
+            mode,
+        ) {
+            return z;
+        }
+        self.round_product(a, b, None, mode)
+    }
+
+    /// Reduce a compact product if it exceeds the format precision.
+    #[inline]
+    pub(super) fn reduce_compact(
+        self,
+        neg: bool,
+        m: u128,
+        e: i64,
+        mode: Rounding,
+    ) -> Option<(Word, Status)> {
+        let limit = power(self.p).divisor;
+        if m < limit {
+            return None;
+        }
+        if self.p > 16 {
+            // Here 10^34 <= m < 10^39. Find the cut without a general
+            // digit count, then normalize entirely in u128.
+            let k = 1
+                + usize::from(m >= 10u128.pow(35))
+                + usize::from(m >= 10u128.pow(36))
+                + usize::from(m >= 10u128.pow(37))
+                + usize::from(m >= 10u128.pow(38));
+            let params = power(k);
+            let (q, rem) = split_wide(U256::from(m), k);
+            return self.round_reduced(neg, e + k as i64, q, rem, params.divisor, mode);
+        }
+        let k = if m >= (limit / 10) * (limit / 10) {
+            self.p - usize::from(m < limit * (limit / 10))
+        } else {
+            m.ilog10() as usize + 1 - self.p
+        };
+        let (q, rem) = split(m, k);
+        self.round_reduced(
+            neg,
+            e + k as i64,
+            u128::from(q),
+            u128::from(rem),
             power(k).divisor,
             mode,
         )
@@ -297,6 +317,32 @@ mod tests {
         for a in values {
             for b in values {
                 assert_eq!(super::widening_mul(a, b), U256::from(a) * U256::from(b));
+            }
+        }
+    }
+
+    /// Cross both cut transitions and the binary shift boundaries
+    /// adjacent to them. Check the exact residual as well as the quotient.
+    #[test]
+    fn full_product_shifts() {
+        let ten = U256::from(10);
+        for digits in [66, 67] {
+            let boundary = ten.pow(U256::from(digits));
+            for shift in [super::power(33).shift, super::power(34).shift] {
+                let step = U256::from(1) << shift;
+                let start = boundary - boundary % step;
+                for edge in [start, boundary, start + step] {
+                    for m in [edge - U256::from(1), edge, edge + U256::from(1)] {
+                        let k = if m < boundary {
+                            digits - 34
+                        } else {
+                            digits - 33
+                        };
+                        assert_eq!(product_cut(m), k);
+                        let (q, r) = m.div_rem(ten.pow(U256::from(k)));
+                        assert_eq!(split_wide(m, k), (q.to::<u128>(), r.to::<u128>()));
+                    }
+                }
             }
         }
     }

@@ -100,11 +100,17 @@ impl Format {
     #[inline(always)]
     pub(super) fn product(self, a: Word, b: Word, c: Option<Word>, r: Rounding) -> (Word, Status) {
         if a.kind == Kind::Finite && b.kind == Kind::Finite {
-            // In decimal32 and decimal64 both coefficients fit in u64.
-            // Conversely, two coefficients at least 2^64 always overflow
-            // u128. Skip the checked multiply in both cases.
+            // The smaller formats fit two u64 factors by construction.
+            // On x86-64 a single widening multiply also pays off for
+            // short decimal128. On Neoverse the extra guard costs more
+            // than it saves. Two nonzero high limbs always overflow u128.
             let small = if self.p <= 16 {
                 Some(a.coeff * b.coeff)
+            } else if cfg!(target_arch = "x86_64")
+                && c.is_none()
+                && (a.coeff | b.coeff) <= u128::from(u64::MAX)
+            {
+                Some(u128::from(a.coeff as u64) * u128::from(b.coeff as u64))
             } else if a.coeff > u128::from(u64::MAX) && b.coeff > u128::from(u64::MAX) {
                 None
             } else {
@@ -132,30 +138,26 @@ impl Format {
                 }
                 return self.special_or_fused(a, b, c, r);
             }
-            if let Some(m) = small
-                && e >= 1 - self.emax
-                && e <= self.etop()
-                && m < 10u128.pow(self.p as u32)
-            {
+            // Keep the exact path inline. Once the width is known, pass only
+            // the operands needed for that reduction across the call boundary.
+            let Some(m) = small else {
+                return self.wide_product(a, b, r);
+            };
+            if e >= 1 - self.emax && e <= self.etop() && m < 10u128.pow(self.p as u32) {
                 return (Word::finite(neg, m, e), Status::EMPTY);
             }
-            return self.finish_product(a, b, small, r);
+            return self.compact_product(neg, m, e, r);
         }
         self.special_or_fused(a, b, c, r)
     }
 
-    /// Round a finite, non-fused product that exceeded the fast path's
-    /// coefficient or exponent bounds. Keep its wide temporaries out of
-    /// the caller's stack frame.
+    /// Reduce a compact product outside the exact return bounds.
     #[inline(never)]
-    fn finish_product(self, a: Word, b: Word, small: Option<u128>, r: Rounding) -> (Word, Status) {
-        if let Some(z) = self.reduce_product(a, b, small, r) {
+    fn compact_product(self, neg: bool, m: u128, e: i64, r: Rounding) -> (Word, Status) {
+        if let Some(z) = self.reduce_compact(neg, m, e, r) {
             return z;
         }
-        if let Some(m) = small {
-            return self.round_exact(a.neg ^ b.neg, m, a.exp + b.exp, r);
-        }
-        self.round_product(a, b, None, r)
+        self.round_exact(neg, m, e, r)
     }
 
     /// Preserve special-value handling and the single rounding of FMA.

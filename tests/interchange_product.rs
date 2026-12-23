@@ -145,16 +145,28 @@ fn exact_product_words() {
     check!(Dpd128);
 }
 
-/// At 2^64 the decimal128 kernel switches between a checked product and
-/// a guaranteed wide product. Check both operand orders and nearby carries.
+/// Check both operand orders around the u64 limb boundary and around
+/// 10^17 squared, where two u64 factors first need decimal128 rounding
+/// when both are equal.
 #[test]
 fn limb_boundary_products() {
     macro_rules! check {
         ($t:ty) => {{
             let limb = 1u128 << 64;
-            for a in [limb - 1, limb, limb + 1] {
+            let root = 10u128.pow(17);
+            for a in [root - 1, root, root + 1, limb - 1, limb, limb + 1] {
                 let x = a.to_string().parse::<$t>().unwrap();
-                for b in [0, 1, limb - 1, limb, limb + 1, <$t>::MAX_COEFFICIENT] {
+                for b in [
+                    0,
+                    1,
+                    root - 1,
+                    root,
+                    root + 1,
+                    limb - 1,
+                    limb,
+                    limb + 1,
+                    <$t>::MAX_COEFFICIENT,
+                ] {
                     let y = b.to_string().parse::<$t>().unwrap();
                     for (x, y) in [(x, y), (y, x)] {
                         for mode in [Rounding::HalfEven, Rounding::Floor, Rounding::Ceiling] {
@@ -163,6 +175,62 @@ fn limb_boundary_products() {
                             assert_eq!(
                                 (z.to_bits(), f),
                                 (want.to_bits(), flags),
+                                "{x} * {y} {mode:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }};
+    }
+    check!(Bid128);
+    check!(Dpd128);
+}
+
+/// Exercise all one-to-five digit cuts of a compact decimal128 product,
+/// then step over the u128 limit with just one operand larger than u64.
+/// A product at the top quantum must also take the exact range fallback.
+#[test]
+fn compact_and_overflowing_products() {
+    macro_rules! check {
+        ($t:ty) => {{
+            let a = <$t>::MAX_COEFFICIENT;
+            let last = u128::MAX / a;
+            let etop = <$t>::EMAX + 1 - <$t>::DIGITS as i64;
+            for e in [0, etop] {
+                let x = format!("{a}e{e}").parse::<$t>().unwrap();
+                let zero = format!("0e{e}").parse::<$t>().unwrap();
+                for b in [
+                    2,
+                    10,
+                    11,
+                    15,
+                    100,
+                    101,
+                    1000,
+                    1001,
+                    10000,
+                    10001,
+                    last,
+                    last + 1,
+                ] {
+                    let y = b.to_string().parse::<$t>().unwrap();
+                    for (x, y) in [(x, y), (-x, y), (y, x), (y, -x)] {
+                        for mode in [
+                            Rounding::HalfEven,
+                            Rounding::HalfUp,
+                            Rounding::HalfDown,
+                            Rounding::Floor,
+                            Rounding::Ceiling,
+                            Rounding::Down,
+                            Rounding::Up,
+                            Rounding::ZeroFiveUp,
+                        ] {
+                            let (z, flags) = x.mul_round(y, mode);
+                            let (want, expected) = x.mul_add_round(y, zero, mode);
+                            assert_eq!(
+                                (z.to_bits(), flags),
+                                (want.to_bits(), expected),
                                 "{x} * {y} {mode:?}"
                             );
                         }
