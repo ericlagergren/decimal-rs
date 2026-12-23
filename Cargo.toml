@@ -1,0 +1,30 @@
+[package]
+name = "decimal"
+version = "0.1.0"
+authors = ["Eric Lagergren"]
+edition = "2021"
+rust-version = "1.88"
+license = "BSD-3-Clause"
+readme = "README.md"
+description = "Arbitrary-precision decimal floating-point arithmetic"
+keywords = ["decimal", "arithmetic", "bigint", "numeric"]
+categories = ["mathematics", "no-std"]
+publish = false
+
+[features]
+default = []
+std = ["num-bigint/std", "num-traits/std", "num-integer/std"]
+
+[dependencies]
+num-bigint = { version = "0.4.6", default-features = false }
+num-integer = { version = "0.1.46", default-features = false }
+num-traits = { version = "0.2.19", default-features = false }
+serde = { version = "1", optional = true, default-features = false, features = ["alloc"] }
+
+[[bench]]
+name = "decimal"
+harness = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

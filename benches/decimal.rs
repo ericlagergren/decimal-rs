@@ -1,0 +1,101 @@
+//! Dependency-free microbenchmarks. Values are parsed outside timed loops.
+use decimal::{
+    Context, Decimal, Decimal128, Decimal64, DotNetDecimal, Fixed128, Fixed64, Fixed96, Rounding,
+};
+use std::{hint::black_box, time::Instant};
+
+fn bench<T>(name: &str, mut f: impl FnMut() -> T) {
+    let mut n = 1usize;
+    loop {
+        let start = Instant::now();
+        for _ in 0..n {
+            black_box(f());
+        }
+        if start.elapsed().as_millis() >= 10 {
+            break;
+        }
+        n *= 2;
+    }
+    let mut ns = [0f64; 9];
+    for value in &mut ns {
+        let start = Instant::now();
+        for _ in 0..n {
+            black_box(f());
+        }
+        *value = start.elapsed().as_secs_f64() * 1e9 / n as f64;
+    }
+    ns.sort_by(f64::total_cmp);
+    println!("{name:<26} {:>10.2} ns/op   (median of 9 × {n})", ns[4]);
+}
+fn main() {
+    let x = Decimal::new(12345, 2);
+    let y = Decimal::new(6789, 2);
+    let mut c = Context::default();
+    bench("Decimal add", || c.add(black_box(&x), black_box(&y)));
+    bench("Decimal mul", || c.mul(black_box(&x), black_box(&y)));
+    bench("Decimal div", || c.div(black_box(&x), black_box(&y)));
+    bench("Decimal parse", || {
+        black_box("-123456789.12500").parse::<Decimal>().unwrap()
+    });
+    bench("Decimal display", || black_box(&x).to_string());
+    for p in [34, 128, 1024] {
+        let mut ctx = Context::new(p).unwrap();
+        let a = "7".repeat(p).parse::<Decimal>().unwrap();
+        let b = "1234567890123456".parse::<Decimal>().unwrap();
+        bench(&format!("{p} digits mul"), || {
+            ctx.mul(black_box(&a), black_box(&b))
+        });
+        bench(&format!("{p} digits div"), || {
+            ctx.div(black_box(&a), black_box(&b))
+        });
+    }
+    macro_rules! ieee {
+        ($t:ty) => {
+            let a = "12345678901234.56".parse::<$t>().unwrap();
+            let b = "65432109876543.21".parse::<$t>().unwrap();
+            bench(concat!(stringify!($t), " add"), || {
+                black_box(a) + black_box(b)
+            });
+            bench(concat!(stringify!($t), " div"), || {
+                black_box(a) / black_box(b)
+            });
+        };
+    }
+    ieee!(Decimal64);
+    ieee!(Decimal128);
+    macro_rules! fixed {
+        ($t:ty) => {
+            let a = "123.45".parse::<$t>().unwrap();
+            let b = "67.89".parse::<$t>().unwrap();
+            bench(concat!(stringify!($t), " add"), || {
+                black_box(a).checked_add(black_box(b)).unwrap()
+            });
+            bench(concat!(stringify!($t), " mul"), || {
+                black_box(a)
+                    .checked_mul(black_box(b), Rounding::HalfEven)
+                    .unwrap()
+            });
+            bench(concat!(stringify!($t), " div"), || {
+                black_box(a)
+                    .checked_div(black_box(b), Rounding::HalfEven)
+                    .unwrap()
+            });
+        };
+    }
+    fixed!(Fixed64<2>);
+    fixed!(Fixed96<2>);
+    fixed!(Fixed128<2>);
+    let a = "123.45".parse::<DotNetDecimal>().unwrap();
+    let b = "67.89".parse().unwrap();
+    bench("DotNetDecimal add", || {
+        black_box(a).checked_add(black_box(b)).unwrap()
+    });
+    bench("DotNetDecimal div", || {
+        black_box(a).checked_div(black_box(b)).unwrap()
+    });
+    bench("DotNetDecimal div large", || {
+        black_box(DotNetDecimal::new(false, DotNetDecimal::MAX_COEFFICIENT, 0).unwrap())
+            .checked_div(black_box(b))
+            .unwrap()
+    });
+}

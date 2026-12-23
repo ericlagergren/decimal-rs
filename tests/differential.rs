@@ -1,0 +1,205 @@
+use decimal::{Context, Decimal as D, Rounding as R, Status as S};
+use std::{env, fs};
+#[test]
+#[ignore = "requires generated oracle data"]
+fn arithmetic() {
+    let modes = [
+        R::HalfEven,
+        R::HalfUp,
+        R::Down,
+        R::Up,
+        R::Floor,
+        R::Ceiling,
+        R::HalfDown,
+        R::ZeroFiveUp,
+    ];
+    let mut n = 0;
+    let mut errors = 0;
+    for line in fs::read_to_string(env::var("ORACLE").unwrap())
+        .unwrap()
+        .lines()
+    {
+        let v = line.split_whitespace().collect::<Vec<_>>();
+        let p = v[1].parse().unwrap();
+        let mut c = Context::new(p)
+            .unwrap()
+            .with_rounding(modes[v[2].parse::<usize>().unwrap()]);
+        let (x, y, z) = (
+            v[3].parse().unwrap(),
+            v[4].parse().unwrap(),
+            v[5].parse().unwrap(),
+        );
+        let result = match v[0] {
+            "add" => c.add(&x, &y),
+            "sub" => c.sub(&x, &y),
+            "mul" => c.mul(&x, &y),
+            "div" => c.div(&x, &y),
+            "fma" => c.fma(&x, &y, &z),
+            _ => panic!(),
+        };
+        let flags = c.status();
+        if result.to_string() != v[6]
+            || flags.contains(S::ROUNDED) != (v[7] == "true")
+            || flags.contains(S::INEXACT) != (v[8] == "true")
+        {
+            errors += 1;
+            eprintln!("{line} | {result} {flags:?}")
+        }
+        n += 1
+    }
+    eprintln!("{n} cases, {errors} differences");
+    assert!(n > 0);
+    assert_eq!(errors, 0)
+}
+#[test]
+#[ignore = "requires generated mpmath data"]
+fn trig() {
+    let mut n = 0;
+    let mut errors = 0;
+    for line in fs::read_to_string(env::var("TRIG").unwrap())
+        .unwrap()
+        .lines()
+    {
+        let v = line.split_whitespace().collect::<Vec<_>>();
+        let p = v[1].parse().unwrap();
+        let mut c = Context::new(p).unwrap();
+        let x = v[2].parse().unwrap();
+        let z = match v[0] {
+            "sin" => c.sin(&x),
+            "cos" => c.cos(&x),
+            "tan" => c.tan(&x),
+            "atan" => c.atan(&x),
+            "asin" => c.asin(&x),
+            "acos" => c.acos(&x),
+            _ => panic!(),
+        };
+        if z != v[3].parse::<D>().unwrap() {
+            errors += 1;
+            eprintln!("{line} | {z}")
+        }
+        n += 1
+    }
+    eprintln!("{n} cases, {errors} differences");
+    assert!(n > 0);
+    assert_eq!(errors, 0)
+}
+#[test]
+#[ignore = "requires GCC BID data"]
+fn bid() {
+    use decimal::{Decimal128, Decimal32, Decimal64};
+    let mut n = 0;
+    let mut errors = 0;
+    for line in fs::read_to_string(env::var("BID").unwrap())
+        .unwrap()
+        .lines()
+    {
+        let mut fields = line.split_whitespace();
+        let width = fields.next().unwrap();
+        let nums = fields
+            .map(|s| u128::from_str_radix(s, 16).unwrap())
+            .collect::<Vec<_>>();
+        macro_rules! check {
+            ($t:ty) => {{
+                let x = <$t>::from_bits(nums[0] as _);
+                let y = <$t>::from_bits(nums[1] as _);
+                for (i, v) in [x + y, x - y, x * y, x / y].into_iter().enumerate() {
+                    let want = <$t>::from_bits(nums[i + 2] as _);
+                    if v.to_bits() != want.to_bits() {
+                        errors += 1;
+                        if errors < 30 {
+                            eprintln!("{width} {x} {i} {y} => {v} vs {want} {line}")
+                        }
+                    }
+                    n += 1
+                }
+            }};
+        }
+        match width {
+            "32" => check!(Decimal32),
+            "64" => check!(Decimal64),
+            "128" => check!(Decimal128),
+            _ => panic!(),
+        }
+    }
+    eprintln!("{n} cases, {errors} differences");
+    assert!(n > 0);
+    assert_eq!(errors, 0)
+}
+#[test]
+#[ignore = "requires Python Fraction data"]
+fn fixed() {
+    use decimal::{DotNetDecimal, Fixed128, Fixed64, Fixed96};
+    let mut n = 0;
+    for line in fs::read_to_string(env::var("FIXED").unwrap())
+        .unwrap()
+        .lines()
+    {
+        let v = line.split_whitespace().collect::<Vec<_>>();
+        macro_rules! check {
+            ($ty:ty) => {{
+                let a = format!("{}e-{}", v[2], v[1]).parse::<$ty>().unwrap();
+                let b = format!("{}e-{}", v[3], v[1]).parse::<$ty>().unwrap();
+                for (i, z) in [
+                    a.checked_add(b),
+                    a.checked_sub(b),
+                    a.checked_mul(b, R::HalfEven),
+                    a.checked_div(b, R::HalfEven),
+                    a.checked_rem(b),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    assert_eq!(
+                        z.map(|t| t.raw().to_string()).unwrap_or("overflow".into()),
+                        v[i + 4],
+                        "{line} op {i}"
+                    );
+                    n += 1
+                }
+            }};
+        }
+        macro_rules! scale {
+            ($t:ident) => {
+                match v[1] {
+                    "0" => check!($t<0>),
+                    "2" => check!($t<2>),
+                    "18" => check!($t<18>),
+                    "40" => check!($t<40>),
+                    _ => panic!(),
+                }
+            };
+        }
+        match v[0] {
+            "64" => scale!(Fixed64),
+            "96" => scale!(Fixed96),
+            "128" => scale!(Fixed128),
+            "net" => {
+                let (a, b) = (
+                    v[2].parse::<DotNetDecimal>().unwrap(),
+                    v[3].parse().unwrap(),
+                );
+                for (i, z) in [
+                    a.checked_add(b),
+                    a.checked_sub(b),
+                    a.checked_mul(b),
+                    a.checked_div(b),
+                    a.checked_rem(b),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let want = if v[i + 4] == "overflow" {
+                        None
+                    } else {
+                        Some(v[i + 4].parse::<D>().unwrap())
+                    };
+                    assert_eq!(z.ok().map(D::from), want, "{line} op {i}");
+                    n += 1
+                }
+            }
+            _ => panic!(),
+        }
+    }
+    eprintln!("{n} cases");
+    assert!(n > 0);
+}

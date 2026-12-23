@@ -1,0 +1,125 @@
+# Verification
+
+Results from Linux x86-64 on December 22, 2026. The standalone Rust sources
+were built with Rust 1.88.0 and 1.100.1. The full external comparison used
+1.100.1. Rustfmt, Clippy with warnings denied, rustdoc, and the amount example
+passed locally. The macOS AArch64 and bare WebAssembly targets passed
+`cargo check`. Neither target was executed. The included GitHub Actions workflow
+has not been run on GitHub.
+
+## Reproduce
+
+A normal `cargo test --locked --all-features` runs the local tests and examples.
+The ignored integration tests need external data. On Linux with Python 3.12,
+mpmath 1.3.0, curl, unzip, sha256sum and GCC with the BID ABI, run the following.
+
+```sh
+tools/check.sh
+```
+
+For the Go comparison, also install Go and use a checkout of
+[the pinned module](https://github.com/ericlagergren/decimal/commit/df48761585dd48483bb0b93da7df27f2c4372c8a).
+The original run used Go 1.24.2.
+
+```sh
+GO_DECIMAL_DIR=/path/to/decimal-go tools/check.sh
+```
+
+Set `DEC_TEST_ARCHIVE` to a previously downloaded zip to avoid the fetch.
+The archive hash is checked in either case. To run a different collection
+directly, set `DEC_TEST_DIR` to its extracted directory and omit `PINNED_DEC_TEST`.
+
+## Coverage and results
+
+| Source | Comparisons | Observed result |
+| --- | ---: | --- |
+| [GDA test archive](https://speleotrove.com/decimal/dectest.zip) | 64,969 | All executed cases passed |
+| Python decimal, generated operands | 19,855 | All text and Rounded/Inexact flags matched |
+| Python decimal, Go-generated operands | 12,500 | All text and Rounded/Inexact flags matched |
+| Go decimal, same operands as previous row | 12,500 | All values and tested flags agreed, two scale differences |
+| GCC 14.2 decimal floating point | 36,000 | All result words identical |
+| Python Fraction | 80,000 | All checked fixed results and overflows agreed |
+| mpmath | 1,520 | All rounded trigonometric values matched |
+
+The Go and second Python rows share inputs. Counts are deterministic regression
+coverage, with no sampling claim about real applications.
+
+### GDA
+
+The runner reads all 144 files, applies per-file directives, tests string
+representations or requested interchange words, and checks conditions. The
+two detailed division errors also include the Go aggregate InvalidOperation
+bit. Restricted math limits are enabled for the test run. Of 65,127 cases,
+158 are excluded explicitly.
+
+- 141 null operands have no equivalent in the reference-based Rust interface.
+- 15 require context precision beyond 10,000,000.
+- `powx1183` and `powx1184` require an implementation-specific rejection
+  of large positive integer powers. The Rust implementation accepts them.
+
+The runner fails on an unhandled operation or an unexpected count in the pinned
+archive. See the [arithmetic specification](https://speleotrove.com/decimal/daops.html)
+and [encoding overview](https://speleotrove.com/decimal/dbover.html). Passing the
+vectors does not establish full IEEE 754 or GDA conformance.
+
+### Independent comparisons
+
+`tools/oracle.py` and `tools/oracle.go` use seed 1739. Arithmetic covers
+addition, subtraction, multiplication, division and fused multiply-add. Inputs
+span 1 to 120 coefficient digits and output precisions 1, 7, 16, 34, 50 and 80.
+The Python generator mixes ordinary and extreme exponents and all eight rounding
+modes. Zero divisors are excluded from generated arithmetic and tested separately.
+The Go generator uses seven rounding modes. Both differing results were exact
+quotients at precision 80. Rust and Python retained one more trailing zero.
+
+| Dividend | Divisor | Go | Rust and Python |
+| --- | --- | --- | --- |
+| `6.3055268112426916680E+47` | `2E+29` | `3152763405621345834` | `3152763405621345834.0` |
+| `3.9606691704685652902050221738040381920E+81` | `4E+21` | `9.90167292617141322551255543451009548E+59` | `9.901672926171413225512555434510095480E+59` |
+
+`tools/bid.c` generates 3,000 finite input pairs per width, including
+noncanonical coefficients. It compares raw result bits of four operations in
+GCC's default rounding mode. DPD decoding, encoding, flags and special values
+are covered separately by GDA and local tests.
+
+`tools/fixed.py` uses seed 1091, exact fractions, and ties-to-even rounding.
+It covers 64, 96 and 128 signed bits at scales 0, 2, 18 and 40, plus variable
+scale 96-bit magnitudes. It checks five operations including remainder. For
+the variable-scale representation it checks value and overflow, not the exact
+trailing zeros of every result. No .NET runtime comparison was performed.
+The four-word layout follows [Microsoft's GetBits documentation](https://learn.microsoft.com/dotnet/api/System.Decimal.GetBits).
+
+For trig, mpmath uses 180 extra places, with 100 extra digits carried into
+Python decimal for final rounding. Inputs span small angles through very
+large angles. Inverse sine and cosine use only inputs within their domain.
+The test compares numerical values at 7, 16, 34 and 80 digits. It gives no
+worst-case error bound. Use care near rounding boundaries and singularities.
+
+## Performance
+
+[Raw benchmark output](benchmarks.txt) is from a shared Linux x86-64 host
+reporting AMD EPYC 9V74. `cargo bench --bench decimal` calibrates the loop
+count to at least 10 ms, then reports the median of nine batches divided by
+the loop count. The harness uses `black_box` on operands and results. It
+parses arithmetic operands outside the timed loops. Results include loop
+overhead and can fluctuate with host load.
+
+| Operation | Median ns/op |
+| --- | ---: |
+| Decimal add, 16-digit context | 37.39 |
+| Decimal multiply, 16-digit context | 21.88 |
+| Decimal divide, 16-digit context | 86.86 |
+| Decimal64 divide | 140.59 |
+| Decimal128 divide | 169.83 |
+| Fixed64<2> checked add | 1.18 |
+| Fixed64<2> checked divide | 6.45 |
+| Fixed96<2> checked divide | 7.39 |
+| Fixed128<2> checked divide | 11.26 |
+| DotNetDecimal checked divide | 52.06 |
+| Decimal divide, 1,024-digit numerator and 16-digit divisor | 3,736.47 |
+
+This measures selected kernels in the Rust crate. There is no cross-language
+speed comparison. Re-run on the intended target before drawing workload-level
+conclusions. The IEEE arithmetic methods currently decode to the shared kernel
+and repack. Large coefficients can benefit from future work on power-of-ten
+reuse and allocation costs.

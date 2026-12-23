@@ -1,0 +1,284 @@
+//! Run with DEC_TEST_DIR pointing at the extracted GDA test archive.
+use decimal::{
+    Context, Decimal as D, Decimal128, Decimal32, Decimal64, Rounding as R, Status as S,
+};
+use std::{collections::BTreeMap, env, fs};
+
+fn operand(v: &str) -> Option<D> {
+    if let Some((width, s)) = v.split_once('#').filter(|(a, _)| !a.is_empty()) {
+        return Some(match width {
+            "32" => s.parse::<Decimal32>().ok()?.into(),
+            "64" => s.parse::<Decimal64>().ok()?.into(),
+            "128" => s.parse::<Decimal128>().ok()?.into(),
+            _ => return None,
+        });
+    }
+    if let Some(hex) = v.strip_prefix('#') {
+        return Some(match hex.len() {
+            8 => Decimal32::from_dpd_bits(u32::from_str_radix(hex, 16).ok()?).into(),
+            16 => Decimal64::from_dpd_bits(u64::from_str_radix(hex, 16).ok()?).into(),
+            32 => Decimal128::from_dpd_bits(u128::from_str_radix(hex, 16).ok()?).into(),
+            _ => return None,
+        });
+    }
+    v.parse().ok()
+}
+fn run(c: &mut Context, op: &str, args: &[&str], want: &str) -> Option<String> {
+    if op == "tosci" || op == "toeng" {
+        let x = c.parse(args[0]);
+        return Some(if op == "tosci" {
+            x.to_string()
+        } else {
+            x.to_engineering_string()
+        });
+    }
+    let x = &operand(args[0])?;
+    let y = &if args.len() > 1 {
+        operand(args[1])?
+    } else {
+        D::ZERO
+    };
+    if matches!(op, "copy" | "copyabs" | "copynegate" | "copysign")
+        && args[0].starts_with('#')
+        && want.starts_with('#')
+    {
+        macro_rules! copy {
+            ($t:ty) => {{
+                let bits = decimal::Dpd(<$t>::from_str_radix(&args[0][1..], 16).unwrap());
+                let raw = match op {
+                    "copyabs" => bits.with_sign(false),
+                    "copynegate" => -bits,
+                    "copysign" => bits.with_sign(y.is_sign_negative()),
+                    _ => bits,
+                };
+                format!("#{:0width$X}", raw.0, width = <$t>::BITS as usize / 4)
+            }};
+        }
+        return Some(match args[0].len() {
+            9 => copy!(u32),
+            17 => copy!(u64),
+            33 => copy!(u128),
+            _ => return None,
+        });
+    }
+    let z = match op {
+        "ln" => c.ln(x),
+        "log10" => c.log10(x),
+        "exp" => c.exp(x),
+        "power" => c.pow(x, y),
+        "trim" => x.trim(),
+        "rescale" => c.rescale(x, y),
+        "copy" | "canonical" => x.clone(),
+        "copyabs" => x.abs(),
+        "copynegate" => -x,
+        "copysign" => x.copy_sign(y),
+        "apply" if x.is_nan() => x.clone(),
+        "apply" => c.round(x),
+        "abs" => c.abs(x),
+        "minus" => c.minus(x),
+        "plus" => c.plus(x),
+        "add" => c.add(x, y),
+        "subtract" => c.sub(x, y),
+        "multiply" => c.mul(x, y),
+        "divide" => c.div(x, y),
+        "divideint" => c.div_int(x, y),
+        "remainder" => c.rem(x, y),
+        "remaindernear" => c.rem_near(x, y),
+        "fma" => c.fma(x, y, &operand(args[2])?),
+        "squareroot" => c.sqrt(x),
+        "quantize" => c.quantize_like(x, y),
+        "reduce" => c.reduce(x),
+        "tointegral" => c.integral_value(x),
+        "tointegralx" => c.round_to_int(x),
+        "class" => return Some(c.class(x).into()),
+        "samequantum" => D::from(u8::from(x.same_quantum(y))),
+        "nextplus" => c.next_plus(x),
+        "nextminus" => c.next_minus(x),
+        "nexttoward" => c.next_toward(x, y),
+        "compare" => c.compare(x, y),
+        "comparesig" => c.compare_signal(x, y),
+        "comparetotal" => D::from(x.total_cmp(y) as i8),
+        "comparetotmag" => D::from(x.total_cmp_abs(y) as i8),
+        "max" => c.max(x, y),
+        "min" => c.min(x, y),
+        "maxmag" => c.max_mag(x, y),
+        "minmag" => c.min_mag(x, y),
+        "and" => c.and(x, y),
+        "or" => c.or(x, y),
+        "xor" => c.xor(x, y),
+        "invert" => c.invert(x),
+        "logb" => c.logb(x),
+        "scaleb" => c.scaleb(x, y),
+        "shift" => c.shift(x, y),
+        "rotate" => c.rotate(x, y),
+        _ => return None,
+    };
+    if let Some((w, _)) = want.split_once('#').filter(|(a, _)| !a.is_empty()) {
+        let mut dest = match w {
+            "64" => Context::DECIMAL64,
+            "128" => Context::DECIMAL128,
+            _ => return None,
+        };
+        dest.rounding = c.rounding;
+        let value = dest.round(&z);
+        c.raise(dest.status());
+        return Some(format!("{w}#{value}"));
+    }
+    if want.starts_with('#') {
+        return Some(match want.len() {
+            9 => format!(
+                "#{:08X}",
+                Decimal32::round_from(&z, c.rounding).0.to_dpd_bits()
+            ),
+            17 => format!(
+                "#{:016X}",
+                Decimal64::round_from(&z, c.rounding).0.to_dpd_bits()
+            ),
+            33 => format!(
+                "#{:032X}",
+                Decimal128::round_from(&z, c.rounding).0.to_dpd_bits()
+            ),
+            _ => return None,
+        });
+    }
+    Some(z.to_string())
+}
+fn fields(line: &str) -> Vec<&str> {
+    let mut s = line.trim();
+    let mut v = vec![];
+    while !s.is_empty() && !s.starts_with("--") {
+        if let Some(q) = s.chars().next().filter(|q| matches!(q, '\'' | '"')) {
+            s = &s[1..];
+            let i = s.find(q).unwrap_or(s.len());
+            v.push(&s[..i]);
+            s = s.get(i + 1..).unwrap_or("").trim_start()
+        } else {
+            let i = s.find(char::is_whitespace).unwrap_or(s.len());
+            v.push(&s[..i]);
+            s = s[i..].trim_start()
+        }
+    }
+    v
+}
+#[test]
+#[ignore = "requires the external GDA archive"]
+fn dectest() {
+    let mut files = fs::read_dir(env::var("DEC_TEST_DIR").unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect::<Vec<_>>();
+    files.sort();
+    let mut tested = 0;
+    let mut failed = BTreeMap::new();
+    let mut skipped = BTreeMap::new();
+    for path in files {
+        if !path.to_string_lossy().ends_with(".decTest") {
+            continue;
+        }
+        let (mut p, mut min, mut max, mut r, mut clamp, mut ext) =
+            (9, -999999999, 999999999, R::HalfUp, false, true);
+        for line in String::from_utf8_lossy(&fs::read(&path).unwrap()).lines() {
+            let v = fields(line);
+            if v.len() < 2 {
+                continue;
+            }
+            let arg = v[1].to_ascii_lowercase();
+            if v[0].ends_with(':') {
+                match v[0].to_ascii_lowercase().as_str() {
+                    "precision:" => p = arg.parse().unwrap(),
+                    "maxexponent:" => max = arg.parse().unwrap(),
+                    "minexponent:" => min = arg.parse().unwrap(),
+                    "extended:" => ext = arg == "1",
+                    "clamp:" => clamp = arg == "1",
+                    "rounding:" => {
+                        r = match arg.as_str() {
+                            "half_up" => R::HalfUp,
+                            "half_even" => R::HalfEven,
+                            "half_down" => R::HalfDown,
+                            "up" => R::Up,
+                            "down" => R::Down,
+                            "floor" => R::Floor,
+                            "ceiling" => R::Ceiling,
+                            "05up" => R::ZeroFiveUp,
+                            _ => panic!("{arg}"),
+                        }
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            let Some(i) = v.iter().position(|s| *s == "->") else {
+                continue;
+            };
+            let expected = v[i + 1];
+            let normalized = if expected.contains('#') && !expected.starts_with('#') {
+                operand(expected).map(|d| format!("{}#{d}", expected.split_once('#').unwrap().0))
+            } else {
+                None
+            };
+            let want = normalized.as_deref().unwrap_or(expected);
+            let skip = if !ext {
+                Some("subset")
+            } else if v[2..i].contains(&"#") {
+                Some("null operand")
+            } else if p > decimal::MAX_PRECISION {
+                Some("context bounds")
+            } else if matches!(v[0], "powx1183" | "powx1184") {
+                Some("decNumber positive integer power limit")
+            } else if want == "?" {
+                Some("unspecified")
+            } else {
+                None
+            };
+            if let Some(label) = skip {
+                *skipped.entry(label.to_string()).or_insert(0) += 1;
+                continue;
+            }
+            let mut c = Context::new(p)
+                .unwrap()
+                .with_exponents(min, max)
+                .unwrap()
+                .with_rounding(r)
+                .with_clamp(clamp)
+                .with_math_limits(true);
+            let Some(got) = run(&mut c, &arg, &v[2..i], want) else {
+                panic!("unhandled case in {}: {line}", path.display());
+            };
+            let mut flags = S::EMPTY;
+            for flag in &v[i + 2..] {
+                flags |= match flag.to_ascii_lowercase().as_str() {
+                    "invalid_context" => S::INVALID_CONTEXT,
+                    "clamped" => S::CLAMPED,
+                    "conversion_syntax" => S::CONVERSION_SYNTAX,
+                    "division_by_zero" => S::DIVISION_BY_ZERO,
+                    "division_impossible" => S::DIVISION_IMPOSSIBLE | S::INVALID_OPERATION,
+                    "division_undefined" => S::DIVISION_UNDEFINED | S::INVALID_OPERATION,
+                    "inexact" => S::INEXACT,
+                    "invalid_operation" => S::INVALID_OPERATION,
+                    "overflow" => S::OVERFLOW,
+                    "rounded" => S::ROUNDED,
+                    "subnormal" => S::SUBNORMAL,
+                    "underflow" => S::UNDERFLOW,
+                    _ => panic!("unknown flag {line}"),
+                }
+            }
+            tested += 1;
+            if !(got == want || want.starts_with('#') && got.eq_ignore_ascii_case(want))
+                || flags != c.status()
+            {
+                let n = failed.entry(arg).or_insert(0);
+                *n += 1;
+                if *n <= 10 || env::var_os("VERBOSE").is_some() {
+                    eprintln!("{line} | {got} {:?} [p={p}, {r:?}]", c.status())
+                }
+            }
+        }
+    }
+    eprintln!("Ran {tested}, skipped {skipped:?}, failed {failed:?}");
+    if env::var_os("PINNED_DEC_TEST").is_some() {
+        assert_eq!(tested, 64969);
+        assert_eq!(skipped.values().sum::<usize>(), 158);
+    }
+    assert!(tested > 0);
+    assert!(failed.is_empty());
+}

@@ -1,0 +1,58 @@
+"""Create independent arithmetic and trig checks. Requires mpmath for trig."""
+import decimal as d
+import random
+import sys
+
+modes = [d.ROUND_HALF_EVEN, d.ROUND_HALF_UP, d.ROUND_DOWN, d.ROUND_UP,
+         d.ROUND_FLOOR, d.ROUND_CEILING, d.ROUND_HALF_DOWN, d.ROUND_05UP]
+rng = random.Random(1739)
+
+
+def generate():
+    def operand():
+        digits = rng.choice([1, 7, 16, 19, 20, 34, 38, 39, 67, 120])
+        m = rng.randrange(-10**digits, 10**digits)
+        e = rng.choice([rng.randrange(-150, 150), -999999999, 999999999])
+        return d.Decimal(f"{m}e{e}")
+    for _ in range(4000):
+        p = rng.choice([1, 7, 16, 34, 50, 80])
+        mode = rng.randrange(len(modes))
+        a, b, z = operand(), operand(), operand()
+        for op in ("add", "sub", "mul", "div", "fma"):
+            if b:
+                yield op, p, mode, a, b, z
+
+
+def arithmetic(cases):
+    for op, p, mode, x, y, z in cases:
+        c = d.Context(prec=int(p), rounding=modes[int(mode)],
+                      Emin=d.MIN_EMIN, Emax=d.MAX_EMAX, traps=[])
+        fn = dict(add=c.add, sub=c.subtract, mul=c.multiply, div=c.divide, fma=c.fma)[op]
+        a, b = d.Decimal(x), d.Decimal(y)
+        v = fn(a, b, d.Decimal(z)) if op == "fma" else fn(a, b)
+        print(op, p, mode, x, y, z, v, str(c.flags[d.Rounded]).lower(),
+              str(c.flags[d.Inexact]).lower())
+
+
+def trig():
+    import mpmath as mp
+    for p in [7, 16, 34, 80]:
+        for _ in range(80):
+            x = f"{rng.randint(-10**18, 10**18)}e{rng.choice([-30, -18, -16, 20, 80])}"
+            with mp.workdps(p + 180):
+                a = mp.mpf(x)
+                for op in ["sin", "cos", "tan", "atan", "asin", "acos"]:
+                    if op in ("asin", "acos") and abs(a) > 1:
+                        continue
+                    y = getattr(mp, op)(a)
+                    print(op, p, x, d.Context(prec=p).create_decimal(mp.nstr(y, p + 100)))
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["trig"]:
+        trig()
+    elif len(sys.argv) > 1:
+        with open(sys.argv[1]) as f:
+            arithmetic(line.split()[:6] for line in f)
+    else:
+        arithmetic(generate())

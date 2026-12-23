@@ -1,0 +1,334 @@
+use decimal::{
+    BigInt, BigUint, Context, ConversionError as E, Decimal as D, Rounding as R, Status as S,
+};
+fn d(s: &str) -> D {
+    s.parse().unwrap()
+}
+#[test]
+fn literal_and_display() {
+    for s in [
+        "0",
+        "-0",
+        "0.00",
+        "-0.000",
+        "1E+10",
+        "1.00E-25",
+        "NaN999",
+        "sNaN2",
+        "-Infinity",
+        "-sNaN77",
+        "340282366920938463463374607431768211456",
+    ] {
+        let v = d(s);
+        assert_eq!(v.to_string(), s);
+        assert!(v.total_cmp(&d(&v.to_string())).is_eq());
+    }
+    for bad in [
+        "",
+        "e10",
+        "1e-",
+        "1e 1",
+        ".",
+        " 1",
+        "1 ",
+        "1_0",
+        "NaN-1",
+        "-+1",
+        "+",
+        "0x1",
+        "1.2.3",
+        "ñ",
+        "NaN∞",
+        "1e9223372036854775807",
+    ] {
+        assert!(bad.parse::<D>().is_err(), "{bad}")
+    }
+    assert_eq!(format!("{:+09.2}", d("9.995")), "+00010.00");
+    assert_eq!(format!("{:.3e}", d("9999.9")), "1.000e4");
+    assert_eq!(format!("{:E}", d("-0.12300")), "-1.2300E-1");
+    assert_eq!(d("1E-7").to_engineering_string(), "100E-9");
+}
+#[test]
+fn promotion_and_compaction() {
+    let mut c = Context::UNLIMITED;
+    let max = D::from(u128::MAX);
+    let above = c.add(&max, &D::ONE);
+    assert_eq!(above.mantissa(), None);
+    assert_eq!(c.sub(&above, &D::ONE).mantissa(), Some(u128::MAX));
+    let square = c.mul(&above, &above);
+    assert_eq!(c.div(&square, &above), above);
+    for n in [38, 39, 40, 50, 120, 1000, 10000] {
+        let v = d(&"9".repeat(n));
+        assert_eq!(v.precision(), n);
+        assert_eq!(c.add(&v, &D::ONE).precision(), n + 1)
+    }
+}
+#[test]
+fn zero_and_total_order() {
+    let values = [
+        "-NaN9",
+        "-NaN",
+        "-sNaN",
+        "-Infinity",
+        "-1",
+        "-1.0",
+        "-0",
+        "-0.00",
+        "0.00",
+        "0",
+        "1.0",
+        "1",
+        "Infinity",
+        "sNaN",
+        "NaN",
+        "NaN9",
+    ];
+    for pair in values.windows(2) {
+        assert!(d(pair[0]).total_cmp(&d(pair[1])).is_lt(), "{pair:?}")
+    }
+    assert_eq!(d("-0.00"), D::ZERO);
+    assert_ne!(D::NAN, D::NAN);
+    assert!(d("1.0").same_quantum(&d("0.0")));
+    assert!(!d("1.0").same_quantum(&D::ONE));
+}
+#[test]
+fn rounded_once() {
+    let mut c = Context::new(3).unwrap().with_exponents(-2, 2).unwrap();
+    assert_eq!(c.fma(&d("999"), &d("2"), &d("-1997")), D::ONE);
+    assert!(c.clear_status().is_empty());
+    assert_eq!(c.round(&d("0.000250001")).to_string(), "0.0003");
+    assert_eq!(
+        c.clear_status(),
+        S::INEXACT | S::ROUNDED | S::SUBNORMAL | S::UNDERFLOW
+    );
+    assert_eq!(c.quantize(&d("9.99"), 1).to_string(), "10.0");
+    assert_eq!(c.clear_status(), S::ROUNDED | S::INEXACT);
+    assert_eq!(c.quantize(&d("0.00005"), 4).to_string(), "0.0000");
+    assert_eq!(c.clear_status(), S::ROUNDED | S::INEXACT);
+    assert!(c.quantize(&d("99.99"), 1).is_nan());
+    assert_eq!(c.status(), S::INVALID_OPERATION);
+}
+#[test]
+fn exponent_gaps() {
+    let mut c = Context::new(3).unwrap().with_rounding(R::Floor);
+    let tiny = d("1E-999999999999999999");
+    assert_eq!(c.sub(&D::ONE, &tiny).to_string(), "0.999");
+    assert_eq!(c.add(&d("1.015"), &tiny).to_string(), "1.01");
+    c.rounding = R::HalfEven;
+    assert_eq!(c.add(&d("1.005"), &tiny).to_string(), "1.01");
+    assert_eq!(c.sub(&d("1.015"), &tiny).to_string(), "1.01");
+    assert_eq!(c.div_int(&tiny, &d("1E+999999999999999999")), D::ZERO);
+    assert_eq!(c.rem(&tiny, &D::ONE), tiny);
+}
+#[test]
+fn sticky_and_traps() {
+    let mut c = Context::DECIMAL32;
+    assert_eq!(c.div(&D::ONE, &D::ZERO), D::INFINITY);
+    assert_eq!(c.check(), Err(S::DIVISION_BY_ZERO));
+    let _ = c.div(&D::ONE, &D::from(3));
+    assert!(c
+        .clear_status()
+        .contains(S::DIVISION_BY_ZERO | S::INEXACT | S::ROUNDED));
+    assert_eq!(c.check(), Ok(()));
+    assert_eq!(c.add(&d("NaN4"), &d("-sNaN2")).to_string(), "-NaN2");
+    assert_eq!(c.clear_status(), S::INVALID_OPERATION);
+    assert!(c.fma(&D::INFINITY, &D::ZERO, &D::NAN).is_nan());
+    assert_eq!(c.clear_status(), S::INVALID_OPERATION);
+}
+#[test]
+fn exact_and_preferred_quotients() {
+    let mut c = Context::new(80).unwrap();
+    for (a, b, want) in [
+        (
+            "6.3055268112426916680E+47",
+            "2E+29",
+            "3152763405621345834.0",
+        ),
+        (
+            "3.9606691704685652902050221738040381920E+81",
+            "4E+21",
+            "9.901672926171413225512555434510095480E+59",
+        ),
+        ("1.00", "2", "0.50"),
+        ("1", "8", "0.125"),
+    ] {
+        assert_eq!(c.div(&d(a), &d(b)).to_string(), want);
+        assert!(c.clear_status().is_empty())
+    }
+    let mut e = Context::UNLIMITED;
+    assert_eq!(e.div(&d("1"), &d("40")).to_string(), "0.025");
+    assert!(e.div(&D::ONE, &D::from(3)).is_nan());
+    assert_eq!(e.clear_status(), S::INVALID_OPERATION);
+    assert_eq!(e.div_rem(&d("-13"), &d("4")), (d("-3"), d("-1")));
+    let mut c = Context::DECIMAL128;
+    assert_eq!(
+        c.div(&D::ONE, &d("10000000000000000000000000000000000000")),
+        d("1E-37")
+    );
+}
+#[test]
+fn exact_conversions() {
+    for v in [
+        0.0,
+        -0.0,
+        0.1,
+        -0.125,
+        f64::from_bits(1),
+        f64::MAX,
+        f64::MIN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        core::f64::consts::PI,
+    ] {
+        let (z, exact) = D::from(v).to_f64();
+        assert!(exact);
+        assert_eq!(z.to_bits(), v.to_bits())
+    }
+    assert_eq!(d("0.1").to_f64(), (0.1, false));
+    assert_eq!(
+        d("-0.125").to_ratio().unwrap(),
+        (BigInt::from(-1), BigUint::from(8u8))
+    );
+    assert_eq!(i128::try_from(&D::from(i128::MIN)), Ok(i128::MIN));
+    assert_eq!(u128::try_from(&D::from(u128::MAX)), Ok(u128::MAX));
+    assert_eq!(u64::try_from(&d("0.5")), Err(E::Inexact));
+    assert_eq!(u64::try_from(&d("-1")), Err(E::Range));
+    assert_eq!(d("-1.99").to_bigint().unwrap(), BigInt::from(-1));
+    assert_eq!(i64::try_from(&d("-0E+999999999999999999")), Ok(0))
+}
+#[test]
+fn database() {
+    for s in [
+        "-0.00",
+        "-NaN",
+        "-Infinity",
+        "-123456789012345.67",
+        "12345678901234567890123456789.01",
+        "1E-2147483648",
+    ] {
+        let x = d(s);
+        assert_eq!(D::compose(&x.decompose().unwrap()).unwrap().to_string(), s)
+    }
+    assert_eq!(d("1E+2147483648").decompose(), Err(E::Range));
+    assert_eq!(d("1E+131072").postgres_text(None), Err(E::Range));
+    assert_eq!(
+        d("1E-1000000").postgres_text(Some(R::Ceiling)).unwrap(),
+        "1E-16383"
+    );
+}
+#[test]
+fn elementary_functions() {
+    let mut c = Context::new(34).unwrap();
+    for (v, want) in [
+        (c.pi(), "3.141592653589793238462643383279503"),
+        (c.e(), "2.718281828459045235360287471352662"),
+        (c.sqrt(&D::from(2)), "1.414213562373095048801688724209698"),
+        (c.ln(&D::from(2)), "0.6931471805599453094172321214581766"),
+        (c.sin(&D::ONE), "0.8414709848078965066525023216302990"),
+        (c.cos(&D::ONE), "0.5403023058681397174009366074429766"),
+        (
+            c.atan2(&D::ONE, &-D::ONE),
+            "2.356194490192344928846982537459627",
+        ),
+    ] {
+        assert_eq!(v.to_string(), want)
+    }
+    assert_eq!(c.hypot(&D::from(3), &D::from(4)), D::from(5));
+    assert_eq!(c.log10(&d("1.000E+700")), D::from(700));
+    assert_eq!(
+        c.pow(&d("-3"), &d("-3")),
+        d("-0.03703703703703703703703703703703704")
+    );
+    assert_eq!(c.atan2(&d("-0"), &D::ONE).to_string(), "-0");
+    assert!(c.asin(&d("1.000000000000000000001")).is_nan());
+}
+#[test]
+fn continued_fractions_and_series() {
+    use decimal::{Factors, Term};
+    let mut c = Context::default();
+    let terms = core::iter::repeat_n(
+        Term {
+            a: D::ONE,
+            b: D::ONE,
+        },
+        200,
+    );
+    let phi = d("1.618033988749895");
+    assert_eq!(c.wallis(terms.clone()), Some(phi.clone()));
+    assert_eq!(c.lentz(terms), Some(phi));
+    assert_eq!(c.wallis([]), None);
+    assert_eq!(
+        c.wallis([Term {
+            a: D::ZERO,
+            b: D::from(7)
+        }]),
+        Some(D::from(7))
+    );
+    let factorial = |i: u64| Factors {
+        a: D::ONE,
+        p: D::ONE,
+        b: D::ONE,
+        q: D::from(i.max(1)),
+    };
+    assert_eq!(c.binary_split(0..32, factorial), c.e());
+    assert_eq!(c.binary_split_dynamic(128, factorial), Some(c.e()));
+}
+
+#[test]
+fn power_uses_directed_rounding() {
+    let mut c = Context::new(3).unwrap().with_rounding(R::Ceiling);
+    assert_eq!(c.sqrt(&D::from(2)), d("1.41"));
+    assert_eq!(c.pow(&D::from(2), &d("0.5")), d("1.42"));
+    assert_eq!(c.pow(&d("1.01"), &d("1E-500")), d("1.01"));
+}
+#[cfg(feature = "serde")]
+#[test]
+fn text_serde_preserves_quantum() {
+    use serde::{
+        de::value::{Error, StrDeserializer},
+        Deserialize,
+    };
+    let s = StrDeserializer::<Error>::new("-0.000");
+    assert_eq!(D::deserialize(s).unwrap().to_string(), "-0.000");
+}
+
+#[test]
+fn exact_json_numbers() {
+    for (raw, want) in [
+        (r#" "1\u002e2300" "#, "1.2300"),
+        (" -0.00\n", "-0.00"),
+        (
+            "12345678901234567890.12345678901234567890",
+            "12345678901234567890.12345678901234567890",
+        ),
+        (r#""-Infinity""#, "-Infinity"),
+    ] {
+        assert_eq!(
+            D::from_json(raw.as_bytes()).unwrap().unwrap().to_string(),
+            want
+        )
+    }
+    assert!(D::from_json(b"null").unwrap().is_none());
+    for raw in [
+        "+1",
+        "01",
+        "-01",
+        "1.",
+        ".5",
+        "1.e2",
+        "1e",
+        "NaN",
+        "true",
+        r#""\u00gg""#,
+        r#""\u0031\u002""#,
+    ] {
+        assert!(D::from_json(raw.as_bytes()).is_err(), "{raw}")
+    }
+}
+#[test]
+fn large_power_is_exact_when_it_fits() {
+    let mut c = Context::new(4000).unwrap();
+    let x = c.pow(&D::from(2), &D::from(10001));
+    assert_eq!(x, D::from(BigUint::from(1u8) << 10001usize));
+    assert_eq!(c.status(), S::EMPTY)
+}

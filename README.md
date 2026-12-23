@@ -1,0 +1,142 @@
+# decimal
+
+A standalone Rust port of [ericlagergren/decimal at df487615](https://github.com/ericlagergren/decimal/tree/df48761585dd48483bb0b93da7df27f2c4372c8a).
+Rust 2021, minimum Rust 1.88, `no_std` with `alloc` by default.
+The crate forbids unsafe code.
+
+## Choose a representation
+
+| Type | Storage | Arithmetic |
+| --- | --- | --- |
+| `Decimal` | Inline `u128` or heap-backed `BigUint` coefficient | General Decimal Arithmetic with a configurable context |
+| `Decimal32` | 4 bytes | 7 significant digits, adjusted Emax 96 |
+| `Decimal64` | 8 bytes | 16 significant digits, adjusted Emax 384 |
+| `Decimal128` | 16 bytes | 34 significant digits, adjusted Emax 6144 |
+| `Fixed64<S>` | 8 bytes | Signed 64-bit coefficient, scale S |
+| `Fixed96<S>` | 12 bytes | Signed 96-bit coefficient, scale S |
+| `Fixed128<S>` | 16 bytes | Signed 128-bit coefficient, scale S |
+| `DotNetDecimal` | 16 bytes | Unsigned 96-bit coefficient, separate sign and scale 0 to 28 |
+
+Use `Fixed96<2>` for a twelve-byte integer number of cents. For data exchanged
+as four words with C# use `DotNetDecimal`. For IEEE decimal interchange use
+the numbered `Decimal` types. Widths describe storage. Wide intermediate
+products, large coefficients and formatting can allocate.
+
+## Try it
+
+This crate is unpublished. Point a dependency at the extracted directory.
+
+```toml
+[dependencies]
+decimal = { path = "../decimal-rs" }
+```
+
+```rust
+use decimal::{Context, Decimal, Rounding, Status};
+
+let mut cx = Context::new(40)?.with_rounding(Rounding::HalfEven);
+let amount = "123.4500".parse::<Decimal>()?;
+let share = cx.div(&amount, &Decimal::from(7));
+assert!(cx.status().contains(Status::INEXACT));
+let cents = cx.quantize(&share, 2);
+assert_eq!(cents.to_string(), "17.64");
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+```rust
+use decimal::{Fixed64, Rounding};
+
+type Cents = Fixed64<2>;
+let subtotal: Cents = "39.90".parse()?;
+let tax: Cents = "3.29".parse()?;
+let total = subtotal.checked_add(tax)?;
+assert_eq!(total.raw(), 4319);
+let half = total.checked_div("2".parse()?, Rounding::HalfEven)?;
+assert_eq!(half.to_string(), "21.60");
+# Ok::<(), decimal::ConversionError>(())
+```
+
+```rust
+use decimal::{Decimal64, DotNetDecimal};
+
+let x = "-7.50".parse::<Decimal64>()?;
+assert_eq!(x.to_dpd_bits(), 0xa230_0000_0000_03d0);
+assert_eq!(Decimal64::from_bits(x.to_bits()), x);
+let y: DotNetDecimal = "-12.340".parse()?;
+assert_eq!(y.to_bits(), [12340, 0, 0, 0x8003_0000]);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+## Semantics
+
+- Parsing a `Decimal` preserves trailing zeros, signed zeros and NaN diagnostics.
+  `Decimal::new(123, 2)` is 1.23. Its exponent is −2.
+- Operators on `Decimal` use 16 significant digits and nearest-even rounding,
+  matching the Go zero context. To choose precision, inspect flags or set exponent
+  limits, call methods on a mutable `Context`. Construction remains exact.
+- `Context::UNLIMITED` requests exact basic arithmetic within resource limits.
+  A nonterminating quotient produces NaN and raises `INVALID_OPERATION`.
+  Use a finite context for transcendental functions.
+- `Context::DECIMAL32`, `DECIMAL64` and `DECIMAL128` apply interchange
+  clamping. Use `with_clamp(false)` for wider quantum bounds. Flags accumulate
+  until `clear_status()`. Set the trap mask and call `check()?` at the desired
+  boundary. There is no process-global environment.
+- `Decimal` and IEEE types implement partial ordering. NaNs are unordered.
+  `total_cmp` distinguishes negative zero, quantum, NaN kind and payload.
+- `Decimal64::to_bits()` and its siblings return BID words. Use the explicit
+  DPD methods for densely packed decimal. Specify byte order separately, for
+  example with `to_be_bytes()`. `Dpd<T>` preserves redundant bits during sign
+  operations. Decoding to an arithmetic value canonicalizes those bits.
+- Fixed-scale types use checked methods returning `Result`. Parsing rejects
+  inexact conversions. Multiplication and division take a rounding direction.
+  `DotNetDecimal` rounds to nearest even at the finest fitting scale when an
+  arithmetic result needs rounding. Its layout follows
+  [Decimal.GetBits](https://learn.microsoft.com/dotnet/api/System.Decimal.GetBits).
+- `From<f64>` preserves the exact binary value. Parse `"0.1"` to express
+  one tenth. `to_f64()` returns a binary64 and an exactness bit.
+- The optional `serde` feature reads and writes `Decimal` as a string.
+  `Decimal::from_json` reads a raw JSON number, quoted decimal or null exactly.
+  The `std` feature enables standard-library support in integer dependencies.
+
+## Porting from Go
+
+| Go | Rust |
+| --- | --- |
+| `Big`, `New`, `SetString` | `Decimal`, `Decimal::new`, `FromStr` |
+| `Context.Add(z, x, y)` | `cx.add(&x, &y)` returns an owned value |
+| `Quo`, `QuoInt`, `QuoRem` | `div`, `div_int`, `div_rem` |
+| `Round`, `Quantize`, `Reduce` | `round`, `quantize` with a scale, `reduce` |
+| `Log`, `Log10`, `Pow`, `Sqrt` | `ln`, `log10`, `pow`, `sqrt` |
+| `Pi`, `E`, trig and inverse trig | `pi`, `e`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot` |
+| Wallis and Lentz generators | `IntoIterator<Item = Term>` |
+| Binary splitting | `binary_split` and bounded `binary_split_dynamic` with a closure returning `Factors` |
+| `Int`, `Rat`, `SetRat` | `to_bigint`, `to_ratio`, `Context::from_ratio` |
+| SQL decimal parts | `compose`, `decompose`, `postgres_text` |
+
+Rust ownership replaces output parameters and alias handling. The Go-specific
+panic mode, `fmt.Scanner` interface, mutable raw internals, `math/big.Float`
+adapter and database driver interfaces are outside the port. The PostgreSQL
+helper returns validated text. Database I/O stays with the caller.
+
+## Limits
+
+The arithmetic context accepts up to 10,000,000 significant digits and adjusted
+exponent bounds up to ±999,999,999,999,999,999. Transcendental calculations
+use a separate integer workspace capped at 100,000 decimal places including
+guard digits and argument reduction. Exceeding that workspace raises
+`INSUFFICIENT_STORAGE`. Set narrower application limits for untrusted inputs.
+The guard-digit algorithms for exponentials, logarithms, powers and trig have
+no general proof of correct rounding. Supply a term limit for continued fractions
+whose convergence is uncertain.
+
+## Development
+
+```sh
+cargo test --locked --all-features
+cargo run --example amount
+cargo bench --bench decimal
+cargo doc --no-deps --all-features --open
+```
+
+The [verification guide](VERIFICATION.md) covers external vectors, reference
+comparisons and benchmark results. License is BSD-3-Clause. See [LICENSE](LICENSE).
