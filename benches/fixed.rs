@@ -3,9 +3,8 @@
 use std::{hint::black_box, time::Instant};
 
 use decimal::{
-    Compact64, DecimalArithmetic, DecimalFused, DecimalRoots, DecimalTrig, DotNetDecimal, Fixed32,
-    Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Rounding, Scaled96, Scaled128, Scaled256, d32,
-    d64, d128,
+    Compact64, DecimalArithmetic, DecimalFused, DecimalRoots, DotNetDecimal, Fixed32, Fixed64,
+    Fixed96, Fixed128, Fixed256, Numeric, Rounding, Scaled96, Scaled128, Scaled256, d32, d64, d128,
 };
 
 fn measure<T: core::fmt::Debug>(name: &str, mut f: impl FnMut() -> T) {
@@ -185,6 +184,12 @@ fn scaled128_layout() {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     scaled128_layout();
+    let signed = Scaled128::new(-125, 2);
+    measure("Scaled128 checked_abs", || black_box(signed).checked_abs());
+    measure("Scaled128 integer", || black_box(signed).is_integer());
+    measure("Numeric precision", || {
+        black_box(Numeric::<19, 2>::MAX).precision()
+    });
     radian_reduction()?;
     #[cfg(feature = "alloc")]
     decimal256_reductions();
@@ -360,8 +365,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         black_box(m).add_round(black_box(m), Rounding::Down)
     });
     measure("d64 sqrt", || black_box(x).sqrt());
-    measure("d64 generic sqrt", || black_box(x).try_sqrt());
+    measure("d64 quantize", || {
+        black_box(x).quantize_round(1, Rounding::HalfEven)
+    });
+    measure("d64 cube root", || black_box(x).cbrt());
+    measure("d64 hypot3", || {
+        black_box(x).hypot3(black_box(x), black_box(d64::ONE))
+    });
+    measure("d64 generic sqrt", || DecimalRoots::try_sqrt(&black_box(x)));
     measure("d64 sin", || black_box(x).try_sin());
+    measure("d64 inherent sin", || black_box(x).sin());
+    measure("d64 pi directed", || {
+        d64::pi_round(black_box(Rounding::Down))
+    });
     let a = "1.234567890123456789012345678901234".parse::<d128>()?;
     let b = "1.234567890123456789012345678901234e-10".parse::<d128>()?;
     let z = "123.45".parse::<d128>()?;
@@ -510,6 +526,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("Fixed256 mul", || black_box(a).try_mul(&black_box(b)));
     measure("Fixed256 div", || black_box(a).try_div(&black_box(b)));
     measure("Fixed256 sqrt", || black_box(a).try_sqrt());
+    measure("Fixed256 sqrt ceil", || {
+        black_box(a).try_sqrt_round(Rounding::Ceiling)
+    });
     measure("Fixed256 fma", || {
         black_box(a).try_mul_add(&black_box(b), &black_box(a))
     });
@@ -527,6 +546,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .map(|b| black_box(b).len())
         });
     }
+    measure("Fixed64 parse rounded", || {
+        Fixed64::<2>::parse_round(black_box("-1234.567"), Rounding::HalfEven)
+    });
+    let literal = "9".repeat(76);
+    measure("Numeric parse 76 digits", || {
+        Numeric::<76, 0>::parse_exact(black_box(literal.as_str()))
+    });
     let cost = Fixed64::<2>::from_raw(12345);
     let qty = Fixed64::<2>::from_raw(325);
     measure("Fixed64 cents fma", || {
@@ -550,10 +576,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let x = Fixed64::<2>::from_raw(12345);
     measure("Fixed64 add", || black_box(x).try_add(&black_box(x)));
     measure("Fixed64 cents sqrt", || black_box(x).try_sqrt());
+    measure("Fixed64 floor", || black_box(x).try_floor());
+    measure("Fixed64 sin floor", || {
+        black_box(x).try_sin_round(Rounding::Floor)
+    });
+    measure("Fixed64 powi ceil", || {
+        black_box(x).try_powi_round(-2, Rounding::Ceiling)
+    });
+    measure("Fixed64 hypot", || black_box(x).try_hypot(&black_box(x)));
     let exact = Fixed64::<2>::from_raw(225);
     measure("Fixed64 exact sqrt", || black_box(exact).try_sqrt());
     let wide = Fixed128::<18>::from_raw(10i128.pow(18) + 1);
     measure("Fixed128 compact sqrt", || black_box(wide).try_sqrt());
+    let operand = "12345.675".parse::<d128>()?;
+    measure("Numeric from BID128 const", || {
+        Numeric::<19, 2>::const_from_rounded(black_box(operand).const_operand(), Rounding::HalfEven)
+    });
+    measure("Numeric from BID128 trait", || {
+        <Numeric<19, 2> as decimal::DecimalConvert>::try_from_rounded(
+            &black_box(operand),
+            Rounding::HalfEven,
+        )
+    });
     let price = Fixed64::<4>::from_raw(12300);
     let units = Fixed64::<3>::from_raw(1004);
     measure("Fixed64 mixed product", || {
@@ -585,6 +629,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     measure("Fixed64 negative div recurring", || {
         black_box(k).try_div(&black_box(Fixed64::from_raw(7)))
+    });
+    let lhs = Fixed128::<2>::from_raw(12345);
+    let rhs = Fixed128::<2>::from_raw(79);
+    measure("Fixed128 const division", || {
+        black_box(lhs).const_div(black_box(rhs), Rounding::HalfEven)
+    });
+    measure("Fixed128 runtime division", || {
+        black_box(lhs).checked_div(black_box(rhs), Rounding::HalfEven)
+    });
+    measure("Fixed128 const ratio", || {
+        black_box(lhs).const_mul_div_to::<2, 2, 2>(
+            black_box(rhs),
+            black_box(lhs),
+            Rounding::HalfEven,
+        )
     });
     let large = Fixed128::<-1>::from_raw(i128::MIN);
     measure("Fixed128 negative div large divisor", || {

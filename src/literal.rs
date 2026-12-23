@@ -3,73 +3,114 @@
 use core::{fmt, fmt::Write};
 
 use crate::{
-    Kind, ParseError, Rounding,
+    ConversionError, Kind, ParseError, Rounding,
     bounded::{Value, Wide},
     interchange::Decoded,
 };
 
+/// Compare an ASCII keyword with a lowercase spelling on the minimum Rust version.
+const fn keyword(s: &str, mut spelling: &[u8]) -> bool {
+    let mut bytes = s.as_bytes();
+    if bytes.len() != spelling.len() {
+        return false;
+    }
+    while let ([x, rest @ ..], [y, tail @ ..]) = (bytes, spelling) {
+        if x.to_ascii_lowercase() != *y {
+            return false;
+        }
+        bytes = rest;
+        spelling = tail;
+    }
+    true
+}
+
 /// Split off a sign and a possible special-value prefix. A failed
 /// UTF-8 boundary check leaves the text for the digit scanner to reject.
-pub(crate) fn prefix(s: &str) -> (bool, Kind, &str) {
-    let neg = s.starts_with('-');
-    let s = s.strip_prefix(['+', '-']).unwrap_or(s);
-    if s.eq_ignore_ascii_case("inf") || s.eq_ignore_ascii_case("infinity") {
+pub(crate) const fn prefix(s: &str) -> (bool, Kind, &str) {
+    let (neg, s) = match s.as_bytes() {
+        [sign @ (b'-' | b'+'), ..] => (*sign == b'-', s.split_at(1).1),
+        _ => (false, s),
+    };
+    if keyword(s, b"inf") || keyword(s, b"infinity") {
         return (neg, Kind::Infinite, "");
     }
     if let Some((tag, rest)) = s.split_at_checked(4)
-        && tag.eq_ignore_ascii_case("snan")
+        && keyword(tag, b"snan")
     {
         return (neg, Kind::Signaling, rest);
     }
     if let Some((tag, rest)) = s.split_at_checked(3)
-        && tag.eq_ignore_ascii_case("nan")
+        && keyword(tag, b"nan")
     {
         return (neg, Kind::Quiet, rest);
     }
     (neg, Kind::Finite, s)
 }
 
+/// Append at most 19 digits. The scanner keeps at most 78 significant
+/// digits including the guard, so neither limb operation can overflow.
+const fn append(m: Wide, word: u64, len: u32) -> Wide {
+    let low = Wide::from_limbs([word, 0, 0, 0, 0, 0, 0, 0]);
+    if m.bit_len() == 0 {
+        low
+    } else {
+        crate::bounded::mul_digit(m, 10u64.pow(len)).wrapping_add(low)
+    }
+}
+
 /// Scan every byte, keeping only enough leading digits for any destination.
 /// Trailing discarded zeros still contribute to the preferred exponent.
-pub(crate) fn parse(s: &str) -> Result<(Kind, Value), ParseError> {
+pub(crate) const fn parse(s: &str) -> Result<(Kind, Value), ParseError> {
     let (neg, kind, s) = prefix(s);
-    if kind == Kind::Infinite {
+    if matches!(kind, Kind::Infinite) {
         return Ok((kind, Value::new(neg, Wide::ZERO, 0)));
     }
-    let mut point = false;
-    let mut any = false;
-    let mut n = 0;
-    let mut exp = 0i64;
-    let mut m = Wide::ZERO;
-    let mut tail = false;
-    for (i, b) in s.bytes().enumerate() {
-        match b {
+    let finite = matches!(kind, Kind::Finite);
+    let (mut point, mut any, mut tail) = (false, false, false);
+    let (mut n, mut exp) = (0, 0i64);
+    let (mut m, mut word, mut len) = (Wide::ZERO, 0u64, 0u32);
+    let mut bytes = s.as_bytes();
+    while let [b, rest @ ..] = bytes {
+        bytes = rest;
+        match *b {
             b'0'..=b'9' => {
                 any = true;
-                exp -= i64::from(point);
+                exp -= point as i64;
                 if n == 78 {
                     exp += 1;
-                    tail |= b != b'0';
-                } else if n != 0 || b != b'0' {
-                    m = m * Wide::from(10) + Wide::from(b - b'0');
+                    tail |= *b != b'0';
+                } else if n != 0 || *b != b'0' {
+                    word = word * 10 + (*b - b'0') as u64;
+                    len += 1;
                     n += 1;
+                    if len == 19 {
+                        m = append(m, word, len);
+                        word = 0;
+                        len = 0;
+                    }
                 }
             }
-            b'.' if !point && kind == Kind::Finite => point = true,
-            b'e' | b'E' if kind == Kind::Finite => {
-                let e = s
-                    .get(i + 1..)
-                    .ok_or(ParseError)?
-                    .parse::<i64>()
-                    .map_err(|_| ParseError)?;
-                exp = exp.checked_add(e).ok_or(ParseError)?;
+            b'.' if !point && finite => point = true,
+            b'e' | b'E' if finite => {
+                // The accepted exponent marker is a one-byte ASCII character.
+                let suffix = s.split_at(s.len() - rest.len()).1;
+                let Ok(e) = i64::from_str_radix(suffix, 10) else {
+                    return Err(ParseError);
+                };
+                let Some(sum) = exp.checked_add(e) else {
+                    return Err(ParseError);
+                };
+                exp = sum;
                 break;
             }
             _ => return Err(ParseError),
         }
     }
-    if (!any && kind == Kind::Finite) || exp.unsigned_abs() > 1_000_000_000_009_999_999 {
+    if (!any && finite) || exp.unsigned_abs() > 1_000_000_000_009_999_999 {
         return Err(ParseError);
+    }
+    if len != 0 {
+        m = append(m, word, len)
     }
     Ok((
         kind,
@@ -81,6 +122,54 @@ pub(crate) fn parse(s: &str) -> Result<(Kind, Value), ParseError> {
         },
     ))
 }
+
+/// Parse a finite operand before the fixed-point destination chooses its scale.
+const fn finite_input(s: &str) -> Result<Value, ConversionError> {
+    match parse(s) {
+        Ok((Kind::Finite, v)) => Ok(v),
+        Ok(_) => Err(ConversionError::NonFinite),
+        Err(_) => Err(ConversionError::Invalid),
+    }
+}
+
+/// Give all fixed-point destinations the same single-rounding parser.
+macro_rules! fixed_parser {
+    ($t:ident,ieee)=>{};
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $kind:ident)=>{
+        impl$(<$(const $s:i16),+>)? crate::$t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
+            /// Parse a finite decimal exactly, allowing a change in quantum.
+            ///
+            /// # Errors
+            ///
+            /// Rejects malformed, nonfinite, inexact or overflowing input.
+            pub const fn parse_exact(s:&str)->Result<Self,ConversionError> {
+                match finite_input(s){Ok(v)=>Self::fit(v,None),Err(e)=>Err(e)}
+            }
+            /// Parse and round once to the destination scale and precision.
+            ///
+            /// # Errors
+            ///
+            /// Rejects malformed or nonfinite input and overflow.
+            pub const fn parse_round(s:&str,mode:Rounding)->Result<Self,ConversionError> {
+                match finite_input(s){Ok(v)=>Self::fit(v,Some(mode)),Err(e)=>Err(e)}
+            }
+            /// Parse exactly, preserving both the stored exponent and zero sign.
+            ///
+            /// # Errors
+            ///
+            /// Also rejects a changed exponent or loss of a negative zero.
+            pub const fn parse_quantum(s:&str)->Result<Self,ConversionError> {
+                let v=match finite_input(s){Ok(v)=>v,Err(e)=>return Err(e)};
+                let x=match Self::fit(v,None){Ok(x)=>x,Err(e)=>return Err(e)};
+                match x.finite_value(){
+                    Some(y) if y.e==v.e && y.neg==v.neg=>Ok(x),
+                    _=>Err(ConversionError::Inexact),
+                }
+            }
+        }
+    };
+}
+crate::decompose::formats!(fixed_parser);
 
 /// Write padding directly to the caller's formatter, even at a large precision.
 fn repeat(f: &mut fmt::Formatter<'_>, ch: char, n: usize) -> fmt::Result {

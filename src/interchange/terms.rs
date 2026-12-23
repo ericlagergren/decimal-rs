@@ -92,7 +92,7 @@ impl Format {
             a.coeff > 0, b.coeff > 0,
         ensures crate::dispatch::rounded(self,a,b,r,out),
     ))]
-    pub(super) fn round_quotient(self, a: Word, b: Word, r: Rounding) -> (Word, Status) {
+    pub(super) const fn round_quotient(self, a: Word, b: Word, r: Rounding) -> (Word, Status) {
         let z = Value::quotient(a, b, self.p as i64);
         #[cfg(verus_keep_ghost)]
         proof! { math::ready(self,z,self.p as vstd::prelude::nat); }

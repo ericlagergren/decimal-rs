@@ -16,7 +16,7 @@ use super::{
 #[cfg(feature = "alloc")]
 use crate::Decimal;
 use crate::{
-    ConversionError, Kind, Rounding,
+    ConversionError, Rounding,
     bounded::{Value, Wide, ten},
     literal,
 };
@@ -58,11 +58,10 @@ impl Scaled128 {
     /// # Errors
     ///
     /// Rejects a scale sum outside the i32 range, even for zero.
-    pub fn checked_widening_mul(self, b: Self) -> Result<Scaled256, ConversionError> {
-        let scale = self
-            .scale()
-            .checked_add(b.scale())
-            .ok_or(ConversionError::Range)?;
+    pub const fn checked_widening_mul(self, b: Self) -> Result<Scaled256, ConversionError> {
+        let Some(scale) = self.scale().checked_add(b.scale()) else {
+            return Err(ConversionError::Range);
+        };
         Scaled256::at(Value::product(self.fields(), b.fields()), scale, None)
     }
 }
@@ -166,8 +165,8 @@ impl Scaled256 {
     /// # Errors
     ///
     /// Rejects inexactness and overflow.
-    pub fn checked_mul_exact(self, b: Self) -> Result<Self, ConversionError> {
-        Self::fit(product(self.fields(), b.fields()), None)
+    pub const fn checked_mul_exact(self, b: Self) -> Result<Self, ConversionError> {
+        Self::fit(super::products::product(self.fields(), b.fields()), None)
     }
     /// Fuse multiplication and addition, rounding only the sum.
     ///
@@ -182,6 +181,17 @@ impl Scaled256 {
     ) -> Result<Self, ConversionError> {
         let p = product(self.fields(), b.fields());
         Self::fit(fused_sum(p, c.fields(), false), Some(mode))
+    }
+    /// Preserve exact zero's scale and guard every nonzero ratio.
+    const fn const_quotient(self, b: Self) -> Result<Value, ConversionError> {
+        let (x, y) = (self.fields(), b.fields());
+        if y.exact_zero() {
+            return Err(ConversionError::DivisionByZero);
+        }
+        if x.exact_zero() {
+            return Ok(Value::new(false, Wide::ZERO, x.e - y.e));
+        }
+        Ok(Value::guarded_quotient(x, y, 77))
     }
     /// Generate at least one guard digit for every nonterminating quotient.
     fn quotient(self, b: Self) -> Result<Value, ConversionError> {

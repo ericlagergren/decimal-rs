@@ -2,7 +2,7 @@
 #![cfg(feature = "alloc")]
 #![allow(clippy::unwrap_used, reason = "literals in this file are valid")]
 
-use decimal::{Bid32, Context, Decimal, DecimalExp, DecimalRoots, Rounding, Scaled256, Status};
+use decimal::{Bid32, Context, Decimal, Rounding, Scaled256, Status};
 
 /// Parse a literal in a test.
 fn d(s: &str) -> Decimal {

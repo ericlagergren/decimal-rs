@@ -8,7 +8,7 @@ use super::{Fixed128, Fixed256};
 #[cfg(feature = "alloc")]
 use crate::Decimal;
 use crate::{
-    ConversionError, DecimalFixed, DecimalRound, Rounding,
+    ConversionError, DecimalFixed, Rounding,
     bounded::{POWERS, Value, Wide},
 };
 
@@ -231,7 +231,7 @@ where
     /// Every valid coefficient for P <= 38 fits in i128. Fixed128 rounds
     /// wide intermediates before narrowing, so a signed overflow there
     /// also exceeds the decimal bound. Check the tighter bound on success.
-    const fn fixed128(self) -> Fixed128<S> {
+    pub(super) const fn fixed128(self) -> Fixed128<S> {
         Fixed128::from_raw(self.compact())
     }
     /// Check a result from the wide coefficient kernel.
@@ -311,6 +311,34 @@ where
         }
         Self::checked(self.into_fixed().checked_mul(b.into_fixed(), mode)?)
     }
+    /// The aligned numerator always fits in a signed native intermediate.
+    pub(super) const SMALL_FMA: bool = P <= 19 && S >= 0 && S <= 18;
+    /// At most 10^38 + 10^37 in magnitude, strictly below i128::MAX.
+    /// Check precision after cancellation and rounding, never on either term.
+    #[inline]
+    pub(super) const fn small_fma(
+        self,
+        b: Self,
+        c: Self,
+        mode: Rounding,
+    ) -> Result<Self, ConversionError> {
+        let d = 10u64.pow(S as u32);
+        let n = self.compact() * b.compact() + c.compact() * d as i128;
+        // A 19-digit column needs nine bytes even for small prices. Use
+        // the actual aligned magnitude to select the division width.
+        let a = n.unsigned_abs();
+        let rounded = if a <= u64::MAX as u128 {
+            let a = a as u64;
+            crate::midpoint::round_parts((a / d) as u128, (a % d) as u128, d as u128, n < 0, mode)
+        } else {
+            crate::midpoint::rounded_div(a, d as u128, n < 0, mode)
+        };
+        let Some(m) = rounded else {
+            return Err(ConversionError::Range);
+        };
+        // Division by a positive integer cannot increase the input magnitude.
+        Self::from_i128(if n < 0 { -(m as i128) } else { m as i128 })
+    }
     /// Apply the precision check only to the final fused result.
     ///
     /// # Errors
@@ -322,6 +350,9 @@ where
         c: Self,
         mode: Rounding,
     ) -> Result<Self, ConversionError> {
+        if Self::SMALL_FMA {
+            return self.small_fma(b, c, mode);
+        }
         if P <= 38 {
             let z = self
                 .fixed128()
@@ -370,20 +401,6 @@ where
         Self::checked(Fixed256::round_from(x, mode)?)
     }
 }
-impl<const P: i16, const S: i16> DecimalRound for Numeric<P, S>
-where
-    (): NumericPrecision<P>,
-{
-    fn try_scaleb(&self, power: i32, mode: Rounding) -> Result<Self, ConversionError> {
-        Self::checked(self.into_fixed().try_scaleb(power, mode)?)
-    }
-    fn try_quantize(&self, scale: i64, mode: Rounding) -> Result<Self, ConversionError> {
-        Self::checked(self.into_fixed().try_quantize(scale, mode)?)
-    }
-    fn try_round_to_int(&self, mode: Rounding) -> Result<Self, ConversionError> {
-        Self::checked(self.into_fixed().try_round_to_int(mode)?)
-    }
-}
 impl<const P: i16, const S: i16> Default for Numeric<P, S>
 where
     (): NumericPrecision<P>,
@@ -398,7 +415,7 @@ where
 {
     type Err = ConversionError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::checked(s.parse()?)
+        Self::parse_exact(s)
     }
 }
 impl<const P: i16, const S: i16> fmt::Display for Numeric<P, S>
