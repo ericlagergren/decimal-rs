@@ -232,7 +232,9 @@ rounding rules. General `pow`, arbitrary-base `log`, fixed-point math
 and arbitrary precision remain outside these interval checks.
 
 The [rounding code](src/interchange/transcendental.rs) tests error bounds
-against the destination's rounding boundaries. For an unresolved interval
+against the destination's rounding boundaries. Next to a zero, an extremum
+or a pole, [short series](src/elementary/small.rs) and a 260-digit radian
+reduction keep relative precision instead. For an unresolved interval
 it returns a quiet NaN with `INSUFFICIENT_STORAGE`. The corresponding
 nearest-even `try_*` call returns `ConversionError::Range`. These bounds
 have not been formally verified. The [reference suite](tools/transcendental.py)
