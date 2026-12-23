@@ -149,3 +149,59 @@ fn full_width_integer_oracle() -> Result<(), ConversionError> {
     }
     Ok(())
 }
+
+#[test]
+fn cube_roots() -> Result<(), Box<dyn std::error::Error>> {
+    type T = Fixed64<2>;
+    const ROOT: Result<T, ConversionError> = T::from_raw(-800).try_cbrt();
+    const DOWN: Result<T, ConversionError> = T::from_raw(-200).try_cbrt_round(Rounding::Floor);
+    const UP: Result<T, ConversionError> = T::from_raw(-200).try_cbrt_round(Rounding::Ceiling);
+    assert_eq!(ROOT?.raw(), -200);
+    assert_eq!(DOWN?.raw(), -126);
+    assert_eq!(UP?.raw(), -125);
+    const X: decimal::Dpd128 = decimal::Dpd128::NEG_INFINITY.cbrt();
+    assert_eq!(X, decimal::Dpd128::NEG_INFINITY);
+    const NEG_ZERO: decimal::Bid256 = decimal::Bid256::ZERO.with_sign(true).cbrt();
+    assert!(NEG_ZERO.is_sign_negative() && NEG_ZERO.is_zero());
+    let (nan, flags) = "-sNaN42"
+        .parse::<decimal::d64>()?
+        .cbrt_round(Rounding::HalfEven);
+    assert_eq!(nan.to_string(), "-NaN42");
+    assert_eq!(flags, decimal::Status::INVALID_OPERATION);
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "alloc")]
+fn cube_integer_oracle() -> Result<(), ConversionError> {
+    use decimal::BigUint;
+    for s in 0..255 {
+        let mut words = [0u64; 4];
+        let mut n = (BigUint::from(1u8) << 255usize) - 1u8;
+        n >>= s as usize;
+        for (dest, w) in words.iter_mut().zip(n.iter_u64_digits()) {
+            *dest = w;
+        }
+        macro_rules! check {
+            ($scale:literal) => {{
+                let x = Fixed256::<$scale>::from_raw(words);
+                let m = &n * BigUint::from(10u8).pow(2 * $scale);
+                let q = m.cbrt();
+                let up = (&q * 2u8 + 1u8).pow(3) < (&m << 3usize);
+                let expected = &q + u8::from(up);
+                let actual = x
+                    .try_cbrt()?
+                    .raw()
+                    .iter()
+                    .rev()
+                    .fold(BigUint::default(), |v, w| (v << 64usize) + *w);
+                assert_eq!(actual, expected);
+            }};
+        }
+        check!(0);
+        check!(1);
+        check!(2);
+        check!(76);
+    }
+    Ok(())
+}

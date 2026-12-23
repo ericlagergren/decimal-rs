@@ -459,7 +459,7 @@ impl Context {
 /// At a common exponent even three minimum signed coefficients give
 /// 3 * 2^510 < 2^512. For nearby exponents align at the finest scale.
 /// Larger gaps use the same exact bins as a slice norm.
-const fn length(args: &[Value], precision: i64) -> Value {
+pub(crate) const fn length(args: &[Value], precision: i64) -> Value {
     let mut low = i64::MAX;
     let mut high = i64::MIN;
     let mut rest = args;
@@ -500,74 +500,3 @@ const fn length(args: &[Value], precision: i64) -> Value {
     }
     root(bins.finish(1, Rounding::HalfEven).0, low)
 }
-
-/// Narrow coefficients need 40 digits, including a guard. A wide
-/// coefficient can occupy 77 places before its guard digit.
-macro_rules! length_methods {
-    (@precision Fixed256) => {77};
-    (@precision Numeric) => {77};
-    (@precision Scaled256) => {77};
-    (@precision Bid256) => {77};
-    (@precision Dpd256) => {77};
-    (@precision $t:ident) => {40};
-    (@impl ieee, $name:ident,$round:ident,$checked:ident,$directed:ident,$($arg:ident),+) => {
-        /// Euclidean length, rounded once to nearest with ties to even.
-        pub const fn $name(self,$($arg:Self),+) -> Self {
-            self.$round($($arg,)+Rounding::HalfEven).0
-        }
-        /// Euclidean length with explicit rounding and IEEE conditions.
-        /// A signaling NaN takes precedence over infinity, then a quiet NaN.
-        pub const fn $round(self,$($arg:Self,)+mode:Rounding) -> (Self,Status) {
-            let mut xs:&[Self]=&[self,$($arg),+];
-            let mut infinite=false;
-            let mut quiet=None;
-            while let [v,rest @ ..]=xs {
-                if v.is_signaling(){return v.sqrt_round(mode);}
-                if v.is_infinite(){infinite=true;}
-                if v.is_nan() && quiet.is_none(){quiet=Some(*v);}
-                xs=rest;
-            }
-            if infinite{return (Self::INFINITY,Status::EMPTY);}
-            if let Some(x)=quiet{return x.sqrt_round(mode);}
-            let v=length(&[self.fields().wide(),$($arg.fields().wide()),+],Self::LENGTH_PRECISION);
-            Self::reduction_round(v,mode)
-        }
-        /// Euclidean length with the generic signature.
-        ///
-        /// # Errors
-        ///
-        /// IEEE diagnostics are returned in `Ok`.
-        pub const fn $checked(&self,$($arg:&Self),+) -> Result<Self,ConversionError> {
-            Ok(self.$name($(*$arg),+))
-        }
-    };
-    (@impl $kind:ident,$name:ident,$round:ident,$checked:ident,$directed:ident,$($arg:ident),+) => {
-        /// Euclidean length rounded once, ties to even.
-        ///
-        /// # Errors
-        ///
-        /// Rejects an unrepresentable result.
-        pub const fn $checked(&self,$($arg:&Self),+) -> Result<Self,ConversionError> {
-            self.$directed($($arg,)+Rounding::HalfEven)
-        }
-        /// Euclidean length with explicit rounding.
-        ///
-        /// # Errors
-        ///
-        /// Rejects an unrepresentable result.
-        pub const fn $directed(&self,$($arg:&Self,)+mode:Rounding) -> Result<Self,ConversionError> {
-            let Some(x)=self.finite_value() else {return Err(ConversionError::NonFinite)};
-            $(let Some($arg)=$arg.finite_value() else {return Err(ConversionError::NonFinite)};)+
-            Self::fit(length(&[x,$($arg),+],Self::LENGTH_PRECISION),Some(mode))
-        }
-    };
-    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $kind:ident) => {
-        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
-            /// Number of digits to retain before final rounding.
-            const LENGTH_PRECISION:i64=length_methods!(@precision $t);
-            length_methods!(@impl $kind,hypot,hypot_round,try_hypot,try_hypot_round,y);
-            length_methods!(@impl $kind,hypot3,hypot3_round,try_hypot3,try_hypot3_round,y,z);
-        }
-    };
-}
-formats!(length_methods);

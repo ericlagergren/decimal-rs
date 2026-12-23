@@ -708,41 +708,6 @@ pub(crate) fn atan(x: Input) -> Output {
     )
 }
 
-/// Take the integer cube root after making the exponent a multiple of
-/// three. At least 41 digits of root fit in the 512-bit radicand.
-pub(crate) fn cbrt(x: Input) -> Output {
-    if x.kind >= Kind::Quiet {
-        return quiet(x);
-    }
-    if x.kind == Kind::Infinite {
-        return infinity(x.neg);
-    }
-    let e = x.exp.div_euclid(3);
-    if x.coeff.is_zero() {
-        return Output::Finite(Decoded::finite(x.neg, 0, e).wide());
-    }
-    // A 78-digit root including its guard needs up to 234 digits
-    // under the radical. Keep the radicand in the series workspace.
-    let rem = x.exp.rem_euclid(3);
-    let digits = crate::bounded::digits(x.coeff) + rem;
-    let shift = x.precision + 1 - (digits + 2) / 3;
-    let n = Int::from(x.coeff) * ten(3 * shift + rem);
-    let mut q = Int::ONE << n.bit_len().div_ceil(3);
-    loop {
-        let next = (q + q + n / (q * q)) / Int::from(3);
-        if next >= q {
-            break;
-        }
-        q = next;
-    }
-    let mut v = Value::new(x.neg, Wide::from(q), e - shift);
-    v.tail = q * q * q != n;
-    if !v.tail {
-        v.strip(shift);
-    }
-    Output::Finite(v)
-}
-
 /// Reuse integer power handling when the exponent is integral.
 pub(crate) fn exp2(x: Input) -> Output {
     let two = Input {

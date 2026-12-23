@@ -360,6 +360,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         black_box(m).add_round(black_box(m), Rounding::Down)
     });
     measure("d64 sqrt", || black_box(x).sqrt());
+    measure("d64 cube root", || black_box(x).cbrt());
     measure("d64 hypot3", || {
         black_box(x).hypot3(black_box(x), black_box(d64::ONE))
     });
