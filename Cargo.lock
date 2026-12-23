@@ -43,6 +43,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "bytemuck"
+version = "1.25.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797"
+dependencies = [
+ "bytemuck_derive",
+]
+
+[[package]]
+name = "bytemuck_derive"
+version = "1.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a1f896587b6f2c069c73d2f0913e2d590c3990285cd2f0b6aa02b786b4c679c"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "byteorder"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -156,8 +176,10 @@ dependencies = [
 name = "decimal"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "bytes",
  "ciborium",
+ "ctutils",
  "hybrid-array",
  "num-bigint 0.5.1",
  "num-integer",
@@ -167,6 +189,7 @@ dependencies = [
  "ruint",
  "serde",
  "serde_json",
+ "zeroize",
 ]
 
 [[package]]
@@ -409,7 +432,9 @@ version = "1.21.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a0de3fa9b4dac39cc2bd65679bacf9f531899d933605e2963b40c2129cdb55f2"
 dependencies = [
+ "bytemuck",
  "ruint-macro",
+ "zeroize",
 ]
 
 [[package]]
@@ -593,6 +618,12 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "zeroize"
+version = "1.9.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 
 [[package]]
 name = "zmij"

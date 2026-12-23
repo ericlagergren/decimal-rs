@@ -35,7 +35,8 @@ use crate::{Decimal, Small};
 /// ```
 #[derive(Copy, Clone, Debug, Default)]
 #[repr(transparent)]
-pub struct DotNetDecimal([u32; 4]);
+#[cfg_attr(feature = "bytemuck", derive(bytemuck::NoUninit, bytemuck::Zeroable))]
+pub struct DotNetDecimal(pub(crate) [u32; 4]);
 
 impl DotNetDecimal {
     /// Smallest finite value.

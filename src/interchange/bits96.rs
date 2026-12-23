@@ -5,6 +5,7 @@ use crate::ConversionError;
 /// and [`crate::Dpd<Bits96>`]. Every twelve-byte sequence is valid.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 #[repr(transparent)]
+#[cfg_attr(feature = "bytemuck", derive(bytemuck::Pod, bytemuck::Zeroable))]
 pub struct Bits96([u8; 12]);
 
 impl Bits96 {

@@ -1,4 +1,9 @@
 //! Traits from other crates, each behind a feature named after its package.
+//! Derived traits are on the type definitions instead.
 
+#[cfg(feature = "ctutils")]
+mod ctutils;
 #[cfg(feature = "postgres-types")]
 mod postgres_types;
+#[cfg(feature = "zeroize")]
+mod zeroize;
