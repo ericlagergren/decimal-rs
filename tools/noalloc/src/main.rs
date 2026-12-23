@@ -235,6 +235,28 @@ pub extern "C" fn exercise_decimals() {
 #[cfg(feature = "count")]
 fn main() {
     let before = counter::calls();
+    // Large individual exponents alone never require a heap buffer.
+    let mut sum = decimal::ExactSum::<decimal::Bid256>::new();
+    let mut dot = decimal::ExactDot::<decimal::Dpd256>::new();
+    for _ in 0..8 {
+        sum.push(black_box(decimal::Bid256::MAX)).unwrap();
+        dot.add_product(
+            black_box(decimal::Dpd256::ONE),
+            black_box(decimal::Dpd256::ONE),
+        )
+        .unwrap();
+    }
+    sum.merge(&sum.clone()).unwrap();
+    let mut nearby = decimal::ExactDot::<decimal::Dpd256>::new();
+    let shifted = decimal::Dpd256::ONE
+        .scaleb_round(18, decimal::Rounding::HalfEven)
+        .0;
+    nearby
+        .add_product(black_box(shifted), decimal::Dpd256::ONE)
+        .unwrap();
+    dot.merge(&nearby).unwrap();
+    let _ = black_box(sum.finish_round(decimal::Rounding::HalfEven));
+    let _ = black_box(dot.finish_round(decimal::Rounding::HalfEven));
     exercise_decimals();
     let a = black_box("9.999999999999999e384".parse::<d64>().unwrap());
     let _ = black_box(a.add_round(a, decimal::Rounding::Down));

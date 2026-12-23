@@ -71,7 +71,35 @@ fn scaled_division() {
     }
 }
 
+/// Measure initialization, accumulation and final rounding together.
+/// Include both nearby exponents and a span covering the entire format.
+#[cfg(feature = "alloc")]
+fn decimal256_reductions() {
+    use decimal::{Bid256 as B, ExactDot, ExactSum};
+    for (name, x, y) in [
+        ("near", B::ONE, B::ONE),
+        ("full", B::MAX, B::MIN_POSITIVE_SUBNORMAL),
+    ] {
+        measure(&format!("decimal256 exact sum {name}"), || {
+            let mut sum = ExactSum::<B>::new();
+            for term in black_box([x, y, -x]) {
+                sum.push(term)?;
+            }
+            Ok::<_, decimal::ConversionError>(sum.finish_round(Rounding::HalfEven))
+        });
+        measure(&format!("decimal256 exact dot {name}"), || {
+            let mut dot = ExactDot::<B>::new();
+            for term in black_box([x, y, -x]) {
+                dot.add_product(term, term.try_abs()?)?;
+            }
+            Ok::<_, decimal::ConversionError>(dot.finish_round(Rounding::HalfEven))
+        });
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(feature = "alloc")]
+    decimal256_reductions();
     scaled_division();
     let x = "123.45".parse::<d64>()?;
     measure("d64 quantum", || black_box(x).quantum());
