@@ -60,6 +60,7 @@ pub use parquet::{ParquetDecimal, ParquetStorage};
 mod postgres;
 mod scaled;
 mod scaled256;
+mod sign;
 mod wide;
 #[doc(inline)]
 pub use dotnet::DotNetDecimal;

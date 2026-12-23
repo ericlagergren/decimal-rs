@@ -185,6 +185,12 @@ fn scaled128_layout() {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     scaled128_layout();
+    let signed = Scaled128::new(-125, 2);
+    measure("Scaled128 checked_abs", || black_box(signed).checked_abs());
+    measure("Scaled128 integer", || black_box(signed).is_integer());
+    measure("Numeric precision", || {
+        black_box(Numeric::<19, 2>::MAX).precision()
+    });
     radian_reduction()?;
     #[cfg(feature = "alloc")]
     decimal256_reductions();
