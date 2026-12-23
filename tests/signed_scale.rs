@@ -100,3 +100,25 @@ fn oversized_factor() -> Result<(), ConversionError> {
     assert_eq!(a.checked_div(a, Rounding::ZeroFiveUp)?.raw(), 1);
     Ok(())
 }
+
+#[test]
+fn pointer_sized_integers() -> Result<(), ConversionError> {
+    // Narrow after removing the scale, even when the raw value needs more bits.
+    type T = Fixed128<1>;
+    for n in [isize::MIN, isize::MAX] {
+        let x = T::try_from(n)?;
+        assert_eq!(x.raw(), (n as i128) * 10);
+        assert_eq!(isize::try_from(x)?, n);
+    }
+    for n in [isize::MIN as i128 - 1, isize::MAX as i128 + 1] {
+        assert_eq!(
+            isize::try_from(T::try_from(n)?),
+            Err(ConversionError::Range)
+        );
+    }
+    let x = T::try_from(usize::MAX)?;
+    assert_eq!(usize::try_from(x)?, usize::MAX);
+    let above = T::try_from(usize::MAX as u128 + 1)?;
+    assert_eq!(usize::try_from(above), Err(ConversionError::Range));
+    Ok(())
+}

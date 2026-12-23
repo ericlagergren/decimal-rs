@@ -518,7 +518,9 @@ impl Context {
         if z.is_zero() {
             z.exp = 0;
         } else if z.is_finite() {
-            z.exp += z.coeff.strip((self.etop() - z.exp) as usize) as i64;
+            // An exponent gap can exceed usize on 32-bit targets.
+            let limit = usize::try_from(self.etop() - z.exp).unwrap_or(usize::MAX);
+            z.exp += z.coeff.strip(limit) as i64;
         }
         z
     }
@@ -589,7 +591,7 @@ impl Decimal {
             let limit = if z.exp > 0 {
                 z.precision()
             } else {
-                (-z.exp) as usize
+                usize::try_from(-z.exp).unwrap_or(usize::MAX)
             };
             z.exp += z.coeff.strip(limit) as i64;
         }
