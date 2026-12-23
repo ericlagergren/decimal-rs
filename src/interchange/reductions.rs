@@ -296,8 +296,8 @@ accumulator!(
 macro_rules! layout {
     (@bins $n:expr) => { [i64; $n] };
     (@bins $n:expr, $storage:ident) => { $storage<$n> };
-    ($t:ident $(<$($s:ident),+>)?, $n:expr,$m:expr,$lo:expr $(,$storage:ident)?) => {
-        impl$(<$(const $s: i16),+>)? Layout for $t$(<$($s),+>)? {
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $n:expr,$m:expr,$lo:expr $(,$storage:ident)?) => {
+        impl$(<$(const $s: i16),+>)? Layout for $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             type Sum = layout!(@bins $n $(,$storage)?);
             type Dot = layout!(@bins $m $(,$storage)?);
             const SUM: Self::Sum = Self::Sum::EMPTY;
@@ -391,8 +391,8 @@ ieee!(Dpd256, 174768, 349535, Decimal256Bins);
 /// Fixed-point products always share the exponent -2S.
 macro_rules! fixed {
     ($t:ident $(<$p:ident>)?, $n:literal, $m:literal $(,$expand:ident)?) => {
-        layout!($t<$($p,)?S>,$n,$m,-(S as i64));
-        impl<$(const $p:i16,)? const S:i16> ExactSum<$t<$($p,)?S>> {
+        layout!($t<$($p,)?S> $(where $p)?,$n,$m,-(S as i64));
+        impl<$(const $p:i16,)? const S:i16> ExactSum<$t<$($p,)?S>> $(where (): crate::NumericPrecision<$p>)? {
             /// Divide the exact sum by its count and round only the result.
             ///
             /// # Errors
@@ -422,7 +422,7 @@ macro_rules! fixed {
                 $t::fit(self.0.finish($t::<$($p,)?S>::LOW, Rounding::HalfEven), None)
             }
         }
-        impl<$(const $p:i16,)? const S:i16> ExactDot<$t<$($p,)?S>> {
+        impl<$(const $p:i16,)? const S:i16> ExactDot<$t<$($p,)?S>> $(where (): crate::NumericPrecision<$p>)? {
             /// Accumulate a product without intermediate rounding.
             ///
             /// # Errors

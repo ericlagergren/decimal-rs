@@ -254,6 +254,7 @@ pub extern "C" fn exercise_decimals() {
     exercise::<Fixed64<2>>();
     exercise::<Fixed96<6>>();
     exercise::<Fixed256<60>>();
+    exercise::<Numeric<19, 2>>();
     exercise::<Numeric<76, 60>>();
     let a = black_box(Fixed256::<4>::from_i128(12300));
     let b = black_box(Fixed256::<3>::from_i128(1004));

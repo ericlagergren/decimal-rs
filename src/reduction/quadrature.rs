@@ -88,8 +88,8 @@ pub trait DecimalQuadrature: Sized {
 
 /// Expand only the slice traversal and native conversion for each type.
 macro_rules! bounded {
-    ($t:ident $(<$($s:ident),+>)?, $kind:ident) => {
-        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? {
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $kind:ident) => {
+        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             /// Single-rounding uniform quadrature with sticky conditions.
             ///
             /// # Errors
@@ -151,7 +151,7 @@ macro_rules! bounded {
                 exact!(Self::integrate_round(y, step, rule, Rounding::HalfEven))
             }
         }
-        impl$(<$(const $s:i16),+>)? DecimalQuadrature for $t$(<$($s),+>)? {
+        impl$(<$(const $s:i16),+>)? DecimalQuadrature for $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn try_integrate_round(y: &[Self], step: Self, rule: Quadrature, mode: Rounding) -> Rounded<Self> {
                 Self::integrate_round(y, step, rule, mode)
             }

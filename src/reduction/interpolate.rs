@@ -100,8 +100,8 @@ impl<'a, T: DecimalClassify + DecimalInterpolate + Clone> LinearTable<'a, T> {
 /// Expand y0*(x1-x)+y1*(x-x0) and x1-x0 into four signed weights.
 /// Even x1-x0 need not fit the destination type.
 macro_rules! bounded {
-    ($t:ident $(<$($s:ident),+>)?, $kind:ident) => {
-        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? {
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $kind:ident) => {
+        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             /// Evaluate the line through a and b at this coordinate.
             ///
             /// # Errors
@@ -134,7 +134,7 @@ macro_rules! bounded {
                 exact!(self.interpolate_round(a, b, Rounding::HalfEven))
             }
         }
-        impl$(<$(const $s:i16),+>)? DecimalInterpolate for $t$(<$($s),+>)? {
+        impl$(<$(const $s:i16),+>)? DecimalInterpolate for $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn try_interpolate_round(&self, a: &(Self,Self), b: &(Self,Self), mode: Rounding) -> Rounded<Self> {
                 self.interpolate_round(a, b, mode)
             }

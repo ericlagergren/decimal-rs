@@ -143,8 +143,8 @@ const fn wide([a, b, c, d]: [Value; 4], sub: bool, _floor: bool) -> Value {
 
 /// Use the existing scale selection and narrowing of each destination.
 macro_rules! fixed {
-    ($t:ident $(<$($s:ident),+>)?, $kernel:ident) => {
-        impl$(<$(const $s: i16),+>)? $t$(<$($s),+>)? {
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $kernel:ident) => {
+        impl$(<$(const $s: i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             /// Compare the exact products without narrowing.
             pub const fn const_cmp_products(self, b: Self, c: Self, d: Self) -> Option<Ordering> {
                 Some($kernel([self.fields(), b.fields(), c.fields(), d.fields()], true, false)
@@ -176,7 +176,7 @@ macro_rules! fixed {
             }
         }
 
-        impl$(<$(const $s: i16),+>)? DecimalFused for $t$(<$($s),+>)? {
+        impl$(<$(const $s: i16),+>)? DecimalFused for $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn cmp_products(&self, b: &Self, c: &Self, d: &Self) -> Option<Ordering> {
                 self.const_cmp_products(*b, *c, *d)
             }
@@ -200,7 +200,7 @@ fixed!(Fixed64<S>, compact);
 fixed!(Fixed96<S>, compact);
 fixed!(Fixed128<S>, compact);
 fixed!(Fixed256<S>, wide);
-fixed!(Numeric<P,S>, wide);
+fixed!(Numeric<P,S> where P, wide);
 fixed!(Scaled96, compact);
 fixed!(Compact64, compact);
 fixed!(Scaled128, compact);
