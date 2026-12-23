@@ -1,5 +1,5 @@
 //! Gamma recurrence, independent MPFR samples and poles.
-use decimal::{DecimalSpecial, Dpd128, Fixed64, d64, d256};
+use decimal::{Dpd128, Fixed64, d64, d256};
 
 type Result = core::result::Result<(), Box<dyn std::error::Error>>;
 

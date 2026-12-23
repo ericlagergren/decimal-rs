@@ -97,15 +97,26 @@ pub(crate) const fn by_word(x: Int, d: u64) -> Int {
     divide(x, word(d)).0
 }
 
+/// The Gaussian tail uses a 14-limb numerator and a seven-limb
+/// divisor on every iteration. Keep one implementation of Knuth D.
+pub(super) const fn tail_quotient(x: Int, y: Int) -> Int {
+    debug_assert!(x.bit_len().div_ceil(64) == 14 && y.bit_len().div_ceil(64) == 7);
+    divide_words(x, y, 14, 7).0
+}
+
+/// Determine the active widths for unconstrained operands.
+#[inline(always)]
+const fn divide(x: Int, y: Int) -> (Int, Int) {
+    divide_words(x, y, x.bit_len().div_ceil(64), y.bit_len().div_ceil(64))
+}
+
 /// Let the optimizer specialize the divisor width and elide unused remainders.
 #[inline(always)]
 #[expect(
     clippy::indexing_slicing,
     reason = "n <= m <= 16, n >= 2 in the long path and j+n <= m in the 17-limb dividend"
 )]
-const fn divide(x: Int, y: Int) -> (Int, Int) {
-    let n = y.bit_len().div_ceil(64);
-    let m = x.bit_len().div_ceil(64);
+const fn divide_words(x: Int, y: Int, m: usize, n: usize) -> (Int, Int) {
     assert!(n != 0);
     if m < n {
         return (Int::ZERO, x);
@@ -253,6 +264,22 @@ mod tests {
                     assert_eq!(rescale(x), x / ONE);
                     assert_eq!(by_word(x, 37), x / Int::from(37));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn gaussian_widths() {
+        let step = ONE * ONE;
+        for factor in [8, 9, 10, 63, 64, 99_999] {
+            let x = ONE * Int::from(factor);
+            let mut d = x;
+            for k in (1..=512).rev() {
+                let numerator = step * Int::from(k);
+                let twice = d.wrapping_shl(1);
+                let q = super::tail_quotient(numerator, twice);
+                assert_eq!(q, numerator / twice);
+                d = x + q;
             }
         }
     }

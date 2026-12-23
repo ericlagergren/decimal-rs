@@ -53,6 +53,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
         }};
     }
+    for input in ["0.5", "7.999969482421875", "8", "10", "-1.5"] {
+        let x = input.parse::<Bid128>()?;
+        sample(&format!("Bid128 erfc {input}"), || black_box(x).try_erfc());
+        sample(&format!("Bid128 gamma {input}"), || {
+            black_box(x).try_gamma()
+        });
+    }
     measure!(Bid128);
     measure!(Fixed128<12>);
     measure!(Numeric<50,12>);
