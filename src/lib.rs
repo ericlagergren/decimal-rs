@@ -90,8 +90,8 @@ pub use errors::{ConversionError, ParseError};
 #[cfg(feature = "alloc")]
 pub use expression::Expression;
 pub use fixed::{
-    Compact64, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric,
-    PostgresNumeric, Scaled96, Scaled128, Scaled256,
+    ArrowDecimal, ByteOrder, Compact64, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128,
+    Fixed256, Numeric, PostgresNumeric, Scaled96, Scaled128, Scaled256,
 };
 pub use interchange::{DecimalExpRound, DecimalHyperbolicRound, DecimalTrigRound};
 pub use interchange_context::InterchangeContext;
