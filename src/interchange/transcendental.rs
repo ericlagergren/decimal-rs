@@ -300,20 +300,6 @@ enum Log {
     PlusOne,
 }
 
-/// log2(m * 10^e) is an integer precisely when every factor
-/// other than two cancels. Strip just the twos and fives of m.
-fn binary_power(x: Word) -> Option<i64> {
-    let twos = x.coeff.trailing_zeros();
-    let mut m = x.coeff >> twos;
-    let mut fives = 0;
-    let five = super::Bits256::from(5);
-    while (m % five).is_zero() {
-        m /= five;
-        fives += 1;
-    }
-    (m == super::Bits256::ONE && x.exp == -fives).then_some(twos as i64 + x.exp)
-}
-
 /// Split an exact logarithm into a significand and a signed decade.
 fn logarithm(m: Bounds, e: i64) -> (bool, Bounds) {
     let decades = Int::from(e.unsigned_abs());
@@ -391,7 +377,7 @@ impl Format {
                 return integer(e < 0, u128::from(e.unsigned_abs()));
             }
             if op == Log::Binary
-                && let Some(k) = binary_power(x)
+                && let Some(k) = elementary::binary_power(x.coeff, x.exp)
             {
                 return integer(k < 0, u128::from(k.unsigned_abs()));
             }

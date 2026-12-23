@@ -424,7 +424,7 @@ pub(crate) fn extended(x: &impl DecimalOperand) -> Option<Value> {
 macro_rules! math {
     (bounded, sin_cos, $x:ident) => {{
         let (s, c) = elementary::sin_cos($x.fields().into());
-        Ok((Self::finish_math(s)?, Self::finish_math(c)?))
+        Ok((Self::finish_math(s,Rounding::HalfEven)?, Self::finish_math(c,Rounding::HalfEven)?))
     }};
     (context, powi, $x:ident, $n:ident) => {
         Ok(Context::default().powi($x, $n))
@@ -433,7 +433,7 @@ macro_rules! math {
         Self::finish_math(elementary::pow(
             $x.fields().into(),
             Decoded::finite($n < 0, u128::from($n.unsigned_abs()), 0).into(),
-        ))
+        ),Rounding::HalfEven)
     };
     (bounded, pi) => { Self::try_pi() };
     (bounded, e) => { Self::try_e() };
@@ -489,7 +489,7 @@ macro_rules! math {
         math!(bounded, $op $(, $arg)*)
     };
     (bounded, $op:ident $(, $arg:ident)*) => {
-        Self::finish_math(elementary::$op($(elementary::Input::from($arg.fields())),*))
+        Self::finish_math(elementary::$op($(elementary::Input::from($arg.fields())),*),Rounding::HalfEven)
     };
     (@impl $backend:ident, $root:ident, $t:ident $(<$($scale:ident),+>)? $(where $prec:ident)?) => {
         impl$(<$(const $scale: i16),+>)? DecimalRoots for $t$(<$($scale),+>)? $(where (): crate::NumericPrecision<$prec>)? {
@@ -654,10 +654,11 @@ macro_rules! interchange {
 
         impl $t {
             /// Round a bounded result or preserve the diagnostic payload.
-            const fn finish_math(z: Output) -> Result<Self, ConversionError> {
+            pub(crate) const fn finish_math(z: Output, mode:Rounding) -> Result<Self, ConversionError> {
                 match z {
                     Output::Range => Err(ConversionError::Range),
-                    Output::Finite(v) => Ok(Self::rounded(v)),
+                    Output::Finite(v) if matches!(mode,Rounding::HalfEven) => Ok(Self::rounded(v)),
+                    Output::Finite(v) => Ok(Self::reduction_round(v,mode).0),
                     Output::Special(s) => Self::exact_wide(s),
                 }
             }
@@ -795,10 +796,10 @@ macro_rules! fixed {
     (@impl $t:ident $(<$($scale:ident),+>)? $(where $prec:ident)?, $neg:expr $(, $round:expr)?) => {
         impl$(<$(const $scale: i16),+>)? $t$(<$($scale),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             /// Apply the destination scale once and reject special values.
-            const fn finish_math(z: Output) -> Result<Self, ConversionError> {
+            pub(crate) const fn finish_math(z: Output, mode:Rounding) -> Result<Self, ConversionError> {
                 match z {
                     Output::Range => Err(ConversionError::Range),
-                    Output::Finite(v) => Self::fit(v, Some(Rounding::HalfEven)),
+                    Output::Finite(v) => Self::fit(v, Some(mode)),
                     Output::Special(_) => Err(ConversionError::NonFinite),
                 }
             }

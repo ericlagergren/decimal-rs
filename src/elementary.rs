@@ -729,10 +729,33 @@ pub(crate) fn exp2(x: Input) -> Output {
     pow(two, x)
 }
 
+/// log2(m * 10^e) is an integer precisely when every factor
+/// other than two cancels. Strip just the twos and fives of m.
+pub(crate) fn binary_power<const B: usize, const L: usize>(
+    coeff: ruint::Uint<B, L>,
+    exp: i64,
+) -> Option<i64> {
+    if coeff.is_zero() {
+        return None;
+    }
+    let twos = coeff.trailing_zeros();
+    let mut m = coeff >> twos;
+    let mut fives = 0;
+    let five = ruint::Uint::<B, L>::from(5);
+    while (m % five).is_zero() {
+        m /= five;
+        fives += 1;
+    }
+    (m == ruint::Uint::<B, L>::ONE && exp == -fives).then_some(twos as i64 + exp)
+}
+
 /// Base two logarithm, evaluated before narrowing the significand.
 pub(crate) fn log2(x: Input) -> Output {
     if x.kind != Kind::Finite || x.coeff.is_zero() || x.neg {
         return ln(x);
+    }
+    if let Some(k) = binary_power(x.coeff, x.exp) {
+        return integer(k < 0, k.unsigned_abs() as u128);
     }
     let (neg, m) = logarithm(x, false);
     result(neg, div(m, LN2), 0)
@@ -1068,6 +1091,19 @@ pub(crate) fn log_base(x: Input, b: Input) -> Output {
         || (x.neg && (x.kind == Kind::Infinite || !x.coeff.is_zero()))
     {
         return INVALID;
+    }
+    if x.kind == Kind::Finite
+        && !x.coeff.is_zero()
+        && let (Some(n), Some(d)) = (binary_power(x.coeff, x.exp), binary_power(b.coeff, b.exp))
+    {
+        if n == 0 {
+            return integer(false, 0);
+        }
+        // The domain check already excluded b = 1. Preserve the
+        // remainder of a rational log, including exact half ties.
+        let num = Decoded::finite(n < 0, n.unsigned_abs() as u128, 0);
+        let den = Decoded::finite(d < 0, d.unsigned_abs() as u128, 0);
+        return Output::Finite(Value::quotient(num, den, 84));
     }
     let (bn, den) = logarithm(b, false);
     if x.kind == Kind::Infinite {

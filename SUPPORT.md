@@ -552,3 +552,15 @@ and `x.try_scaleb(-3, mode)` all work without a trait import. The IEEE
 methods `floor`, `ceil`, `trunc`, `round_to_int`, `quantize_round` and
 `scaleb_round` are const too. Fixed-scale storage retains its declared
 scale even if the rounded value is an integer.
+
+## Fixed-point elementary rounding
+
+Use `try_exp_round(mode)`, `try_sin_cos_round(mode)` and the analogous
+`try_*_round` methods for the other fixed-point elementary functions.
+`try_pow_round`, `try_powi_round` and `try_log_round` also accept the mode
+as the last argument on BID and DPD. The integer exponent stays an i32.
+
+These methods round the computed approximation directly to the destination.
+A directed result is **not a certified bound** on the mathematical value.
+Near a rounding boundary, series or argument-reduction error can matter.
+The IEEE interval-checked functions listed above retain their own checks.

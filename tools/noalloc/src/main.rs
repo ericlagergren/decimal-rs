@@ -333,6 +333,10 @@ fn main() {
     let x = black_box(Fixed128::<38>::from_raw(10i128.pow(38)));
     let _ = black_box(x.try_mul(&x));
     let _ = black_box(x.try_sqrt());
+    let _ = black_box(x.try_sin_cos_round(decimal::Rounding::Floor));
+    let _ = black_box(x.try_exp_round(decimal::Rounding::Ceiling));
+    let _ = black_box(x.try_hypot3(&x, &x));
+    let _ = black_box(x.try_cbrt());
     let max = DotNetDecimal::new(false, DotNetDecimal::MAX_COEFFICIENT, 0).unwrap();
     let min = DotNetDecimal::new(false, 1, 28).unwrap();
     let _ = black_box(black_box(max).checked_add(black_box(min)));
