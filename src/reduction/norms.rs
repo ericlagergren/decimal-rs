@@ -411,12 +411,17 @@ impl Context {
                 total.push(&x.abs())?;
             }
         }
+        let count = if op.average() { xs.len() as u128 } else { 1 };
+        // A rounding boundary with p+1 digits has at most 2p+2 digits when
+        // squared, and multiplying by the count adds its own.
+        let keep = 2 * (self.p + 1) + count.ilog10() as usize + 3;
         let mut sum = if let Some(x) = largest {
             x.abs()
-        } else {
+        } else if self.exact {
             total.finish(self.rounding)
+        } else {
+            total.leading(keep, self.rounding)
         };
-        let count = if op.average() { xs.len() as u128 } else { 1 };
         if matches!(op, Op::MeanSquare) {
             return ratio(self, sum, Decimal::raw(false, Small(count), 0));
         }
@@ -432,11 +437,8 @@ impl Context {
                     .div_ceil(2)
             };
             let (n, r) = sum.coeff.scaled_div(&Small(count), 2 * extra);
-            let mut q = match &n {
-                Small(m) => Small(m.isqrt()),
-                _ => n.big().sqrt().into(),
-            };
-            sticky = r != Small(0) || q.mul(&q) != n;
+            let (mut q, exact) = n.sqrt();
+            sticky = r != Small(0) || !exact;
             if self.exact && sticky {
                 return Err(ConversionError::Inexact);
             }

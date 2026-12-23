@@ -45,8 +45,8 @@ arithmetic, math, parsing and writing to a formatter. With `alloc`, the
 read-only table and can use temporary heap storage for extra precision. A caller
 that collects the output into a `String` also needs an allocator.
 
-For fixed-width arithmetic, use the default build. When using decimal256
-exact sums or dot products on a small stack, enable `alloc`. These two
+For fixed-width arithmetic, use the default build. For exact sums or dot
+products on a small stack, enable `alloc`. Decimal96, decimal128 and decimal256
 accumulators start inline and grow onto the heap for widely separated
 exponents. The [resource bounds](SUPPORT.md#decimal256-resource-bounds)
 include the inline sizes for builds without an allocator.
@@ -56,9 +56,9 @@ include the inline sizes for builds without an allocator.
 decimal = { git = "https://github.com/ericlagergren/decimal-rs" }
 ```
 
-The features are independent. Add `features = ["alloc"]` to use the examples
-that mention `Decimal` or `Context`. Use `serde` for string serialization
-of any numeric type. Enable `std` to use the standard library. The optional
+Enable `alloc` to use `Decimal` and `Context` in a `no_std` build with an
+allocator. Enable `std` for the standard library and everything in `alloc`.
+Use `serde` for string serialization of any numeric type. The optional
 `num-traits` feature supplies floating identities and fused multiply-add,
 plus bounds for each fixed-width format.
 Cargo combines features across dependencies. Check `cargo tree -e features`
@@ -427,9 +427,21 @@ decNumber math restrictions. Large precisions can exhaust memory. Transcendental
 use a separate integer workspace capped at 100,000 decimal places including
 guard digits and argument reduction. Exceeding that workspace raises
 `INSUFFICIENT_STORAGE`. Set narrower application limits for untrusted inputs.
+
+The work of a rounded operation follows its precision and the digits supplied,
+not the distance between exponents. An exact result has to hold every digit in
+between. The operator `+` turns `1e9999990 + 1` into ten million digits, so
+bound the exponents of untrusted operands or use a `Context`. A weighted mean
+still expands the exact sum of its weights.
+
 The guard-digit algorithms for exponentials, logarithms, powers and trig have
 no general proof of correct rounding. Supply a term limit for continued fractions
 whose convergence is uncertain.
+
+`Context` implements every operation of the [General Decimal Arithmetic
+specification](SUPPORT.md#general-decimal-arithmetic), as does
+`InterchangeContext` for the IEEE words with a few listed exceptions. The
+fixed-point types, including `DotNetDecimal`, are outside that specification.
 
 The default operations use extended arithmetic. For the older simplified
 dialect use `Context::parse_simplified` and `Context::simplified`. For example,
