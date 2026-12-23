@@ -15,6 +15,7 @@ use crate::{
 mod arithmetic;
 mod coefficient;
 mod encoding;
+mod fast;
 mod reciprocal;
 mod rounding;
 mod terms;
@@ -40,10 +41,11 @@ macro_rules! interchange {
         /// minimum stored exponent. [`Self::EMIN`] and
         /// [`Self::EMAX`] refer to the adjusted exponent.
         ///
-        /// Parsing rounds to nearest, ties to even. Use
-        /// [`Self::try_from_with_status`] to choose a rounding mode and
-        /// inspect flags or [`crate::DecimalConvert::try_from_exact`] to
-        /// require an exact numerical conversion.
+        /// Ordinary parsing rounds to nearest, ties to even. Use
+        /// [`Self::parse_round`] for explicit rounding and flags or
+        /// [`Self::parse_exact`] to reject loss of value.
+        /// For decimal operands, use [`Self::try_from_with_status`] or
+        /// [`crate::DecimalConvert::try_from_exact`].
         #[repr(transparent)]
         #[derive(Copy, Clone, Debug)]
         #[must_use]
@@ -221,7 +223,7 @@ macro_rules! interchange {
 
             /// Pack fields that already fit this format.
             #[inline]
-            const fn encode(x: Decoded) -> Self {
+            pub(crate) const fn encode(x: Decoded) -> Self {
                 Self(Self::FORMAT.encode(x, $dpd) as $storage)
             }
 
@@ -407,15 +409,76 @@ macro_rules! interchange {
             }
 
             /// Preserve the preferred quantum until the format requires a shift.
-            pub(crate) fn exact_finite(x: crate::bounded::Value) -> Result<Self, ConversionError> {
-                let (v, f) = Self::result(Self::FORMAT.round(x, Rounding::HalfEven));
-                if f.contains(Status::OVERFLOW) {
+            pub(crate) fn exact_finite(v: crate::bounded::Value) -> Result<Self, ConversionError> {
+                Self::exact_result(
+                    Self::result(Self::FORMAT.round(v, Rounding::HalfEven)),
+                    false,
+                )
+            }
+
+            /// An exact subnormal is valid. Discarding only zeros affects
+            /// the quantum, but leaves the numerical value unchanged.
+            const fn exact_result(
+                (value, flags): (Self, Status),
+                quantum: bool,
+            ) -> Result<Self, ConversionError> {
+                if flags.contains(Status::OVERFLOW) {
                     Err(ConversionError::Range)
-                } else if f.contains(Status::INEXACT) {
+                } else if flags.contains(Status::INEXACT)
+                    || quantum
+                        && (flags.contains(Status::ROUNDED) || flags.contains(Status::CLAMPED))
+                {
                     Err(ConversionError::Inexact)
                 } else {
-                    Ok(v)
+                    Ok(value)
                 }
+            }
+
+            /// Parse with one rounding step and report all conditions.
+            /// Special values retain their sign, signaling bit and payload.
+            ///
+            /// # Errors
+            ///
+            /// Rejects invalid syntax, unsupported exponents and oversized NaN payloads.
+            pub fn parse_round(s: &str, mode: Rounding) -> Result<(Self, Status), ParseError> {
+                let (kind, v) = literal::parse(s)?;
+                if kind == Kind::Finite {
+                    return Ok(Self::result(Self::FORMAT.round(v, mode)));
+                }
+                if v.m >= crate::bounded::ten($p - 1) {
+                    return Err(ParseError);
+                }
+                let x = Decoded {
+                    kind,
+                    neg: v.neg,
+                    exp: 0,
+                    coeff: v.m.wrapping_to(),
+                };
+                Ok(Self::result((x, Status::EMPTY)))
+            }
+
+            /// Parse without changing the value. The exponent may change
+            /// to fit the format. Use [`Self::parse_quantum`] to forbid this.
+            ///
+            /// # Errors
+            ///
+            /// Rejects invalid input, overflow and any numerical rounding.
+            pub fn parse_exact(s: &str) -> Result<Self, ConversionError> {
+                let result = Self::parse_round(s, Rounding::HalfEven)
+                    .map_err(|_| ConversionError::Invalid)?;
+                Self::exact_result(result, false)
+            }
+
+            /// Parse without changing either the value or its exponent.
+            /// This preserves signed zero and significant trailing zeros.
+            ///
+            /// # Errors
+            ///
+            /// Also rejects exact clamping and discarded trailing zeros.
+            pub fn parse_quantum(s: &str) -> Result<Self, ConversionError> {
+                let result = Self::parse_round(s, Rounding::HalfEven)
+                    .map_err(|_| ConversionError::Invalid)?;
+                Self::exact_result(result, true)
             }
 
             /// Fused multiply-add with explicit rounding and flags.
@@ -523,20 +586,7 @@ macro_rules! interchange {
             type Err = ParseError;
 
             fn from_str(s: &str) -> Result<Self, ParseError> {
-                let (kind, v) = literal::parse(s)?;
-                if kind == Kind::Finite {
-                    return Ok(Self::rounded(v));
-                }
-                if v.m >= crate::bounded::ten($p - 1) {
-                    return Err(ParseError);
-                }
-                let x = Decoded {
-                    kind,
-                    neg: v.neg,
-                    exp: 0,
-                    coeff: v.m.wrapping_to(),
-                };
-                Ok(Self::result((x, Status::EMPTY)).0)
+                Self::parse_round(s, Rounding::HalfEven).map(|(value, _)| value)
             }
         }
 

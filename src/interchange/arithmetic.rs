@@ -33,17 +33,6 @@ fn nan(args: &[Word]) -> Option<(Word, Status)> {
 }
 
 impl Format {
-    /// Directed overflow can return the largest finite value. Every
-    /// overflow also signals rounded and inexact, even for an exact sum.
-    fn overflow(self, neg: bool, r: Rounding) -> (Word, Status) {
-        let z = if r.increment(neg, 9, Ordering::Greater) {
-            Word::special(neg, Kind::Infinite)
-        } else {
-            Word::finite(neg, 10u128.pow(self.p as u32) - 1, self.etop())
-        };
-        (z, Status::OVERFLOW | Status::INEXACT | Status::ROUNDED)
-    }
-
     /// Align coefficients in one word when the exponent gap permits it.
     #[inline]
     pub(super) fn add(self, a: Word, mut b: Word, sub: bool, r: Rounding) -> (Word, Status) {
@@ -229,18 +218,7 @@ impl Format {
                 return self.round_exact(neg, u128::from(q), e, r);
             }
             if e >= self.etiny() && e < self.etop() {
-                let half = crate::midpoint::compare_half(rem, b.coeff);
-                if r.increment(neg, (q % 10) as u8, half) {
-                    q += 1;
-                    if u128::from(q) == limit {
-                        q /= 10;
-                        e += 1;
-                    }
-                }
-                return (
-                    Word::finite(neg, u128::from(q), e),
-                    Status::ROUNDED | Status::INEXACT,
-                );
+                return self.round_inexact(neg, e, q, rem, b.coeff, r);
             }
             // Underflow may require dropping more places. Defer the
             // only rounding until the final quantum has been chosen.

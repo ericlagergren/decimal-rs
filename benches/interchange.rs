@@ -127,6 +127,35 @@ macro_rules! width {
             let dpd = || black_box(p).try_sin();
             assert_eq!(bid()?.to_bid_bits(), dpd()?.to_bid_bits());
             paired(&format!("{bits},{case},sin"), bid, dpd);
+            let bid = || black_box(x).try_cos();
+            let dpd = || black_box(p).try_cos();
+            assert_eq!(bid()?.to_bid_bits(), dpd()?.to_bid_bits());
+            paired(&format!("{bits},{case},cos"), bid, dpd);
+            let bid = || black_box(x).try_tan();
+            let dpd = || black_box(p).try_tan();
+            assert_eq!(bid()?.to_bid_bits(), dpd()?.to_bid_bits());
+            paired(&format!("{bits},{case},tan"), bid, dpd);
+            let bid = || black_box(x).try_sin_cos();
+            let dpd = || black_box(p).try_sin_cos();
+            let (s, c) = bid()?;
+            let (u, v) = dpd()?;
+            assert_eq!(s.to_bits(), u.to_bid_bits());
+            assert_eq!(c.to_bits(), v.to_bid_bits());
+            paired(&format!("{bits},{case},sin_cos"), bid, dpd);
+        }
+
+        for (case, s) in [("exact", $full), ("tail", concat!($full, "501"))] {
+            let bid = || <$bid>::parse_round(black_box(s), decimal::Rounding::HalfEven);
+            let dpd = || <$dpd>::parse_round(black_box(s), decimal::Rounding::HalfEven);
+            let (b, bf) = bid()?;
+            let (d, df) = dpd()?;
+            assert_eq!((b.to_bits(), bf), (d.to_bid_bits(), df));
+            paired(&format!("{bits},{case},parse_round"), bid, dpd);
+            paired(
+                &format!("{bits},{case},parse_exact"),
+                || <$bid>::parse_exact(black_box(s)),
+                || <$dpd>::parse_exact(black_box(s)),
+            );
         }
 
         // Both inputs have at most three digits. Even decimal32
