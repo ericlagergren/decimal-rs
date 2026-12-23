@@ -346,6 +346,11 @@ impl crate::interchange::Fields {
     }
 }
 impl Decoded {
+    /// Guarded fixed-point FMA before the destination scale is chosen.
+    pub(crate) const fn product_plus(self, b: Self, c: Self, mode: Rounding) -> Value {
+        Value::product(self, b).sum(c.wide(), matches!(mode, Rounding::Floor))
+    }
+
     /// Test the coefficient alone.
     const fn zero_coefficient(self) -> bool {
         self.coeff == 0

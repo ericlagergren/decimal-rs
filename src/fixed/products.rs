@@ -62,8 +62,7 @@ macro_rules! compact {
                         return match n {Ok(n)=>Self::narrow(n),Err(e)=>Err(e)};
                     }
                 )?
-                let v = Value::product(self.fields(), b.fields())
-                    .sum(c.fields().wide(), matches!(mode, Rounding::Floor));
+                let v = self.fields().product_plus(b.fields(), c.fields(), mode);
                 Self::fit(v, Some(mode))
             }
             /// Multiply with explicit rounding in constant expressions.
