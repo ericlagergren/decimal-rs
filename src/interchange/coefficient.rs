@@ -6,7 +6,7 @@ use super::{
     encoding::{Decoded as Word, Format},
     reciprocal::{power, product_words, split, split_words},
 };
-use crate::{Rounding, Status};
+use crate::{Rounding, Status, bounded::compact::compact_digits};
 
 /// Exact product, including the high half.
 #[inline]
@@ -149,7 +149,7 @@ impl Format {
 /// as bounded::digits and compare the one ambiguous threshold.
 #[inline]
 fn product_cut(m: U256) -> usize {
-    let p = 10u128.pow(34);
+    let p = const { 10u128.pow(34) };
     if m >= widening_mul(p / 10, p / 10) {
         return 33 + usize::from(m >= widening_mul(p, p / 10));
     }
@@ -158,6 +158,32 @@ fn product_cut(m: U256) -> usize {
     let lower = ((m.bit_len() - 1) * 1233) >> 12;
     let k = lower - 33;
     k + usize::from(m >= widening_mul(p, power(k).divisor))
+}
+
+/// Digits to discard from an oversized product that fits in u128.
+#[inline]
+fn compact_product_cut(m: u128, p: usize, limit: u128) -> usize {
+    if p > 16 {
+        // Here 10^34 <= m < 10^39. Only four thresholds matter.
+        1 + usize::from(m >= 10u128.pow(35))
+            + usize::from(m >= 10u128.pow(36))
+            + usize::from(m >= 10u128.pow(37))
+            + usize::from(m >= 10u128.pow(38))
+    } else if m >= (limit / 10) * (limit / 10) {
+        p - usize::from(m < limit * (limit / 10))
+    } else {
+        compact_digits(m) - p
+    }
+}
+
+/// A sum with one extra digit only needs the common carry path.
+#[inline]
+const fn sum_cut(m: u128, p: usize) -> usize {
+    if m < 10 * power(p).divisor {
+        1
+    } else {
+        compact_digits(m) - p
+    }
 }
 
 impl Format {
@@ -195,23 +221,12 @@ impl Format {
         if m < limit {
             return None;
         }
+        let k = compact_product_cut(m, self.p, limit);
         if self.p > 16 {
-            // Here 10^34 <= m < 10^39. Find the cut without a general
-            // digit count, then normalize entirely in u128.
-            let k = 1
-                + usize::from(m >= 10u128.pow(35))
-                + usize::from(m >= 10u128.pow(36))
-                + usize::from(m >= 10u128.pow(37))
-                + usize::from(m >= 10u128.pow(38));
             let params = power(k);
             let (q, rem) = split_wide(U256::from(m), k);
             return self.round_reduced(neg, e + k as i64, q, rem, params.divisor, mode);
         }
-        let k = if m >= (limit / 10) * (limit / 10) {
-            self.p - usize::from(m < limit * (limit / 10))
-        } else {
-            m.ilog10() as usize + 1 - self.p
-        };
         let (q, rem) = split(m, k);
         self.round_reduced(
             neg,
@@ -246,21 +261,19 @@ impl Format {
         e: i64,
         mode: Rounding,
     ) -> Option<(Word, Status)> {
-        let (q, rem, d, k) = if m < 10 * power(self.p).divisor {
-            (m / 10, m % 10, 10, 1)
-        } else {
-            let k = m.ilog10() as usize + 1 - self.p;
-            if self.p <= 16 {
-                if k > 18 {
-                    return None;
-                }
-                let (q, rem) = split(m, k);
-                (u128::from(q), u128::from(rem), power(k).divisor, k)
-            } else {
-                // A u128 holds at most 39 decimal digits, so k <= 5.
-                let d = power(k).divisor;
-                (m / d, m % d, d, k)
+        let k = sum_cut(m, self.p);
+        let (q, rem, d) = if k == 1 {
+            (m / 10, m % 10, 10)
+        } else if self.p <= 16 {
+            if k > 18 {
+                return None;
             }
+            let (q, rem) = split(m, k);
+            (u128::from(q), u128::from(rem), power(k).divisor)
+        } else {
+            // A u128 holds at most 39 decimal digits, so k <= 5.
+            let d = power(k).divisor;
+            (m / d, m % d, d)
         };
         self.round_reduced(neg, e + k as i64, q, rem, d, mode)
     }
@@ -358,6 +371,70 @@ mod tests {
         }
     }
 
+    /// Check each change of decade and the transition to the wide
+    /// fallback for a sum that would discard more than 18 places.
+    #[test]
+    fn compact_cut_transitions() {
+        use crate::{
+            Rounding,
+            bounded::{Value, Wide},
+            interchange::{Bid32, Bid64, Bid128},
+        };
+
+        for f in [Bid32::FORMAT, Bid64::FORMAT, Bid128::FORMAT] {
+            let limit = 10u128.pow(f.p as u32);
+            for digits in f.p + 1..=39 {
+                let lo = 10u128.pow((digits - 1) as u32);
+                let hi = 10u128
+                    .checked_pow(digits as u32)
+                    .map_or(u128::MAX, |x| x - 1);
+                for m in [lo, lo + 1, hi] {
+                    let k = digits - f.p;
+                    assert_eq!(super::sum_cut(m, f.p), k);
+                    if digits <= 2 * f.p {
+                        assert_eq!(super::compact_product_cut(m, f.p, limit), k);
+                    }
+                    let mode = Rounding::HalfEven;
+                    let result = f.reduce_sum(true, m, 0, mode);
+                    if f.p <= 16 && k > 18 {
+                        assert!(result.is_none());
+                    } else {
+                        let (x, s) = result.unwrap();
+                        let (y, t) = f.round(Value::new(true, Wide::from(m), 0), mode);
+                        assert_eq!(
+                            (x.kind, x.neg, x.exp, x.coeff, s),
+                            (y.kind, y.neg, y.exp, y.coeff, t)
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Compare the decimal128 estimate with repeated division on both
+    /// sides of every change in binary length in the reduction range.
+    #[test]
+    fn product_bit_boundaries() {
+        let one = U256::from(1);
+        let ten = U256::from(10);
+        let limit = U256::from(10u128.pow(34));
+        for i in 113usize..=226 {
+            let bit = one << i;
+            for m in [bit - one, bit, bit + one] {
+                if m < limit || m >= limit * limit {
+                    continue;
+                }
+                let mut x = m;
+                let mut k = 0;
+                while x >= limit {
+                    x /= ten;
+                    k += 1;
+                }
+                assert_eq!(product_cut(m), k);
+            }
+        }
+    }
+
     /// Cross both cut transitions and the binary shift boundaries
     /// adjacent to them. Check the exact residual as well as the quotient.
     #[test]
@@ -422,5 +499,63 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+/// Check aligned sums and products for every interchange precision.
+#[cfg(kani)]
+mod proofs {
+    use super::{compact_product_cut, power, sum_cut};
+    use crate::bounded::compact::POW10;
+
+    /// Keep each format constant while the magnitude is symbolic.
+    #[kani::proof]
+    fn compact_cuts() {
+        let m: u128 = kani::any();
+        check_compact::<7>(m);
+        check_compact::<16>(m);
+        check_compact::<34>(m);
+    }
+
+    /// A correct cut leaves exactly P decimal digits. The last
+    /// representable decade has no u128 upper threshold.
+    fn check_compact<const P: usize>(m: u128) {
+        let limit = power(P).divisor;
+        assert_eq!(limit, POW10[P]);
+        if m < limit {
+            return;
+        }
+        let k = sum_cut(m, P);
+        assert!(k > 0 && k + P <= 39);
+        assert!(P != 34 || k <= 5);
+        assert!(POW10[P + k - 1] <= m);
+        assert!(P + k == 39 || m < POW10[P + k]);
+        if P == 34 || m < limit * limit {
+            let cut = compact_product_cut(m, P, limit);
+            assert!(cut == k && cut <= P);
+        }
+    }
+
+    /// Compare from the most significant limb, independently of U256 ordering.
+    fn at_least(a: [u64; 4], i: usize) -> bool {
+        let t = crate::bounded::POWERS[i].into_limbs();
+        for j in (0..4).rev() {
+            if a[j] != t[j] {
+                return a[j] > t[j];
+            }
+        }
+        true
+    }
+
+    /// Every 35–68 digit magnitude, including values that cannot be
+    /// expressed as products of two decimal128 coefficients.
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn wide_product_cut() {
+        let a: [u64; 4] = kani::any();
+        kani::assume(at_least(a, 34) && !at_least(a, 68));
+        let k = super::product_cut(ruint::aliases::U256::from_limbs(a));
+        assert!((1..=34).contains(&k));
+        assert!(at_least(a, 33 + k) && !at_least(a, 34 + k));
     }
 }

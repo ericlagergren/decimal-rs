@@ -54,7 +54,7 @@ impl Scaled128 {
     }
 }
 
-runtime!(Scaled256, 77);
+runtime!(Scaled256, 77, i32);
 
 impl Scaled256 {
     /// Most negative representable number.
@@ -231,7 +231,13 @@ impl Scaled256 {
         if x.is_zero() {
             return Self::zero_at(x.scale().clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32);
         }
-        let s = candidate(x.scale(), x.adjusted(), 77)?;
+        let s = candidate(
+            x.scale(),
+            x.adjusted(),
+            77,
+            Self::MIN_SCALE,
+            Self::MAX_SCALE,
+        )?;
         let at = |scale| {
             Ok(Self {
                 coefficient: Fixed256::convert_at(x, mode, scale)?,
