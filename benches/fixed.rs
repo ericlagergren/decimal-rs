@@ -206,6 +206,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
         measure("Parquet bytes read", || codec.read(black_box(bytes)));
     }
+    {
+        let mut buf = [0; 42];
+        let mut original = [0; 42];
+        let x = Scaled256::MIN;
+        let bytes = decimal::write_cbor_decimal(&x, &mut original)?;
+        measure("CBOR tag 4 write", || {
+            decimal::write_cbor_decimal(black_box(&x), black_box(&mut buf))
+                .map(|b| black_box(b).len())
+        });
+        measure("CBOR tag 4 read", || {
+            decimal::read_cbor_decimal(black_box(bytes))
+        });
+    }
     compare!(Compact64);
     compare!(Scaled96);
     compare!(Fixed64<2>);
