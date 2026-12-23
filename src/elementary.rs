@@ -2,7 +2,9 @@
 
 /// Smaller interchange formats can decide most roundings with two native words.
 mod compact;
+mod gaussian;
 pub(crate) use compact::{try_sin_cos, try_trig};
+pub(crate) use gaussian::{erf, erfc};
 
 /// Precomputed range reduction constants.
 pub(crate) mod constants;

@@ -315,6 +315,14 @@ pairs, including extrapolation. For repeated lookups on an irregular
 grid, `LinearTable::new(&points)` validates a borrowed slice once.
 `table.at(&x)` uses binary search and rejects points outside its domain.
 
+## Gaussian error functions
+
+`try_erf` and `try_erfc` use a power series near the origin and a
+backwards continued fraction in the positive tail. For small Gaussian
+tail probabilities use `try_erfc` directly. Both are guard-digit
+approximations. `Context::erf` and `Context::erfc` use the selected
+precision and record conditions.
+
 ## Semantics
 
 - Parsing a `Decimal` preserves trailing zeros, signed zeros and NaN diagnostics.

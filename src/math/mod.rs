@@ -8,6 +8,7 @@ use crate::{
 };
 
 mod extended;
+mod gaussian;
 mod phase;
 mod trig;
 pub(crate) mod window;
