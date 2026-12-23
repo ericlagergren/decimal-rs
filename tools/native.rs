@@ -161,7 +161,15 @@ macro_rules! width {
 /// Keep the full 34-digit case separate from exact quotients, mixed
 /// widths and short controls. The two scale choices are timed separately.
 fn division128() {
-    for case in ["full", "below", "above", "equal", "mixed", "short"] {
+    for case in [
+        "full",
+        "below",
+        "above",
+        "equal",
+        "neighbors",
+        "mixed",
+        "short",
+    ] {
         let mut rng = Stream(0xd17128);
         let mut bid = Vec::with_capacity(N);
         let mut dpd = Vec::with_capacity(N);
@@ -176,6 +184,15 @@ fn division128() {
                 "below" if x > y => std::mem::swap(&mut x, &mut y),
                 "above" if x < y => std::mem::swap(&mut x, &mut y),
                 "equal" => y = x,
+                "neighbors" => {
+                    // Adjacent coefficients straddling the scale choice.
+                    // Place the divisor on either side of a seed boundary.
+                    let high = 1_000_000_000 + rng.next() % 7_000_000_000;
+                    let d = (u128::from(high) << 80) + u128::from(rng.next() % 3) - 1;
+                    let n = if rng.next() & 1 == 0 { d - 1 } else { d + 1 };
+                    x = n.to_string().parse().unwrap();
+                    y = d.to_string().parse().unwrap();
+                }
                 _ => {}
             }
             bid.push((x.to_bits(), y.to_bits()));
