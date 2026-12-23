@@ -63,14 +63,10 @@ pub enum Simplified<'a> {
 impl Context {
     /// Parses a finite simplified decimal. Zero has no sign or exponent.
     pub fn parse_simplified(&mut self, text: &str) -> Decimal {
-        let Ok(x) = text.parse::<Decimal>() else {
+        let Some(x) = Decimal::scan(text).ok().filter(Decimal::is_finite) else {
             self.raise(Status::CONVERSION_SYNTAX);
-            return Decimal::NAN;
+            return self.invalid();
         };
-        if !x.is_finite() {
-            self.raise(Status::CONVERSION_SYNTAX);
-            return Decimal::NAN;
-        }
         if x.is_zero() {
             return Decimal::ZERO;
         }
@@ -232,7 +228,7 @@ impl Context {
             // ceiling before testing the logarithm's domain.
             Simplified::Ln(_) | Simplified::Log10(_) if c.restricted && c.p > 99_999_999 => {
                 c.raise(Status::INVALID_CONTEXT);
-                Decimal::NAN
+                c.invalid()
             }
             Simplified::Ln(x) | Simplified::Log10(x) if x.is_zero() => c.invalid(),
             Simplified::Ln(x) | Simplified::Log10(x) => {

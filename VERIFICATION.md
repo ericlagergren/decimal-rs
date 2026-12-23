@@ -48,11 +48,22 @@ coverage, with no sampling claim about real applications.
 
 ### GDA
 
-The runner reads all 144 files, applies per-file directives, tests string
-representations or requested interchange words, and checks conditions. The
-two detailed division errors also include the aggregate InvalidOperation
-bit. Restricted math limits are enabled for the test run. All 65,127 extended
-vectors ran without skips. This includes 141 absent-operand vectors checked
+Four suites check the General Decimal Arithmetic specification. The first
+three run with an ordinary `cargo test --features alloc`.
+
+| Suite | Contents |
+| --- | --- |
+| [gda_spec](tests/gda_spec.rs) | All 265 distinct worked examples in version 1.70, the conversion tables, and the result and exact flags of every exceptional condition |
+| [gda_model](tests/gda_model.rs) | One- and two-digit contexts against a second implementation written from the text, over all pairs of 120 operands, all eight rounding modes and both clamp settings |
+| [gda_native](tests/gda_native.rs) | Every operation of `InterchangeContext` on all ten IEEE types against `Context` at the boundaries of each format |
+| [dectest](tests/dectest.rs) | The published vectors and generated vectors, on `Context` and separately on the native kernels |
+
+`tools/check.sh` runs the last suite on the 144 files of the published
+archive. It applies per-file directives, tests string representations or
+requested interchange words, and checks conditions. The detailed invalid
+operations also include the aggregate InvalidOperation bit. Restricted math
+limits are enabled for the test run. All 65,127 extended vectors run without
+skips. This includes 141 absent-operand vectors checked
 at the `Context::require_operand` adapter boundary. Normal Rust references
 cannot represent null. Fifteen high-precision vectors use the opt-in
 `Context::new_gda` range. The restricted power path follows the signed
@@ -60,9 +71,26 @@ integer range in decNumber 3.68's `decGetInt`. The default context retains
 the wider math policy.
 
 The runner fails on an unhandled operation or an unexpected count in the pinned
-archive. See the [arithmetic specification](https://speleotrove.com/decimal/daops.html)
-and [encoding overview](https://speleotrove.com/decimal/dbover.html). Passing the
-vectors does not establish full IEEE 754 or GDA conformance.
+archive. A second pass sends each vector with the limits of decimal32,
+decimal64 or decimal128 directly to the BID and DPD kernels. It skips operands
+that a word cannot hold and the few operations that
+[IEEE 754 defines differently](SUPPORT.md#general-decimal-arithmetic).
+
+[tools/libmpdec.py](tools/libmpdec.py) generates about 400,000 more vectors for 45
+operations with results from Python's libmpdec. Half use varied contexts and
+half use the five interchange widths. This is the only independent reference
+for decimal96 and decimal256.
+
+The document disagrees with its own rules in two examples, and the published
+vectors follow the rules. The square root of 0.39 to nine digits is
+0.624499800, not 0.62449980. In the total order −1 precedes −1.00. The copy of
+the archive in CPython adds two vectors, scbx164 and scbx165, that reject a
+scaleb count the specification allows. They reflect a limit of decNumber.
+
+See the [arithmetic specification](https://speleotrove.com/decimal/daops.html)
+and [encoding overview](https://speleotrove.com/decimal/dbover.html). Exp, ln
+and log10 round correctly in all tests, but passing them does not prove it for
+every input, nor full IEEE 754 conformance.
 
 ### Independent comparisons
 
