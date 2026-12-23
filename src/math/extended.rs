@@ -505,7 +505,7 @@ impl Context {
 
     /// Encode the direction of a correction smaller than the last
     /// input digit and all guard digits. Preserve directed rounding.
-    fn near(&mut self, x: &Decimal, negative: bool) -> Decimal {
+    pub(super) fn near(&mut self, x: &Decimal, negative: bool) -> Decimal {
         let e = x.exp.min(x.adjusted() - self.p as i64) - 5;
         self.add(x, &Decimal::raw(negative, Small(1), e))
     }

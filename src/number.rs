@@ -143,9 +143,15 @@ pub trait DecimalMath:
     + crate::DecimalDivRem
     + crate::DecimalInspect
     + crate::DecimalDecompose
+    + crate::DecimalFraction
+    + crate::DecimalPolynomialRoot
+    + crate::DecimalPolynomial
     + crate::DecimalSpacing
+    + crate::DecimalQuadrature
+    + crate::DecimalInterpolate
     + crate::DecimalMean
     + crate::DecimalWeightedMean
+    + DecimalSpecial
     + crate::DecimalNorm
     + DecimalRoots
     + DecimalExp
@@ -161,9 +167,15 @@ impl<T> DecimalMath for T where
         + crate::DecimalDivRem
         + crate::DecimalInspect
         + crate::DecimalDecompose
+        + crate::DecimalFraction
+        + crate::DecimalPolynomialRoot
+        + crate::DecimalPolynomial
         + crate::DecimalSpacing
+        + crate::DecimalQuadrature
+        + crate::DecimalInterpolate
         + crate::DecimalMean
         + crate::DecimalWeightedMean
+        + DecimalSpecial
         + crate::DecimalNorm
         + DecimalRoots
         + DecimalExp
@@ -393,6 +405,18 @@ pub trait DecimalTrig: Sized {
     }
 }
 
+/// Special functions computed with guard digits. Correct rounding is not guaranteed.
+pub trait DecimalSpecial: Sized {
+    functions! {
+        /// Gaussian error function.
+        try_erf;
+        /// Complementary error function, including small positive tails.
+        try_erfc;
+        /// Real gamma. Negative integer poles are invalid.
+        try_gamma;
+    }
+}
+
 /// Hyperbolic functions and their real inverses.
 pub trait DecimalHyperbolic: Sized {
     functions! {
@@ -422,10 +446,25 @@ pub(crate) fn extended(x: &impl DecimalOperand) -> Option<Value> {
 /// Resolve the backend and operand count at compile time. In particular,
 /// unary calls never construct or decode a placeholder second operand.
 macro_rules! math {
-    (bounded, sin_cos, $x:ident) => {{
-        let (s, c) = elementary::sin_cos($x.fields().into());
+    // Fixed and Numeric scales fit i16. Compact64 uses i8 and DotNetDecimal
+    // has nonnegative scale. Only the i32 scales need extended reduction.
+    (@extended Scaled96) => { true };
+    (@extended Scaled128) => { true };
+    (@extended Scaled256) => { true };
+    (@extended $t:ident) => {{
+        const { assert!(32768 + 210 <= elementary::constants::TURNS.len()); }
+        false
+    }};
+    (@trig bounded, $t:ident, sin_cos, $x:ident) => {{
+        let (s, c) = elementary::sin_cos::<{ math!(@extended $t) }>($x.fields().into());
         Ok((Self::finish_math(s)?, Self::finish_math(c)?))
     }};
+    (@trig bounded, $t:ident, $op:ident, $x:ident) => {
+        Self::finish_math(elementary::$op::<{ math!(@extended $t) }>($x.fields().into()))
+    };
+    (@trig $backend:ident, $t:ident, $op:ident, $x:ident) => {
+        math!($backend, $op, $x)
+    };
     (context, powi, $x:ident, $n:ident) => {
         Ok(Context::default().powi($x, $n))
     };
@@ -529,20 +568,37 @@ macro_rules! math {
                 math!($backend, pi)
             }
 
+            fn try_sin(&self) -> Result<Self, ConversionError> {
+                math!(@trig $backend, $t, sin, self)
+            }
+
+            fn try_cos(&self) -> Result<Self, ConversionError> {
+                math!(@trig $backend, $t, cos, self)
+            }
+
+            fn try_tan(&self) -> Result<Self, ConversionError> {
+                math!(@trig $backend, $t, tan, self)
+            }
+
             fn try_sin_cos(&self) -> Result<(Self, Self), ConversionError> {
-                math!($backend, sin_cos, self)
+                math!(@trig $backend, $t, sin_cos, self)
             }
 
             math!(@methods $backend;
-                try_sin => sin;
-                try_cos => cos;
                 try_sin_pi => sin_pi;
                 try_cos_pi => cos_pi;
-                try_tan => tan;
                 try_asin => asin;
                 try_acos => acos;
                 try_atan => atan;
                 try_atan2 => atan2(x);
+            );
+        }
+
+        impl$(<$(const $scale: i16),+>)? DecimalSpecial for $t$(<$($scale),+>)? $(where (): crate::NumericPrecision<$prec>)? {
+            math!(@methods $backend;
+                try_erf => erf;
+                try_erfc => erfc;
+                try_gamma => gamma;
             );
         }
 
