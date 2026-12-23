@@ -123,6 +123,11 @@ impl Format {
                     return self.add(Word::finite(neg, m, e), addend, false, r);
                 }
                 if addend.kind == Kind::Finite {
+                    if self.p == 34
+                        && let Some(z) = self.fused128(a, b, addend, r)
+                    {
+                        return z;
+                    }
                     return self.round_product(a, b, c, r);
                 }
                 return self.special_or_fused(a, b, c, r);

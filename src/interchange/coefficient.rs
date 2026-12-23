@@ -161,6 +161,60 @@ impl Format {
     }
 }
 
+impl Format {
+    /// Fuse two finite decimal128 terms at the product's quantum.
+    /// With 0 <= gap <= 34, each term is below 10^68 and their sum
+    /// fits in 227 bits. No digit is discarded before cancellation.
+    pub(super) fn fused128(
+        self,
+        a: Word,
+        b: Word,
+        c: Word,
+        mode: Rounding,
+    ) -> Option<(Word, Status)> {
+        let e = a.exp + b.exp;
+        let gap = c.exp - e;
+        if !(0..=34).contains(&gap) {
+            return None;
+        }
+        let x = widening_mul(a.coeff, b.coeff);
+        let y = widening_mul(c.coeff, power(gap as usize).divisor);
+        let neg = a.neg ^ b.neg;
+        let (m, neg) = if neg == c.neg {
+            (x + y, neg)
+        } else if x == y {
+            return Some(self.round_exact(mode == Rounding::Floor, 0, e, mode));
+        } else if x > y {
+            (x - y, neg)
+        } else {
+            (y - x, c.neg)
+        };
+
+        const LIMIT: u128 = 10u128.pow(34);
+        if m < U256::from(LIMIT) {
+            return Some(self.round_exact(neg, m.wrapping_to(), e, mode));
+        }
+        let carry = widening_mul(LIMIT, LIMIT);
+        if m >= carry {
+            // A 69th digit needs a 35-place cut. Subtract the leading
+            // 10^68 to stay in split_wide's domain. Fold the final
+            // digit into the remainder before the only rounding.
+            let (q, r) = split_wide(m - carry, 34);
+            return self.round_reduced(
+                neg,
+                e + 35,
+                LIMIT / 10 + q / 10,
+                (q % 10) * LIMIT + r,
+                10 * LIMIT,
+                mode,
+            );
+        }
+        let k = product_cut(m);
+        let (q, rem) = split_wide(m, k);
+        self.round_reduced(neg, e + k as i64, q, rem, power(k).divisor, mode)
+    }
+}
+
 /// Exponent gaps through 38 can fit in a single u128.
 #[inline]
 pub(super) const fn align_power(k: usize) -> u128 {
