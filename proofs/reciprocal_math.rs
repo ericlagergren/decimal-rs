@@ -163,6 +163,18 @@ verus! {
             by(nonlinear_arith) requires 0 <= a <= u64::MAX, 0 <= b <= u64::MAX;
     }
 
+    // Keep the solver's polynomial identity independent of div and mod.
+    proof fn expand(w:int,ah:int,al:int,bh:int,bl:int)
+        ensures (w*ah+al)*(w*bh+bl) == al*bl + (ah*bl+al*bh)*w + ah*bh*(w*w),
+    {
+        let y = w*bh+bl;
+        assert((w*ah+al)*y == (ah*y)*w+al*y) by(nonlinear_arith);
+        assert(ah*(w*bh+bl) == (ah*bh)*w+ah*bl) by(nonlinear_arith);
+        assert(al*(w*bh+bl) == (al*bh)*w+al*bl) by(nonlinear_arith);
+        assert((ah*bh*w+ah*bl)*w == ah*bh*(w*w)+(ah*bl)*w) by(nonlinear_arith);
+        assert((ah*bl+al*bh)*w == (ah*bl)*w+(al*bh)*w) by(nonlinear_arith);
+    }
+
     pub(super) proof fn columns(a:int,b:int,ll:int,mid1:int,mid2:int)
         requires
             ll == (a%word())*(b%word()),
@@ -177,9 +189,7 @@ verus! {
         lemma_fundamental_div_mod(ll,w);
         lemma_fundamental_div_mod(mid1,w);
         lemma_fundamental_div_mod(mid2,w);
-        assert(a*b == (a%w)*(b%w) + ((a/w)*(b%w)+(a%w)*(b/w))*w + (a/w)*(b/w)*double())
-            by(nonlinear_arith)
-            requires a == w*(a/w)+a%w, b == w*(b/w)+b%w, double() == w*w;
+        expand(w,a/w,a%w,b/w,b%w);
     }
 }
 
