@@ -4,7 +4,7 @@ use core::fmt;
 
 use crate::{
     Bid32, Bid64, Bid128, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32,
-    Fixed64, Fixed96, Fixed128, Fixed256, Kind, Scaled96, Scaled128, Scaled256,
+    Fixed64, Fixed96, Fixed128, Fixed256, Kind, Numeric, Scaled96, Scaled128, Scaled256,
     interchange::Decoded, literal,
 };
 
@@ -29,8 +29,8 @@ impl Decoded {
 /// Signed and unsigned inputs use different magnitude extraction so
 /// both u128::MAX and i128::MIN can be transported exactly.
 macro_rules! integer {
-    ($ty:ident $(<$s:ident>)?, $int:ty, $sign:ident) => {
-        impl$(<const $s: i16>)? TryFrom<$int> for $ty$(<$s>)? {
+    ($ty:ident $(<$($s:ident),+>)?, $int:ty, $sign:ident) => {
+        impl$(<$(const $s: i16),+>)? TryFrom<$int> for $ty$(<$($s),+>)? {
             type Error = ConversionError;
 
             fn try_from(n: $int) -> Result<Self, Self::Error> {
@@ -38,20 +38,20 @@ macro_rules! integer {
             }
         }
 
-        impl$(<const $s: i16>)? TryFrom<$ty$(<$s>)?> for $int {
+        impl$(<$(const $s: i16),+>)? TryFrom<$ty$(<$($s),+>)?> for $int {
             type Error = ConversionError;
 
-            fn try_from(x: $ty$(<$s>)?) -> Result<Self, Self::Error> {
+            fn try_from(x: $ty$(<$($s),+>)?) -> Result<Self, Self::Error> {
                 let v = x.fields();
                 let m = v.integer_magnitude()?;
                 integer!(@output $sign, v, m)
             }
         }
 
-        impl$(<const $s: i16>)? TryFrom<&$ty$(<$s>)?> for $int {
+        impl$(<$(const $s: i16),+>)? TryFrom<&$ty$(<$($s),+>)?> for $int {
             type Error = ConversionError;
 
-            fn try_from(x: &$ty$(<$s>)?) -> Result<Self, Self::Error> {
+            fn try_from(x: &$ty$(<$($s),+>)?) -> Result<Self, Self::Error> {
                 Self::try_from(*x)
             }
         }
@@ -71,40 +71,43 @@ macro_rules! integer {
 
 /// Instantiate the conversions at all Rust integer widths.
 macro_rules! primitives {
-    ($ty:ident $(<$s:ident>)?, $family:ident) => {
-        impl$(<const $s: i16>)? $ty$(<$s>)? {
+    ($ty:ident $(<$($s:ident),+>)?, $family:ident) => {
+        impl$(<$(const $s: i16),+>)? $ty$(<$($s),+>)? {
             /// Convert a signed magnitude at exponent zero without rounding.
             fn from_integer(n: Decoded) -> Result<Self, ConversionError> {
                 primitives!(@convert $family, n)
             }
         }
 
-        integer!($ty$(<$s>)?, i8, signed);
-        integer!($ty$(<$s>)?, i16, signed);
-        integer!($ty$(<$s>)?, i32, signed);
-        integer!($ty$(<$s>)?, i64, signed);
-        integer!($ty$(<$s>)?, i128, signed);
-        integer!($ty$(<$s>)?, isize, signed);
-        integer!($ty$(<$s>)?, u8, unsigned);
-        integer!($ty$(<$s>)?, u16, unsigned);
-        integer!($ty$(<$s>)?, u32, unsigned);
-        integer!($ty$(<$s>)?, u64, unsigned);
-        integer!($ty$(<$s>)?, u128, unsigned);
-        integer!($ty$(<$s>)?, usize, unsigned);
+        integer!($ty$(<$($s),+>)?, i8, signed);
+        integer!($ty$(<$($s),+>)?, i16, signed);
+        integer!($ty$(<$($s),+>)?, i32, signed);
+        integer!($ty$(<$($s),+>)?, i64, signed);
+        integer!($ty$(<$($s),+>)?, i128, signed);
+        integer!($ty$(<$($s),+>)?, isize, signed);
+        integer!($ty$(<$($s),+>)?, u8, unsigned);
+        integer!($ty$(<$($s),+>)?, u16, unsigned);
+        integer!($ty$(<$($s),+>)?, u32, unsigned);
+        integer!($ty$(<$($s),+>)?, u64, unsigned);
+        integer!($ty$(<$($s),+>)?, u128, unsigned);
+        integer!($ty$(<$($s),+>)?, usize, unsigned);
 
-        impl$(<const $s: i16>)? fmt::LowerExp for $ty$(<$s>)? {
+        impl$(<$(const $s: i16),+>)? fmt::LowerExp for $ty$(<$($s),+>)? {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 primitives!(@scientific $ty, self.fields(), f, 'e')
             }
         }
 
-        impl$(<const $s: i16>)? fmt::UpperExp for $ty$(<$s>)? {
+        impl$(<$(const $s: i16),+>)? fmt::UpperExp for $ty$(<$($s),+>)? {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 primitives!(@scientific $ty, self.fields(), f, 'E')
             }
         }
     };
     (@scientific Scaled256, $v:expr, $f:ident, $e:literal) => {
+        literal::scientific_finite($v, $f, $e)
+    };
+    (@scientific Numeric, $v:expr, $f:ident, $e:literal) => {
         literal::scientific_finite($v, $f, $e)
     };
     (@scientific Fixed256, $v:expr, $f:ident, $e:literal) => {
@@ -132,6 +135,7 @@ primitives!(Fixed64<S>, fixed);
 primitives!(Fixed96<S>, fixed);
 primitives!(Fixed128<S>, fixed);
 primitives!(Fixed256<S>, fixed);
+primitives!(Numeric<P,S>, fixed);
 primitives!(DotNetDecimal, fixed);
 
 /// num-traits identities require infallible Add and Mul. Fixed-point
@@ -142,7 +146,7 @@ mod traits {
 
     use super::{
         Bid32, Bid64, Bid128, Compact64, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64,
-        Fixed96, Fixed128, Fixed256, Scaled96, Scaled128, Scaled256,
+        Fixed96, Fixed128, Fixed256, Numeric, Scaled96, Scaled128, Scaled256,
     };
     #[cfg(feature = "alloc")]
     use crate::Decimal;
@@ -212,8 +216,8 @@ mod traits {
 
     /// All finite formats have a largest positive and negative value.
     macro_rules! bounds {
-        ($t:ident $(<$s:ident>)?) => {
-            impl$(<const $s: i16>)? Bounded for $t$(<$s>)? {
+        ($t:ident $(<$($s:ident),+>)?) => {
+            impl$(<$(const $s: i16),+>)? Bounded for $t$(<$($s),+>)? {
                 fn min_value() -> Self {
                     Self::MIN
                 }
@@ -230,6 +234,7 @@ mod traits {
     bounds!(Fixed96<S>);
     bounds!(Fixed128<S>);
     bounds!(Fixed256<S>);
+    bounds!(Numeric<P,S>);
     bounds!(Scaled96);
     bounds!(Scaled128);
     bounds!(Compact64);

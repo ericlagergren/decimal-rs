@@ -3,7 +3,7 @@
 
 use core::cmp::Ordering;
 
-use super::{Fixed32, Fixed64, Fixed96, Fixed128, Fixed256};
+use super::{Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric};
 use crate::{
     ConversionError, Rounding,
     bounded::{Value, Wide, ten},
@@ -61,8 +61,8 @@ impl<const S: i16> Fixed256<S> {
 
 /// Generate the same methods for the four compact layouts and Fixed256.
 macro_rules! mixed {
-    ($ty:ident) => {
-        impl<const S: i16> $ty<S> {
+    ($ty:ident $(<$p:ident>)?) => {
+        impl<$(const $p:i16,)?const S:i16> $ty<$($p,)?S> {
             /// Change scale with a single rounding operation.
             ///
             /// # Errors
@@ -71,7 +71,7 @@ macro_rules! mixed {
             pub fn checked_rescale<const OUT: i16>(
                 self,
                 mode: Rounding,
-            ) -> Result<$ty<OUT>, ConversionError> {
+            ) -> Result<$ty<$($p,)?OUT>, ConversionError> {
                 $ty::fit(self.mixed_term(), Some(mode))
             }
 
@@ -80,7 +80,7 @@ macro_rules! mixed {
             /// # Errors
             ///
             /// Rejects inexact conversions and overflow.
-            pub fn rescale_exact<const OUT: i16>(self) -> Result<$ty<OUT>, ConversionError> {
+            pub fn rescale_exact<const OUT: i16>(self) -> Result<$ty<$($p,)?OUT>, ConversionError> {
                 $ty::fit(self.mixed_term(), None)
             }
 
@@ -91,9 +91,9 @@ macro_rules! mixed {
             /// Rejects overflow of the final coefficient.
             pub fn checked_mul_to<const B: i16, const OUT: i16>(
                 self,
-                rhs: $ty<B>,
+                rhs: $ty<$($p,)?B>,
                 mode: Rounding,
-            ) -> Result<$ty<OUT>, ConversionError> {
+            ) -> Result<$ty<$($p,)?OUT>, ConversionError> {
                 $ty::fit(product(self.mixed_term(), rhs.mixed_term()), Some(mode))
             }
 
@@ -104,9 +104,9 @@ macro_rules! mixed {
             /// Rejects a zero divisor and overflow of the final coefficient.
             pub fn checked_div_to<const B: i16, const OUT: i16>(
                 self,
-                rhs: $ty<B>,
+                rhs: $ty<$($p,)?B>,
                 mode: Rounding,
-            ) -> Result<$ty<OUT>, ConversionError> {
+            ) -> Result<$ty<$($p,)?OUT>, ConversionError> {
                 $ty::fit(ratio(self.mixed_term(), rhs.mixed_term(), OUT, mode)?, None)
             }
 
@@ -117,10 +117,10 @@ macro_rules! mixed {
             /// Rejects a zero divisor and overflow of the final coefficient.
             pub fn checked_mul_div_to<const B: i16, const C: i16, const OUT: i16>(
                 self,
-                factor: $ty<B>,
-                divisor: $ty<C>,
+                factor: $ty<$($p,)?B>,
+                divisor: $ty<$($p,)?C>,
                 mode: Rounding,
-            ) -> Result<$ty<OUT>, ConversionError> {
+            ) -> Result<$ty<$($p,)?OUT>, ConversionError> {
                 let n = product(self.mixed_term(), factor.mixed_term());
                 $ty::fit(ratio(n, divisor.mixed_term(), OUT, mode)?, None)
             }
@@ -152,3 +152,5 @@ mixed!(Fixed64);
 mixed!(Fixed96);
 mixed!(Fixed128);
 mixed!(Fixed256);
+
+mixed!(Numeric<P>);

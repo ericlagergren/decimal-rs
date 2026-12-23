@@ -5,7 +5,7 @@ use core::cmp::Ordering;
 use crate::{
     Bid32, Bid64, Bid128, Compact64, ConversionError, DecimalArithmetic, DecimalConvert,
     DecimalOperand, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128,
-    Fixed256, Kind, Rounding, Scaled96, Scaled128, Scaled256, Status,
+    Fixed256, Kind, Numeric, Rounding, Scaled96, Scaled128, Scaled256, Status,
     bounded::{Value, Wide},
     interchange::Decoded,
 };
@@ -784,8 +784,8 @@ impl<const S: i16> Fixed256<S> {
 }
 /// Both wide representations use full-width terms throughout.
 macro_rules! wide_fixed {
-    ($t:ident $(<$s:ident>)?) => {
-        impl$(<const $s: i16>)? DecimalClassify for $t$(<$s>)? {
+    ($t:ident $(<$($s:ident),+>)?) => {
+        impl$(<$(const $s: i16),+>)? DecimalClassify for $t$(<$($s),+>)? {
             fn is_sign_negative(&self) -> bool {
                 Self::is_sign_negative(*self)
             }
@@ -831,7 +831,7 @@ macro_rules! wide_fixed {
             }
         }
 
-        impl$(<const $s: i16>)? DecimalFixed for $t$(<$s>)? {
+        impl$(<$(const $s: i16),+>)? DecimalFixed for $t$(<$($s),+>)? {
             fn scale(&self) -> i32 {
                 (-self.fields().e) as i32
             }
@@ -863,6 +863,7 @@ macro_rules! wide_fixed {
     };
 }
 wide_fixed!(Fixed256<S>);
+wide_fixed!(Numeric<P,S>);
 wide_fixed!(Scaled256);
 
 impl DecimalRound for Scaled256 {

@@ -49,6 +49,8 @@ use crate::{Decimal, Small};
 
 mod dotnet;
 mod mixed;
+mod numeric;
+pub use numeric::Numeric;
 mod postgres;
 mod scaled;
 mod scaled256;
