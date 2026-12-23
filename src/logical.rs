@@ -1,9 +1,8 @@
 //! Comparisons and operations on logical operands.
 
-use alloc::{string::ToString, vec::Vec};
 use core::cmp::Ordering;
 
-use crate::{Context, Decimal, Small, Status, coeff::ten};
+use crate::{BigUint, Coeff, Context, Decimal, Small, Status, coeff::ten};
 impl Context {
     /// Compares operands, propagating NaNs.
     pub fn compare(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
@@ -165,24 +164,61 @@ impl Context {
     /// digitwise. A binary operation on the coefficient would
     /// instead act on its base-two representation.
     fn logic(&mut self, x: &Decimal, y: &Decimal, op: impl Fn(u8, u8) -> u8) -> Decimal {
-        let digits = |v: &Decimal| -> Option<Vec<u8>> {
-            if v.neg || v.exp != 0 || !v.is_finite() {
-                return None;
-            }
-            v.to_string()
-                .bytes()
-                .rev()
-                .map(|b| if b <= b'1' { Some(b - b'0') } else { None })
-                .collect()
-        };
-        let (Some(a), Some(b)) = (digits(x), digits(y)) else {
+        let valid = |v: &Decimal| !v.neg && v.exp == 0 && v.is_finite();
+        if !valid(x) || !valid(y) {
             return self.invalid();
+        }
+
+        // Only invert produces ones in the implicit zero extension. Even
+        // 39 ones fit in u128, and no u128 has more than 39 decimal digits.
+        let extend = op(0, 0) != 0;
+        if let (&Small(mut a), &Small(mut b)) = (&x.coeff, &y.coeff)
+            && (!extend || self.p <= 39)
+        {
+            let mut result = 0;
+            let mut place = 1;
+            let mut i = 0;
+            while a != 0 || b != 0 || (extend && i < self.p) {
+                let (u, v) = ((a % 10) as u8, (b % 10) as u8);
+                // Validate even the high digits discarded by precision.
+                if u > 1 || v > 1 {
+                    return self.invalid();
+                }
+                if i < self.p {
+                    result += place * u128::from(op(u, v));
+                }
+                a /= 10;
+                b /= 10;
+                i += 1;
+                if i < 39 {
+                    place *= 10;
+                }
+            }
+            return Decimal::from(result);
+        }
+
+        // Reuse the left operand's base-ten digits as the result. Align
+        // at the units digit and validate both inputs before truncation.
+        let digits = |c: &Coeff| match c {
+            Small(n) => BigUint::from(*n).to_radix_le(10),
+            Coeff::Large(n) => n.to_radix_le(10),
         };
-        let v = (0..self.p)
-            .rev()
-            .map(|i| op(*a.get(i).unwrap_or(&0), *b.get(i).unwrap_or(&0)))
-            .collect::<Vec<_>>();
-        match crate::BigUint::from_radix_be(&v, 10) {
+        let mut a = digits(&x.coeff);
+        let b = digits(&y.coeff);
+        if a.iter().chain(&b).any(|&d| d > 1) {
+            return self.invalid();
+        }
+        let width = if extend {
+            self.p
+        } else {
+            self.p.min(a.len().max(b.len()))
+        };
+        a.resize(width, 0);
+        for (u, v) in a.iter_mut().zip(b.into_iter().chain(core::iter::repeat(0))) {
+            *u = op(*u, v);
+        }
+        a.reverse();
+        match BigUint::from_radix_be(&a, 10) {
             Some(n) => n.into(),
             None => self.invalid(),
         }

@@ -73,10 +73,6 @@ mod sealed {
         type Sum: Bins;
         /// Storage for exact products.
         type Dot: Bins;
-        /// Empty sum.
-        const SUM: Self::Sum;
-        /// Empty dot product.
-        const DOT: Self::Dot;
         /// Smallest exponent of one input.
         const LOW: i64;
     }
@@ -88,16 +84,32 @@ impl<T: Layout> Accumulate for T {}
 
 /// Signed bins, term count and preferred quantum. The sign mask records
 /// even zero inputs so signed zero is independent of the order of merging.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct State<B> {
     /// Least significant bin first.
     bins: B,
     /// Count including signed zeros.
     len: u64,
-    /// Smallest supplied exponent.
+    /// Smallest supplied exponent, zero before the first term.
     quantum: i64,
     /// Bit zero for positive terms, bit one for negative terms.
     signs: u8,
+}
+
+/// Copy straight into the destination, even in unoptimized builds.
+impl<B: Bins> Clone for State<B> {
+    fn clone(&self) -> Self {
+        let mut z = Self::EMPTY;
+        z.clone_from(self);
+        z
+    }
+
+    fn clone_from(&mut self, other: &Self) {
+        self.bins.clone_from(&other.bins);
+        self.len = other.len;
+        self.quantum = other.quantum;
+        self.signs = other.signs;
+    }
 }
 
 impl<const N: usize> State<[i64; N]> {
@@ -108,13 +120,21 @@ impl<const N: usize> State<[i64; N]> {
 }
 
 impl<B: Bins> State<B> {
-    /// Start with all bins zero.
-    const fn new(bins: B) -> Self {
-        Self {
-            bins,
-            len: 0,
-            quantum: i64::MAX,
-            signs: 0,
+    /// An empty state. The dense layout is entirely zero, so a constructor
+    /// can clear its destination without building the bins elsewhere.
+    const EMPTY: Self = Self {
+        bins: B::EMPTY,
+        len: 0,
+        quantum: 0,
+        signs: 0,
+    };
+
+    /// The first exponent has no predecessor to compare with.
+    fn lower(&self, e: i64) -> i64 {
+        if self.len == 0 {
+            e
+        } else {
+            self.quantum.min(e)
         }
     }
 
@@ -125,8 +145,8 @@ impl<B: Bins> State<B> {
         if !x.m.is_zero() {
             self.bins.prepare(offset / 18)?;
         }
+        self.quantum = self.lower(x.e);
         self.len = len;
-        self.quantum = self.quantum.min(x.e);
         self.signs |= if x.neg { 2 } else { 1 };
         if x.m.is_zero() {
             return Ok(());
@@ -171,8 +191,10 @@ impl<B: Bins> State<B> {
             .ok_or(ConversionError::Range)?;
         let (first, rhs) = other.bins.source();
         self.bins.cover(first, first + rhs.len())?;
+        if other.len != 0 {
+            self.quantum = self.lower(other.quantum);
+        }
         self.len = len;
-        self.quantum = self.quantum.min(other.quantum);
         self.signs |= other.signs;
         if rhs.is_empty() {
             return Ok(());
@@ -195,38 +217,47 @@ impl<B: Bins> State<B> {
         Ok(())
     }
 
-    /// Convert signed digits to a magnitude in place. Keep six leading bins
+    /// Read signed digits as a magnitude without touching the bins, since
+    /// a dense decimal256 state is too large to copy. Keep six leading bins
     /// (at least 91 digits when a bin is discarded) and a sticky bit.
     /// Every destination needs at most 77 digits plus a guard digit.
-    fn finish(mut self, low: i64, mode: Rounding) -> Value {
+    fn finish(&self, low: i64, mode: Rounding) -> Value {
         let low = low + 18 * self.bins.first() as i64;
-        let bins = self.bins.as_mut();
-        let Some(high) = bins.iter().rev().find(|v| **v != 0) else {
+        let mut rest = self.bins.as_ref();
+        while let [lower @ .., 0] = rest {
+            rest = lower;
+        }
+        let Some(high) = rest.last() else {
             let neg = self.signs == 2 || (self.signs == 3 && mode == Rounding::Floor);
-            return Value::new(
-                neg,
-                Wide::ZERO,
-                if self.len == 0 { 0 } else { self.quantum },
-            );
+            return Value::new(neg, Wide::ZERO, self.quantum);
         };
         let neg = *high < 0;
-        let mut borrow = 0;
-        for slot in bins.iter_mut() {
-            let v = (if neg { -*slot } else { *slot }) - borrow;
-            borrow = i64::from(v < 0);
-            *slot = v + borrow * RADIX;
-        }
-        let mut digits = bins.iter().rev().skip_while(|v| **v == 0);
         let mut m = Wide::ZERO;
-        for v in digits.by_ref().take(6) {
-            m = m * Wide::from(RADIX as u64) + Wide::from(*v as u64);
+        let mut kept = 0;
+        // The digits below v have the sign of their leading nonzero bin.
+        // If it opposes the total, v lends one unit to the next digit.
+        let mut lent = 0;
+        let mut tail = true;
+        while kept < 6
+            && let [lower @ .., v] = rest
+        {
+            let next = if tail {
+                lower.iter().rev().find(|v| **v != 0)
+            } else {
+                None
+            };
+            tail = next.is_some();
+            let borrow = i64::from(next.is_some_and(|v| (*v < 0) != neg));
+            let digit = (if neg { -*v } else { *v }) + lent * RADIX - borrow;
+            lent = borrow;
+            // Cancellation can clear leading digits.
+            if kept > 0 || digit != 0 {
+                m = m * Wide::from(RADIX as u64) + Wide::from(digit as u64);
+                kept += 1;
+            }
+            rest = lower;
         }
-        let mut tail = false;
-        let mut e = low;
-        for v in digits {
-            e += 18;
-            tail |= *v != 0;
-        }
+        let e = low + 18 * rest.len() as i64;
         let mut z = Value { m, e, neg, tail };
         if e < self.quantum {
             z.strip(self.quantum - e);
@@ -237,16 +268,29 @@ impl<B: Bins> State<B> {
 
 /// Declare the common lifecycle while keeping sums and products distinct.
 macro_rules! accumulator {
-    ($(#[$doc:meta])* $name:ident, $layout:ident,$zero:ident) => {
+    ($(#[$doc:meta])* $name:ident, $layout:ident) => {
         $(#[$doc])*
-        #[derive(Clone, Debug)]
+        #[derive(Debug)]
         pub struct $name<T: Accumulate>(State<T::$layout>);
+        impl<T: Accumulate> Clone for $name<T> {
+            fn clone(&self) -> Self {
+                let mut z = Self::EMPTY;
+                z.clone_from(self);
+                z
+            }
+
+            fn clone_from(&mut self, other: &Self) {
+                self.0.clone_from(&other.0);
+            }
+        }
         impl<T: Accumulate> Default for $name<T> {
             fn default() -> Self { Self::new() }
         }
         impl<T: Accumulate> $name<T> {
             /// Start an empty accumulator without allocating.
-            pub const fn new() -> Self { Self(State::new(T::$zero)) }
+            pub const fn new() -> Self { Self::EMPTY }
+            /// Avoid intermediate copies of the bins in unoptimized builds.
+            const EMPTY: Self = Self(State::EMPTY);
             /// Number of accepted inputs, including zeros.
             pub const fn len(&self) -> u64 { self.0.len }
             /// Whether the next input would be the first.
@@ -271,7 +315,8 @@ accumulator!(
     /// With `alloc`, decimal96 and decimal128 use the same storage policy
     /// as decimal256. It keeps nearby exponents inline and grows a
     /// heap buffer for wider spans. Without `alloc`, it stores 174,768
-    /// signed 64-bit bins inline (1.33 MiB before temporaries and copies).
+    /// signed 64-bit bins inline (1.33 MiB). Finishing borrows the bins, so
+    /// a `static` accumulator needs almost no stack.
     ///
     /// ```
     /// use decimal::{Bid64, ExactSum, Rounding};
@@ -282,16 +327,17 @@ accumulator!(
     /// assert_eq!(sum.finish_round(Rounding::HalfEven).0, Bid64::ONE);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    ExactSum, Sum, SUM
+    ExactSum, Sum
 );
 accumulator!(
     /// Exact sum of finite products. Neither products nor partial sums
     /// are rounded. With `alloc`, decimal96 and decimal128 use the same
     /// adaptive storage as decimal256, which grows from a small inline buffer
     /// onto the heap as the exponent span increases. Without `alloc`, it uses
-    /// 349,535 inline bins (2.67 MiB before temporaries and copies).
+    /// 349,535 inline bins (2.67 MiB). Finishing borrows the bins, so a
+    /// `static` accumulator needs almost no stack.
     /// Other formats always use inline storage.
-    ExactDot, Dot, DOT
+    ExactDot, Dot
 );
 
 /// Choose capacity for the entire exponent span and 20 extra count digits.
@@ -302,8 +348,6 @@ macro_rules! layout {
         impl$(<$(const $s: i16),+>)? Layout for $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             type Sum = layout!(@bins $n $(,$storage)?);
             type Dot = layout!(@bins $m $(,$storage)?);
-            const SUM: Self::Sum = Self::Sum::EMPTY;
-            const DOT: Self::Dot = Self::Dot::EMPTY;
             const LOW: i64 = $lo;
         }
     };
@@ -356,7 +400,7 @@ macro_rules! ieee {
                 self.0.insert(x.fields().wide(), $t::LOW)
             }
             /// Round the exact sum to the input format and report final flags.
-            pub fn finish_round(self, mode: Rounding) -> ($t, Status) {
+            pub fn finish_round(&self, mode: Rounding) -> ($t, Status) {
                 $t::result($t::FORMAT.round(self.0.finish($t::LOW, mode), mode))
             }
         }
@@ -373,7 +417,7 @@ macro_rules! ieee {
                 self.0.insert(a.fields().product(b.fields()), 2 * $t::LOW)
             }
             /// Round the exact dot product and report final flags.
-            pub fn finish_round(self, mode: Rounding) -> ($t, Status) {
+            pub fn finish_round(&self, mode: Rounding) -> ($t, Status) {
                 $t::result($t::FORMAT.round(self.0.finish(2 * $t::LOW, mode), mode))
             }
         }
@@ -420,7 +464,7 @@ macro_rules! fixed {
             /// # Errors
             ///
             /// Rejects an out-of-range final coefficient.
-            pub fn finish(self) -> Result<$t<$($p,)?S>, ConversionError> {
+            pub fn finish(&self) -> Result<$t<$($p,)?S>, ConversionError> {
                 $t::fit(self.0.finish($t::<$($p,)?S>::LOW, Rounding::HalfEven), None)
             }
         }
@@ -440,7 +484,7 @@ macro_rules! fixed {
             /// # Errors
             ///
             /// Rejects overflow after rounding.
-            pub fn finish_round<const OUT: i16>(self, mode: Rounding) -> Result<$t<$($p,)?OUT>, ConversionError> {
+            pub fn finish_round<const OUT: i16>(&self, mode: Rounding) -> Result<$t<$($p,)?OUT>, ConversionError> {
                 $t::fit(self.0.finish(2 * $t::<$($p,)?S>::LOW, mode), Some(mode))
             }
         }
@@ -452,6 +496,83 @@ fixed!(Fixed96, 3, 5, wide);
 fixed!(Fixed128, 4, 6, wide);
 fixed!(Fixed256, 6, 10);
 fixed!(Numeric<P>, 6, 10);
+
+#[cfg(test)]
+mod tests {
+    use super::{RADIX, State, Value, Wide};
+    use crate::Rounding;
+
+    /// Normalize every digit from the least significant bin upwards.
+    fn reference<const N: usize>(state: &State<[i64; N]>, mode: Rounding) -> Value {
+        let mut bins = state.bins;
+        let Some(high) = bins.iter().rev().find(|v| **v != 0) else {
+            let neg = state.signs == 2 || (state.signs == 3 && mode == Rounding::Floor);
+            return Value::new(neg, Wide::ZERO, state.quantum);
+        };
+        let neg = *high < 0;
+        let mut borrow = 0;
+        for slot in &mut bins {
+            let v = (if neg { -*slot } else { *slot }) - borrow;
+            borrow = i64::from(v < 0);
+            *slot = v + borrow * RADIX;
+        }
+        assert_eq!(borrow, 0);
+        let mut digits = bins.iter().rev().skip_while(|v| **v == 0);
+        let mut m = Wide::ZERO;
+        for v in digits.by_ref().take(6) {
+            m = m * Wide::from(RADIX as u64) + Wide::from(*v as u64);
+        }
+        let e = 18 * digits.clone().count() as i64;
+        let tail = digits.any(|v| *v != 0);
+        let mut z = Value { m, e, neg, tail };
+        if e < state.quantum {
+            z.strip(state.quantum - e);
+        }
+        z
+    }
+
+    /// Mix long zero runs with bins next to the radix. Leading digits then
+    /// cancel in chains and borrows cross many empty bins.
+    #[test]
+    fn borrowed_digits() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for round in 0..20_000 {
+            let mut state = State::<[i64; 14]>::EMPTY;
+            let zeros = next() % 8;
+            for slot in &mut state.bins {
+                let v = match next() % 8 {
+                    n if n < zeros => 0,
+                    0 | 1 => 1,
+                    2 | 3 => RADIX - 1,
+                    4 => RADIX - 2,
+                    _ => (next() % RADIX as u64) as i64,
+                };
+                *slot = if next() % 2 == 0 { v } else { -v };
+            }
+            state.signs = (next() % 4) as u8;
+            state.len = 1;
+            // The quantum never exceeds the exponent of a nonzero digit.
+            let low = state.bins.iter().position(|v| *v != 0).unwrap_or(0) as u64;
+            state.quantum = (next() % (18 * low + 1)) as i64;
+            for mode in [Rounding::HalfEven, Rounding::Floor] {
+                let a = state.finish(0, mode);
+                let b = reference(&state, mode);
+                assert_eq!(
+                    (a.neg, a.m, a.e, a.tail),
+                    (b.neg, b.m, b.e, b.tail),
+                    "{round} {:?}",
+                    state.bins
+                );
+            }
+        }
+    }
+}
 
 /// Verify the production carry step over every in-range pair of signed
 /// bins and an arbitrary carry from the preceding bin.

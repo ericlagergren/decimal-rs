@@ -246,8 +246,8 @@ impl Fields {
         digits(self.wide().m) as usize
     }
     /// Test integrality without expanding positive exponents.
-    pub(crate) fn integer(self) -> bool {
-        self.kind == Kind::Finite && (self.exp >= 0 || !self.wide().cut(-self.exp).1)
+    pub(crate) const fn integer(self) -> bool {
+        matches!(self.kind, Kind::Finite) && (self.exp >= 0 || !self.wide().cut(-self.exp).1)
     }
     /// Reject nonfinite and fractional operands during primitive conversion.
     pub(crate) fn integer_magnitude(self) -> Result<u128, ConversionError> {
@@ -271,16 +271,8 @@ impl Fields {
         })
     }
     /// Orders all representations, including signed zeros and NaN diagnostics.
-    pub(crate) fn total_cmp(self, b: Self) -> Ordering {
-        if self.neg != b.neg {
-            return b.neg.cmp(&self.neg);
-        }
-        let c = match (self.kind >= Kind::Quiet, b.kind >= Kind::Quiet) {
-            (true, true) => b.kind.cmp(&self.kind).then(self.coeff.cmp(&b.coeff)),
-            (false, false) => self.magnitude(b).then(self.exp.cmp(&b.exp)),
-            (x, y) => x.cmp(&y),
-        };
-        if self.neg { c.reverse() } else { c }
+    pub(crate) const fn total_cmp(self, b: Self) -> Ordering {
+        crate::order::compare(self.wide(), self.kind, b.wide(), b.kind, true)
     }
 
     /// Numerical order collapses zeros and ignores different quantum exponents.
@@ -400,95 +392,91 @@ impl Format256 {
 impl Format256 {
     /// Align exact operands in the shared guarded sum.
     #[inline]
-    pub(super) fn add(self, a: Fields, mut b: Fields, sub: bool, r: Rounding) -> (Fields, Status) {
-        if a.kind != Kind::Finite || b.kind != Kind::Finite {
-            if let Some(z) = nan(&[a, b]) {
-                return z;
-            }
-            b.neg ^= sub;
-            return if a.kind == b.kind && a.neg != b.neg {
-                INVALID
-            } else if a.kind == Kind::Infinite {
-                (a, Status::EMPTY)
-            } else {
-                (b, Status::EMPTY)
-            };
-        }
-        b.neg ^= sub;
-        let floor = r == Rounding::Floor;
-        self.round(a.wide().sum(b.wide(), floor), r)
+    pub(super) const fn add(
+        self,
+        a: Fields,
+        b: Fields,
+        sub: bool,
+        r: Rounding,
+    ) -> (Fields, Status) {
+        self.const_sum(a, b, sub, r)
     }
-    /// Keep all 140 product digits until after cancellation.
-    pub(super) fn product(
+    /// Use the same full-width product in both evaluation modes.
+    pub(super) const fn product(
         self,
         a: Fields,
         b: Fields,
         c: Option<Fields>,
         r: Rounding,
     ) -> (Fields, Status) {
-        let inf = a.kind == Kind::Infinite || b.kind == Kind::Infinite;
-        if inf
-            && ((a.kind == Kind::Finite && a.coeff.is_zero())
-                || (b.kind == Kind::Finite && b.coeff.is_zero()))
-        {
-            return INVALID;
-        }
-        if let Some(z) = nan(&[a, b, c.unwrap_or(a)]) {
-            return z;
-        }
-        if inf {
-            let neg = a.neg ^ b.neg;
-            if c.is_some_and(|c| c.kind == Kind::Infinite && c.neg != neg) {
-                return INVALID;
-            }
-            return (Fields::special(neg, Kind::Infinite), Status::EMPTY);
-        }
-        if let Some(c) = c
-            && c.kind == Kind::Infinite
-        {
-            return (c, Status::EMPTY);
-        }
+        self.const_product(a, b, c, r)
+    }
+    /// Keep all 140 digits before cancellation.
+    const fn round_product(
+        self,
+        a: Fields,
+        b: Fields,
+        c: Option<Fields>,
+        r: Rounding,
+    ) -> (Fields, Status) {
         let p = a.product(b);
         self.round(
             if let Some(z) = c {
-                crate::fixed::fused_sum(p, z.wide(), r == Rounding::Floor)
+                crate::fixed::fused_sum(p, z.wide(), matches!(r, Rounding::Floor))
             } else {
                 p
             },
             r,
         )
     }
-    /// Divide with the preferred exponent of an exact quotient.
-    #[inline]
-    pub(super) fn divide(self, a: Fields, b: Fields, r: Rounding) -> (Fields, Status) {
-        if (a.kind != Kind::Finite || b.kind != Kind::Finite)
-            && let Some(z) = nan(&[a, b])
-        {
-            return z;
+    /// Handle exceptional operands before selecting the divider.
+    const fn division_special(self, a: Fields, b: Fields, r: Rounding) -> Option<(Fields, Status)> {
+        if let Some(z) = nan(&[a, b]) {
+            return Some(z);
         }
         let neg = a.neg ^ b.neg;
-        if a.kind == Kind::Infinite {
-            if b.kind == Kind::Infinite {
-                return INVALID;
-            }
-            return (Fields::special(neg, Kind::Infinite), Status::EMPTY);
+        if matches!(a.kind, Kind::Infinite) {
+            return Some(if matches!(b.kind, Kind::Infinite) {
+                INVALID
+            } else {
+                (Fields::special(neg, Kind::Infinite), Status::EMPTY)
+            });
         }
-        if b.kind == Kind::Infinite {
-            return (Fields::finite(neg, 0, self.etiny()), Status::CLAMPED);
+        if matches!(b.kind, Kind::Infinite) {
+            return Some((Fields::finite(neg, 0, self.etiny()), Status::CLAMPED));
         }
-        if b.coeff.is_zero() {
-            if a.coeff.is_zero() {
-                return (INVALID.0, INVALID.1 | Status::DIVISION_UNDEFINED);
-            }
-            return (
-                Fields::special(neg, Kind::Infinite),
-                Status::DIVISION_BY_ZERO,
-            );
+        if b.coeff.bit_len() == 0 {
+            return Some(if a.coeff.bit_len() == 0 {
+                (
+                    INVALID.0,
+                    Status(INVALID.1.0 | Status::DIVISION_UNDEFINED.0),
+                )
+            } else {
+                (
+                    Fields::special(neg, Kind::Infinite),
+                    Status::DIVISION_BY_ZERO,
+                )
+            });
         }
-        if a.coeff.is_zero() {
-            return self.round(Value::new(neg, Wide::ZERO, a.exp - b.exp), r);
+        if a.coeff.bit_len() == 0 {
+            return Some(self.round(Value::new(neg, Wide::ZERO, a.exp - b.exp), r));
+        }
+        None
+    }
+    /// Preserve the optimized divider for runtime operands.
+    #[inline]
+    pub(super) fn divide(self, a: Fields, b: Fields, r: Rounding) -> (Fields, Status) {
+        if let Some(z) = self.division_special(a, b, r) {
+            return z;
         }
         self.round(Value::long_quotient(a.wide(), b.wide(), 70), r)
+    }
+    /// Keep only a bounded remainder in constant expressions.
+    pub(super) const fn const_divide(self, a: Fields, b: Fields, r: Rounding) -> (Fields, Status) {
+        if let Some(z) = self.division_special(a, b, r) {
+            return z;
+        }
+        self.round(Value::guarded_quotient(a.wide(), b.wide(), 70), r)
     }
     /// Reject quotients exceeding precision before aligning the dividend.
     pub(super) fn remainder(self, a: Fields, b: Fields, r: Rounding) -> (Fields, Status) {
@@ -577,53 +565,56 @@ impl Format256 {
     }
 
     /// At a power of ten the predecessor can have an extra fractional place.
-    pub(super) fn next(self, x: Fields, down: bool) -> Fields {
-        if x.kind >= Kind::Quiet {
+    pub(super) const fn next(self, x: Fields, down: bool) -> Fields {
+        if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
             return Fields {
                 kind: Kind::Quiet,
                 ..x
             };
         }
-        let limit = ten(70);
-        if x.kind == Kind::Infinite {
+        let limit = POWERS[70];
+        if matches!(x.kind, Kind::Infinite) {
             return if x.neg == down {
                 x
             } else {
-                Fields::new(x.neg, U::from(limit - Wide::ONE), self.etop())
+                Fields::new(x.neg, Fields::MAX, self.etop())
             };
         }
-        if x.coeff.is_zero() {
+        if x.coeff.bit_len() == 0 {
             return Fields::finite(down, 1, self.etiny());
         }
-        let shift = (70 - digits(x.wide().m)).min(x.exp - self.etiny());
+        let room = 70 - digits(x.wide().m);
+        let available = x.exp - self.etiny();
+        let shift = if room < available { room } else { available };
         let mut e = x.exp - shift;
-        let mut m = x.wide().m * ten(shift as usize);
+        let mut m = scale_256(x.wide().m, shift as u32);
         if x.neg == down {
             m = m.wrapping_add(Wide::ONE);
-            if m == limit {
+            if m.const_eq(&limit) {
                 if e == self.etop() {
                     return Fields::special(x.neg, Kind::Infinite);
                 }
-                m /= Wide::from(10);
+                m = POWERS[69];
                 e += 1;
             }
-        } else if m == ten(69) && e > self.etiny() {
-            m = limit - Wide::ONE;
+        } else if m.const_eq(&POWERS[69]) && e > self.etiny() {
+            m = limit.wrapping_sub(Wide::ONE);
             e -= 1;
         } else {
-            m -= Wide::ONE;
+            m = m.wrapping_sub(Wide::ONE);
         }
-        Fields::new(x.neg, U::from(m), e)
+        let [a, b, c, d, ..] = m.into_limbs();
+        Fields::new(x.neg, U::from_limbs([a, b, c, d]), e)
     }
 
     /// Equal numbers retain the source quantum and take the target sign.
-    pub(super) fn toward(self, x: Fields, y: Fields) -> Fields {
+    pub(super) const fn toward(self, x: Fields, y: Fields) -> Fields {
         if let Some((z, _)) = nan(&[x, y]) {
             return z;
         }
-        match x.compare(y) {
-            Some(Ordering::Equal) => Fields { neg: y.neg, ..x },
-            order => self.next(x, order == Some(Ordering::Greater)),
+        match crate::order::compare(x.wide(), x.kind, y.wide(), y.kind, false) {
+            Ordering::Equal => Fields { neg: y.neg, ..x },
+            order => self.next(x, matches!(order, Ordering::Greater)),
         }
     }
 }

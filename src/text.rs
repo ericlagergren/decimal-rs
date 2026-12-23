@@ -57,14 +57,20 @@ impl FromStr for Decimal {
         let coeff = if let Some(n) = value {
             Small(n)
         } else {
-            let digits = s
-                .as_bytes()
-                .iter()
-                .copied()
-                .take_while(|c| !matches!(c, b'e' | b'E'))
-                .filter(u8::is_ascii_digit)
-                .collect::<Vec<_>>();
-            BigUint::parse_bytes(&digits, 10).ok_or(ParseError)?.into()
+            // The scan validated every byte. Feed numeric digits directly
+            // to BigUint instead of allocating a second ASCII copy inside
+            // parse_bytes. The exponent is outside the significand.
+            let mut digits = Vec::with_capacity(count);
+            for b in s.bytes() {
+                match b {
+                    b'e' | b'E' => break,
+                    b'.' => continue,
+                    _ => digits.push(b - b'0'),
+                }
+            }
+            BigUint::from_radix_be(&digits, 10)
+                .ok_or(ParseError)?
+                .into()
         };
         Ok(Self {
             neg,

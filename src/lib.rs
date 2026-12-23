@@ -30,6 +30,7 @@ extern crate alloc;
 
 mod bounded;
 mod capabilities;
+mod const_convert;
 mod decompose;
 mod elementary;
 mod elementary_round;
@@ -67,6 +68,7 @@ mod math;
 mod midpoint;
 mod number;
 mod operators;
+mod order;
 #[cfg(feature = "serde")]
 mod serialization;
 #[cfg(feature = "serde")]
@@ -103,6 +105,7 @@ pub use capabilities::{
 };
 #[cfg(feature = "alloc")]
 use coeff::Coeff::{self, Small};
+pub use const_convert::ConstOperand;
 #[cfg(feature = "alloc")]
 pub use context::{Context, InvalidContext};
 #[cfg(feature = "alloc")]

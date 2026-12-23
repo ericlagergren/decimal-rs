@@ -273,7 +273,7 @@ fn fixed_trig() {
 fn extended_math() {
     use decimal::{
         DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
-        Scaled96, Scaled128, d32, d64, d128,
+        Scaled96, Scaled128, Scaled256, d32, d64, d128,
     };
 
     let mut n = 0;
@@ -291,6 +291,7 @@ fn extended_math() {
                         a.try_hypot3(&<$t>::try_from(2).unwrap(), &<$t>::try_from(3).unwrap())
                     }
                     "log" => a.try_log(&<$t>::try_from(3).unwrap()),
+                    "compound" => a.try_pow(&"1e60".parse::<$t>().unwrap()),
                     "exp2" => a.try_exp2(),
                     "log2" => a.try_log2(),
                     "cbrt" => a.try_cbrt(),
@@ -342,6 +343,10 @@ fn extended_math() {
                 check!(Scaled128);
                 continue;
             }
+            "scaled256" => {
+                check!(Scaled256);
+                continue;
+            }
             "fixed64" => {
                 check!(Fixed64<6>);
                 continue;
@@ -384,6 +389,6 @@ fn extended_math() {
         assert_eq!(z, fields[3].parse::<Decimal>().unwrap(), "Context {line}");
         n += 1;
     }
-    assert_eq!(n, 17_186);
+    assert_eq!(n, 19_913);
     eprintln!("{n} extended math comparisons");
 }

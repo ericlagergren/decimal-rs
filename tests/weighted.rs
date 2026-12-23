@@ -163,7 +163,6 @@ fn differential() -> Result {
 
 #[test]
 fn terminating_quotient_keeps_preferred_exponent() -> Result {
-    use decimal::DecimalClassify;
     for s in ["1.00", "100", "3.200", "-100.0"] {
         let x = s.parse::<Dpd64>()?;
         let (z, flags) = Dpd64::weighted_mean_round(&[x], &[Dpd64::ONE], Rounding::HalfEven)?;
