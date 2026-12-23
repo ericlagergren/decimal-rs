@@ -81,8 +81,9 @@ num-traits = ["dep:num-traits"]
 # Serialize decimal values as strings.
 serde = ["dep:serde"]
 
-# Forward std only to dependencies already enabled by other features.
+# Standard-library builds include the allocation-backed API.
 std = [
+	"alloc",
 	"num-bigint?/std",
 	"num-integer?/std",
 	"num-traits?/std",
