@@ -68,6 +68,7 @@ mod operators;
 mod serialization;
 #[cfg(feature = "serde")]
 pub use serialization::deserialize_exact;
+mod radicals;
 mod reduction;
 #[cfg(feature = "alloc")]
 mod series;

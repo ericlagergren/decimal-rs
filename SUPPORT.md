@@ -526,3 +526,10 @@ mode through `try_hypot_round` and `try_hypot3_round`. IEEE numbers expose
 A signaling NaN takes precedence over infinity, which in turn takes
 precedence over a quiet NaN. For finite inputs the preferred exponent
 is the finest input exponent, as for the Euclidean slice norm.
+
+## Cube roots
+
+All fixed-width types provide a const `try_cbrt()` for both positive and
+negative inputs. For directed rounding use `try_cbrt_round(mode)` on
+fixed-point numbers, or `cbrt_round(mode)` on IEEE words. IEEE `cbrt()`
+preserves the sign of a zero or infinity.
