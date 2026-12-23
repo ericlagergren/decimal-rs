@@ -10,6 +10,7 @@ use crate::{
 mod extended;
 mod gamma;
 mod gaussian;
+mod long;
 mod phase;
 mod trig;
 pub(crate) mod window;
@@ -54,6 +55,15 @@ impl Context {
         // sqrt(9 × 10^-3) = sqrt(90) × 10^-2.
         let mut m = x.coeff.scale(x.exp.rem_euclid(2) as usize);
         let mut e = x.exp.div_euclid(2);
+        // A root boundary with p+1 digits has a square of at most 2p+2.
+        // Digits below that only show that the root is inexact.
+        let mut tail = false;
+        if !self.exact
+            && let Some((head, cut, lost)) = m.leading(2 * self.p + 6, 2)
+        {
+            (m, tail) = (head, lost);
+            e += (cut / 2) as i64;
+        }
         let initial = m.digits().div_ceil(2);
         let shift = if self.exact {
             0
@@ -61,14 +71,11 @@ impl Context {
             (self.p + 1).saturating_sub(initial)
         };
         m = m.scale(shift * 2);
-        let mut root = match &m {
-            Small(n) => Small(n.isqrt()),
-            _ => m.big().sqrt().into(),
-        };
+        let (mut root, square) = m.sqrt();
         // The integer root supplies one guard digit. If its
         // square differs from m, the discarded tail is nonzero
         // and a guard digit of 5 cannot be an exact midpoint.
-        let sticky = root.mul(&root) != m;
+        let sticky = tail || !square;
         if self.exact && sticky {
             return self.invalid();
         }
@@ -139,7 +146,11 @@ impl Work {
 
     /// Compute the nonnegative root of a nonnegative scaled integer.
     fn sqrt(&self, a: &BigInt) -> BigInt {
-        (a * &self.unit).sqrt()
+        crate::Coeff::from((a * &self.unit).into_parts().1)
+            .sqrt()
+            .0
+            .big()
+            .into()
     }
 
     /// ln(m) = 2^(k+1) atanh((m^(1/2^k)-1)/(m^(1/2^k)+1)).
@@ -351,6 +362,10 @@ impl Context {
             }
         }
 
+        if let Some(z) = self.long_logarithm(x, base10) {
+            return z;
+        }
+
         // Extra places retain cancellation in ln(1 + epsilon).
         let extra = if (-1..=0).contains(&x.adjusted()) {
             x.precision()
@@ -508,6 +523,9 @@ impl Context {
         };
         if y.adjusted() > extra as i64 + 20 {
             return self.extreme(neg, (mag > Decimal::ONE) ^ y.neg);
+        }
+        if let Some(z) = self.long_power(&mag, y, neg) {
+            return z;
         }
         let Some(w) = self.math_work(extra) else {
             return Decimal::NAN;

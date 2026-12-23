@@ -97,7 +97,18 @@ impl Decimal {
             return Ok(s);
         }
         let mut x = self.abs();
-        if let Some(p) = precision {
+        // Fixed-point zeros beyond the coefficient are only text. Write them
+        // directly when the expansion fits the limit that quantize applies.
+        let mut zeros = 0;
+        if let Some(p) = precision.filter(|p| *p < MAX_PRECISION)
+            && scientific.is_none()
+            && x.exp > -(p as i64)
+            && !x.is_zero()
+            && x.adjusted() + (p as i64) < MAX_PRECISION as i64
+        {
+            zeros = (x.exp + p as i64) as usize;
+            x.exp = -(p as i64);
+        } else if let Some(p) = precision {
             if p >= MAX_PRECISION {
                 return Err(fmt::Error);
             }
@@ -119,10 +130,11 @@ impl Decimal {
                 }
             }
         }
-        let digits = match &x.coeff {
+        let mut digits = match &x.coeff {
             Small(n) => n.to_string(),
             crate::Coeff::Large(n) => n.to_str_radix(10),
         };
+        digits.extend(core::iter::repeat_n('0', zeros));
         let adjusted = x.exp + digits.len() as i64 - 1;
         let sci = scientific.is_some() || x.exp > 0 || adjusted < -6 && precision.is_none();
         let mut e = if sci { adjusted } else { 0 };

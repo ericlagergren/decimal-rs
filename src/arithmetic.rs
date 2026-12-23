@@ -6,8 +6,12 @@ use num_integer::Integer;
 
 use crate::{
     BigUint, Context, Decimal, DecimalOperand, ExactDivisionError, MAX_PRECISION, Rounding, Small,
-    Status,
+    Status, coeff::fives as factors,
 };
+
+/// Exponent gap below which aligning a dividend always beats reducing the
+/// power of ten.
+const RESIDUE: i64 = 512;
 
 impl Decimal {
     /// Returns the exact finite quotient within the limits of [`Context::UNLIMITED`].
@@ -381,23 +385,21 @@ impl Context {
             }
         }
         if self.exact {
-            let (mut a, mut b) = (x.coefficient(), y.coefficient());
-            let g = a.gcd(&b);
-            a /= &g;
-            b /= g;
-            // A reduced fraction terminates in base ten iff
-            // the denominator divides some power of ten.
+            // Split off the twos and fives of the divisor. The quotient
+            // terminates in base ten iff the rest divides the dividend.
             // Shift by the full bit count, even on 32-bit targets.
-            let twos = b.trailing_zeros().unwrap_or(0);
+            let mut b = y.coefficient();
+            let mut twos = b.trailing_zeros().unwrap_or(0);
             b >>= twos;
-            let mut fives = 0u64;
-            while &b % 5u8 == BigUint::ZERO {
-                b /= 5u8;
-                fives += 1;
-            }
-            if b != BigUint::from(1u8) {
+            let mut fives = factors(&mut b, u64::MAX);
+            let (mut a, r) = x.coefficient().div_rem(&b);
+            if r != BigUint::ZERO {
                 return Err(ExactDivisionError::NonTerminating);
             }
+            let common = a.trailing_zeros().unwrap_or(0).min(twos);
+            a >>= common;
+            twos -= common;
+            fives -= factors(&mut a, fives);
             let k = twos.max(fives);
             if k > MAX_PRECISION as u64 {
                 return Err(ExactDivisionError::Limit);
@@ -429,13 +431,27 @@ impl Context {
 
     /// Remainder with the sign of the dividend.
     pub fn rem(&mut self, x: &impl DecimalOperand, y: &impl DecimalOperand) -> Decimal {
-        self.quot_rem(&x.as_decimal(), &y.as_decimal(), false, false)
-            .1
+        self.remainder(&x.as_decimal(), &y.as_decimal(), false)
     }
 
     /// Remainder after division rounded to nearest integer, ties to even.
     pub fn rem_near(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
-        self.quot_rem(x, y, true, false).1
+        self.remainder(x, y, true)
+    }
+
+    /// Discard a quotient known to fit without ever constructing it.
+    fn remainder(&mut self, x: &Decimal, y: &Decimal, near: bool) -> Decimal {
+        // The quotient has at most two digits more than this difference,
+        // even after rounding up.
+        if x.exp.saturating_sub(y.exp) >= RESIDUE
+            && x.is_finite()
+            && y.is_finite()
+            && x.adjusted() - y.adjusted() + 2 <= self.p as i64
+            && let Some(x) = x.residue(y)
+        {
+            return self.quot_rem(&x, y, near, false).1;
+        }
+        self.quot_rem(x, y, near, false).1
     }
 
     /// Computes the truncating quotient and remainder together.
@@ -707,6 +723,22 @@ impl Context {
 }
 
 impl Decimal {
+    /// Replace a dividend of much larger scale by its residue modulo twice
+    /// the divisor. This keeps the remainder and the parity of the quotient.
+    /// Return `None` where aligning the operands directly is cheaper.
+    pub(crate) fn residue(&self, b: &Self) -> Option<Self> {
+        let shift = self.exp.saturating_sub(b.exp);
+        // Each squaring reduces a product of two residues by long division.
+        if shift < RESIDUE || self.is_zero() || b.is_zero() || shift / 64 < b.precision() as i64 + 8
+        {
+            return None;
+        }
+        let modulus = b.coefficient() << 1usize;
+        let factor = BigUint::from(10u8).modpow(&shift.unsigned_abs().into(), &modulus);
+        let m = (self.coefficient() % &modulus) * factor % modulus;
+        Some(Self::raw(self.neg, m.into(), b.exp))
+    }
+
     /// Removes trailing fractional zeros, or all trailing zeros for a positive exponent.
     pub fn trim(&self) -> Decimal {
         let mut z = self.clone();

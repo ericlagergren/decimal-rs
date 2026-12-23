@@ -341,7 +341,7 @@ macro_rules! api {
             ///
             /// Rejects nonfinite inputs, zero divisors and unrepresentable results.
             pub $($qual)? fn checked_rem_euclid($($ref)? self, rhs: $($ref)? Self) -> Result<Self, ConversionError> {
-                self.integer_parts(rhs, Rule::Euclid).1
+                self.integer_remainder(rhs, Rule::Euclid)
             }
 
             /// Return the nearest remainder, breaking quotient ties to even.
@@ -350,7 +350,7 @@ macro_rules! api {
             ///
             /// Rejects nonfinite inputs, zero divisors and unrepresentable results.
             pub $($qual)? fn checked_rem_near($($ref)? self, rhs: $($ref)? Self) -> Result<Self, ConversionError> {
-                self.integer_parts(rhs, Rule::Near).1
+                self.integer_remainder(rhs, Rule::Near)
             }
 
             /// Test divisibility without narrowing the quotient.
@@ -359,7 +359,7 @@ macro_rules! api {
             ///
             /// Rejects nonfinite inputs, zero divisors and exhausted work budgets.
             pub $($qual)? fn checked_is_multiple_of($($ref)? self, rhs: $($ref)? Self) -> Result<bool, ConversionError> {
-                match self.integer_parts(rhs, Rule::Trunc).1 {
+                match self.integer_remainder(rhs, Rule::Trunc) {
                     Ok(r) => Ok(r.integral_zero()),
                     Err(e) => Err(e),
                 }
@@ -411,6 +411,11 @@ macro_rules! bounded {
             const fn integer_output(v: Result<Value, ConversionError>, quotient: bool) -> Result<Self, ConversionError> {
                 let v = match v { Ok(v) => v, Err(e) => return Err(e) };
                 bounded!(@fit $kind, v, quotient)
+            }
+
+            /// The quotient is free once both operands are unpacked.
+            const fn integer_remainder(self, b: Self, rule: Rule) -> Result<Self, ConversionError> {
+                self.integer_parts(b, rule).1
             }
 
             /// The remainder can fit even when a quotient cannot be stored.
@@ -480,6 +485,17 @@ impl Decimal {
     /// Ignore the sign of zero.
     const fn integral_zero(&self) -> bool {
         self.is_zero()
+    }
+
+    /// Avoid a quotient with as many digits as the exponent gap.
+    fn integer_remainder(&self, b: &Self, rule: Rule) -> Result<Self, ConversionError> {
+        if self.is_finite()
+            && b.is_finite()
+            && let Some(x) = self.residue(b)
+        {
+            return x.integer_parts(b, rule).1;
+        }
+        self.integer_parts(b, rule).1
     }
 
     /// Reuse the context's arbitrary-precision quotient and remainder.
