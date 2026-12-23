@@ -1,4 +1,4 @@
-//! Adaptive decimal256 bins. Indices are relative to the same exponent
+//! Adaptive decimal96, decimal128 and decimal256 bins. Indices are relative to the same exponent
 //! origin as the full array, so independent chunks can grow in either
 //! direction and still merge without rescaling.
 

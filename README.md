@@ -45,8 +45,8 @@ arithmetic, math, parsing and writing to a formatter. With `alloc`, the
 read-only table and can use temporary heap storage for extra precision. A caller
 that collects the output into a `String` also needs an allocator.
 
-For fixed-width arithmetic, use the default build. When using decimal256
-exact sums or dot products on a small stack, enable `alloc`. These two
+For fixed-width arithmetic, use the default build. For exact sums or dot
+products on a small stack, enable `alloc`. Decimal96, decimal128 and decimal256
 accumulators start inline and grow onto the heap for widely separated
 exponents. The [resource bounds](SUPPORT.md#decimal256-resource-bounds)
 include the inline sizes for builds without an allocator.

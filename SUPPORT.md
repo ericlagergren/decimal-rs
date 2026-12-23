@@ -16,6 +16,9 @@ The default build uses `core` and fixed-size integer storage. The two opt-ins
 | `large-dpd-tables` | Use 8 KiB of additional read-only lookup tables when decoding DPD64, DPD96 and DPD128 |
 | `num-traits` | `Bounded` on fixed-width types. `Zero`, `One` and `MulAdd` on floating types |
 
+With `alloc`, streaming sums and dot products for decimal96 and decimal128
+also use [adaptive storage](#decimal256-resource-bounds).
+
 Cargo unifies features across dependents. The benchmark comparison package
 requests `alloc`. Use the [standalone client](tools/noalloc) to check the
 default dependency independently of other workspace packages.
@@ -406,8 +409,8 @@ byte-order methods for wire data. The stored quantum ranges from −1572932
 through 1572795. Use `alloc` to enable [radian reduction](#large-radian-arguments)
 across the entire exponent range.
 
-For `ExactSum` and `ExactDot` on either decimal256 encoding, the
-`alloc` feature selects a 24-bin inline buffer. The first nonzero input
+For `ExactSum` and `ExactDot` on both encodings of decimal96, decimal128
+and decimal256, `alloc` selects a 24-bin inline buffer. The first nonzero input
 positions that buffer anywhere in the exponent range. A wider span
 grows the buffer on the heap. Empty inputs, zeros and repeated terms
 at one exponent need no allocation. Cloning a heap-backed accumulator
@@ -437,7 +440,10 @@ assert_eq!(dot.finish_round(Rounding::HalfEven).0, Bid256::ONE);
 ```
 
 Those bin counts also bound the length of each heap buffer with `alloc`.
-Scalar arithmetic and all smaller reduction layouts remain inline.
+The corresponding sum and dot limits for decimal96 are 175 and 347 bins.
+For decimal128 they are 686 and 1,371 bins. During growth, the old and
+new buffers can coexist. Scalar arithmetic and all other streaming
+reduction layouts remain inline.
 
 ## Closed intervals
 
