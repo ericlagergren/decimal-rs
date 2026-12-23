@@ -25,6 +25,34 @@ fn measure<T: core::fmt::Debug>(name: &str, mut f: impl FnMut() -> T) {
     }
 }
 
+/// Measure narrow and wide columns with the same input values.
+fn numeric_layout() -> Result<(), decimal::ConversionError> {
+    macro_rules! column {
+        ($p:literal) => {{
+            type Cell = Numeric<$p, 2>;
+            let values = (0..262144)
+                .map(|i| Cell::from_i128(i % 199 - 99))
+                .collect::<Result<Vec<_>, _>>()?;
+            measure(concat!("Numeric ", stringify!($p), " scan 262144"), || {
+                black_box(values.as_slice()).iter().fold(0u64, |sum, x| {
+                    let [low, ..] = x.raw();
+                    sum.wrapping_add(low)
+                })
+            });
+            let a = Cell::from_i128(49)?;
+            measure(concat!("Numeric ", stringify!($p), " add"), || {
+                black_box(a).checked_add(black_box(a))
+            });
+        }};
+    }
+    column!(2);
+    column!(9);
+    column!(19);
+    column!(38);
+    column!(76);
+    Ok(())
+}
+
 /// Sample full-width and equal coefficients without timing input generation.
 /// Keep the equal inputs in separate black boxes so their equality is not
 /// known to the optimizer. Report the operation count and total nanoseconds.
@@ -139,7 +167,24 @@ fn decimal256_reductions() {
     }
 }
 
+/// Scan a working set larger than the inner caches. Report one batch per iteration.
+fn scaled128_layout() {
+    let values: Vec<_> = (0..262144)
+        .map(|i| Scaled128::new((i128::from(i) << 70) - 451, i % 9))
+        .collect();
+    measure("Scaled128 scan 262144", || {
+        black_box(values.as_slice()).iter().fold(0i128, |acc, x| {
+            acc.wrapping_add(x.coefficient())
+                .wrapping_add(i128::from(x.scale()))
+        })
+    });
+    measure("Scaled128 pack", || {
+        Scaled128::new(black_box(i128::MIN + 7), black_box(-3))
+    });
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    scaled128_layout();
     radian_reduction()?;
     #[cfg(feature = "alloc")]
     decimal256_reductions();
@@ -358,6 +403,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     compare!(Numeric<18, 2>);
     compare!(Fixed256<2>);
     let carry = Scaled96::new(999995, 3)?;
+    numeric_layout()?;
     measure("Numeric precision carry", || {
         <Numeric<5, 2> as decimal::DecimalConvert>::try_from_rounded(
             black_box(&carry),

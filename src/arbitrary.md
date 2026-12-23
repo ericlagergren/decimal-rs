@@ -7,9 +7,13 @@
 - [`d32`], [`d64`] and [`d128`] are IEEE decimal interchange
   values in [BID][bid] encoding. [`Dpd32`], [`Dpd64`] and [`Dpd128`]
   have the same arithmetic in densely packed decimal encoding.
-- [`Fixed64`], [`Fixed96`] and [`Fixed128`] have a signed
-  coefficient and a compile-time scale. [`DotNetDecimal`] stores
-  a variable scale and a separate sign bit.
+  [`d96`], [`d256`], [`Dpd96`] and [`Dpd256`] extend those widths.
+- [`Fixed32`], [`Fixed64`], [`Fixed96`], [`Fixed128`] and [`Fixed256`]
+  have a signed coefficient and a compile-time scale. [`Numeric`] also
+  enforces a decimal precision.
+- [`Compact64`], [`Scaled96`], [`Scaled128`] and [`Scaled256`] store
+  a signed scale per value. [`DotNetDecimal`] uses a separate sign bit
+  and a scale from zero through 28.
 
 For generic code, [`DecimalMath`] returns the input type and
 [`DecimalOperand`] lets a context combine different representations.

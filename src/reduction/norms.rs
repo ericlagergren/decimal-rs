@@ -288,8 +288,8 @@ macro_rules! concrete {
 
 /// Compile slice access per type, sharing the carry and root arithmetic.
 macro_rules! bounded {
-    ($t:ident $(<$($s:ident),+>)?, $kind:ident) => {
-        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? {
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $kind:ident) => {
+        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             /// Scan validated magnitudes in exponent windows, divide only for
             /// averages and retain the remainder through the root operation.
             const fn norm_result(xs:&[Self],op:Op,mode:Rounding)->Rounded<Self>{
@@ -327,7 +327,7 @@ macro_rules! bounded {
             }
             methods!(concrete);
         }
-        impl$(<$(const $s:i16),+>)? DecimalNorm for $t$(<$($s),+>)? {methods!(forward);}
+        impl$(<$(const $s:i16),+>)? DecimalNorm for $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {methods!(forward);}
     };
 }
 formats!(bounded);
