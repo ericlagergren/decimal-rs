@@ -67,6 +67,13 @@ fn exercise<T: DecimalMath + Display + FromStr + fmt::LowerExp + fmt::UpperExp>(
             .first()
             .map(|x| x.try_polyval_with_derivative(&sample)),
     );
+    let [ref lo, ref hi] = sample;
+    let _ = black_box(T::try_polyroot(
+        &[lo.clone(), lo.try_neg().unwrap_or_else(|_| lo.clone())],
+        lo.clone(),
+        hi.clone(),
+        2,
+    ));
     let _ = black_box(T::try_mean(&sample));
     let _ = black_box(T::try_weighted_mean(&sample, &sample));
     let _ = black_box(T::try_norm_l1(&sample));

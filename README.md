@@ -292,6 +292,14 @@ Use `try_polyval` to skip the derivative. Each Horner step rounds its
 fused multiply-add once. For sticky flags and a chosen rounding mode, use
 `InterchangeContext::polyval` or `Context::polyval`.
 
+### Real roots
+
+`T::try_polyroot(&coefficients, lower, upper, limit)` returns a closed
+bracket, an iteration count and a stopping reason. The endpoints must
+bracket a sign change or include an exact root. An inconclusive interval
+sign leaves the last valid bracket intact. Use `RootStop::Exact` to
+distinguish a proved zero from a narrow bracket.
+
 ## Semantics
 
 - Parsing a `Decimal` preserves trailing zeros, signed zeros and NaN diagnostics.
