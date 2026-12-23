@@ -8,7 +8,7 @@ use super::{Fixed128, Fixed256};
 #[cfg(feature = "alloc")]
 use crate::Decimal;
 use crate::{
-    ConversionError, DecimalFixed, DecimalRound, Rounding,
+    ConversionError, DecimalFixed, Rounding,
     bounded::{POWERS, Value, Wide},
 };
 
@@ -368,20 +368,6 @@ where
     /// Rejects nonfinite inputs and overflow.
     pub fn round_from(x: &Decimal, mode: Rounding) -> Result<Self, ConversionError> {
         Self::checked(Fixed256::round_from(x, mode)?)
-    }
-}
-impl<const P: i16, const S: i16> DecimalRound for Numeric<P, S>
-where
-    (): NumericPrecision<P>,
-{
-    fn try_scaleb(&self, power: i32, mode: Rounding) -> Result<Self, ConversionError> {
-        Self::checked(self.into_fixed().try_scaleb(power, mode)?)
-    }
-    fn try_quantize(&self, scale: i64, mode: Rounding) -> Result<Self, ConversionError> {
-        Self::checked(self.into_fixed().try_quantize(scale, mode)?)
-    }
-    fn try_round_to_int(&self, mode: Rounding) -> Result<Self, ConversionError> {
-        Self::checked(self.into_fixed().try_round_to_int(mode)?)
     }
 }
 impl<const P: i16, const S: i16> Default for Numeric<P, S>

@@ -71,6 +71,7 @@ mod serialization;
 pub use serialization::deserialize_exact;
 mod radicals;
 mod reduction;
+mod round;
 #[cfg(feature = "alloc")]
 mod series;
 #[cfg(feature = "alloc")]

@@ -549,3 +549,12 @@ shortcuts for the directed elementary functions, such as `x.ln()`,
 insufficient storage. Use the corresponding `_round` method to inspect it.
 Fixed-point constants accept explicit rounding through `try_pi_round`
 and `try_e_round`.
+
+## Constant rounding
+
+The six `DecimalRound` operations are inherent const methods on every
+fixed-width type. For example, `x.try_floor()`, `x.try_quantize(2, mode)`
+and `x.try_scaleb(-3, mode)` all work without a trait import. The IEEE
+methods `floor`, `ceil`, `trunc`, `round_to_int`, `quantize_round` and
+`scaleb_round` are const too. Fixed-scale storage retains its declared
+scale even if the rounded value is an integer.

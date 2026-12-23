@@ -359,6 +359,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         black_box(m).add_round(black_box(m), Rounding::Down)
     });
     measure("d64 sqrt", || black_box(x).sqrt());
+    measure("d64 quantize", || {
+        black_box(x).quantize_round(1, Rounding::HalfEven)
+    });
     measure("d64 cube root", || black_box(x).cbrt());
     measure("d64 hypot3", || {
         black_box(x).hypot3(black_box(x), black_box(d64::ONE))
@@ -560,6 +563,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let x = Fixed64::<2>::from_raw(12345);
     measure("Fixed64 add", || black_box(x).try_add(&black_box(x)));
     measure("Fixed64 cents sqrt", || black_box(x).try_sqrt());
+    measure("Fixed64 floor", || black_box(x).try_floor());
     measure("Fixed64 hypot", || black_box(x).try_hypot(&black_box(x)));
     let exact = Fixed64::<2>::from_raw(225);
     measure("Fixed64 exact sqrt", || black_box(exact).try_sqrt());

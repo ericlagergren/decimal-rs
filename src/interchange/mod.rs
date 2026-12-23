@@ -524,25 +524,27 @@ macro_rules! numeric {
             }
 
             /// Multiply by a power of ten and round once to the word format.
-            pub fn scaleb_round(self, power: i32, mode: Rounding) -> (Self, Status) {
+            pub const fn scaleb_round(self, power: i32, mode: Rounding) -> (Self, Status) {
                 let x = self.fields();
-                if x.kind != Kind::Finite {
+                if !matches!(x.kind, Kind::Finite) {
                     return self.round_to_int(mode);
                 }
                 let mut v = x.wide();
-                v.e += i64::from(power);
+                v.e += power as i64;
                 Self::result(Self::FORMAT.round(v, mode))
             }
 
             /// Round to the requested number of fractional places.
-            pub fn quantize_round(self, scale: i64, mode: Rounding) -> (Self, Status) {
+            pub const fn quantize_round(self, scale: i64, mode: Rounding) -> (Self, Status) {
                 Self::result(Self::FORMAT.quantize(self.fields(), scale, mode))
             }
 
             /// Round to an integer, preserving positive exponents and infinities.
-            pub fn round_to_int(self, mode: Rounding) -> (Self, Status) {
+            pub const fn round_to_int(self, mode: Rounding) -> (Self, Status) {
                 let x = self.fields();
-                if x.kind == Kind::Infinite || (x.kind == Kind::Finite && x.exp >= 0) {
+                if matches!(x.kind, Kind::Infinite)
+                    || (matches!(x.kind, Kind::Finite) && x.exp >= 0)
+                {
                     return (Self::encode(x), Status::EMPTY);
                 }
                 Self::result(Self::FORMAT.quantize(x, 0, mode))
