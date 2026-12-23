@@ -206,8 +206,8 @@ impl<const S: i16> Fixed256<S> {
     /// # Errors
     ///
     /// Rejects a rounded result outside the signed range.
-    pub fn checked_mul(self, rhs: Self, mode: Rounding) -> Result<Self, ConversionError> {
-        self.checked_mul_add(rhs, Self::default(), mode)
+    pub const fn checked_mul(self, rhs: Self, mode: Rounding) -> Result<Self, ConversionError> {
+        self.checked_mul_add(rhs, Self::ZERO, mode)
     }
 
     /// Multiply and add without rounding the intermediate product.
@@ -215,16 +215,14 @@ impl<const S: i16> Fixed256<S> {
     /// # Errors
     ///
     /// Rejects a rounded result outside the signed range.
-    pub fn checked_mul_add(
+    pub const fn checked_mul_add(
         self,
         rhs: Self,
         add: Self,
         mode: Rounding,
     ) -> Result<Self, ConversionError> {
-        let a = self.fields();
-        let b = rhs.fields();
         Self::finish(
-            Value::new(a.neg ^ b.neg, a.m * b.m, a.e + b.e),
+            super::products::product(self.fields(), rhs.fields()),
             add,
             Some(mode),
         )

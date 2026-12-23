@@ -231,7 +231,7 @@ where
     /// Every valid coefficient for P <= 38 fits in i128. Fixed128 rounds
     /// wide intermediates before narrowing, so a signed overflow there
     /// also exceeds the decimal bound. Check the tighter bound on success.
-    const fn fixed128(self) -> Fixed128<S> {
+    pub(super) const fn fixed128(self) -> Fixed128<S> {
         Fixed128::from_raw(self.compact())
     }
     /// Check a result from the wide coefficient kernel.

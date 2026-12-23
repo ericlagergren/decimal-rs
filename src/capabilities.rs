@@ -709,9 +709,7 @@ macro_rules! fixed {
                         return self.scaled_fma(*b, *c, d, mode);
                     }
                 )?
-                let v = Value::product(self.fields(), b.fields())
-                    .sum(c.fields().wide(), mode == Rounding::Floor);
-                Self::fit(v, Some(mode))
+                self.const_mul_add(*b, *c, mode)
             }
 
             fn try_sqrt_round(&self, mode: Rounding) -> Result<Self, ConversionError> {

@@ -10,7 +10,7 @@ use ruint::Uint;
 
 use super::{
     Fixed256, Scaled128,
-    mixed::product,
+    products::product,
     scaled::{candidate, remainder, runtime},
 };
 #[cfg(feature = "alloc")]
@@ -58,11 +58,10 @@ impl Scaled128 {
     /// # Errors
     ///
     /// Rejects a scale sum outside the i32 range, even for zero.
-    pub fn checked_widening_mul(self, b: Self) -> Result<Scaled256, ConversionError> {
-        let scale = self
-            .scale()
-            .checked_add(b.scale())
-            .ok_or(ConversionError::Range)?;
+    pub const fn checked_widening_mul(self, b: Self) -> Result<Scaled256, ConversionError> {
+        let Some(scale) = self.scale().checked_add(b.scale()) else {
+            return Err(ConversionError::Range);
+        };
         Scaled256::at(Value::product(self.fields(), b.fields()), scale, None)
     }
 }
@@ -158,7 +157,7 @@ impl Scaled256 {
     /// # Errors
     ///
     /// Rejects overflow.
-    pub fn checked_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
+    pub const fn checked_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
         Self::fit(product(self.fields(), b.fields()), Some(mode))
     }
     /// Exact product at the finest compatible scale.
@@ -166,7 +165,7 @@ impl Scaled256 {
     /// # Errors
     ///
     /// Rejects inexactness and overflow.
-    pub fn checked_mul_exact(self, b: Self) -> Result<Self, ConversionError> {
+    pub const fn checked_mul_exact(self, b: Self) -> Result<Self, ConversionError> {
         Self::fit(product(self.fields(), b.fields()), None)
     }
     /// Fuse multiplication and addition, rounding only the sum.
@@ -174,7 +173,7 @@ impl Scaled256 {
     /// # Errors
     ///
     /// Rejects overflow of the result.
-    pub fn checked_mul_add(
+    pub const fn checked_mul_add(
         self,
         b: Self,
         c: Self,
