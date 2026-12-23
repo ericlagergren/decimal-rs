@@ -96,8 +96,36 @@ fn radian_reduction() -> Result<(), decimal::ConversionError> {
     Ok(())
 }
 
+/// Measure initialization, accumulation and final rounding together.
+/// Include both nearby exponents and a span covering the entire format.
+#[cfg(feature = "alloc")]
+fn decimal256_reductions() {
+    use decimal::{Bid256 as B, ExactDot, ExactSum};
+    for (name, x, y) in [
+        ("near", B::ONE, B::ONE),
+        ("full", B::MAX, B::MIN_POSITIVE_SUBNORMAL),
+    ] {
+        measure(&format!("decimal256 exact sum {name}"), || {
+            let mut sum = ExactSum::<B>::new();
+            for term in black_box([x, y, -x]) {
+                sum.push(term)?;
+            }
+            Ok::<_, decimal::ConversionError>(sum.finish_round(Rounding::HalfEven))
+        });
+        measure(&format!("decimal256 exact dot {name}"), || {
+            let mut dot = ExactDot::<B>::new();
+            for term in black_box([x, y, -x]) {
+                dot.add_product(term, term.try_abs()?)?;
+            }
+            Ok::<_, decimal::ConversionError>(dot.finish_round(Rounding::HalfEven))
+        });
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     radian_reduction()?;
+    #[cfg(feature = "alloc")]
+    decimal256_reductions();
     scaled_division();
     let x = decimal::Interval::new("-1.25".parse::<d64>()?, "1.5".parse()?)?;
     let y = decimal::Interval::new("2.75".parse::<d64>()?, "3.0".parse()?)?;
@@ -109,6 +137,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let z = decimal::Interval::new(Fixed64::<2>::from_raw(-125), Fixed64::from_raw(150))?;
     measure("interval Fixed64 square", || black_box(z).try_square());
     let x = "123.45".parse::<d64>()?;
+    measure("d64 l1", || d64::norm_l1(black_box(&[x; 16])));
+    measure("d64 l2", || d64::norm_l2(black_box(&[x, d64::ONE])));
+    measure("d64 inf", || d64::norm_inf(black_box(&[x; 16])));
+    measure("Fixed256 rms", || {
+        Fixed256::<2>::rms(black_box(&[Fixed256::MAX, Fixed256::ZERO]))
+    });
+    measure("Scaled128 squares", || {
+        Scaled128::sum_squares(black_box(&[Scaled128::new(1234, 2); 4]))
+    });
+    measure("d64 weighted mean", || {
+        d64::weighted_mean(black_box(&[x, d64::ONE]), black_box(&[x, x]))
+    });
+    measure("Fixed256 weighted mean", || {
+        Fixed256::<2>::weighted_mean(
+            black_box(&[Fixed256::MAX; 4]),
+            black_box(&[Fixed256::MAX; 4]),
+        )
+    });
+    measure("Scaled128 sparse weights", || {
+        Scaled128::weighted_mean(
+            black_box(&[Scaled128::new(3, 0); 2]),
+            black_box(&[Scaled128::MAX, Scaled128::new(1, i32::MAX)]),
+        )
+    });
+    measure("d64 mean 32", || d64::mean(black_box(&[x; 32])));
+    measure("Fixed256 mean 8", || {
+        Fixed256::<2>::mean(black_box(&[Fixed256::MAX; 8]))
+    });
+    measure("Scaled128 sparse mean", || {
+        Scaled128::mean(black_box(&[Scaled128::MAX, Scaled128::new(1, i32::MAX)]))
+    });
     measure("d64 quantum", || black_box(x).quantum());
     measure("d64 spacing", || black_box(d64::ONE).spacing_down());
     measure("d64 next up 1", || black_box(x).next_up_by(1));

@@ -5,7 +5,10 @@
 //! [`Dpd32`], [`Dpd64`], [`Dpd96`], [`Dpd128`], [`Dpd256`],
 //! [`Fixed32`], [`Fixed64`], [`Fixed96`], [`Fixed128`], [`Fixed256`], [`Numeric`],
 //! [`Scaled96`], [`Scaled128`], [`Compact64`], [`Scaled256`] and [`DotNetDecimal`]. Use [`Dpd`] to preserve raw densely packed encodings.
-//! Enable `alloc` for arbitrary precision and contexts. Enable `std` separately
+//! Enable `alloc` for arbitrary precision, contexts and adaptive decimal256
+//! storage in [`ExactSum`] and [`ExactDot`]. With `alloc`, radian functions on
+//! decimal256 and runtime-scaled formats can use heap storage for arguments
+//! beyond the built-in reduction table. Enable `std` separately
 //! for standard library support. Enable `serde` for string serialization
 //! of all numeric types. Enable `num-traits` for numeric identities, bounds
 //! and fused multiply-add where supported.
@@ -62,6 +65,7 @@ mod operators;
 mod serialization;
 #[cfg(feature = "serde")]
 pub use serialization::deserialize_exact;
+mod reduction;
 #[cfg(feature = "alloc")]
 mod series;
 #[cfg(feature = "alloc")]
@@ -121,6 +125,7 @@ pub use number::{
     DecimalArithmetic, DecimalConvert, DecimalExp, DecimalHyperbolic, DecimalMath, DecimalOperand,
     DecimalRoots, DecimalTrig,
 };
+pub use reduction::{DecimalMean, DecimalNorm, DecimalWeightedMean};
 #[cfg(feature = "alloc")]
 pub use series::{Factors, Term};
 #[cfg(feature = "alloc")]
@@ -137,11 +142,12 @@ pub mod prelude {
         Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DecimalArithmetic,
         DecimalClassify, DecimalConvert, DecimalDecompose, DecimalDivRem, DecimalEncoding,
         DecimalExp, DecimalExpRound, DecimalFixed, DecimalFloat, DecimalFused, DecimalHyperbolic,
-        DecimalHyperbolicRound, DecimalInspect, DecimalInterchange, DecimalMath, DecimalOperand,
-        DecimalRoots, DecimalRound, DecimalSpacing, DecimalTrig, DecimalTrigRound, Digits,
-        DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128,
-        Fixed256, InterchangeContext, Interval, IntervalEndpoint, Numeric, Rounding, Scaled96,
-        Scaled128, Scaled256, Status, Ulps, d32, d64, d96, d128, d256,
+        DecimalHyperbolicRound, DecimalInspect, DecimalInterchange, DecimalMath, DecimalMean,
+        DecimalNorm, DecimalOperand, DecimalRoots, DecimalRound, DecimalSpacing, DecimalTrig,
+        DecimalTrigRound, DecimalWeightedMean, Digits, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128,
+        Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Interval,
+        IntervalEndpoint, Numeric, Rounding, Scaled96, Scaled128, Scaled256, Status, Ulps, d32,
+        d64, d96, d128, d256,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};

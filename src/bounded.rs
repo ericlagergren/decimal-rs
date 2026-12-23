@@ -34,9 +34,20 @@ pub(crate) const fn greater(a: Wide, b: Wide) -> bool {
     accumulate::greater(a.into_limbs(), b.into_limbs())
 }
 
-/// Append zeros when the expanded integer has at most 78 digits.
+/// Append zeros when the expanded integer has fewer than 124 digits.
 pub(crate) const fn scale_256(m: Wide, n: u32) -> Wide {
     Wide::from_limbs(accumulate::scale(m.into_limbs(), n))
+}
+
+/// Multiply a guarded root or its trial divisor by a small decimal digit.
+pub(crate) const fn mul_digit(m: Wide, digit: u64) -> Wide {
+    Wide::from_limbs(accumulate::combine(
+        m.into_limbs(),
+        digit,
+        [0; 8],
+        false,
+        false,
+    ))
 }
 
 /// Divide a wide magnitude by one nonzero limb and retain the remainder.

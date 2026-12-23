@@ -9,7 +9,7 @@ The default build uses `core` and fixed-size integer storage. The two opt-ins
 |---|---|
 | None | All twenty-one fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
 | `std` | Same numeric types with standard library support |
-| `alloc` | Adds `Decimal`, `Context`, arbitrary-precision conversions and series, still usable with `no_std` |
+| `alloc` | Adds `Decimal`, `Context`, arbitrary-precision conversions and series, and adaptive decimal256 exact reductions. Works with `no_std` |
 | `alloc, std` | Also enables standard library support in the arbitrary-precision integer dependencies |
 | `alloc, serde` | String serialization for all twenty-two numeric types |
 | `serde` without `alloc` | String serialization for all twenty-one fixed-width numeric types |
@@ -66,6 +66,9 @@ representation. `try_powi` takes an `i32` and `try_sin_cos` returns a pair.
 | `DecimalRound` | `try_quantize`, `try_scaleb`, `try_round_to_int`, `try_floor`, `try_ceil`, `try_trunc` |
 | `DecimalDivRem` | `try_div_rem`, `try_div_int`, `try_div_floor`, `try_div_ceil`, `try_div_euclid`, `try_rem_euclid`, `try_div_rem_euclid`, `try_rem_near`, `try_is_multiple_of` |
 | `DecimalFused` | `cmp_products`, `try_mul_add_mul`, `try_mul_sub_mul` and both arithmetic methods with a `_round` suffix |
+| `DecimalMean` | `try_mean`, `try_mean_round`, `try_mean_exact` |
+| `DecimalWeightedMean` | `try_weighted_mean`, `try_weighted_mean_round`, `try_weighted_mean_exact` |
+| `DecimalNorm` | `try_norm_l1`, `try_norm_l2`, `try_norm_inf`, `try_sum_squares`, `try_mean_square`, `try_rms`, each with `_round` and `_exact` variants |
 | `DecimalRoots` | `try_sqrt`, `try_cbrt`, `try_hypot`, `try_hypot3` |
 | `DecimalExp` | `try_e`, `try_pow`, `try_powi`, `try_exp`, `try_exp2`, `try_exp_m1`, `try_ln`, `try_ln_1p`, `try_log2`, `try_log10`, `try_log` |
 | `DecimalTrig` | `try_pi`, `try_sin`, `try_cos`, `try_sin_cos`, `try_tan`, `try_asin`, `try_acos`, `try_atan`, `try_atan2` in radians. `try_sin_pi` and `try_cos_pi` in half-turns |
@@ -194,7 +197,10 @@ precedence over quiet NaNs, without changing its sign for subtraction.
 
 ## Directed elementary functions
 
-All ten IEEE word types support the following methods without an allocator.
+All ten IEEE word types support these methods in the core-only build.
+For [large radian arguments](#large-radian-arguments) beyond the table,
+decimal256 uses temporary heap storage when `alloc` is enabled and
+signals `INSUFFICIENT_STORAGE` otherwise.
 Append `_round` to each name and supply the rounding mode as the final
 argument. Each returns `(Self, Status)`. The paired `sin_cos_round`
 returns one such pair per component. Use `InterchangeContext::record`
@@ -325,6 +331,29 @@ compared with the divisor. If necessary, the operation reports an error.
 | Euclidean pair | −2 | 2 |
 | Nearest remainder, ties to even | −2 | 2 |
 
+## Finite slice reductions
+
+The concrete methods drop the `try_` prefix and are const on bounded
+types. For example, `d64::mean(&xs)` uses ties to even. The `_round`
+variants take a rounding mode and return the value and final flags.
+The `_exact` variants require an exactly representable finite result.
+Use `Context` to choose a precision for `Decimal` or `InterchangeContext`
+to collect IEEE conditions across calls.
+
+Weighted means take parallel slices of values and signed weights.
+Both slices must have the same length. Zero weights have no effect after
+finite validation. A zero total weight returns `DivisionByZero`.
+Averages require a nonempty sample. Empty norms and empty sums of
+squares are zero.
+
+The bounded slice operations scan consecutive windows of 32 base-10^18
+bins. They skip unoccupied exponent ranges and can reread the slice for
+each occupied window. Weighted means can require two more reductions
+to resolve a quotient boundary. The working storage is independent of
+the exponent span. For an existing streaming `ExactSum`, use
+`mean_round` to divide before rounding. Arbitrary-precision alignment
+can return `Range` when the span exceeds `MAX_PRECISION`.
+
 ## Decimal256 resource bounds
 
 Both encodings use the general interchange layout with 23 declets or 233
@@ -333,10 +362,19 @@ byte-order methods for wire data. The stored quantum ranges from −1572932
 through 1572795. Use `alloc` to enable [radian reduction](#large-radian-arguments)
 across the entire exponent range.
 
-Only exact reductions reserve bins across that range. `ExactSum<Bid256>`
-uses 174768 eight-byte bins and `ExactDot<Bid256>` uses 349535, with the
-same capacities for DPD. Allow stack space for copies, particularly in
-debug builds. Ordinary arithmetic needs neither of these accumulators.
+For `ExactSum` and `ExactDot` on either decimal256 encoding, the
+`alloc` feature selects a 24-bin inline buffer. The first nonzero input
+positions that buffer anywhere in the exponent range. A wider span
+grows the buffer on the heap. Empty inputs, zeros and repeated terms
+at one exponent need no allocation. Cloning a heap-backed accumulator
+also copies its buffer. A failed reservation during insertion or merge
+returns `ConversionError::Range` before changing the accumulator.
+
+Without `alloc`, decimal256 keeps the full capacity inline. Allow space
+for 174,768 eight-byte bins for sums (1.33 MiB) or 349,535 for dot
+products (2.67 MiB), plus metadata and any compiler-generated copies.
+Those bin counts also bound the length of each heap buffer with `alloc`.
+Scalar arithmetic and all smaller reduction layouts remain inline.
 
 ## Closed intervals
 

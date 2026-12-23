@@ -173,9 +173,14 @@ fn elementary() {
 
 #[test]
 fn exact_accumulators() {
-    // Dense on purpose. Leave room for debug-build copies of both workspaces.
+    // With alloc the entire operation, including construction and cloning,
+    // must fit on a small stack. The core-only layout reserves all bins.
+    #[cfg(feature = "alloc")]
+    let stack = 128 << 10;
+    #[cfg(not(feature = "alloc"))]
+    let stack = 64 << 20;
     std::thread::Builder::new()
-        .stack_size(64 << 20)
+        .stack_size(stack)
         .spawn(|| {
             let mut s = ExactSum::<B>::new();
             for v in [B::MAX, B::MIN_POSITIVE_SUBNORMAL, B::MIN] {
@@ -275,4 +280,108 @@ fn wide_products_and_spacing() {
         B::MAX.const_cmp_products(B::MAX, B::MAX, B::MAX),
         Some(core::cmp::Ordering::Equal)
     );
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn small_stack_merge_and_spill() {
+    const EMPTY_SUM: ExactSum<D> = ExactSum::new();
+    const EMPTY_DOT: ExactDot<B> = ExactDot::new();
+    assert!(size_of::<ExactSum<D>>() <= 320);
+    assert!(size_of::<ExactDot<B>>() <= 320);
+    std::thread::Builder::new()
+        .stack_size(128 << 10)
+        .spawn(|| {
+            let mut left = EMPTY_SUM;
+            let mut right = EMPTY_SUM;
+            left.push(D::MAX).unwrap();
+            right.push(D::MIN_POSITIVE_SUBNORMAL).unwrap();
+            left.merge(&right).unwrap();
+            right.merge(&EMPTY_SUM).unwrap();
+            let mut copy = left.clone();
+            copy.push(D::MIN).unwrap();
+            assert_eq!(
+                copy.finish_round(HalfEven),
+                (D::MIN_POSITIVE_SUBNORMAL, Status::SUBNORMAL)
+            );
+            assert_eq!(left.finish_round(HalfEven).0, D::MAX);
+            assert_eq!(right.len(), 1);
+
+            let mut dot = EMPTY_DOT;
+            let tiny = B::MIN_POSITIVE_SUBNORMAL;
+            dot.add_product(tiny, tiny).unwrap();
+            dot.add_product(B::MAX, B::MAX).unwrap();
+            let mut other = EMPTY_DOT;
+            other.add_product(B::MIN, B::MAX).unwrap();
+            dot.merge(&other).unwrap();
+            let (z, flags) = dot.clone().finish_round(Ceiling);
+            assert_eq!(z, tiny);
+            assert!(flags.contains(Status::UNDERFLOW | Status::INEXACT));
+            dot.add_product(-tiny, tiny).unwrap();
+            let (z, flags) = dot.finish_round(Floor);
+            assert!(z.is_zero() && z.is_sign_negative());
+            assert_eq!(flags, Status::CLAMPED);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn growth_and_zero_quantum() {
+    let mut sum = ExactSum::<B>::new();
+    let mut zeros = ExactSum::<B>::new();
+    zeros
+        .push(B::parse_quantum("-0e-1500000").unwrap())
+        .unwrap();
+    assert_eq!(
+        zeros.clone().finish_round(HalfEven).0.exponent(),
+        -1_500_000
+    );
+    sum.push(B::ONE).unwrap();
+    sum.merge(&zeros).unwrap();
+    let (one, flags) = sum.clone().finish_round(HalfEven);
+    assert_eq!(one, B::ONE);
+    assert_eq!(one.exponent(), -69);
+    assert_eq!(flags, Status::ROUNDED);
+    let mut inverse = ExactSum::<B>::new();
+    for power in [400, -1300, 8000, -18000, 95000, -500000, 1000000] {
+        let x = B::ONE.scaleb_round(power, HalfEven).0;
+        sum.push(x).unwrap();
+        inverse.push(-x).unwrap();
+    }
+    inverse.merge(&sum).unwrap();
+    let (z, f) = inverse.finish_round(HalfEven);
+    assert_eq!(z.to_bits(), one.to_bits());
+    assert_eq!(f, flags);
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn streaming_mean_tracks_window_origin() {
+    macro_rules! check {
+        ($t:ty) => {{
+            let zero = <$t>::parse_quantum("-0e-1500000").unwrap();
+            let x = <$t>::ONE.scaleb_round(12000, HalfEven).0;
+            for xs in [
+                [zero, zero, zero],
+                [x, x, zero],
+                [x, -x, <$t>::ONE],
+                [<$t>::MAX, <$t>::MIN, <$t>::MIN_POSITIVE_SUBNORMAL],
+            ] {
+                let mut sum = ExactSum::<$t>::new();
+                for value in xs {
+                    sum.push(value).unwrap();
+                }
+                for mode in [HalfEven, Floor, Ceiling] {
+                    let (got, flags) = sum.mean_round(mode).unwrap();
+                    let (want, expected) = <$t>::mean_round(&xs, mode).unwrap();
+                    assert_eq!((got.to_bits(), flags), (want.to_bits(), expected));
+                }
+            }
+        }};
+    }
+    check!(B);
+    check!(D);
 }

@@ -398,6 +398,24 @@ modulo twice the divisor, the signed residual adjustment and magnitude
 bounds. These are integer model lemmas. Loop induction for the production
 code, modular exponentiation and output narrowing remain unverified.
 
+### Finite slice reductions
+
+[Means](Means.lean) checks signed radix carry, division of a prefix with
+a nonzero tail, and bin capacity. [Weighted means](WeightedMeans.lean)
+checks the residual identity and one-step correction given a lower
+estimate within one unit. [Norms](Norms.lean) checks the square-root
+digit recurrence, the bound from a maximal trial digit and preservation
+of the floor root under a fractional tail. These are arithmetic models.
+The correspondence to the Rust window traversal, quotient estimate
+and digit selection loops remains open.
+
+[ReductionWindow.lean](ReductionWindow.lean) models decimal256 storage
+growth with `alloc`. It checks that clipping and centering retain the
+union of the two ranges, copying preserves each bin's decimal weight,
+and the alignment, count and rounding guard digits fit. The model assumes
+successful memory reservation. The Rust tests compare adaptive storage
+with dense arrays and exercise full-span merges on a 128 KiB stack.
+
 ## Large radian reduction
 
 [TrigReduction.lean](TrigReduction.lean) checks integer models of the

@@ -34,7 +34,11 @@ sine, cosine and tangent can use temporary heap storage for arguments
 [beyond the reduction table](SUPPORT.md#large-radian-arguments). A caller
 that collects the output into a `String` also needs an allocator.
 
-For fixed-width arithmetic, use the default build.
+For fixed-width arithmetic, use the default build. When using decimal256
+exact sums or dot products on a small stack, enable `alloc`. These two
+accumulators start inline and grow onto the heap for widely separated
+exponents. The [resource bounds](SUPPORT.md#decimal256-resource-bounds)
+include the inline sizes for builds without an allocator.
 
 ```toml
 [dependencies]
