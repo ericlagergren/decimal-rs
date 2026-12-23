@@ -3,7 +3,7 @@
 use alloc::borrow::Cow;
 use core::cmp::Ordering;
 
-use num_bigint::BigUint;
+use num_bigint::{BigInt, BigUint};
 use num_integer::Integer;
 use num_traits::ToPrimitive;
 
@@ -27,6 +27,134 @@ pub(crate) fn ten(n: usize) -> BigUint {
 
     // Avoid repeated general-purpose exponentiation by squaring for 2^n.
     num_traits::Pow::pow(BigUint::from(5u8), n) << n
+}
+
+/// Digits converted directly before splitting repays the multiplications.
+const LEAF: usize = 2048;
+
+/// Convert numeric digits from the most significant. Joining halves with one
+/// multiplication replaces the quadratic work of appending digits.
+pub(crate) fn from_digits(digits: &[u8]) -> Option<BigUint> {
+    if digits.len() <= LEAF {
+        return BigUint::from_radix_be(digits, 10);
+    }
+    // Every split leaves LEAF * 2^k digits on the right, so all splits at
+    // one level share a power.
+    let mut powers = alloc::vec![ten(LEAF)];
+    while LEAF << powers.len() < digits.len() {
+        let next = powers.last().map(|p| p * p)?;
+        powers.push(next);
+    }
+    join_digits(digits, &powers)
+}
+
+/// Convert at most LEAF * 2^k digits given k powers.
+fn join_digits(digits: &[u8], powers: &[BigUint]) -> Option<BigUint> {
+    let Some((power, rest)) = powers.split_last() else {
+        return BigUint::from_radix_be(digits, 10);
+    };
+    match digits.len().checked_sub(LEAF << rest.len()) {
+        Some(mid) if mid > 0 => {
+            let (high, low) = digits.split_at_checked(mid)?;
+            Some(join_digits(high, rest)? * power + join_digits(low, rest)?)
+        }
+        _ => join_digits(digits, rest),
+    }
+}
+
+/// Bits in a radicand above which multiplication beats long division.
+const ROOT_BITS: u64 = 1 << 14;
+
+/// Approximate 2^k / sqrt(N) for the fraction N in [1/4,1) with the given
+/// leading bits, by Newton's division-free iteration.
+fn inverse_root(top: &BigUint, bits: usize, k: usize) -> BigUint {
+    let one = BigUint::from(1u8);
+    if k <= 64 {
+        return ((one << (2 * k + bits)) / top).sqrt();
+    }
+    let half = k / 2 + 8;
+    let r = inverse_root(top, bits, half);
+    // Sixteen extra places of N keep its truncation out of the result.
+    let places = bits.min(k + 16);
+    let t = (&r * &r * (top >> (bits - places))) >> (2 * half + places - k);
+    let three = BigUint::from(3u8) << k;
+    if t >= three {
+        return r << (k - half);
+    }
+    (r * (three - t)) >> (half + 1)
+}
+
+/// Integer square root and whether it is exact. The approximation needs no
+/// proof because the remainder is checked and corrected at the end.
+fn root(n: &BigUint) -> (BigUint, bool) {
+    let long = |n: &BigUint| {
+        let q = n.sqrt();
+        let exact = &q * &q == *n;
+        (q, exact)
+    };
+    if n.bits() < ROOT_BITS {
+        return long(n);
+    }
+    // sqrt(n) = sqrt(N) 2^b. Find half its bits, then correct with the
+    // remainder and the same reciprocal.
+    let Ok(b) = usize::try_from(n.bits().div_ceil(2)) else {
+        return long(n);
+    };
+    let h = b / 2 + 16;
+    let top = n >> (2 * b - h - 16);
+    let r = inverse_root(&top, h + 16, h);
+    let mut q = BigInt::from((&top * &r) >> (h + 16)) << (b - h);
+    let n = BigInt::from(n.clone());
+    let rest = (&n - &q * &q) >> (b - 16);
+    q += (rest * BigInt::from(r)) >> (h + 17);
+    let mut rest = &n - &q * &q;
+    for _ in 0..8 {
+        if rest < BigInt::ZERO {
+            q -= 1u8;
+            rest += 2u8 * &q + 1u8;
+        } else if rest > 2u8 * &q {
+            rest -= 2u8 * &q + 1u8;
+            q += 1u8;
+        } else {
+            return (q.into_parts().1, rest == BigInt::ZERO);
+        }
+    }
+    long(&n.into_parts().1)
+}
+
+/// Divide out as many factors of the base as the limit allows. Double the
+/// power after each success and halve it once one fails, so the work
+/// follows the factors present rather than the limit.
+pub(crate) fn divide_out(
+    n: &mut BigUint,
+    limit: u64,
+    mut power: impl FnMut(u64) -> BigUint,
+) -> u64 {
+    let (mut count, mut step, mut growing) = (0, 1, true);
+    if *n == BigUint::ZERO {
+        return 0;
+    }
+    while step > 0 {
+        if step <= limit - count {
+            let (q, r) = n.div_rem(&power(step));
+            if r == BigUint::ZERO {
+                *n = q;
+                count += step;
+                if growing {
+                    step *= 2;
+                    continue;
+                }
+            }
+        }
+        growing = false;
+        step /= 2;
+    }
+    count
+}
+
+/// Remove factors of five and return their number.
+pub(crate) fn fives(n: &mut BigUint, limit: u64) -> u64 {
+    divide_out(n, limit, |k| num_traits::Pow::pow(BigUint::from(5u8), k))
 }
 
 /// Each removable decimal zero needs a factor of two. A bit count
@@ -251,6 +379,35 @@ impl Coeff {
         self.scale(n).div_rem(b)
     }
 
+    /// Integer square root and whether it is exact.
+    pub fn sqrt(&self) -> (Self, bool) {
+        match self {
+            Small(n) => {
+                let q = n.isqrt();
+                (Small(q), q * q == *n)
+            }
+            Large(n) => {
+                let (q, exact) = root(n);
+                (q.into(), exact)
+            }
+        }
+    }
+
+    /// Keep about the requested number of leading digits, at least that
+    /// many when more were present, cutting a multiple of the given step.
+    /// Return the places cut and whether they were nonzero.
+    pub fn leading(&self, keep: usize, step: usize) -> Option<(Self, usize, bool)> {
+        // Cutting a few digits would cost more than it saves.
+        let Large(n) = self else { return None };
+        let digits = ((u128::from(n.bits() - 1) * 84_732_411_018_727) >> 48) as usize + 1;
+        if digits < keep.saturating_mul(2) {
+            return None;
+        }
+        let cut = (digits - keep) / step * step;
+        let (q, lost, _) = self.discard_known(cut as i64, false, digits as i64);
+        Some((q, cut, lost))
+    }
+
     /// Divide by a positive magnitude, returning quotient and remainder.
     pub fn div_rem(&self, b: &Self) -> (Self, Self) {
         if let (Small(x), Small(y)) = (self, b) {
@@ -303,22 +460,8 @@ impl Coeff {
                 i
             }
             Large(n) => {
-                let mut i = 0;
-                // Test blocks from largest to smallest for long runs of trailing zeros.
                 let max = strip_limit(n.trailing_zeros().unwrap_or(0), limit);
-                if max != 0 {
-                    for bit in (0..=max.ilog2()).rev() {
-                        let k = 1usize << bit;
-                        if k + i > max {
-                            continue;
-                        }
-                        let (q, r) = n.div_rem(&ten(k));
-                        if r == BigUint::ZERO {
-                            *n = q;
-                            i += k;
-                        }
-                    }
-                }
+                let i = divide_out(n, max as u64, |k| ten(k as usize)) as usize;
                 if let Some(v) = n.to_u128() {
                     *self = Small(v)
                 }
@@ -330,7 +473,9 @@ impl Coeff {
 
 #[cfg(test)]
 mod tests {
-    use super::{BigUint, Coeff, Small, strip_limit, ten};
+    use alloc::{vec, vec::Vec};
+
+    use super::{BigUint, Coeff, Small, fives, from_digits, root, strip_limit, ten};
 
     #[test]
     fn binary_zero_count_can_exceed_a_word() {
@@ -340,6 +485,58 @@ mod tests {
             assert_eq!(strip_limit(twos, 0), 0);
         }
         assert_eq!(strip_limit(17, 73), 17);
+    }
+
+    #[test]
+    fn long_roots_match_long_division() {
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        for bits in [8192usize, 8193, 9000, 16_384, 20_001, 65_537] {
+            // Ones, a single bit and mixed bits, each around a square.
+            let mut mixed = BigUint::from(1u8);
+            while mixed.bits() < bits as u64 {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                mixed = (mixed << 64usize) + x;
+            }
+            let one = BigUint::from(1u8);
+            for q in [&one << bits, (&one << bits) - 1u8, mixed] {
+                let square = &q * &q;
+                assert_eq!(root(&square), (q.clone(), true));
+                assert_eq!(root(&(&square - 1u8)), (&q - 1u8, false));
+                assert_eq!(root(&(&square + 1u8)), (q.clone(), false));
+                // The last integer below the next square, and an odd length.
+                assert_eq!(root(&(&square + (&q << 1usize))), (q.clone(), false));
+                let odd = (&square << 1usize) + 1u8;
+                assert_eq!(root(&odd).0, odd.sqrt());
+            }
+        }
+    }
+
+    #[test]
+    fn split_digits_match_direct_conversion() {
+        let digits: Vec<u8> = (0..40_000u32).map(|i| (i * i / 7 % 10) as u8).collect();
+        for n in [1, 2, 2047, 2048, 2049, 4095, 4096, 4097, 6144, 8193, 40_000] {
+            for s in [digits.get(..n).unwrap(), &vec![9; n], &vec![0; n]] {
+                assert_eq!(from_digits(s), BigUint::from_radix_be(s, 10), "{n}");
+            }
+        }
+        assert_eq!(from_digits(&[]), BigUint::from_radix_be(&[], 10));
+        assert_eq!(from_digits(&[1, 10]), None);
+    }
+
+    #[test]
+    fn factors_stop_at_the_limit() {
+        for count in [0u32, 1, 2, 3, 4, 7, 100, 129] {
+            for limit in [0u64, 1, 2, 5, 64, 100, u64::MAX] {
+                let mut n = BigUint::from(5u8).pow(count) * 7u8;
+                let taken = fives(&mut n, limit);
+                assert_eq!(taken, limit.min(count.into()));
+                assert_eq!(n, BigUint::from(5u8).pow(count - taken as u32) * 7u8);
+            }
+        }
+        let mut zero = BigUint::ZERO;
+        assert_eq!(fives(&mut zero, u64::MAX), 0);
     }
 
     #[test]

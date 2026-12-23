@@ -25,6 +25,15 @@ impl Context {
             return self.finish(Decimal::raw(x.neg, Small(0), e), false);
         }
         let mut m = x.coeff.scale(x.exp.rem_euclid(3) as usize);
+        let mut e = e;
+        let mut tail = false;
+        // As for a square root, a boundary has a cube of at most 3p+3 digits.
+        if !self.exact
+            && let Some((head, cut, lost)) = m.leading(3 * self.p + 8, 3)
+        {
+            (m, tail) = (head, lost);
+            e += (cut / 3) as i64;
+        }
         let shift = if self.exact {
             0
         } else {
@@ -36,7 +45,7 @@ impl Context {
         m = m.scale(shift * 3);
         let n = m.big();
         let q = n.cbrt();
-        let sticky = q.pow(3) != n;
+        let sticky = tail || q.pow(3) != n;
         if self.exact && sticky {
             return self.invalid();
         }

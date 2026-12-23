@@ -9,7 +9,7 @@ use core::{
     str::FromStr,
 };
 
-use crate::{BigUint, Context, Decimal, Kind, MAX_EXPONENT, MAX_PRECISION, ParseError, Small};
+use crate::{Context, Decimal, Kind, MAX_EXPONENT, MAX_PRECISION, ParseError, Small};
 
 impl FromStr for Decimal {
     type Err = ParseError;
@@ -74,9 +74,7 @@ impl Decimal {
                     _ => digits.push(b - b'0'),
                 }
             }
-            BigUint::from_radix_be(&digits, 10)
-                .ok_or(ParseError)?
-                .into()
+            crate::coeff::from_digits(&digits).ok_or(ParseError)?.into()
         };
         Ok(Self {
             neg,
@@ -200,9 +198,39 @@ impl Decimal {
         s
     }
 
+    /// Expand a positive exponent in fixed-point notation. The zeros are
+    /// only text, so do not build and convert the integer they belong to.
+    /// Return `None` for other values and beyond the coefficient limit.
+    fn expand(&self, precision: usize) -> Option<String> {
+        if !self.is_finite()
+            || self.is_zero()
+            || self.exp <= 0
+            || precision >= MAX_PRECISION
+            || self.adjusted() >= (MAX_PRECISION - precision) as i64
+        {
+            return None;
+        }
+        let mut s = self.coefficient().to_str_radix(10);
+        let zeros = self.exp as usize;
+        s.reserve_exact(zeros + precision + 1);
+        s.extend(core::iter::repeat_n('0', zeros));
+        if precision > 0 {
+            s.push('.');
+            s.extend(core::iter::repeat_n('0', precision));
+        }
+        Some(s)
+    }
+
     /// Apply Rust sign and width options to a decimal representation.
     fn format(&self, f: &mut fmt::Formatter<'_>, marker: Option<char>) -> fmt::Result {
-        let s = self.render(marker, f.precision(), false)?;
+        let s = match f.precision() {
+            Some(p) if marker.is_none() => self.expand(p),
+            _ => None,
+        };
+        let s = match s {
+            Some(s) => s,
+            None => self.render(marker, f.precision(), false)?,
+        };
         f.pad_integral(!self.neg, "", &s)
     }
 }

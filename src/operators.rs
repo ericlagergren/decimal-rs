@@ -94,7 +94,7 @@ macro_rules! arithmetic {
 
         impl Sum for $ty {
             fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
-                iter.reduce(ops::Add::add).unwrap_or(Self::ZERO)
+                arithmetic!(@sum $ty, iter)
             }
         }
 
@@ -105,11 +105,8 @@ macro_rules! arithmetic {
         }
 
         impl<'a> Sum<&'a $ty> for $ty {
-            fn sum<I: Iterator<Item = &'a $ty>>(mut iter: I) -> Self {
-                match iter.next() {
-                    Some(first) => iter.fold(first.clone(), ops::Add::add),
-                    None => Self::ZERO,
-                }
+            fn sum<I: Iterator<Item = &'a $ty>>(iter: I) -> Self {
+                arithmetic!(@sum_ref $ty, iter)
             }
         }
 
@@ -121,6 +118,12 @@ macro_rules! arithmetic {
                 }
             }
         }
+    };
+    (@sum Decimal, $iter:ident) => { crate::reduction::sum($iter) };
+    (@sum_ref Decimal, $iter:ident) => { crate::reduction::sum($iter) };
+    (@sum $ty:ident, $iter:ident) => { $iter.reduce(ops::Add::add).unwrap_or(Self::ZERO) };
+    (@sum_ref $ty:ident, $iter:ident) => {
+        $iter.copied().reduce(ops::Add::add).unwrap_or(Self::ZERO)
     };
     (@ops Decimal) => {
         op!(Decimal, Add, add, AddAssign, add_assign);
