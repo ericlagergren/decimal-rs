@@ -210,8 +210,8 @@ impl Format {
         }
         let mut m = x.coeff;
         let nan = matches!(x.kind, Kind::Quiet | Kind::Signaling);
-        // The trailing coefficient holds 2, 5 or 11 declets. Split
-        // decimal128 once at 10^18 so both groups fit in u64. The
+        // The trailing coefficient holds 2, 5, 8 or 11 declets. Split
+        // decimal96 and decimal128 once at 10^18 so both groups fit in u64. The
         // remaining digit is carried in the combination field.
         let k = s - 5 - (self.exponent_bits - 2);
         let mut tail = 0;

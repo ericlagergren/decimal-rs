@@ -56,6 +56,7 @@ fn parity() -> Result {
     check!(
         Bid32,
         Bid64,
+        decimal::Bid96,decimal::Bid256,decimal::Dpd96,decimal::Dpd256,decimal::Numeric<5,2>,
         Bid128,
         Dpd32,
         Dpd64,

@@ -1,8 +1,9 @@
 //! Fixed-point and IEEE decimal arithmetic without a heap dependency.
 //!
 //! The default build uses only `core`. [`DecimalMath`] works
-//! on [`Bid32`], [`Bid64`], [`Bid128`], [`Dpd32`], [`Dpd64`], [`Dpd128`],
-//! [`Fixed32`], [`Fixed64`], [`Fixed96`], [`Fixed128`], [`Fixed256`],
+//! on [`Bid32`], [`Bid64`], [`Bid96`], [`Bid128`], [`Bid256`],
+//! [`Dpd32`], [`Dpd64`], [`Dpd96`], [`Dpd128`], [`Dpd256`],
+//! [`Fixed32`], [`Fixed64`], [`Fixed96`], [`Fixed128`], [`Fixed256`], [`Numeric`],
 //! [`Scaled96`], [`Scaled128`], [`Compact64`], [`Scaled256`] and [`DotNetDecimal`]. Use [`Dpd`] to preserve raw densely packed encodings.
 //! Enable `alloc` for arbitrary precision and contexts. Enable `std` separately
 //! for standard library support. Enable `serde` for string serialization
@@ -33,6 +34,7 @@ mod inspect;
 mod integer;
 mod interchange;
 mod interchange_context;
+mod interval;
 mod literal;
 mod primitive;
 
@@ -77,10 +79,14 @@ use core::{cmp::Ordering, ops};
 pub use Bid32 as d32;
 /// Short name for [`Bid64`].
 pub use Bid64 as d64;
+/// Short name for [`Bid96`].
+pub use Bid96 as d96;
 /// Short name for [`Bid128`].
 pub use Bid128 as d128;
+/// Short name for [`Bid256`].
+pub use Bid256 as d256;
 #[doc(inline)]
-pub use bid::{Bid32, Bid64, Bid128};
+pub use bid::{Bid32, Bid64, Bid96, Bid128, Bid256};
 pub use capabilities::{
     DecimalClassify, DecimalEncoding, DecimalFixed, DecimalFloat, DecimalInterchange, DecimalRound,
 };
@@ -92,21 +98,22 @@ pub use context::{Context, InvalidContext};
 pub use convert::Parts;
 pub use decompose::DecimalDecompose;
 #[doc(inline)]
-pub use dpd::{Dpd, Dpd32, Dpd64, Dpd128};
+pub use dpd::{Dpd, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256};
 #[cfg(feature = "alloc")]
 pub use errors::ExactDivisionError;
 pub use errors::{ConversionError, ParseError};
 #[cfg(feature = "alloc")]
 pub use expression::Expression;
 pub use fixed::{
-    Compact64, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, PostgresNumeric,
-    Scaled96, Scaled128, Scaled256,
+    Compact64, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric,
+    PostgresNumeric, Scaled96, Scaled128, Scaled256,
 };
 pub use fused::DecimalFused;
 pub use inspect::{DecimalInspect, Digits};
 pub use integer::DecimalDivRem;
-pub use interchange::{DecimalExpRound, DecimalHyperbolicRound, DecimalTrigRound};
+pub use interchange::{Bits96, Bits256, DecimalExpRound, DecimalHyperbolicRound, DecimalTrigRound};
 pub use interchange_context::InterchangeContext;
+pub use interval::{Interval, IntervalEndpoint};
 pub use midpoint::Rounding;
 #[cfg(feature = "alloc")]
 pub use num_bigint::{BigInt, BigUint};
@@ -128,14 +135,14 @@ pub use crate::interchange::{Accumulate, ExactDot, ExactSum};
 /// Commonly used decimal types and context settings.
 pub mod prelude {
     pub use crate::{
-        Bid32, Bid64, Bid128, Compact64, ConversionError, DecimalArithmetic, DecimalClassify,
-        DecimalConvert, DecimalDecompose, DecimalDivRem, DecimalEncoding, DecimalExp,
-        DecimalExpRound, DecimalFixed, DecimalFloat, DecimalFused, DecimalHyperbolic,
+        Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DecimalArithmetic,
+        DecimalClassify, DecimalConvert, DecimalDecompose, DecimalDivRem, DecimalEncoding,
+        DecimalExp, DecimalExpRound, DecimalFixed, DecimalFloat, DecimalFused, DecimalHyperbolic,
         DecimalHyperbolicRound, DecimalInspect, DecimalInterchange, DecimalMath, DecimalMean,
         DecimalOperand, DecimalRoots, DecimalRound, DecimalSpacing, DecimalTrig, DecimalTrigRound,
-        DecimalWeightedMean, Digits, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64,
-        Fixed96, Fixed128, Fixed256, InterchangeContext, Rounding, Scaled96, Scaled128, Scaled256,
-        Status, Ulps, d32, d64, d128,
+        DecimalWeightedMean, Digits, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32,
+        Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Interval, IntervalEndpoint,
+        Numeric, Rounding, Scaled96, Scaled128, Scaled256, Status, Ulps, d32, d64, d96, d128, d256,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};

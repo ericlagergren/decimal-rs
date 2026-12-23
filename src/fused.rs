@@ -3,8 +3,9 @@
 use core::cmp::Ordering;
 
 use crate::{
-    Bid32, Bid64, Bid128, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32,
-    Fixed64, Fixed96, Fixed128, Fixed256, Rounding, Scaled96, Scaled128, Scaled256,
+    Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64,
+    Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Rounding,
+    Scaled96, Scaled128, Scaled256,
     bounded::{Value, greater, product_256},
     interchange::Decoded,
 };
@@ -105,7 +106,9 @@ macro_rules! ieee {
         }
     )*};
 }
-ieee!(Bid32, Bid64, Bid128, Dpd32, Dpd64, Dpd128);
+ieee!(
+    Bid32, Bid64, Bid96, Bid128, Bid256, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256
+);
 
 /// Compact coefficients use the same guarded alignment as interchange words.
 const fn compact([a, b, c, mut d]: [Decoded; 4], sub: bool, floor: bool) -> Value {
@@ -123,7 +126,11 @@ const fn wide([a, b, c, d]: [Value; 4], sub: bool, _floor: bool) -> Value {
     let right = c.neg ^ d.neg ^ sub;
     let e = a.e + b.e;
     if e != c.e + d.e {
-        return crate::fixed::fused_sum(Value::new(left, x, e), Value::new(right, y, c.e + d.e));
+        return crate::fixed::fused_sum(
+            Value::new(left, x, e),
+            Value::new(right, y, c.e + d.e),
+            false,
+        );
     }
     if left == right {
         Value::new(left, x.wrapping_add(y), e)
@@ -136,8 +143,8 @@ const fn wide([a, b, c, d]: [Value; 4], sub: bool, _floor: bool) -> Value {
 
 /// Use the existing scale selection and narrowing of each destination.
 macro_rules! fixed {
-    ($t:ident $(<$s:ident>)?, $kernel:ident) => {
-        impl$(<const $s: i16>)? $t$(<$s>)? {
+    ($t:ident $(<$($s:ident),+>)?, $kernel:ident) => {
+        impl$(<$(const $s: i16),+>)? $t$(<$($s),+>)? {
             /// Compare the exact products without narrowing.
             pub const fn const_cmp_products(self, b: Self, c: Self, d: Self) -> Option<Ordering> {
                 Some($kernel([self.fields(), b.fields(), c.fields(), d.fields()], true, false)
@@ -169,7 +176,7 @@ macro_rules! fixed {
             }
         }
 
-        impl$(<const $s: i16>)? DecimalFused for $t$(<$s>)? {
+        impl$(<$(const $s: i16),+>)? DecimalFused for $t$(<$($s),+>)? {
             fn cmp_products(&self, b: &Self, c: &Self, d: &Self) -> Option<Ordering> {
                 self.const_cmp_products(*b, *c, *d)
             }
@@ -193,6 +200,7 @@ fixed!(Fixed64<S>, compact);
 fixed!(Fixed96<S>, compact);
 fixed!(Fixed128<S>, compact);
 fixed!(Fixed256<S>, wide);
+fixed!(Numeric<P,S>, wide);
 fixed!(Scaled96, compact);
 fixed!(Compact64, compact);
 fixed!(Scaled128, compact);

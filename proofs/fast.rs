@@ -25,11 +25,13 @@ verus! {
     pub(super) proof fn limits()
         ensures pow(10,7) == 10000000,
                 pow(10,16) == 10000000000000000,
+                pow(10,25) == 10000000000000000000000000int,
                 pow(10,34) == 10000000000000000000000000000000000int,
     {
         reveal(pow);
         assert(pow(10,7) == 10000000) by(compute_only);
         assert(pow(10,16) == 10000000000000000) by(compute_only);
+        assert(pow(10,25) == 10000000000000000000000000int) by(compute_only);
         assert(pow(10,34) == 10000000000000000000000000000000000int) by(compute_only);
     }
 

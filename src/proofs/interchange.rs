@@ -1,24 +1,27 @@
 //! A raw-word specification independent of Format and the codec's masks.
 //! Literal field positions and quantum limits keep changes to Format visible.
 
-use crate::{Bid32, Bid64, Bid128, Kind};
+use crate::{Bid32, Bid64, Bid96, Bid128, Bits96, Kind};
 
 /// Check the numerical fields, special classifications and exact canonical
 /// word. A round trip alone could miss reciprocal encoder/decoder bugs.
 macro_rules! bid {
-    ($proof:ident, $decimal:ty, $bits:ty, $w:literal, $p:literal, $min:literal, $max:literal) => {
+    (@bits Bid96,$n:expr)=>{Bits96::low($n)};
+    (@bits $name:ident,$n:expr)=>{$n};
+    ($proof:ident, $decimal:ident, $bits:ty, $w:literal, $p:literal, $min:literal, $max:literal) => {
         #[kani::proof]
-        #[kani::unwind(9)]
+        #[kani::unwind(16)]
         fn $proof() {
             let raw: $bits = kani::any();
-            let x = <$decimal>::from_bits(raw);
+            kani::assume(raw.leading_zeros() >= <$bits>::BITS - 8*size_of::<$decimal>() as u32);
+            let x = <$decimal>::from_bits(bid!(@bits $decimal,raw));
             let f = x.fields();
-            let sign = (1 as $bits) << (<$bits>::BITS - 1);
+            let sign = (1 as $bits) << (8*size_of::<$decimal>() - 1);
             let magnitude = raw % sign;
             let prefix = magnitude / (sign >> 5);
             let signal = sign >> 6;
             let limit = 10u128.pow($p);
-            assert_eq!(x.to_bits(), raw);
+            assert_eq!(x.to_bits(), bid!(@bits $decimal,raw));
             assert_eq!(f.neg, raw >= sign);
             assert_eq!(x.is_sign_negative(), f.neg);
             assert_eq!(x.is_finite(), prefix < 30);
@@ -67,7 +70,7 @@ macro_rules! bid {
             };
             assert_eq!(x.is_zero(), prefix < 30 && f.coeff == 0);
             let y = x.canonical();
-            assert_eq!(y.to_bits(), canonical);
+            assert_eq!(y.to_bits(), bid!(@bits $decimal,canonical));
             assert_eq!(x.is_canonical(), raw == canonical);
             assert!(y.is_canonical());
             let g = y.fields();
@@ -81,4 +84,5 @@ macro_rules! bid {
 
 bid!(bid32, Bid32, u32, 23, 7, -101, 90);
 bid!(bid64, Bid64, u64, 53, 16, -398, 369);
+bid!(bid96, Bid96, u128, 83, 25, -1559, 1512);
 bid!(bid128, Bid128, u128, 113, 34, -6176, 6111);

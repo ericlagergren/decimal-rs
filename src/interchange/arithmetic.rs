@@ -12,106 +12,126 @@ use crate::{
 /// A quiet invalid result, without an implementation-specific diagnostic.
 const INVALID: (Word, Status) = (Word::special(false, Kind::Quiet), Status::INVALID_OPERATION);
 
-/// Quiet the leftmost signaling diagnostic before considering quiet NaNs.
-const fn nan(mut args: &[Word]) -> Option<(Word, Status)> {
-    let mut quiet = None;
-    while let [x, rest @ ..] = args {
-        match x.kind {
-            Kind::Signaling => {
-                return Some((
-                    Word {
-                        kind: Kind::Quiet,
-                        ..*x
-                    },
-                    Status::INVALID_OPERATION,
-                ));
+/// Share special-value precedence and comparison between coefficient widths.
+macro_rules! product_ops {
+    ($word:ident, $format:ident) => {
+        /// Quiet the leftmost signaling diagnostic before considering quiet NaNs.
+        const fn nan(mut args: &[$word]) -> Option<($word, Status)> {
+            let mut quiet = None;
+            while let [x, rest @ ..] = args {
+                match x.kind {
+                    Kind::Signaling => {
+                        return Some((
+                            $word {
+                                kind: Kind::Quiet,
+                                ..*x
+                            },
+                            Status::INVALID_OPERATION,
+                        ));
+                    }
+                    Kind::Quiet if quiet.is_none() => quiet = Some((*x, Status::EMPTY)),
+                    _ => {}
+                }
+                args = rest;
             }
-            Kind::Quiet if quiet.is_none() => quiet = Some((*x, Status::EMPTY)),
-            _ => {}
+            quiet
         }
-        args = rest;
-    }
-    quiet
-}
 
-/// A product containing a zero and an infinity is always invalid.
-const fn invalid_pair(a: Word, b: Word) -> bool {
-    matches!((a.kind, b.kind), (Kind::Infinite, Kind::Finite)) && b.coeff == 0
-}
-
-/// Only the infinity sign matters once at least one product is infinite.
-const fn classify(a: Word, b: Word) -> Word {
-    if matches!(a.kind, Kind::Infinite) || matches!(b.kind, Kind::Infinite) {
-        Word::special(a.neg ^ b.neg, Kind::Infinite)
-    } else {
-        Word::finite(false, 0, 0)
-    }
-}
-
-/// Handle nonfinite operands before changing the sign for subtraction.
-const fn special_pair([a, b, c, d]: [Word; 4]) -> Option<Result<(Word, Word), (Word, Status)>> {
-    if matches!(
-        (a.kind, b.kind, c.kind, d.kind),
-        (Kind::Finite, Kind::Finite, Kind::Finite, Kind::Finite)
-    ) {
-        return None;
-    }
-    if invalid_pair(a, b) || invalid_pair(b, a) || invalid_pair(c, d) || invalid_pair(d, c) {
-        return Some(Err(INVALID));
-    }
-    if let Some(n) = nan(&[a, b, c, d]) {
-        return Some(Err(n));
-    }
-    Some(Ok((classify(a, b), classify(c, d))))
-}
-
-/// Combine two non-NaNs when at least one of them is infinite.
-const fn infinite_sum(a: Word, mut b: Word, sub: bool) -> (Word, Status) {
-    b.neg ^= sub;
-    if matches!(a.kind, Kind::Infinite) {
-        if matches!(b.kind, Kind::Infinite) && a.neg != b.neg {
-            return INVALID;
+        /// A product containing a zero and an infinity is always invalid.
+        const fn invalid_pair(a: $word, b: $word) -> bool {
+            matches!((a.kind, b.kind), (Kind::Infinite, Kind::Finite)) && b.wide().m.bit_len() == 0
         }
-        (a, Status::EMPTY)
-    } else {
-        (b, Status::EMPTY)
-    }
-}
 
-/// Compare before rounding, including products outside the format range.
-pub(super) const fn compare_products([a, b, c, mut d]: [Word; 4]) -> Option<Ordering> {
-    if let Some(pair) = special_pair([a, b, c, d]) {
-        let Ok((x, y)) = pair else { return None };
-        let left = matches!(x.kind, Kind::Infinite);
-        let right = matches!(y.kind, Kind::Infinite);
-        return Some(if left && right && x.neg == y.neg {
-            Ordering::Equal
-        } else if (left && x.neg) || (right && !y.neg) {
-            Ordering::Less
-        } else {
-            Ordering::Greater
-        });
-    }
-    d.neg = !d.neg;
-    Some(Value::products(a, b, c, d, false).compare_zero())
+        /// Only the infinity sign matters once at least one product is infinite.
+        const fn classify(a: $word, b: $word) -> $word {
+            if matches!(a.kind, Kind::Infinite) || matches!(b.kind, Kind::Infinite) {
+                $word::special(a.neg ^ b.neg, Kind::Infinite)
+            } else {
+                $word::finite(false, 0, 0)
+            }
+        }
+
+        /// Handle nonfinite operands before changing the sign for subtraction.
+        const fn special_pair(
+            [a, b, c, d]: [$word; 4],
+        ) -> Option<Result<($word, $word), ($word, Status)>> {
+            if matches!(
+                (a.kind, b.kind, c.kind, d.kind),
+                (Kind::Finite, Kind::Finite, Kind::Finite, Kind::Finite)
+            ) {
+                return None;
+            }
+            if invalid_pair(a, b) || invalid_pair(b, a) || invalid_pair(c, d) || invalid_pair(d, c)
+            {
+                return Some(Err(INVALID));
+            }
+            if let Some(n) = nan(&[a, b, c, d]) {
+                return Some(Err(n));
+            }
+            Some(Ok((classify(a, b), classify(c, d))))
+        }
+
+        /// Combine two non-NaNs when at least one of them is infinite.
+        const fn infinite_sum(a: $word, mut b: $word, sub: bool) -> ($word, Status) {
+            b.neg ^= sub;
+            if matches!(a.kind, Kind::Infinite) {
+                if matches!(b.kind, Kind::Infinite) && a.neg != b.neg {
+                    return INVALID;
+                }
+                (a, Status::EMPTY)
+            } else {
+                (b, Status::EMPTY)
+            }
+        }
+
+        /// Compare before rounding, including products outside the format range.
+        impl $format {
+            pub(super) const fn compare_products(
+                self,
+                [a, b, c, mut d]: [$word; 4],
+            ) -> Option<Ordering> {
+                if let Some(pair) = special_pair([a, b, c, d]) {
+                    let Ok((x, y)) = pair else { return None };
+                    let left = matches!(x.kind, Kind::Infinite);
+                    let right = matches!(y.kind, Kind::Infinite);
+                    return Some(if left && right && x.neg == y.neg {
+                        Ordering::Equal
+                    } else if (left && x.neg) || (right && !y.neg) {
+                        Ordering::Less
+                    } else {
+                        Ordering::Greater
+                    });
+                }
+                d.neg = !d.neg;
+                Some(self.product_sum(a, b, c, d, false).compare_zero())
+            }
+
+            /// Handle both products' special cases before changing a sign.
+            pub(super) const fn products(
+                self,
+                [a, b, c, mut d]: [$word; 4],
+                sub: bool,
+                r: Rounding,
+            ) -> ($word, Status) {
+                if let Some(pair) = special_pair([a, b, c, d]) {
+                    return match pair {
+                        Err(z) => z,
+                        Ok((x, y)) => infinite_sum(x, y, sub),
+                    };
+                }
+                d.neg ^= sub;
+                self.round_products(a, b, c, d, r)
+            }
+        }
+    };
 }
+pub(super) use product_ops;
+product_ops!(Word, Format);
 
 impl Format {
-    /// Handle both products' special cases before changing a sign.
-    pub(super) const fn products(
-        self,
-        [a, b, c, mut d]: [Word; 4],
-        sub: bool,
-        r: Rounding,
-    ) -> (Word, Status) {
-        if let Some(pair) = special_pair([a, b, c, d]) {
-            return match pair {
-                Err(z) => z,
-                Ok((x, y)) => infinite_sum(x, y, sub),
-            };
-        }
-        d.neg ^= sub;
-        self.round_products(a, b, c, d, r)
+    /// Compare the compact products before any rounding.
+    const fn product_sum(self, a: Word, b: Word, c: Word, d: Word, floor: bool) -> Value {
+        Value::products(a, b, c, d, floor)
     }
 
     /// Align coefficients in one word when the exponent gap permits it.
@@ -320,7 +340,9 @@ impl Format {
             }
             // Underflow may require dropping more places. Defer the
             // only rounding until the final quantum has been chosen.
-        } else if let Some(z) = self.divide128(a, b, r) {
+        } else if self.p == 34
+            && let Some(z) = self.divide128(a, b, r)
+        {
             return z;
         }
         self.round_quotient(a, b, r)
@@ -435,6 +457,10 @@ impl Format {
         let root = m.isqrt();
         if root * root == m {
             return (Word::finite(false, root, e), Status::EMPTY);
+        }
+        // The specialized 128-bit root requires a 67- or 68-digit radicand.
+        if self.p == 25 {
+            return self.round(x.wide().sqrt(25), r);
         }
         let shift = self.p as u32 - 1 - root.ilog10();
         let (q, rem) = if self.p <= 16 {
