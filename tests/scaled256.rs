@@ -59,10 +59,12 @@ fn single_rounding() -> Result<(), Error> {
         u.checked_div_to(D::from_i128(8, 0), 2, HalfEven)?,
         D::from_i128(12, 2)
     );
-    assert_eq!(
-        D::from_i128(1, i32::MIN).checked_rem(D::from_i128(3, i32::MAX))?,
-        D::from_i128(1, i32::MAX)
-    );
+    let large = D::from_i128(1, i32::MIN);
+    let small = D::from_i128(3, i32::MAX);
+    assert_eq!(large.checked_rem(small)?, D::from_i128(1, i32::MAX));
+    assert_eq!(large.checked_div_to(small, 1, HalfEven), Err(Error::Range));
+    let tiny = small.checked_div_to(large, -1, decimal::Rounding::Up)?;
+    assert_eq!((tiny.raw(), tiny.scale()), ([1, 0, 0, 0], -1));
     Ok(())
 }
 

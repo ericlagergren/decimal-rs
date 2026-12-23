@@ -16,7 +16,7 @@ impl Value {
         requires contract::scale_input(self, scale),
         ensures contract::scale_result(self, scale, mode, result),
     ))]
-    pub(crate) fn scaled(
+    pub(crate) const fn scaled(
         self,
         scale: i32,
         mode: Option<Rounding>,

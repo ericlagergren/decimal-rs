@@ -10,11 +10,14 @@
 #[cfg(verus_keep_ghost)]
 use vstd::{
     arithmetic::power2::pow2,
-    prelude::{SpecAdd, SpecEuclideanOrRealDiv, SpecMul, SpecOrd, int, nat, proof, verus_spec},
+    prelude::{
+        SpecAdd, SpecEuclideanOrRealDiv, SpecMul, SpecOrd, SpecShl, SpecSub, int, nat, proof,
+        verus_spec,
+    },
 };
 
 #[cfg(verus_keep_ghost)]
-use crate::reciprocal_math as math;
+use crate::{newton, reciprocal_math as math};
 
 /// Precomputed parameters for division by a decimal power.
 #[derive(Clone, Copy)]
@@ -159,6 +162,92 @@ const fn full_mul(a: u128, b: u128) -> (u128, u128) {
             a as int*b, math::double(), hi as int, lo as int);
     }
     (lo, hi)
+}
+
+/// Shift a full product right by 108 bits.
+/// The caller establishes that the shifted value fits in one word.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(z =>
+    requires (hi*math::double()+lo)/newton::x() < math::double(),
+    ensures z == (hi*math::double()+lo)/newton::x(),
+))]
+const fn shift108(lo: u128, hi: u128) -> u128 {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        reveal(vstd::arithmetic::power::pow);
+        assert(pow2(108) == newton::x()) by(compute_only);
+        math::join(lo,hi,108);
+    }
+    (lo >> 108) + (hi << 20)
+}
+
+/// Divide two 34-digit coefficients. Their ratio lies strictly between
+/// 0.1 and 10, so one comparison chooses the decimal shift. For the
+/// scaled dividend m we have 10^33 <= m/b < 10^34.
+///
+/// Round the divisor up before computing a low estimate of 2^172/b.
+/// One Newton step produces a low estimate of 2^236/b. Truncating m
+/// and using this reciprocal each cost less than half a quotient unit.
+/// The integer quotient is therefore exact or one low.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(z =>
+    requires newton::input(a as int), newton::input(b as int),
+    ensures z.2 == (if a < b {34usize} else {33usize}),
+        newton::input(z.0 as int), z.1 < b,
+        a as int * vstd::arithmetic::power::pow(10,z.2 as nat) == z.0 as int*b + z.1,
+))]
+pub(super) const fn full_division(a: u128, b: u128) -> (u128, u128, usize) {
+    let factors = &[
+        1_000_000_000_000_000_000_000_000_000_000_000u128,
+        10_000_000_000_000_000_000_000_000_000_000_000u128,
+    ];
+    let i = (a < b) as usize;
+    let k = 33 + i;
+    #[expect(clippy::indexing_slicing, reason = "a boolean index is zero or one")]
+    let factor = factors[i];
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        math::shift((b-1) as u128,50);
+        reveal(vstd::arithmetic::power::pow);
+        assert(pow2(50) == 1125899906842624nat) by(compute_only);
+        assert(1u128 << 122 == 5316911983139663491615228241121378304u128) by(bit_vector);
+    }
+    let high = ((b - 1) >> 50) + 1;
+    let seed = (1u128 << 122) / high;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        newton::seed_error(b as int,high as int,seed as int);
+        math::residual(newton::scale(),seed as int*b,math::double());
+    }
+    // 2^172 is a multiple of the word size and the error fits in u128.
+    let residual = 0u128.wrapping_sub(seed.wrapping_mul(b));
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        newton::refine(b as int,seed as int,residual as int);
+        newton::normalize(a as int,b as int,k,factor as int);
+    }
+    let (cl, ch) = full_mul(seed, residual);
+    let correction = shift108(cl, ch);
+    let reciprocal = seed * 18_446_744_073_709_551_616 + correction;
+    let (lo, hi) = full_mul(a, factor);
+    let n = shift108(lo, hi);
+    let (_, q) = full_mul(n, reciprocal);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let m = hi*math::double()+lo;
+        newton::estimate(m,b as int,n as int,reciprocal as int,q as int);
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+            m, math::double(), hi as int, lo as int);
+        math::residual(m,q as int*b,math::double());
+    }
+    // The exact residual is below 2b, which also fits in one word.
+    let r = lo.wrapping_sub(q.wrapping_mul(b));
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        math::correct(hi*math::double()+lo,b as int,q as int,r as int);
+        newton::digits(hi*math::double()+lo,b as int,q as int,r as int);
+    }
+    if r >= b { (q + 1, r - b, k) } else { (q, r, k) }
 }
 
 /// Divide the two halves of a product. Right shifting the full

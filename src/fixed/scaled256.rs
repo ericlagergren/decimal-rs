@@ -6,6 +6,8 @@ use core::{
     str::FromStr,
 };
 
+use ruint::Uint;
+
 use super::{
     Fixed256, Scaled128,
     mixed::product,
@@ -112,13 +114,13 @@ impl Scaled256 {
         }
     }
     /// Input to generic operations.
-    pub(crate) fn fields(self) -> Value {
+    pub(crate) const fn fields(self) -> Value {
         let mut v = self.coefficient.fields();
-        v.e = -i64::from(self.scale);
+        v.e = -(self.scale as i64);
         v
     }
     /// Input to shared runtime scaling.
-    fn term(self) -> Value {
+    const fn term(self) -> Value {
         self.fields()
     }
     /// Preserve an exact zero's scale.
@@ -126,8 +128,11 @@ impl Scaled256 {
         Ok(Self::from_i128(0, s))
     }
     /// Round from the original, including any guard and sticky information.
-    fn at(v: Value, scale: i32, mode: Option<Rounding>) -> Result<Self, ConversionError> {
-        let coefficient = Fixed256::finish_at(v, Fixed256::ZERO, mode, scale)?;
+    const fn at(v: Value, scale: i32, mode: Option<Rounding>) -> Result<Self, ConversionError> {
+        let coefficient = match Fixed256::finish_at(v, Fixed256::ZERO, mode, scale) {
+            Ok(n) => n,
+            Err(e) => return Err(e),
+        };
         Ok(Self { coefficient, scale })
     }
     /// Multiply, rounding once if needed to fit the result.
@@ -158,7 +163,7 @@ impl Scaled256 {
         mode: Rounding,
     ) -> Result<Self, ConversionError> {
         let p = product(self.fields(), b.fields());
-        Self::fit(crate::bounded::fused_sum(p, c.fields(), false), Some(mode))
+        Self::fit(fused_sum(p, c.fields(), false), Some(mode))
     }
     /// Generate at least one guard digit for every nonterminating quotient.
     fn quotient(self, b: Self) -> Result<Value, ConversionError> {
@@ -255,6 +260,113 @@ impl Scaled256 {
     /// Rejects nonfinite inputs and overflow.
     pub fn round_from(x: &Decimal, mode: Rounding) -> Result<Self, ConversionError> {
         Self::convert(x, Some(mode))
+    }
+}
+
+/// Nine limbs fit the 157 aligned positions plus a carry.
+type Aligned = Uint<576, 9>;
+
+/// Append at most 19 decimal places per pass. The alignment bound keeps
+/// the final carry inside the ninth limb.
+const fn align(v: Value, e: i64) -> (Aligned, bool) {
+    if v.exact_zero() {
+        return (Aligned::ZERO, false);
+    }
+    let (m, tail, _) = v.cut(e - v.e);
+    let [a, b, c, d, f, g, h, i] = m.into_limbs();
+    let mut words = [a, b, c, d, f, g, h, i, 0];
+    let mut n = v.e - e;
+    while n > 0 {
+        let k = if n > 19 { 19 } else { n };
+        let power = 10u128.pow(k as u32);
+        let mut carry = 0;
+        let mut digits: &mut [u64] = &mut words;
+        while let [digit, rest @ ..] = digits {
+            let w = *digit as u128 * power + carry;
+            *digit = w as u64;
+            carry = w >> 64;
+            digits = rest;
+        }
+        n -= k;
+    }
+    (Aligned::from_limbs(words), tail)
+}
+
+/// Above 512 bits the value has at least 155 digits. Drop four at once
+/// to leave at most 154, still far more than the 77-digit destination.
+const fn shrink(n: Aligned, mut e: i64, mut tail: bool) -> Value {
+    let mut words = n.into_limbs();
+    if n.bit_len() > 512 {
+        let mut carry = 0;
+        let mut digits: &mut [u64] = &mut words;
+        while let [rest @ .., digit] = digits {
+            let w = (carry << 64) | *digit as u128;
+            *digit = (w / 10000) as u64;
+            carry = w % 10000;
+            digits = rest;
+        }
+        tail |= carry != 0;
+        e += 4;
+    }
+    let [a, b, c, d, f, g, h, i, _] = words;
+    Value {
+        neg: false,
+        m: Wide::from_limbs([a, b, c, d, f, g, h, i]),
+        e,
+        tail,
+    }
+}
+
+/// The leading term has at most 154 digits. Keeping 157 positions
+/// makes it exact. Only the smaller term can have a fractional tail,
+/// in which case cancellation cannot consume the guard digits.
+pub(crate) const fn fused_sum(a: Value, b: Value, floor: bool) -> Value {
+    if a.m.bit_len() <= 256 && b.m.bit_len() <= 256 {
+        return a.sum(b, floor);
+    }
+    let x_top = if a.exact_zero() {
+        i64::MIN
+    } else {
+        a.adjusted()
+    };
+    let y_top = if b.exact_zero() {
+        i64::MIN
+    } else {
+        b.adjusted()
+    };
+    let top = if x_top > y_top { x_top } else { y_top };
+    let low = if a.e < b.e { a.e } else { b.e };
+    let e = if low > top - 156 { low } else { top - 156 };
+    let ((x, tx), (y, ty)) = (align(a, e), align(b, e));
+    let (neg, n) = if a.neg == b.neg {
+        (a.neg, x.wrapping_add(y))
+    } else if let Some(diff) = x.checked_sub(y) {
+        (
+            a.neg,
+            if ty {
+                diff.wrapping_sub(Aligned::ONE)
+            } else {
+                diff
+            },
+        )
+    } else {
+        let diff = y.wrapping_sub(x);
+        (
+            b.neg,
+            if tx {
+                diff.wrapping_sub(Aligned::ONE)
+            } else {
+                diff
+            },
+        )
+    };
+    Value {
+        neg: if n.bit_len() == 0 && !tx && !ty && a.neg != b.neg {
+            floor
+        } else {
+            neg
+        },
+        ..shrink(n, e, tx || ty)
     }
 }
 

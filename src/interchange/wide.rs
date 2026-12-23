@@ -10,7 +10,7 @@ pub use ruint::aliases::U256 as Bits256;
 use super::{Decoded, Format};
 use crate::{
     ConversionError, Kind, Rounding, Status,
-    bounded::{Value, Wide, digits, ten},
+    bounded::{POWERS, Value, Wide, digits, last_digit, product_256, scale_256, ten},
     dpd::{DECODE, ENCODE},
 };
 
@@ -224,8 +224,13 @@ impl Fields {
         header(bits, sign | h | high(bits))
     }
     /// Exact term for the common arithmetic kernels.
-    pub(crate) fn wide(self) -> Value {
-        Value::new(self.neg, Wide::from(self.coeff), self.exp)
+    pub(crate) const fn wide(self) -> Value {
+        let [a, b, c, d] = self.coeff.into_limbs();
+        Value::new(
+            self.neg,
+            Wide::from_limbs([a, b, c, d, 0, 0, 0, 0]),
+            self.exp,
+        )
     }
     /// Return inline fields only if every digit fits.
     pub(crate) fn compact(self) -> Option<Decoded> {
@@ -237,7 +242,7 @@ impl Fields {
         })
     }
     /// Number of digits of the significand or payload.
-    pub(crate) fn precision(self) -> usize {
+    pub(crate) const fn precision(self) -> usize {
         digits(self.wide().m) as usize
     }
     /// Test integrality without expanding positive exponents.
@@ -368,24 +373,28 @@ const INVALID: (Fields, Status) = (
     Status::INVALID_OPERATION,
 );
 
-/// Quiet the leftmost signaling diagnostic before considering quiet NaNs.
-fn nan(args: &[Fields]) -> Option<(Fields, Status)> {
-    let x = args
-        .iter()
-        .find(|x| x.kind == Kind::Signaling)
-        .or_else(|| args.iter().find(|x| x.kind == Kind::Quiet))?;
-    let flags = if x.kind == Kind::Signaling {
-        Status::INVALID_OPERATION
-    } else {
-        Status::EMPTY
-    };
-    Some((
-        Fields {
-            kind: Kind::Quiet,
-            ..*x
-        },
-        flags,
-    ))
+super::arithmetic::product_ops!(Fields, Format256);
+
+impl Format256 {
+    /// Retain all 140 digits of each product through cancellation.
+    const fn product_sum(self, a: Fields, b: Fields, c: Fields, d: Fields, floor: bool) -> Value {
+        crate::fixed::fused_sum(a.product(b), c.product(d), floor)
+    }
+
+    /// Round only after the exact pair has been combined.
+    const fn round_products(
+        self,
+        a: Fields,
+        b: Fields,
+        c: Fields,
+        d: Fields,
+        r: Rounding,
+    ) -> (Fields, Status) {
+        self.round(
+            self.product_sum(a, b, c, d, matches!(r, Rounding::Floor)),
+            r,
+        )
+    }
 }
 
 impl Format256 {
@@ -442,7 +451,7 @@ impl Format256 {
         let p = a.product(b);
         self.round(
             if let Some(z) = c {
-                crate::bounded::fused_sum(p, z.wide(), r == Rounding::Floor)
+                crate::fixed::fused_sum(p, z.wide(), r == Rounding::Floor)
             } else {
                 p
             },
@@ -590,7 +599,7 @@ impl Format256 {
         let mut e = x.exp - shift;
         let mut m = x.wide().m * ten(shift as usize);
         if x.neg == down {
-            m += Wide::ONE;
+            m = m.wrapping_add(Wide::ONE);
             if m == limit {
                 if e == self.etop() {
                     return Fields::special(x.neg, Kind::Infinite);
@@ -620,19 +629,19 @@ impl Format256 {
 }
 impl Fields {
     /// Widen before multiplying. Both coefficients fit in 233 bits.
-    pub(super) fn product(self, b: Self) -> Value {
+    pub(super) const fn product(self, b: Self) -> Value {
         Value::new(
             self.neg ^ b.neg,
-            self.wide().m * b.wide().m,
+            product_256(self.wide().m, b.wide().m),
             self.exp + b.exp,
         )
     }
 }
 /// Discard low digits once, preserving the midpoint and sticky tail.
-fn rounded_cut(v: Value, cut: i64, r: Rounding) -> (Wide, bool) {
+const fn rounded_cut(v: Value, cut: i64, r: Rounding) -> (Wide, bool) {
     let (mut m, lost, half) = v.cut(cut);
-    if lost && r.increment(v.neg, (m % Wide::from(10)).wrapping_to(), half) {
-        m += Wide::ONE
+    if lost && r.increment(v.neg, last_digit(m), half) {
+        m = m.wrapping_add(Wide::ONE)
     }
     (m, lost)
 }
@@ -647,11 +656,17 @@ impl Format256 {
     }
     /// Apply precision and gradual underflow in one cut. Test overflow
     /// before expanding a short coefficient to the highest stored quantum.
-    pub(super) fn round(self, v: Value, r: Rounding) -> (Fields, Status) {
+    pub(super) const fn round(self, v: Value, r: Rounding) -> (Fields, Status) {
         use super::rounding::conditions;
         let (low, top) = (self.etiny(), self.etop());
         if v.exact_zero() {
-            let e = v.e.clamp(low, top);
+            let e = if v.e < low {
+                low
+            } else if v.e > top {
+                top
+            } else {
+                v.e
+            };
             return (
                 Fields::finite(v.neg, 0, e),
                 conditions(e != v.e, false, false, false, false),
@@ -659,14 +674,15 @@ impl Format256 {
         }
         let adj = v.adjusted();
         let tiny = adj < 1 - SPEC.emax;
-        let mut e = v.e.max(low).max(adj - 69);
+        let lower = if v.e < low { low } else { v.e };
+        let mut e = if lower < adj - 69 { adj - 69 } else { lower };
         let cut = e - v.e;
         let (mut m, lost) = rounded_cut(v, cut, r);
-        if m == ten(70) {
-            m = ten(69);
+        if m.const_eq(&POWERS[70]) {
+            m = POWERS[69];
             e += 1;
         }
-        let clamped = m.is_zero() || e > top;
+        let clamped = m.bit_len() == 0 || e > top;
         if e > top {
             if e + digits(m) - 1 > SPEC.emax {
                 let z = if r.increment(v.neg, 9, Ordering::Greater) {
@@ -676,11 +692,18 @@ impl Format256 {
                 };
                 return (z, conditions(false, cut > 0, lost, tiny, true));
             }
-            m *= ten((e - top) as usize);
+            m = scale_256(m, (e - top) as u32);
             e = top;
         }
         (
-            Fields::new(v.neg, U::from(m), e),
+            Fields::new(
+                v.neg,
+                {
+                    let [a, b, c, d, ..] = m.into_limbs();
+                    U::from_limbs([a, b, c, d])
+                },
+                e,
+            ),
             conditions(clamped, cut > 0, lost, tiny, false),
         )
     }

@@ -55,7 +55,7 @@ const fn quiet(x: Word) -> Answer {
 }
 
 /// Most significant exponent of a nonzero finite word.
-fn order(x: Word) -> i64 {
+const fn order(x: Word) -> i64 {
     x.wide().adjusted()
 }
 

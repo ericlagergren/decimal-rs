@@ -23,6 +23,7 @@ mathematical models.
 | Verus | [Wide shifts](../src/bounded/limbs.rs) | For every eight-limb input and tail, division by any positive u64 gives the exact long division identity and a proper remainder. For every nonnegative i64 shift, the decimal cut gives the floor quotient, lost bit and midpoint relation. Nonpositive shifts pass through unchanged. |
 | Verus | [Value cuts](../src/bounded/cut.rs) | Check adjusted exponent, exact zero, the significand extraction given the derived precision bound, and checked narrowing of the quotient. |
 | Verus | [Format::round](../src/interchange/rounding.rs) | For decimal32, decimal64 and decimal128 in both encodings, checks the selected quantum, carry, signed zero, clamping, directed overflow and complete status mask under the cut contract below. |
+| Verus | [Full decimal128 division](newton.rs) | Given two 34-digit coefficients, the production Newton step and single correction yield the exact scaled quotient, remainder and decimal shift. |
 | Verus | [Reciprocal division](../src/interchange/reciprocal.rs) | Exact 128 × 128 product and four-limb layout. Both word sizes recover the Euclidean quotient and remainder with one correction given the table and dividend bounds. |
 | Rust const evaluation (unit tests) | [Reciprocal table](../src/interchange/reciprocal.rs) | Each of the 34 wide and 18 narrow multipliers satisfies its defining inequalities. |
 | Verus | [Normal shortcuts](../src/interchange/fast.rs) | Given a full-precision quotient and a proper remainder, the reduced paths match the wide result relation, including exponent carry and the entire mask. Also checks directed overflow for an addition carry at Etop. |
@@ -233,6 +234,35 @@ proof includes magnitudes that cannot be factored into two decimal128
 coefficients. The connection to the Verus harness, table lookup and caller
 dispatch remain manual.
 
+### Division of two 34-digit coefficients
+
+The [production divider](../src/interchange/reciprocal.rs) chooses
+`k = 34` if `a < b` and 33 otherwise. Verus proves that the returned
+`(q, r, k)` satisfies `a * 10^k = q * b + r`, `r < b` and
+`10^33 <= q < 10^34`. This includes the shifts, both wrapping
+subtractions and the final correction.
+
+The [integer proof](newton.rs) starts with a lower reciprocal estimate
+`s` and bounds `E = 2^172 - s*b` below 2^114. With `X = 2^108`,
+`W = 2^128` and refined reciprocal `c`, the key identity is
+
+```text
+X * (W*X - c*b) = E^2 + b * (s*E mod X)
+```
+
+The right side is nonnegative and below 2^229. Truncating the dividend
+and approximating the reciprocal each lose less than half a quotient
+unit. The provisional quotient is therefore exact or one low.
+
+The composition harness calls `Value::quotient` and `full_division`
+on the same inputs. When the latter has a nonzero remainder, the
+wide quotient must have at least one more decimal place. The proof
+derives the guard digits and sticky bit from that remainder and checks
+`round_reduced` against the wide result relation, including all status
+bits for either sign and every rounding mode. It also checks the exponent
+bounds for deferral. Exact quotient trimming, division with shorter
+coefficients and the choice of division path remain outside this harness.
+
 **Proof boundary.** Verus models the U512 limb accessors, zero test and
 input digit count. Kani checks those operations against the actual Rust
 implementation. The agreement of the two checkers' representations is
@@ -299,3 +329,28 @@ DPD combination decoding, the base-1000 limb bounds and exact low-bin
 split used to align 140-digit products. These are mathematical models.
 The Rust tests also exercise raw encodings and compare arithmetic and
 conditions with the arbitrary-precision context in all rounding modes.
+
+### Two-product arithmetic
+
+Verus checks that the two calls to `Value::product` meet the input
+contract of the signed alignment kernel and that the result meets
+`Format::round`'s guard requirements. [DoubleProducts.lean](DoubleProducts.lean)
+checks the separate Fixed256 model for capacity, combination of signed
+magnitudes and comparison against zero. This model assumes correct limb
+multiplication and sign decoding. The correspondence to Rust, special
+values, and the allocating context are outside these proofs.
+
+The constant and runtime specializations share the verified compact
+alignment and rounding kernels. For 256-bit coefficients, the Lean model
+also checks the base-2^64 product recurrence, nine-limb capacity and the
+four-digit reduction bound. It does not establish the correspondence of
+the limb loops to the model. The wide differential test compares both
+signs of the second product and all modes to unbounded arithmetic.
+
+### Checked quotient and remainder
+
+[IntegerDivision.lean](IntegerDivision.lean) proves a single shifted
+subtraction step, reconstruction of quotient parity from the residue
+modulo twice the divisor, the signed residual adjustment and magnitude
+bounds. These are integer model lemmas. Loop induction for the production
+code, modular exponentiation and output narrowing remain unverified.
