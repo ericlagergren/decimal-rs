@@ -468,8 +468,13 @@ pub(crate) fn atan2(y: Input, x: Input) -> Output {
             // therefore rounds toward zero, even for a subnormal.
             let mut v = v;
             if !v.tail {
-                v.m = v.m * crate::bounded::ten(45) - Wide::ONE;
-                v.e -= 45;
+                // Exact division can strip the quotient down to one digit.
+                // Restore guard digits before borrowing so even a 77-digit
+                // destination discards the borrowed unit. The quotient
+                // starts with at most 86 digits and stays within U512.
+                let extra = (85 - crate::bounded::digits(v.m)).max(0);
+                v.m = v.m * crate::bounded::ten(extra as usize) - Wide::ONE;
+                v.e -= extra;
                 v.tail = true;
             }
             return Output::Finite(v);

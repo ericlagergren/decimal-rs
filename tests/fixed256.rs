@@ -214,3 +214,24 @@ fn tiny_angles_and_large_ratios() -> Result<(), ConversionError> {
     );
     Ok(())
 }
+
+/// atan(t) differs from t by less than t³/3. At t = 10^-60 the
+/// difference is below half a unit even at scale 136.
+#[test]
+fn tiny_exact_ratios_preserve_the_destination_scale() -> Result<(), ConversionError> {
+    fn check<const S: i16>() -> Result<(), ConversionError> {
+        let x = "1e-60".parse::<Fixed256<S>>()?;
+        let y = "1e-120".parse::<Fixed256<S>>()?;
+        assert_eq!(y.try_atan2(&x)?, x);
+        assert_eq!(y.try_neg()?.try_atan2(&x)?, x.try_neg()?);
+        Ok(())
+    }
+    check::<120>()?;
+    check::<136>()?;
+
+    // A ratio exactly halfway between 1 and 2 units rounds toward 1.
+    type T = Fixed256<60>;
+    let two: T = "2".parse()?;
+    assert_eq!(T::from_i128(3).try_atan2(&two)?, T::from_i128(1));
+    Ok(())
+}
