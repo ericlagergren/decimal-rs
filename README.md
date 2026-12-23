@@ -308,6 +308,13 @@ count of at least two. A negative step reverses orientation. Only the
 weighted sum times the step divided by the rule divisor is rounded.
 Quadrature error depends on the function and grid.
 
+## Linear interpolation
+
+`x.try_interpolate(&a, &b)` evaluates the line through two coordinate
+pairs, including extrapolation. For repeated lookups on an irregular
+grid, `LinearTable::new(&points)` validates a borrowed slice once.
+`table.at(&x)` uses binary search and rejects points outside its domain.
+
 ## Semantics
 
 - Parsing a `Decimal` preserves trailing zeros, signed zeros and NaN diagnostics.
