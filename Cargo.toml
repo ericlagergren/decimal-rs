@@ -201,6 +201,18 @@ required-features = ["alloc"]
 name = "differential"
 required-features = ["alloc"]
 
+[[test]]
+name = "gda_model"
+required-features = ["alloc"]
+
+[[test]]
+name = "gda_native"
+required-features = ["alloc"]
+
+[[test]]
+name = "gda_spec"
+required-features = ["alloc"]
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

@@ -402,6 +402,11 @@ The guard-digit algorithms for exponentials, logarithms, powers and trig have
 no general proof of correct rounding. Supply a term limit for continued fractions
 whose convergence is uncertain.
 
+`Context` implements every operation of the [General Decimal Arithmetic
+specification](SUPPORT.md#general-decimal-arithmetic), as does
+`InterchangeContext` for the IEEE words with a few listed exceptions. The
+fixed-point types, including `DotNetDecimal`, are outside that specification.
+
 The default operations use extended arithmetic. For the older simplified
 dialect use `Context::parse_simplified` and `Context::simplified`. For example,
 `ctx.simplified(Simplified::Sub(&x, &y))` rounds operands first and measures

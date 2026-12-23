@@ -15,6 +15,19 @@ impl FromStr for Decimal {
     type Err = ParseError;
 
     fn from_str(s: &str) -> Result<Self, ParseError> {
+        let x = Self::scan(s)?;
+        if x.exp.unsigned_abs() > (MAX_EXPONENT + MAX_PRECISION as i64) as u64 {
+            return Err(ParseError);
+        }
+        Ok(x)
+    }
+}
+
+impl Decimal {
+    /// Read a numeric string exactly. An exponent too long for an i64
+    /// saturates outside every context, so the caller must round the result
+    /// or reject it.
+    pub(crate) fn scan(s: &str) -> Result<Self, ParseError> {
         let (neg, kind, s) = crate::literal::prefix(s);
         if kind == Kind::Infinite {
             return Ok(Self::INFINITY.with_sign(neg));
@@ -35,11 +48,7 @@ impl FromStr for Decimal {
                 }
                 b'.' if kind == Kind::Finite && point.is_none() => point = Some(count),
                 b'e' | b'E' if kind == Kind::Finite => {
-                    exponent = s
-                        .get(i + 1..)
-                        .ok_or(ParseError)?
-                        .parse()
-                        .map_err(|_| ParseError)?;
+                    exponent = crate::literal::exponent(s.get(i + 1..).ok_or(ParseError)?)?;
                     break;
                 }
                 _ => return Err(ParseError),
@@ -51,9 +60,6 @@ impl FromStr for Decimal {
         let exp = exponent
             .checked_sub((count - point.unwrap_or(count)) as i64)
             .ok_or(ParseError)?;
-        if exp.unsigned_abs() > (MAX_EXPONENT + MAX_PRECISION as i64) as u64 {
-            return Err(ParseError);
-        }
         let coeff = if let Some(n) = value {
             Small(n)
         } else {

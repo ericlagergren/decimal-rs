@@ -37,6 +37,7 @@ mod elementary_round;
 mod errors;
 mod fraction;
 mod fused;
+mod gda;
 mod inherent;
 mod inspect;
 mod integer;

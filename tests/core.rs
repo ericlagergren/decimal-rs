@@ -464,7 +464,10 @@ fn simplified_dialect() {
     assert!(c.clear_status().contains(Status::LOST_DIGITS));
     assert_eq!(c.parse_simplified("-0E+6").to_string(), "0");
     assert!(c.parse_simplified("NaN").is_nan());
-    assert_eq!(c.clear_status(), Status::CONVERSION_SYNTAX);
+    assert_eq!(
+        c.clear_status(),
+        Status::CONVERSION_SYNTAX | Status::INVALID_OPERATION
+    );
 }
 
 #[test]
