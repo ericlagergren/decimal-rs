@@ -12,7 +12,7 @@ const BLOCK: u64 = BASE * BASE;
 /// greatest d with (2qB+d)d <= n = rB² + block. Dropping d² and
 /// truncating both n and 2qB by the same binary shift gives an upper
 /// bound on d. Keep 63 divisor bits so the dividend fits in u128.
-const fn step(q: Wide, r: Wide, block: u64) -> (Wide, Wide) {
+pub(crate) const fn step(q: Wide, r: Wide, block: u64) -> (Wide, Wide) {
     let prefix = mul_digit(q, BASE);
     if r.bit_len() == 0 && block == 0 {
         return (prefix, Wide::ZERO);

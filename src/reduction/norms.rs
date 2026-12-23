@@ -8,7 +8,7 @@ use crate::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64,
     Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext,
     Numeric, Rounding, Scaled96, Scaled128, Scaled256, Status,
-    bounded::{Value, Wide, greater, mul_digit, product_256, scale_256},
+    bounded::{Value, Wide, greater, product_256, root_step, scale_256},
     decompose::formats,
     integer::extend,
 };
@@ -67,28 +67,6 @@ const fn larger(a: Value, b: Value) -> Value {
     }
 }
 
-/// Bring down two decimal digits. The next root digit is the largest d
-/// satisfying (20*root+d)*d <= 100*remainder+pair.
-const fn pair(root: Wide, rem: Wide, next: u64) -> (Wide, Wide) {
-    let n = mul_digit(rem, 100).wrapping_add(extend(next as u128));
-    let ten = mul_digit(root, 10);
-    let twice = ten.wrapping_add(ten);
-    let mut lo = 0;
-    let mut hi = 10;
-    let mut rest = n;
-    while hi - lo > 1 {
-        let d = (lo + hi) / 2;
-        let trial = mul_digit(twice.wrapping_add(extend(d as u128)), d);
-        if let Some(r) = n.checked_sub(trial) {
-            lo = d;
-            rest = r;
-        } else {
-            hi = d;
-        }
-    }
-    (ten.wrapping_add(extend(lo as u128)), rest)
-}
-
 /// Ten full bins supply at least 163 digits, even after division by a
 /// u64 count has consumed two leading bins. The integer root therefore
 /// has at least 82 digits. Lower nonzero bins can only affect stickiness.
@@ -106,17 +84,7 @@ const fn root(h: Head, preferred: i64) -> Value {
     let mut r = extend(first - start * start);
     let mut i = 2;
     while i < 10 {
-        let mut block = h.words[i];
-        if block == 0 && r.bit_len() == 0 {
-            q = scale_256(q, 9);
-        } else {
-            let mut power = 10_000_000_000_000_000;
-            while power != 0 {
-                (q, r) = pair(q, r, block / power);
-                block %= power;
-                power /= 100;
-            }
-        }
+        (q, r) = root_step(q, r, h.words[i]);
         i += 1;
     }
     let tail = h.tail || h.words[10] != 0 || h.words[11] != 0 || r.bit_len() != 0;
@@ -486,3 +454,120 @@ impl Context {
         }
     }
 }
+
+/// Accumulate up to three squares without rounding intermediate products.
+/// At a common exponent even three minimum signed coefficients give
+/// 3 * 2^510 < 2^512. For nearby exponents align at the finest scale.
+/// Larger gaps use the same exact bins as a slice norm.
+const fn length(args: &[Value], precision: i64) -> Value {
+    let mut low = i64::MAX;
+    let mut high = i64::MIN;
+    let mut rest = args;
+    while let [v, tail @ ..] = rest {
+        if v.e < low {
+            low = v.e;
+        }
+        if v.e > high {
+            high = v.e;
+        }
+        rest = tail;
+    }
+    if high == low || (precision <= 40 && high - low <= 22) {
+        let mut m = Wide::ZERO;
+        let mut rest = args;
+        while let [v, tail @ ..] = rest {
+            let square = product_256(v.m, v.m);
+            m = m.wrapping_add(if v.e == low {
+                square
+            } else {
+                // Compact coefficients have at most 39 digits.
+                scale_256(square, (2 * (v.e - low)) as u32)
+            });
+            rest = tail;
+        }
+        return Value::new(false, m, 2 * low).sqrt(precision);
+    }
+    let mut bins = Bins::new(2 * low);
+    loop {
+        let mut rest = args;
+        while let [v, tail @ ..] = rest {
+            bins.add(Value::new(false, product_256(v.m, v.m), 2 * v.e));
+            rest = tail;
+        }
+        if !bins.advance() {
+            break;
+        }
+    }
+    root(bins.finish(1, Rounding::HalfEven).0, low)
+}
+
+/// Narrow coefficients need 40 digits, including a guard. A wide
+/// coefficient can occupy 77 places before its guard digit.
+macro_rules! length_methods {
+    (@precision Fixed256) => {77};
+    (@precision Numeric) => {77};
+    (@precision Scaled256) => {77};
+    (@precision Bid256) => {77};
+    (@precision Dpd256) => {77};
+    (@precision $t:ident) => {40};
+    (@impl ieee, $name:ident,$round:ident,$checked:ident,$directed:ident,$($arg:ident),+) => {
+        /// Euclidean length, rounded once to nearest with ties to even.
+        pub const fn $name(self,$($arg:Self),+) -> Self {
+            self.$round($($arg,)+Rounding::HalfEven).0
+        }
+        /// Euclidean length with explicit rounding and IEEE conditions.
+        /// A signaling NaN takes precedence over infinity, then a quiet NaN.
+        pub const fn $round(self,$($arg:Self,)+mode:Rounding) -> (Self,Status) {
+            let mut xs:&[Self]=&[self,$($arg),+];
+            let mut infinite=false;
+            let mut quiet=None;
+            while let [v,rest @ ..]=xs {
+                if v.is_signaling(){return v.sqrt_round(mode);}
+                if v.is_infinite(){infinite=true;}
+                if v.is_nan() && quiet.is_none(){quiet=Some(*v);}
+                xs=rest;
+            }
+            if infinite{return (Self::INFINITY,Status::EMPTY);}
+            if let Some(x)=quiet{return x.sqrt_round(mode);}
+            let v=length(&[self.fields().wide(),$($arg.fields().wide()),+],Self::LENGTH_PRECISION);
+            Self::reduction_round(v,mode)
+        }
+        /// Euclidean length with the generic signature.
+        ///
+        /// # Errors
+        ///
+        /// IEEE diagnostics are returned in `Ok`.
+        pub const fn $checked(&self,$($arg:&Self),+) -> Result<Self,ConversionError> {
+            Ok(self.$name($(*$arg),+))
+        }
+    };
+    (@impl $kind:ident,$name:ident,$round:ident,$checked:ident,$directed:ident,$($arg:ident),+) => {
+        /// Euclidean length rounded once, ties to even.
+        ///
+        /// # Errors
+        ///
+        /// Rejects an unrepresentable result.
+        pub const fn $checked(&self,$($arg:&Self),+) -> Result<Self,ConversionError> {
+            self.$directed($($arg,)+Rounding::HalfEven)
+        }
+        /// Euclidean length with explicit rounding.
+        ///
+        /// # Errors
+        ///
+        /// Rejects an unrepresentable result.
+        pub const fn $directed(&self,$($arg:&Self,)+mode:Rounding) -> Result<Self,ConversionError> {
+            let Some(x)=self.finite_value() else {return Err(ConversionError::NonFinite)};
+            $(let Some($arg)=$arg.finite_value() else {return Err(ConversionError::NonFinite)};)+
+            Self::fit(length(&[x,$($arg),+],Self::LENGTH_PRECISION),Some(mode))
+        }
+    };
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $kind:ident) => {
+        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
+            /// Number of digits to retain before final rounding.
+            const LENGTH_PRECISION:i64=length_methods!(@precision $t);
+            length_methods!(@impl $kind,hypot,hypot_round,try_hypot,try_hypot_round,y);
+            length_methods!(@impl $kind,hypot3,hypot3_round,try_hypot3,try_hypot3_round,y,z);
+        }
+    };
+}
+formats!(length_methods);

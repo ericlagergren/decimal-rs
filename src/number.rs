@@ -435,6 +435,8 @@ macro_rules! math {
             Decoded::finite($n < 0, u128::from($n.unsigned_abs()), 0).into(),
         ))
     };
+    (bounded, hypot, $x:ident, $y:ident) => { $x.try_hypot($y) };
+    (bounded, hypot3, $x:ident, $y:ident, $z:ident) => { $x.try_hypot3($y,$z) };
     (ieee_root, $x:ident) => { Ok($x.sqrt()) };
     (context_root, $x:ident) => { math!(context, sqrt, $x) };
     (fixed_root, $x:ident) => { crate::DecimalFixed::try_sqrt_round($x, Rounding::HalfEven) };

@@ -8,6 +8,7 @@ mod cut;
 mod division;
 mod limbs;
 mod root;
+pub(crate) use root::step as root_step;
 mod scaled;
 mod terms;
 

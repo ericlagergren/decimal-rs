@@ -360,6 +360,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         black_box(m).add_round(black_box(m), Rounding::Down)
     });
     measure("d64 sqrt", || black_box(x).sqrt());
+    measure("d64 hypot3", || {
+        black_box(x).hypot3(black_box(x), black_box(d64::ONE))
+    });
     measure("d64 generic sqrt", || DecimalRoots::try_sqrt(&black_box(x)));
     measure("d64 sin", || black_box(x).try_sin());
     let a = "1.234567890123456789012345678901234".parse::<d128>()?;
@@ -553,6 +556,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let x = Fixed64::<2>::from_raw(12345);
     measure("Fixed64 add", || black_box(x).try_add(&black_box(x)));
     measure("Fixed64 cents sqrt", || black_box(x).try_sqrt());
+    measure("Fixed64 hypot", || black_box(x).try_hypot(&black_box(x)));
     let exact = Fixed64::<2>::from_raw(225);
     measure("Fixed64 exact sqrt", || black_box(exact).try_sqrt());
     let wide = Fixed128::<18>::from_raw(10i128.pow(18) + 1);
