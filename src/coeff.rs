@@ -504,7 +504,7 @@ mod tests {
     fn split_digits_match_direct_conversion() {
         let digits: Vec<u8> = (0..40_000u32).map(|i| (i * i / 7 % 10) as u8).collect();
         for n in [1, 2, 2047, 2048, 2049, 4095, 4096, 4097, 6144, 8193, 40_000] {
-            for s in [&digits[..n], &vec![9; n], &vec![0; n]] {
+            for s in [digits.get(..n).unwrap(), &vec![9; n], &vec![0; n]] {
                 assert_eq!(from_digits(s), BigUint::from_radix_be(s, 10), "{n}");
             }
         }
