@@ -3,9 +3,10 @@
 use core::cmp::Ordering;
 
 use crate::{
-    Bid32, Bid64, Bid96, Bid128, Compact64, ConversionError, DecimalArithmetic, DecimalConvert,
-    DecimalOperand, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Fixed32, Fixed64, Fixed96,
-    Fixed128, Fixed256, Kind, Numeric, Rounding, Scaled96, Scaled128, Scaled256, Status,
+    Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DecimalArithmetic,
+    DecimalConvert, DecimalOperand, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32,
+    Fixed64, Fixed96, Fixed128, Fixed256, Kind, Numeric, Rounding, Scaled96, Scaled128, Scaled256,
+    Status,
     bounded::{Value, Wide},
     interchange::Decoded,
 };
@@ -338,7 +339,22 @@ pub trait DecimalFixed:
     fn try_div_round(&self, rhs: &Self, mode: Rounding) -> Result<Self, ConversionError>;
 }
 
+impl crate::interchange::Fields {
+    /// Test the coefficient alone.
+    fn zero_coefficient(self) -> bool {
+        self.coeff.is_zero()
+    }
+}
 impl Decoded {
+    /// Test the coefficient alone.
+    const fn zero_coefficient(self) -> bool {
+        self.coeff == 0
+    }
+    /// Count significant digits, including a single zero.
+    fn precision(self) -> usize {
+        self.coeff.max(1).ilog10() as usize + 1
+    }
+
     /// Test divisibility by the denominator without expanding a large power of ten.
     fn integer(self) -> bool {
         self.kind == Kind::Finite
@@ -384,11 +400,11 @@ macro_rules! classify {
 
             fn is_zero(&self) -> bool {
                 let x = self.fields();
-                x.kind == Kind::Finite && x.coeff == 0
+                x.kind == Kind::Finite && x.zero_coefficient()
             }
 
             fn precision(&self) -> usize {
-                self.fields().coeff.max(1).ilog10() as usize + 1
+                self.fields().precision()
             }
 
             fn exponent(&self) -> i64 {
@@ -404,7 +420,7 @@ macro_rules! classify {
             }
 
             fn total_cmp_abs(&self, b: &Self) -> Ordering {
-                let abs = |x: &Self| Decoded { neg: false, ..x.fields() };
+                let abs = |x:&Self|{let mut v=x.fields();v.neg=false;v};
                 abs(self).total_cmp(abs(b))
             }
         }
@@ -620,10 +636,12 @@ floating!(Bid32, u32);
 floating!(Bid64, u64);
 floating!(Bid96, crate::Bits96);
 floating!(Bid128, u128);
+floating!(Bid256, crate::Bits256);
 floating!(Dpd32, u32);
 floating!(Dpd64, u64);
 floating!(Dpd96, crate::Bits96);
 floating!(Dpd128, u128);
+floating!(Dpd256, crate::Bits256);
 
 /// Fixed scales cannot gain precision by appending zeros. A .NET
 /// decimal may append zeros up to its requested scale and word limit.

@@ -7,12 +7,12 @@ The default build uses `core` and fixed-size integer storage. The two opt-ins
 
 | Features | Available API |
 |---|---|
-| None | All nineteen fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
+| None | All twenty-one fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
 | `std` | Same numeric types with standard library support |
 | `alloc` | Adds `Decimal`, `Context`, arbitrary-precision conversions and series, still usable with `no_std` |
 | `alloc, std` | Also enables standard library support in the arbitrary-precision integer dependencies |
-| `alloc, serde` | String serialization for all twenty numeric types |
-| `serde` without `alloc` | String serialization for all nineteen fixed-width numeric types |
+| `alloc, serde` | String serialization for all twenty-two numeric types |
+| `serde` without `alloc` | String serialization for all twenty-one fixed-width numeric types |
 | `large-dpd-tables` | Use 8 KiB of additional read-only lookup tables when decoding DPD64, DPD96 and DPD128 |
 | `num-traits` | `Bounded` on fixed-width types. `Zero`, `One` and `MulAdd` on floating types |
 
@@ -28,6 +28,7 @@ default dependency independently of other workspace packages.
 | `Bid64` (`d64`), `Dpd64` | BID or DPD, 16 digits, −383…384 | Same as d32 | Partial, `total_cmp` |
 | `Bid96` (`d96`), `Dpd96` | BID or DPD, 25 digits, −1535…1536 | Same as d32 | Partial, `total_cmp` |
 | `Bid128` (`d128`), `Dpd128` | BID or DPD, 34 digits, −6143…6144 | Same as d32 | Partial, `total_cmp` |
+| `Bid256` (`d256`), `Dpd256` | BID or DPD, 70 digits, −1572863…1572864 | Same as d32 | Partial, `total_cmp` |
 | `Fixed32<S>` | Signed 32-bit coefficient × 10⁻ˢ | Checked methods, generic math | `Eq`, `Ord`, `Hash` |
 | `Fixed64<S>` | Signed 64-bit coefficient × 10⁻ˢ | Checked methods, generic math | `Eq`, `Ord`, `Hash` |
 | `Fixed96<S>` | Signed 96-bit coefficient × 10⁻ˢ | Same as Fixed64 | `Eq`, `Ord`, `Hash` |
@@ -41,9 +42,9 @@ default dependency independently of other workspace packages.
 | `DotNetDecimal` | 96-bit magnitude, separate sign, scale 0…28 in four words | Checked methods, unary `-`, generic math | Numeric `Eq`, `Ord`, `Hash` |
 | `Decimal` (alloc) | Inline `u128` or `BigUint`, signed exponent | Operators, generic math, configurable `Context` | Partial, `total_cmp`, `total_cmp_abs` |
 
-All twenty implement `Clone`, `Debug`, `Default`, `PartialEq`, `PartialOrd`,
+All twenty-two implement `Clone`, `Debug`, `Default`, `PartialEq`, `PartialOrd`,
 `FromStr`, `Display`, [`DecimalOperand` and `DecimalMath`](src/number.rs).
-The nineteen fixed-width numeric types are also `Copy`. All twenty implement
+The twenty-one fixed-width numeric types are also `Copy`. All twenty-two implement
 `LowerExp` and `UpperExp`. All fixed-width numbers support exact
 `TryFrom` conversions to and from every primitive integer width.
 These conversions reject fractions, nonfinite values and range errors.
@@ -84,7 +85,7 @@ whose semantics depend on the representation.
   equal width. For concrete types, import `DecimalEncoding` to use its
   methods through trait syntax.
 - `DecimalFixed` adds `scale`, `try_mul_round`, `try_div_round`,
-  `try_mul_add_round` and `try_sqrt_round`. All eight fixed-point types
+  `try_mul_add_round` and `try_sqrt_round`. All fixed-point types
   expose a signed scale as an `i32` through the trait and keep checked arithmetic because finite coefficients can overflow.
 
 Floating-point arithmetic can return `Ok(NaN)` or `Ok(Infinity)`. Fixed-point
@@ -115,13 +116,13 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
 
 ## Operators, rounding and formats
 
-- [Floating-point operators](src/operators.rs) on `Decimal` and the eight
+- [Floating-point operators](src/operators.rs) on `Decimal` and the ten
   IEEE types cover `+`, `-`, `*`, `/`, `%`, unary negation, the five compound
   assignments, `Sum` and `Product`, including borrowed inputs. Binary operators,
   assignments, fused multiply-add and their explicit rounding variants take
   either encoding of a given IEEE width. The left operand determines the
   result encoding. For different widths or fixed-point scales, choose a
-  destination with `DecimalConvert` or use a context. All seven floating
+  destination with `DecimalConvert` or use a context. All floating
   types support signed zero, infinities,
   quiet and signaling NaNs, `abs`, `copy_sign`, `with_sign`, `is_sign_negative`,
   `is_finite`, `is_infinite`, `is_zero`, `is_nan` and `is_signaling`.
@@ -166,7 +167,7 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   allow explicit rounding. The layout follows `System.Decimal.GetBits`.
 - Fixed-point types have no binary arithmetic operators, compound
   assignments, `Sum` or `Product`. They return errors through checked methods.
-- [Dpd](src/dpd/mod.rs) wraps a `u32`, `u64`, `Bits96` or `u128` word. It implements
+- [Dpd](src/dpd/mod.rs) wraps a `u32`, `u64`, `Bits96`, `u128` or `Bits256` word. It implements
   `DecimalOperand` and raw equality. It supports `from_bits`, `to_bits`,
   endian byte conversions, `from_bid`, `decode`, `canonical`, `is_canonical`,
   `with_sign`, `is_sign_negative` and unary negation. Sign changes preserve
@@ -194,7 +195,7 @@ precedence over quiet NaNs, without changing its sign for subtraction.
 
 ## Directed elementary functions
 
-All eight IEEE word types support the following methods without an allocator.
+All ten IEEE word types support the following methods without an allocator.
 Append `_round` to each name and supply the rounding mode as the final
 argument. Each returns `(Self, Status)`. The paired `sin_cos_round`
 returns one such pair per component. Use `InterchangeContext::record`
@@ -229,7 +230,7 @@ Enable `alloc` to use this section. `Decimal` parses exactly. The operators
 use `Context::UNLIMITED`. Division and elementary functions use
 `Context::DEFAULT` with 16 significant digits. For
 a different result precision or observable flags use a mutable context.
-For allocation-free sticky status and deferred traps on the eight native
+For allocation-free sticky status and deferred traps on the ten native
 IEEE types, use `InterchangeContext`. Its `scope` method also reports
 conditions raised again while the parent already holds those flags.
 
@@ -266,7 +267,7 @@ exact `From<f32>` and `From<f64>`, `to_f64` with an exactness indicator,
 `compose` and `decompose` with `Parts`, `to_engineering_string`, `from_json`
 and `postgres_text`. The JSON reader is independent of Serde.
 
-All nineteen fixed-width numeric types support `From<T> for Decimal`,
+All twenty-one fixed-width numeric types support `From<T> for Decimal`,
 `TryFrom<&Decimal>` and `round_from` with a rounding mode. BID and DPD types
 also provide `to_decimal` and return flags from `round_from`.
 
@@ -325,9 +326,23 @@ compared with the divisor. If necessary, the operation reports an error.
 | Euclidean pair | −2 | 2 |
 | Nearest remainder, ties to even | −2 | 2 |
 
+## Decimal256 resource bounds
+
+Both encodings use the general interchange layout with 23 declets or 233
+coefficient bits. `Bits256` is an unsigned four-limb integer. Use the explicit
+byte-order methods for wire data. The stored quantum ranges from −1572932
+through 1572795. The fixed-size trigonometric reduction table cannot cover
+that entire range. Radian methods report `INSUFFICIENT_STORAGE` if the
+required reciprocal digits are unavailable or the rounding is undecidable.
+
+Only exact reductions reserve bins across that range. `ExactSum<Bid256>`
+uses 174768 eight-byte bins and `ExactDot<Bid256>` uses 349535, with the
+same capacities for DPD. Allow stack space for copies, particularly in
+debug builds. Ordinary arithmetic needs neither of these accumulators.
+
 ## Auditing IEEE input
 
-All eight IEEE types and `DecimalInterchange` expose `parse_round(text, mode)`
+All ten IEEE types and `DecimalInterchange` expose `parse_round(text, mode)`
 with flags, `parse_exact` for an unchanged numerical value, and
 `parse_quantum` for unchanged value and exponent. An exact subnormal is
 accepted by both strict methods. Both allow explicit infinities and NaNs.

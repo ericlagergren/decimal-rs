@@ -3,9 +3,9 @@
 use core::cmp::Ordering;
 
 use crate::{
-    Bid32, Bid64, Bid96, Bid128, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd96,
-    Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Rounding, Scaled96, Scaled128,
-    Scaled256,
+    Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64,
+    Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Rounding,
+    Scaled96, Scaled128, Scaled256,
     bounded::{Value, greater, product_256},
     interchange::Decoded,
 };
@@ -106,7 +106,9 @@ macro_rules! ieee {
         }
     )*};
 }
-ieee!(Bid32, Bid64, Bid96, Bid128, Dpd32, Dpd64, Dpd96, Dpd128);
+ieee!(
+    Bid32, Bid64, Bid96, Bid128, Bid256, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256
+);
 
 /// Compact coefficients use the same guarded alignment as interchange words.
 const fn compact([a, b, c, mut d]: [Decoded; 4], sub: bool, floor: bool) -> Value {
@@ -124,7 +126,11 @@ const fn wide([a, b, c, d]: [Value; 4], sub: bool, _floor: bool) -> Value {
     let right = c.neg ^ d.neg ^ sub;
     let e = a.e + b.e;
     if e != c.e + d.e {
-        return crate::fixed::fused_sum(Value::new(left, x, e), Value::new(right, y, c.e + d.e));
+        return crate::fixed::fused_sum(
+            Value::new(left, x, e),
+            Value::new(right, y, c.e + d.e),
+            false,
+        );
     }
     if left == right {
         Value::new(left, x.wrapping_add(y), e)

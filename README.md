@@ -13,6 +13,7 @@ The crate forbids unsafe code.
 | `Bid64`, `Dpd64` | 8 bytes | 16 significant digits, adjusted Emax 384 |
 | `Bid96`, `Dpd96` | 12 bytes | 25 significant digits, adjusted Emax 1536 |
 | `Bid128`, `Dpd128` | 16 bytes | 34 significant digits, adjusted Emax 6144 |
+| `Bid256`, `Dpd256` | 32 bytes | 70 significant digits, adjusted Emax 1572864 |
 | `Fixed32<S>` | 4 bytes | Signed 32-bit coefficient, scale S |
 | `Fixed64<S>` | 8 bytes | Signed 64-bit coefficient, scale S |
 | `Fixed96<S>` | 12 bytes | Signed 96-bit coefficient, scale S |
@@ -57,7 +58,7 @@ and rounding behavior of each type.
 
 The [BID](src/bid/mod.rs) and [DPD](src/dpd/mod.rs) types share the same
 numeric API and arithmetic kernels. `d64` and `Bid64` name the
-same type, and likewise at 32 and 128 bits. Choose the encoding used by
+same type, and likewise at 32, 96, 128 and 256 bits. Choose the encoding used by
 your data, or compare the [paired benchmarks](comparison/interchange.md).
 For equal widths, a single expression may mix the two encodings. The left
 operand selects the result encoding. [Mixed benchmarks](comparison/mixed.md)

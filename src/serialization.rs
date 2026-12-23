@@ -5,8 +5,8 @@ use core::{fmt, marker::PhantomData, str::FromStr};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 use crate::{
-    Bid32, Bid64, Bid96, Bid128, Compact64, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Fixed32,
-    Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96, Scaled128, Scaled256,
+    Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128,
+    Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96, Scaled128, Scaled256,
 };
 
 /// Parse directly from the deserializer's buffer, even without an allocator.
@@ -95,3 +95,6 @@ pub fn deserialize_exact<'de, D: Deserializer<'de>, T: crate::DecimalInterchange
     }
     d.deserialize_str(Exact(PhantomData))
 }
+
+decimal_string!(Bid256);
+decimal_string!(Dpd256);

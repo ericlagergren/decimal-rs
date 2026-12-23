@@ -55,6 +55,8 @@ fn same_type_math() {
     arithmetic::<Dpd64>();
     arithmetic::<Dpd96>();
     arithmetic::<Dpd128>();
+    arithmetic::<decimal::Bid256>();
+    arithmetic::<decimal::Dpd256>();
     arithmetic::<Fixed32<4>>();
     arithmetic::<Fixed64<4>>();
     arithmetic::<Fixed96<8>>();
@@ -163,6 +165,8 @@ fn floating_operators() {
     check!(Dpd64);
     check!(Dpd96);
     check!(Dpd128);
+    check!(decimal::Bid256);
+    check!(decimal::Dpd256);
 }
 
 #[test]

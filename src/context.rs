@@ -96,6 +96,8 @@ impl Context {
 
     /// decimal128 arithmetic, including exponent clamping.
     pub const DECIMAL128: Self = Self::ieee(34, 6144);
+    /// Decimal256 arithmetic with exponent clamping.
+    pub const DECIMAL256: Self = Self::ieee(70, 1_572_864);
 
     /// Exact basic arithmetic up to the precision ceiling. Nonterminating quotients are invalid.
     pub const UNLIMITED: Self = Self {

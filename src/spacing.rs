@@ -1,8 +1,9 @@
 //! Spacing and random access on the ordered set of finite decimal values.
 
 use crate::{
-    Bid32, Bid64, Bid96, Bid128, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd96,
-    Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96, Scaled128, Scaled256,
+    Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64,
+    Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96,
+    Scaled128, Scaled256,
     bounded::{Value, Wide, digits, div_small, greater, last_digit, product_256, scale_256},
     decompose::formats,
     integer::{divide, extend},

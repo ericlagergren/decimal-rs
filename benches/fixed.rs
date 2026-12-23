@@ -298,6 +298,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     compare!(d64);
     compare!(decimal::Bid96);
     compare!(decimal::Dpd96);
+    compare!(decimal::Bid256);
+    compare!(decimal::Dpd256);
+    let a = "9.999999999999999999999999999999999999999999999999999999999999999999997"
+        .parse::<decimal::Bid256>()?;
+    let b = "3.141592653589793238462643383279502884197169399375105820974944592307816"
+        .parse::<decimal::Dpd256>()?;
+    measure("Bid256 full mul", || black_box(a) * black_box(a));
+    measure("Dpd256 full div", || black_box(b) / black_box(a));
+    measure("Bid256 full fma", || {
+        black_box(a).mul_add(black_box(b), black_box(a))
+    });
+    measure("Bid256 full sqrt", || black_box(a).try_sqrt());
+    measure("Bid256 to DPD", || black_box(a).to_dpd_bits());
     let a = "9.999999999999999999999997".parse::<decimal::Bid96>()?;
     let b = "3.141592653589793238462643".parse::<decimal::Dpd96>()?;
     measure("Bid96 full mul", || black_box(a) * black_box(a));
