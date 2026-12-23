@@ -70,7 +70,7 @@ fn increment_all_modes() {
     );
 }
 
-/// Fixed64 and Fixed96 additions and differences fit inside an i128.
+/// Fixed32, Fixed64 and Fixed96 additions and differences fit inside an i128.
 /// Check both directions of the contract, including rejecting every overflow.
 macro_rules! narrow_arithmetic {
     ($proof:ident, $ty:ty, $bits:literal, $construct:expr) => {
@@ -98,6 +98,9 @@ macro_rules! narrow_arithmetic {
     };
 }
 
+narrow_arithmetic!(add_sub_32, crate::Fixed32<2>, 32, || {
+    crate::Fixed32::<2>::from_raw(kani::any())
+});
 narrow_arithmetic!(add_sub_64, crate::Fixed64<2>, 64, || {
     crate::Fixed64::<2>::from_raw(kani::any())
 });

@@ -12,7 +12,9 @@ mathematical models.
 | Kani 0.69.0 | [BID words](../src/proofs/interchange.rs) | Every 32-, 64- and 128-bit pattern matches a separate field specification. Checks sign, class, quantum, coefficient, NaN kind and payload, predicates, canonical bits, preservation of decoded fields and idempotence. |
 | Kani | [U512 inputs and outputs](../src/proofs/wide.rs) | For all eight-limb inputs, the zero tests, compact-path predicate, low word, checked narrowing and re-expansion agree with the little-endian representation. The production digit count gives the defining decimal interval, with one digit for zero. |
 | Rust const evaluation (Kani build) | [Powers of ten](../src/proofs/wide.rs) | Check the unit entry and divide each of the other 154 entries by ten, high limb first. Each has zero remainder and recovers its predecessor. |
-| Kani | [Fixed and compact arithmetic](../src/proofs.rs) | Checked add and subtract including overflow for every raw pair at scale 2 at each signed width. Signed magnitude conversion, Fixed96 range and round trip, every four-word DotNetDecimal representation, eight rounding decisions and the alloc module's digit count for every u128. |
+| Kani | [Fixed and compact arithmetic](../src/proofs.rs) | Checked add and subtract including overflow for every raw pair at scale 2 for Fixed32 through Fixed128. Signed magnitude conversion, Fixed96 range and round trip, every four-word DotNetDecimal representation, eight rounding decisions and the alloc module's digit count for every u128. |
+| Kani | [Fixed256](../src/fixed/wide/proofs.rs) | All signed add/sub pairs against independent i128 columns, overflow, negation, ordering, raw layout, i128 extension and signed narrowing from every U512 magnitude. Accepted magnitudes round-trip through the production decoder. |
+| Kani | [Runtime scales](../src/fixed/scaled/proofs.rs) | Scaled96 and Scaled128 construction, field expansion and negation for any i128 and i32. The first candidate scale maximizes the digit budget subject to the preferred quantum. |
 | Verus 0.2026.12.20.7c69201 | [Rounding](../src/midpoint.rs) | For every u128 numerator and positive divisor, either sign and every mode, rounded division matches the unbounded integer rule. Separate quotient and remainder inputs require a proper remainder. Increment overflow returns None. |
 | Verus | [Discarded digits](../src/midpoint.rs) | For any u128 and positive even divisor, `cut_compact` returns the floor quotient, inexactness and midpoint relation with a sticky bit. Both widths use the verified `with_tail` rule given a correct remainder comparison. |
 | Verus | [Wide shifts](../src/bounded/limbs.rs) | For every eight-limb input and tail, division by any positive u64 gives the exact long division identity and a proper remainder. For every nonnegative i64 shift, the decimal cut gives the floor quotient, lost bit and midpoint relation. Nonpositive shifts pass through unchanged. |
@@ -26,11 +28,19 @@ The BID specification uses literal field widths and biases, independently of
 cancel in a round trip. These checks cover BID encoding through canonicalization.
 Whole-word DPD packing and cross-declet composition remain open.
 
-Kani runs 13 harnesses with alloc and 12 without it. Only
+Kani runs 19 harnesses with alloc and 18 without it. Only
 `compact_digits` needs alloc. The bounds are three for the narrow arithmetic
 loops, nine for BID (including integer powers), ten for the eight-limb digit
-comparisons and 65 for the bytewise comparison of 64-byte coefficients. Unwinding assertions stay enabled. Other
+comparisons, and 33 or 65 for bytewise comparisons of 32- or 64-byte
+coefficients. Unwinding assertions stay enabled. Other
 fixed scales are separate instantiations outside the scale-2 harnesses.
+
+The runtime candidate proof quantifies over every preferred i64 scale, an
+arbitrary competing i32 scale and every adjusted exponent at least
+`i64::MIN + 39`. This leaves headroom for subtraction in the digit budget.
+The budget is 29 or 39 decimal digits. A signed binary coefficient can
+still overflow at that scale. The retry bound below concerns capacity,
+leaving the choice of when to retry and the exactness error to be verified.
 
 ## Rounding and conversion contracts
 
@@ -90,7 +100,7 @@ It includes dispatch to the u128 path and the shortcut beyond 154 places.
 The rounding specification derives the requested shift from the input.
 Verus checks the production cuts against this specification, including the
 quotient bound before low-word extraction. For fixed scales the specification
-uses the full mathematical exponent, even when the requested shift is 2^63.
+uses the full mathematical exponent, even when the requested shift exceeds 2^63.
 It proves that capping the shift at 155 preserves all three cut fields and
 that early range rejection agrees with the unbounded product.
 
@@ -137,6 +147,11 @@ machine-checked equivalence between these files and the implementation.
   the fixed division overflow threshold, a guard digit and capacity bound for
   scaled division through precision 84, and the subtraction borrow rule given
   the aligned operand bounds.
+* [FixedWidths.lean](FixedWidths.lean) bounds the runtime scale retry
+  even with a rounding increment. For Fixed256 it proves that products
+  and sums of squares fit U512, that long division supplies a guard digit
+  and fits the expanded and narrowed workspaces, and that root scaling
+  fits U1024 and yields enough digits given the integer root inequalities.
 * [Rounding.lean](Rounding.lean) proves nearest-even distance and parity, the
   sticky rule for an even divisor, monotonicity in the residual and an interval
   rule at a common quantum.
