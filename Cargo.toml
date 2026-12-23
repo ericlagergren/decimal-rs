@@ -72,7 +72,7 @@ alloc = [
 	"serde?/alloc",
 ]
 
-# Implement string serialization for Decimal when alloc is also enabled.
+# Serialize IEEE values and, with alloc, Decimal as strings.
 serde = ["dep:serde"]
 
 # Forward std only to dependencies already enabled by other features.
@@ -100,6 +100,10 @@ required-features = ["alloc"]
 
 [[bench]]
 name = "fixed"
+harness = false
+
+[[bench]]
+name = "interchange"
 harness = false
 
 [[test]]

@@ -65,6 +65,43 @@ const fn mask(n: u32) -> u128 {
     (1u128 << n) - 1
 }
 
+/// Six declets occupy 60 bits and encode 18 decimal digits.
+const GROUP: u128 = 1_000_000_000_000_000_000;
+
+/// Return the leading digit and a group of at most six declets.
+#[inline(always)]
+const fn pack(mut m: u64, bits: u32) -> (u64, u64) {
+    let mut shift = 0;
+    let mut word = 0;
+    while shift < bits {
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "the remainder modulo 1000 indexes 1000 entries"
+        )]
+        let declet = ENCODE[(m % 1000) as usize];
+        word |= (declet as u64) << shift;
+        m /= 1000;
+        shift += 10;
+    }
+    (m, word)
+}
+
+/// Accumulate at most six declets. Masking ignores adjacent fields and
+/// the table accepts all 24 redundant declet patterns.
+#[inline(always)]
+const fn unpack(mut m: u64, word: u64, mut bits: u32) -> u64 {
+    while bits != 0 {
+        bits -= 10;
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "a ten-bit declet indexes 1024 entries"
+        )]
+        let digits = DECODE[((word >> bits) & 1023) as usize];
+        m = m * 1000 + digits as u64;
+    }
+    m
+}
+
 impl Format {
     /// Minimum quantum exponent of the format.
     pub(super) const fn etiny(self) -> i64 {
@@ -87,19 +124,22 @@ impl Format {
         }
         let mut m = x.coeff;
         let nan = matches!(x.kind, Kind::Quiet | Kind::Signaling);
-        let mut tail = 0;
-        // After the sign and five combination bits come
-        // exponent_bits - 2 continuation bits. The remaining
-        // k bits hold whole declets in DPD, or the diagnostic
-        // payload for a BID NaN.
+        // The trailing coefficient holds 2, 5 or 11 declets. Split
+        // decimal128 once at 10^18 so both groups fit in u64. The
+        // remaining digit is carried in the combination field.
         let k = s - 5 - (self.exponent_bits - 2);
+        let mut tail = 0;
         if dpd {
-            let mut shift = 0;
-            while shift < k {
-                tail |= (ENCODE[(m % 1000) as usize] as u128) << shift;
-                m /= 1000;
-                shift += 10;
-            }
+            let (head, low) = if k > 60 {
+                let (high, low) = (m / GROUP, m % GROUP);
+                let (lead, top) = pack(high as u64, k - 60);
+                (lead, (top as u128) << 60 | pack(low as u64, 60).1 as u128)
+            } else {
+                let (lead, low) = pack(m as u64, k);
+                (lead, low as u128)
+            };
+            m = head as u128;
+            tail = low;
         }
         if nan {
             return sign
@@ -165,11 +205,12 @@ impl Format {
             } else {
                 comb & 7
             };
-            let mut i = k / 10;
-            while i != 0 {
-                i -= 1;
-                m = m * 1000 + DECODE[((bits >> (i * 10)) & 1023) as usize] as u128;
-            }
+            m = if k > 60 {
+                let top = unpack(m as u64, (bits >> 60) as u64, k - 60);
+                top as u128 * GROUP + unpack(0, bits as u64, 60) as u128
+            } else {
+                unpack(m as u64, bits as u64, k) as u128
+            };
         } else {
             let w = s - self.exponent_bits;
             if nan {

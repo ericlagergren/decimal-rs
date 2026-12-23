@@ -1,7 +1,20 @@
 //! Densely packed decimal interchange.
 //!
-//! Use [`Dpd`] when the original bits must survive a sign
-//! change. Decoding and re-encoding emits canonical declets.
+//! [`Dpd32`], [`Dpd64`] and [`Dpd128`] use numerical comparisons and
+//! arithmetic. [`Dpd`] compares the original bits, including redundant
+//! declets. Sign changes preserve those bits on both forms.
+//!
+//! ```
+//! use decimal::{Bid64, Dpd64, Rounding, Status};
+//!
+//! let x = "1.25".parse::<Dpd64>()?;
+//! assert_eq!((x + x).to_string(), "2.50");
+//! assert_eq!(Bid64::from(x).to_dpd_bits(), x.to_bits());
+//! let (z, flags) = x.div_round(Dpd64::ZERO, Rounding::HalfEven);
+//! assert!(z.is_infinite());
+//! assert_eq!(flags, Status::DIVISION_BY_ZERO);
+//! # Ok::<(), decimal::ParseError>(())
+//! ```
 
 #[cfg(feature = "alloc")]
 use alloc::borrow::Cow;
@@ -14,6 +27,9 @@ use crate::{Decimal32, Decimal64, Decimal128, DecimalOperand};
 mod encoding;
 
 pub(crate) use encoding::{DECODE, ENCODE};
+
+#[doc(inline)]
+pub use crate::interchange::{Dpd32, Dpd64, Dpd128};
 
 /// Raw densely packed decimal interchange bits.
 ///
@@ -34,7 +50,7 @@ pub struct Dpd<T>(pub T);
 
 /// Implement raw interchange operations at one word width.
 macro_rules! dpd {
-    ($t:ty, $decimal:ident) => {
+    ($t:ty, $decimal:ident, $numeric:ident) => {
         impl Dpd<$t> {
             /// Preserves all bits, including redundant declets.
             pub const fn from_bits(bits: $t) -> Self {
@@ -53,7 +69,7 @@ macro_rules! dpd {
 
             /// Returns the canonical DPD representation of this value.
             pub const fn canonical(self) -> Self {
-                Self::from_bid(self.decode())
+                Self(self.numeric().to_dpd_bits())
             }
 
             /// Whether the word uses only canonical declets and special-value bits.
@@ -92,19 +108,36 @@ macro_rules! dpd {
                 self.0 >> (<$t>::BITS - 1) != 0
             }
 
-            /// Decodes to the corresponding IEEE value.
+            /// Interpret these bits as a numeric DPD value without transcoding.
+            pub const fn numeric(self) -> $numeric {
+                $numeric::from_bits(self.0)
+            }
+
+            /// Transcode to the corresponding BID value.
             pub const fn decode(self) -> $decimal {
                 $decimal::from_dpd_bits(self.0)
             }
         }
 
+        impl From<Dpd<$t>> for $numeric {
+            fn from(raw: Dpd<$t>) -> Self {
+                raw.numeric()
+            }
+        }
+
+        impl From<$numeric> for Dpd<$t> {
+            fn from(x: $numeric) -> Self {
+                Self(x.to_bits())
+            }
+        }
+
         impl DecimalOperand for Dpd<$t> {
-            fn bounded(&self) -> Option<crate::bid::Decoded> {
-                Some(self.decode().fields())
+            fn bounded(&self) -> Option<crate::interchange::Decoded> {
+                Some(self.numeric().fields())
             }
             #[cfg(feature = "alloc")]
             fn as_decimal(&self) -> Cow<'_, Decimal> {
-                Cow::Owned(self.decode().to_decimal())
+                Cow::Owned(self.numeric().to_decimal())
             }
         }
 
@@ -118,6 +151,6 @@ macro_rules! dpd {
     };
 }
 
-dpd!(u32, Decimal32);
-dpd!(u64, Decimal64);
-dpd!(u128, Decimal128);
+dpd!(u32, Decimal32, Dpd32);
+dpd!(u64, Decimal64, Dpd64);
+dpd!(u128, Decimal128, Dpd128);

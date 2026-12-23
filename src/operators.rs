@@ -9,7 +9,7 @@ use core::{
 
 #[cfg(feature = "alloc")]
 use crate::{Context, Decimal};
-use crate::{Decimal32, Decimal64, Decimal128};
+use crate::{Decimal32, Decimal64, Decimal128, Dpd32, Dpd64, Dpd128};
 
 /// Supplies mixed ownership, assignments and the remaining ownership form.
 macro_rules! op {
@@ -121,3 +121,6 @@ arithmetic!(Decimal);
 arithmetic!(Decimal32);
 arithmetic!(Decimal64);
 arithmetic!(Decimal128);
+arithmetic!(Dpd32);
+arithmetic!(Dpd64);
+arithmetic!(Dpd128);

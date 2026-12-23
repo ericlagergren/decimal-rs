@@ -71,8 +71,8 @@ are calls per operation. Allocator instrumentation was disabled for timing.
 | Fixed128<38> sqrt, 1 | 72 | 0 |
 
 CI links a [standalone client](../tools/noalloc) without a global allocator.
-Its own workspace isolates feature resolution. It exercises all seven
-numeric types, the generic API, text, and conversions from all DPD widths.
+Its own workspace isolates feature resolution. It exercises all ten
+fixed-width numeric types, the generic API, text, and conversions from all DPD widths.
 A host run enables `decimal/alloc` and counts calls around these operations
 and selected wide intermediates. This second check catches regressions
 specific to feature-enabled builds on the exercised paths.
@@ -86,13 +86,13 @@ cargo run --locked --manifest-path tools/noalloc/Cargo.toml --release --features
 ## Correctness checks
 
 `cargo test --features alloc --release --test bounded` generates 32,768 raw operand triples
-per interchange width with seed 7219 and cycles through eight rounding
+per width and encoding (196,608 triples in total) with seed 7219 and cycles through eight rounding
 modes. It compares the bounded backend against the arbitrary-precision
 context, including result encodings and flags for add, subtract, multiply,
 divide and fused multiply-add. The two paths share encoding and rounding
 rules. The GCC BID and Python Fraction comparisons in `tools/check.sh`
 provide independent checks. The same script generates representable
-inputs for 1,154 fixed-width trigonometric comparisons with mpmath 1.3.0,
+inputs for 1,154 trigonometric comparisons per encoding with mpmath 1.3.0,
 including values near the largest stored exponent of each format.
 
 Elementary functions use guard digits. These checks do not establish

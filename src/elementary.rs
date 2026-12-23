@@ -8,43 +8,19 @@ use ruint::aliases::U1024 as Int;
 use self::constants::{E, LN2, LN10, ONE, PI, TURNS};
 use crate::{
     Kind,
-    bid::Decoded,
     bounded::{Value, Wide, isqrt},
+    interchange::Decoded,
 };
 
-/// Operations supplied by the common math interface.
+/// Which component of the simultaneous sine and cosine series to return.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Function {
-    /// Circle constant.
-    Pi,
-    /// Euler’s number.
-    E,
-    /// Square root.
-    Sqrt,
-    /// Natural exponential.
-    Exp,
-    /// Natural logarithm.
-    Ln,
-    /// Base-ten logarithm.
-    Log10,
-    /// Power with a decimal exponent.
-    Pow,
-    /// Euclidean norm.
-    Hypot,
-    /// Sine in radians.
+enum Trig {
+    /// Sine.
     Sin,
-    /// Cosine in radians.
+    /// Cosine.
     Cos,
-    /// Tangent in radians.
+    /// Ratio of sine to cosine.
     Tan,
-    /// Inverse sine.
-    Asin,
-    /// Inverse cosine.
-    Acos,
-    /// Inverse tangent.
-    Atan,
-    /// Signed polar angle.
-    Atan2,
 }
 
 /// Unrounded intermediate or an exceptional value.
@@ -203,7 +179,10 @@ fn integral(y: Decoded) -> Option<(bool, Option<u32>)> {
 }
 
 /// Handle exact powers before using exp(y log |x|).
-fn power(x: Decoded, y: Decoded) -> Output {
+pub(crate) fn pow(x: Decoded, y: Decoded) -> Output {
+    if let Some(z) = diagnostic(x, y) {
+        return z;
+    }
     let zero = x.kind == Kind::Finite && x.coeff == 0;
     if y.kind == Kind::Finite && y.coeff == 0 {
         return if zero { INVALID } else { integer(false, 1) };
@@ -272,10 +251,10 @@ fn power(x: Decoded, y: Decoded) -> Output {
 /// coefficient has at most 39 digits, leaving 121 reliable places.
 fn reduce(x: Decoded) -> (u8, Int) {
     let mut m = Int::ZERO;
-    for i in x.exp..x.exp + 160 {
-        if i >= 0 {
-            m = m * Int::from(10) + Int::from(TURNS[i as usize] - b'0');
-        }
+    let start = x.exp.max(0) as usize;
+    let end = (x.exp + 160).max(0) as usize;
+    for &digit in TURNS.iter().take(end).skip(start) {
+        m = m * Int::from(10) + Int::from(digit - b'0');
     }
     let unit = ten(160);
     let (q, r) = (m * Int::from(x.coeff) * Int::from(4) % (unit << 2usize)).div_rem(unit);
@@ -284,12 +263,15 @@ fn reduce(x: Decoded) -> (u8, Int) {
 
 /// Simultaneous sine and cosine. Reflect about pi/4 to avoid cancellation
 /// at odd multiples of pi/2.
-fn trig(op: Function, x: Decoded) -> Output {
+fn trig(op: Trig, x: Decoded) -> Output {
+    if x.kind >= Kind::Quiet {
+        return quiet(x);
+    }
     if x.kind == Kind::Infinite {
         return INVALID;
     }
     if x.coeff == 0 || x.wide().adjusted() < -45 {
-        return if op == Function::Cos {
+        return if op == Trig::Cos {
             integer(false, 1)
         } else {
             Output::Finite(x.wide())
@@ -322,10 +304,10 @@ fn trig(op: Function, x: Decoded) -> Output {
     let sn = x.neg ^ (q >= 2);
     let cn = q == 1 || q == 2;
     match op {
-        Function::Sin => result(sn, s, 0),
-        Function::Cos => result(cn, c, 0),
-        _ if c.is_zero() => infinity(sn ^ cn),
-        _ => {
+        Trig::Sin => result(sn, s, 0),
+        Trig::Cos => result(cn, c, 0),
+        Trig::Tan if c.is_zero() => infinity(sn ^ cn),
+        Trig::Tan => {
             // Normalize the denominator before dividing near a pole.
             let mut e = 0;
             while c < ONE / Int::from(10) {
@@ -369,7 +351,10 @@ fn angle(a: Int, b: Int) -> Int {
 
 /// Polar angle with signed axes and infinite arguments. Divide at
 /// decimal precision before choosing a fixed scale for a small ratio.
-fn polar(y: Decoded, x: Decoded) -> Output {
+pub(crate) fn atan2(y: Decoded, x: Decoded) -> Output {
+    if let Some(z) = diagnostic(y, x) {
+        return z;
+    }
     let yi = y.kind == Kind::Infinite;
     let xi = x.kind == Kind::Infinite;
     let a = if yi && xi {
@@ -402,11 +387,14 @@ fn polar(y: Decoded, x: Decoded) -> Output {
 
 /// Inverse sine and cosine share a right triangle. Subtract the
 /// squares before taking the root to preserve accuracy near one.
-fn inverse(op: Function, x: Decoded) -> Output {
+fn inverse(x: Decoded, cosine: bool) -> Output {
+    if x.kind >= Kind::Quiet {
+        return quiet(x);
+    }
     if x.magnitude(Decoded::finite(false, 1, 0)).is_gt() {
         return INVALID;
     }
-    if op == Function::Asin && (x.coeff == 0 || x.wide().adjusted() < -45) {
+    if !cosine && (x.coeff == 0 || x.wide().adjusted() < -45) {
         return Output::Finite(x.wide());
     }
     let a = if x.coeff == 0 {
@@ -415,68 +403,146 @@ fn inverse(op: Function, x: Decoded) -> Output {
         scaled(Int::from(x.coeff), x.exp)
     };
     let b = isqrt(ONE * ONE - a * a);
-    if op == Function::Asin {
+    if !cosine {
         return result(x.neg, angle(a, b), 0);
     }
     let c = angle(b, a);
     result(false, if x.neg { PI - c } else { c }, 0)
 }
 
-/// Dispatch to the bounded workspace after propagating diagnostics.
-pub(crate) fn evaluate(op: Function, x: Decoded, y: Decoded) -> Output {
-    for kind in [Kind::Signaling, Kind::Quiet] {
-        if kind == Kind::Quiet
-            && op == Function::Hypot
-            && (x.kind == Kind::Infinite || y.kind == Kind::Infinite)
-        {
-            return infinity(false);
-        }
-        for v in [x, y] {
-            if v.kind == kind {
-                return Output::Special(Decoded {
-                    kind: Kind::Quiet,
-                    ..v
-                });
-            }
-        }
+/// Preserve the sign and payload when quieting a diagnostic.
+const fn quiet(x: Decoded) -> Output {
+    Output::Special(Decoded {
+        kind: Kind::Quiet,
+        ..x
+    })
+}
+
+/// A signaling NaN takes precedence over either quiet NaN.
+fn diagnostic(x: Decoded, y: Decoded) -> Option<Output> {
+    if x.kind == Kind::Signaling || (x.kind == Kind::Quiet && y.kind != Kind::Signaling) {
+        Some(quiet(x))
+    } else if y.kind >= Kind::Quiet {
+        Some(quiet(y))
+    } else {
+        None
     }
-    match op {
-        Function::Pi => result(false, PI, 0),
-        Function::E => result(false, E, 0),
-        Function::Sqrt if x.neg && x.coeff != 0 => INVALID,
-        Function::Sqrt => Output::Finite(x.wide().sqrt(40)),
-        Function::Hypot => Output::Finite(
-            Value::product(x, x)
-                .sum(Value::product(y, y), false)
-                .sqrt(40),
-        ),
-        Function::Exp if x.kind == Kind::Infinite => {
-            if x.neg {
-                integer(false, 0)
-            } else {
-                infinity(false)
-            }
-        }
-        Function::Exp if x.coeff == 0 => integer(false, 1),
-        Function::Exp if x.wide().adjusted() > 4 => extreme(false, x.neg),
-        Function::Exp => exponential(false, x.neg, scaled(Int::from(x.coeff), x.exp)),
-        Function::Ln | Function::Log10 => {
-            if x.kind == Kind::Finite && x.coeff == 0 {
-                return infinity(true);
-            }
-            if x.neg {
-                return INVALID;
-            }
-            if x.kind == Kind::Infinite {
-                return infinity(false);
-            }
-            let (neg, m) = logarithm(x, op == Function::Log10);
-            result(neg, m, 0)
-        }
-        Function::Pow => power(x, y),
-        Function::Sin | Function::Cos | Function::Tan => trig(op, x),
-        Function::Atan => polar(x, Decoded::finite(false, 1, 0)),
-        Function::Atan2 => polar(x, y),
-        Function::Asin | Function::Acos => inverse(op, x),
+}
+
+/// Circle constant at working precision.
+pub(crate) fn pi() -> Output {
+    result(false, PI, 0)
+}
+
+/// Euler's number at working precision.
+pub(crate) fn e() -> Output {
+    result(false, E, 0)
+}
+
+/// Square root of a finite fixed-point operand. Interchange types
+/// use the width-specific integer square root directly.
+pub(crate) fn sqrt(x: Decoded) -> Output {
+    if x.neg && x.coeff != 0 {
+        INVALID
+    } else {
+        Output::Finite(x.wide().sqrt(40))
     }
+}
+
+/// A norm is infinite when one operand is infinite, even when the
+/// other is a quiet NaN. Signaling diagnostics still take precedence.
+pub(crate) fn hypot(x: Decoded, y: Decoded) -> Output {
+    if (x.kind == Kind::Infinite || y.kind == Kind::Infinite)
+        && x.kind != Kind::Signaling
+        && y.kind != Kind::Signaling
+    {
+        return infinity(false);
+    }
+    if let Some(z) = diagnostic(x, y) {
+        return z;
+    }
+    Output::Finite(
+        Value::product(x, x)
+            .sum(Value::product(y, y), false)
+            .sqrt(40),
+    )
+}
+
+/// Natural exponential with explicit handling outside the series range.
+pub(crate) fn exp(x: Decoded) -> Output {
+    if x.kind >= Kind::Quiet {
+        return quiet(x);
+    }
+    if x.kind == Kind::Infinite {
+        return if x.neg {
+            integer(false, 0)
+        } else {
+            infinity(false)
+        };
+    }
+    if x.coeff == 0 {
+        return integer(false, 1);
+    }
+    if x.wide().adjusted() > 4 {
+        return extreme(false, x.neg);
+    }
+    exponential(false, x.neg, scaled(Int::from(x.coeff), x.exp))
+}
+
+/// Check the logarithm's domain before reducing its mantissa.
+fn log(x: Decoded, base10: bool) -> Output {
+    if x.kind >= Kind::Quiet {
+        return quiet(x);
+    }
+    if x.kind == Kind::Finite && x.coeff == 0 {
+        return infinity(true);
+    }
+    if x.neg {
+        return INVALID;
+    }
+    if x.kind == Kind::Infinite {
+        return infinity(false);
+    }
+    let (neg, m) = logarithm(x, base10);
+    result(neg, m, 0)
+}
+
+/// Natural logarithm.
+pub(crate) fn ln(x: Decoded) -> Output {
+    log(x, false)
+}
+
+/// Base-ten logarithm.
+pub(crate) fn log10(x: Decoded) -> Output {
+    log(x, true)
+}
+
+/// Sine in radians.
+pub(crate) fn sin(x: Decoded) -> Output {
+    trig(Trig::Sin, x)
+}
+
+/// Cosine in radians.
+pub(crate) fn cos(x: Decoded) -> Output {
+    trig(Trig::Cos, x)
+}
+
+/// Tangent in radians.
+pub(crate) fn tan(x: Decoded) -> Output {
+    trig(Trig::Tan, x)
+}
+
+/// Inverse sine in radians.
+pub(crate) fn asin(x: Decoded) -> Output {
+    inverse(x, false)
+}
+
+/// Inverse cosine in radians.
+pub(crate) fn acos(x: Decoded) -> Output {
+    inverse(x, true)
+}
+
+/// Inverse tangent in radians.
+pub(crate) fn atan(x: Decoded) -> Output {
+    atan2(x, Decoded::finite(false, 1, 0))
 }

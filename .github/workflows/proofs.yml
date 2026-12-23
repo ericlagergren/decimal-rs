@@ -7,6 +7,10 @@ on:
     paths: ['src/**', 'proofs/**', 'Cargo.*', 'tools/prove.sh', '.github/workflows/proofs.yml']
 permissions:
   contents: read
+env:
+  CARGO_BUILD_WARNINGS: deny
+  RUSTFLAGS: "-D warnings"
+  RUSTDOCFLAGS: "-D warnings"
 jobs:
   verify:
     runs-on: ubuntu-latest

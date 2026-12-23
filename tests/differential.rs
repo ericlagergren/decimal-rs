@@ -92,7 +92,7 @@ fn trig() {
 #[test]
 #[ignore = "requires GCC BID data"]
 fn bid() {
-    use decimal::{Decimal32, Decimal64, Decimal128};
+    use decimal::{Decimal32, Decimal64, Decimal128, Dpd32, Dpd64, Dpd128};
     let mut n = 0;
     let mut errors = 0;
     for line in fs::read_to_string(env::var("BID").unwrap())
@@ -105,15 +105,15 @@ fn bid() {
             .map(|s| u128::from_str_radix(s, 16).unwrap())
             .collect::<Vec<_>>();
         macro_rules! check {
-            ($t:ty) => {{
-                let x = <$t>::from_bits(nums[0] as _);
-                let y = <$t>::from_bits(nums[1] as _);
+            ($t:ty, $read:ident, $write:ident) => {{
+                let x = <$t>::$read(nums[0] as _);
+                let y = <$t>::$read(nums[1] as _);
                 for (i, v) in [x + y, x - y, x * y, x / y].into_iter().enumerate() {
-                    let want = <$t>::from_bits(nums[i + 2] as _);
-                    if v.to_bits() != want.to_bits() {
+                    let want = nums[i + 2];
+                    if u128::from(v.$write()) != want {
                         errors += 1;
                         if errors < 30 {
-                            eprintln!("{width} {x} {i} {y} => {v} vs {want} {line}")
+                            eprintln!("{width} {x} {i} {y} => {v} vs BID {want:x} {line}")
                         }
                     }
                     n += 1
@@ -121,9 +121,18 @@ fn bid() {
             }};
         }
         match width {
-            "32" => check!(Decimal32),
-            "64" => check!(Decimal64),
-            "128" => check!(Decimal128),
+            "32" => {
+                check!(Decimal32, from_bits, to_bits);
+                check!(Dpd32, from_bid_bits, to_bid_bits);
+            }
+            "64" => {
+                check!(Decimal64, from_bits, to_bits);
+                check!(Dpd64, from_bid_bits, to_bid_bits);
+            }
+            "128" => {
+                check!(Decimal128, from_bits, to_bits);
+                check!(Dpd128, from_bid_bits, to_bid_bits);
+            }
             _ => panic!(),
         }
     }
@@ -215,7 +224,7 @@ fn fixed() {
 #[test]
 #[ignore = "requires generated mpmath data for representable inputs"]
 fn fixed_trig() {
-    use decimal::{DecimalMath, d32, d64, d128};
+    use decimal::{DecimalMath, Dpd32, Dpd64, Dpd128, d32, d64, d128};
 
     let mut n = 0;
     for line in fs::read_to_string(env::var("FIXED_TRIG").unwrap())
@@ -239,13 +248,22 @@ fn fixed_trig() {
             }};
         }
         match fields[1] {
-            "7" => check!(d32),
-            "16" => check!(d64),
-            "34" => check!(d128),
+            "7" => {
+                check!(d32);
+                check!(Dpd32);
+            }
+            "16" => {
+                check!(d64);
+                check!(Dpd64);
+            }
+            "34" => {
+                check!(d128);
+                check!(Dpd128);
+            }
             _ => panic!(),
         }
         n += 1;
     }
     assert!(n >= 960);
-    eprintln!("{n} fixed-width cases");
+    eprintln!("{n} fixed-width cases per encoding");
 }

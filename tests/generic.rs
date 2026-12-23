@@ -5,7 +5,8 @@ use core::{fmt::Debug, str::FromStr};
 #[cfg(feature = "alloc")]
 use decimal::{Context, Decimal, Rounding, Status};
 use decimal::{
-    ConversionError, DecimalMath, DotNetDecimal, Dpd, Fixed64, Fixed96, Fixed128, d32, d64, d128,
+    ConversionError, DecimalMath, DotNetDecimal, Dpd, Dpd32, Dpd64, Dpd128, Fixed64, Fixed96,
+    Fixed128, d32, d64, d128,
 };
 
 fn arithmetic<T>()
@@ -48,6 +49,9 @@ fn same_type_math() {
     arithmetic::<d32>();
     arithmetic::<d64>();
     arithmetic::<d128>();
+    arithmetic::<Dpd32>();
+    arithmetic::<Dpd64>();
+    arithmetic::<Dpd128>();
     arithmetic::<Fixed64<4>>();
     arithmetic::<Fixed96<8>>();
     arithmetic::<Fixed128<18>>();
@@ -61,6 +65,10 @@ fn mixed_operands() {
     let a = Fixed64::<2>::from_raw(300);
     let b = Dpd::<u32>::from_bid("4".parse().unwrap());
     let c = DotNetDecimal::new(false, 5, 0).unwrap();
+    assert_eq!(
+        ctx.fma(&b.numeric(), &d32::ONE, &Dpd128::ONE),
+        Decimal::from(5)
+    );
     assert_eq!(ctx.hypot(&a, &b), Decimal::from(5));
     assert_eq!(ctx.fma(&a, &b, &c), Decimal::from(17));
     assert_eq!(ctx.mul(&a, &b), Decimal::from(12));
@@ -140,6 +148,9 @@ fn floating_operators() {
     check!(d32);
     check!(d64);
     check!(d128);
+    check!(Dpd32);
+    check!(Dpd64);
+    check!(Dpd128);
 }
 
 #[test]

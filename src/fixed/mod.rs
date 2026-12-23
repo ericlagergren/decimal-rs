@@ -28,8 +28,8 @@ use core::{cmp::Ordering, fmt, str::FromStr};
 
 use crate::{
     ConversionError, Kind, Rounding,
-    bid::Decoded,
     bounded::{Value, Wide, ten},
+    interchange::Decoded,
     literal,
 };
 #[cfg(feature = "alloc")]

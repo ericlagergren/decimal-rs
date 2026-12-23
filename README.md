@@ -9,9 +9,9 @@ The crate forbids unsafe code.
 | Type | Storage | Arithmetic |
 | --- | --- | --- |
 | `Decimal` | Inline `u128` or heap-backed `BigUint` coefficient | General Decimal Arithmetic with a configurable context |
-| `Decimal32` | 4 bytes | 7 significant digits, adjusted Emax 96 |
-| `Decimal64` | 8 bytes | 16 significant digits, adjusted Emax 384 |
-| `Decimal128` | 16 bytes | 34 significant digits, adjusted Emax 6144 |
+| `Bid32`, `Dpd32` | 4 bytes | 7 significant digits, adjusted Emax 96 |
+| `Bid64`, `Dpd64` | 8 bytes | 16 significant digits, adjusted Emax 384 |
+| `Bid128`, `Dpd128` | 16 bytes | 34 significant digits, adjusted Emax 6144 |
 | `Fixed64<S>` | 8 bytes | Signed 64-bit coefficient, scale S |
 | `Fixed96<S>` | 12 bytes | Signed 96-bit coefficient, scale S |
 | `Fixed128<S>` | 16 bytes | Signed 128-bit coefficient, scale S |
@@ -19,7 +19,7 @@ The crate forbids unsafe code.
 
 Use `Fixed96<2>` for a twelve-byte integer number of cents. For data exchanged
 as four words with C# use `DotNetDecimal`. For IEEE decimal interchange use
-the numbered `Decimal` types. All fixed-width types use bounded storage for
+the numbered BID or DPD types. All fixed-width types use bounded storage for
 arithmetic, math, parsing and writing to a formatter. A caller that collects
 the output into a `String` still needs an allocator.
 
@@ -31,17 +31,18 @@ decimal = { git = "https://github.com/ericlagergren/decimal-rs" }
 ```
 
 The features are independent. Add `features = ["alloc"]` to use the examples
-that mention `Decimal` or `Context`. Use `["alloc", "serde"]` for string
-serialization of `Decimal`. Enable `std` to use the standard library.
+that mention `Decimal` or `Context`. Use `serde` for string serialization
+of floating-point values. Enable `std` to use the standard library.
 Cargo combines features across dependencies. Check `cargo tree -e features`
 if another dependency enables `alloc` in an embedded build.
 
 See the [operation matrix](SUPPORT.md) for the methods, traits, formats
 and rounding behavior of each type.
 
-The [BID](src/bid/mod.rs) types also have short names `d32`,
-`d64` and `d128`, available from `decimal::prelude`. Use
-[`Dpd`](src/dpd/mod.rs) for sign operations on raw DPD bits.
+The [BID](src/bid/mod.rs) and [DPD](src/dpd/mod.rs) types share the same
+numeric API and arithmetic kernels. `Decimal64`, `d64` and `Bid64` name the
+same type, and likewise at 32 and 128 bits. Choose the encoding used by
+your data, or compare the [paired benchmarks](comparison/interchange.md).
 
 ## Try it
 
@@ -129,7 +130,7 @@ fields and rounds directly to the destination format. Fixed-point products
 and fused sums use bounded integer intermediates. The elementary functions
 use a workspace with 110 fractional digits and a separate decimal exponent.
 Guard digits do not guarantee correct rounding for transcendental functions.
-`Dpd<T>` compares raw bits. Decode it for same-type arithmetic.
+`Dpd<T>` compares raw bits. Use `.numeric()` for arithmetic in DPD.
 
 ## Semantics
 
@@ -147,10 +148,11 @@ Guard digits do not guarantee correct rounding for transcendental functions.
   boundary. There is no process-global environment.
 - `Decimal` and IEEE types implement partial ordering. NaNs are unordered.
   `total_cmp` distinguishes negative zero, quantum, NaN kind and payload.
-- `Decimal64::to_bits()` and its siblings return BID words. Use the explicit
-  DPD methods for densely packed decimal. Specify byte order separately, for
-  example with `to_be_bytes()`. `Dpd<T>` preserves redundant bits during sign
-  operations. Decoding to an arithmetic value canonicalizes those bits.
+- `to_bits()` returns the original word, including redundant bits. Use
+  `to_bid_bits()` or `to_dpd_bits()` for canonical interchange, and
+  `to_be_bytes()` or `to_le_bytes()` to specify byte order. Use
+  `Bid64::from(x)` to convert a `Dpd64` value to BID and `Dpd64::from(y)`
+  for the reverse conversion.
 - Fixed-scale types use checked methods returning `Result`. Parsing rejects
   inexact conversions. Multiplication and division take a rounding direction.
   `DotNetDecimal` rounds to nearest even at the finest fitting scale when an
@@ -158,7 +160,8 @@ Guard digits do not guarantee correct rounding for transcendental functions.
   [Decimal.GetBits](https://learn.microsoft.com/dotnet/api/System.Decimal.GetBits).
 - `From<f64>` preserves the exact binary value. Parse `"0.1"` to express
   one tenth. `to_f64()` returns a binary64 and an exactness bit.
-- The optional `serde` feature reads and writes `Decimal` as a string.
+- The optional `serde` feature reads and writes IEEE values and, with
+  `alloc`, `Decimal` as strings.
   `Decimal::from_json` reads a raw JSON number, quoted decimal or null exactly.
   The `std` feature enables standard-library support in integer dependencies.
 

@@ -1,6 +1,6 @@
 //! Cross-check the bounded kernels against the arbitrary precision path.
 
-use decimal::{Context, DecimalMath, Rounding, d32, d64, d128};
+use decimal::{Context, DecimalMath, Dpd32, Dpd64, Dpd128, Rounding, d32, d64, d128};
 
 /// Generate reproducible raw encodings, including noncanonical coefficients.
 fn word(seed: &mut u128) -> u128 {
@@ -69,6 +69,9 @@ fn interchange() {
     check!(d32, DECIMAL32);
     check!(d64, DECIMAL64);
     check!(d128, DECIMAL128);
+    check!(Dpd32, DECIMAL32);
+    check!(Dpd64, DECIMAL64);
+    check!(Dpd128, DECIMAL128);
 }
 
 #[test]

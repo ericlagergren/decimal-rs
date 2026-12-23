@@ -11,7 +11,10 @@ use core::{
     str::FromStr,
 };
 
-use decimal::{DecimalMath, DotNetDecimal, Dpd, Fixed64, Fixed96, Fixed128, d32, d64, d128};
+use decimal::{
+    DecimalMath, DotNetDecimal, Dpd, Dpd32, Dpd64, Dpd128, Fixed64, Fixed96, Fixed128, d32, d64,
+    d128,
+};
 
 #[cfg(not(feature = "count"))]
 #[panic_handler]
@@ -21,6 +24,8 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     }
 }
 
+/// Write each fragment without collecting a string.
+#[derive(Debug)]
 struct Sink;
 
 impl Write for Sink {
@@ -30,6 +35,7 @@ impl Write for Sink {
     }
 }
 
+/// Instantiate every generic operation for one numeric type.
 fn exercise<T: DecimalMath + Display + FromStr>() {
     let (Ok(a), Ok(b)) = (
         black_box("0.5").parse::<T>(),
@@ -73,12 +79,27 @@ fn exercise<T: DecimalMath + Display + FromStr>() {
     }
 }
 
+/// Exercise all fixed-width representations without heap storage.
 // SAFETY: This standalone wasm executable defines its only entry point here.
 #[cfg_attr(not(feature = "count"), unsafe(no_mangle))]
 pub extern "C" fn exercise_decimals() {
+    #[cfg(feature = "serde")]
+    {
+        use serde::{
+            Deserialize,
+            de::value::{Error, StrDeserializer},
+        };
+
+        let s = StrDeserializer::<Error>::new(black_box("-123.4500"));
+        let _ = black_box(d64::deserialize(s));
+        let _ = black_box(Dpd64::deserialize(s));
+    }
     exercise::<d32>();
     exercise::<d64>();
     exercise::<d128>();
+    exercise::<Dpd32>();
+    exercise::<Dpd64>();
+    exercise::<Dpd128>();
     exercise::<Fixed64<2>>();
     exercise::<Fixed96<6>>();
     exercise::<Fixed128<18>>();
@@ -107,6 +128,12 @@ fn main() {
     let _ = black_box(a + b);
     let _ = black_box(a.try_add(&b));
     let _ = black_box(a.sqrt());
+    let p = black_box(Dpd128::from(a));
+    let q = black_box(Dpd128::from(b));
+    let _ = black_box(p + q);
+    let _ = black_box(p.try_add(&q));
+    let _ = black_box(p.sqrt());
+    let _ = black_box(p.mul_add(q, p));
     let x = black_box(Fixed128::<38>::from_raw(10i128.pow(38)));
     let _ = black_box(x.try_mul(&x));
     let _ = black_box(x.try_sqrt());

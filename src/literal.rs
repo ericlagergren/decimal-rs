@@ -4,25 +4,38 @@ use core::{fmt, fmt::Write};
 
 use crate::{
     Kind, ParseError, Rounding,
-    bid::Decoded,
     bounded::{Value, Wide},
+    interchange::Decoded,
 };
+
+/// Split off a sign and a possible special-value prefix. A failed
+/// UTF-8 boundary check leaves the text for the digit scanner to reject.
+pub(crate) fn prefix(s: &str) -> (bool, Kind, &str) {
+    let neg = s.starts_with('-');
+    let s = s.strip_prefix(['+', '-']).unwrap_or(s);
+    if s.eq_ignore_ascii_case("inf") || s.eq_ignore_ascii_case("infinity") {
+        return (neg, Kind::Infinite, "");
+    }
+    if let Some((tag, rest)) = s.split_at_checked(4)
+        && tag.eq_ignore_ascii_case("snan")
+    {
+        return (neg, Kind::Signaling, rest);
+    }
+    if let Some((tag, rest)) = s.split_at_checked(3)
+        && tag.eq_ignore_ascii_case("nan")
+    {
+        return (neg, Kind::Quiet, rest);
+    }
+    (neg, Kind::Finite, s)
+}
 
 /// Scan every byte, keeping only enough leading digits for any destination.
 /// Trailing discarded zeros still contribute to the preferred exponent.
 pub(crate) fn parse(s: &str) -> Result<(Kind, Value), ParseError> {
-    let neg = s.starts_with('-');
-    let s = s.strip_prefix(['+', '-']).unwrap_or(s);
-    if s.eq_ignore_ascii_case("inf") || s.eq_ignore_ascii_case("infinity") {
-        return Ok((Kind::Infinite, Value::new(neg, Wide::ZERO, 0)));
+    let (neg, kind, s) = prefix(s);
+    if kind == Kind::Infinite {
+        return Ok((kind, Value::new(neg, Wide::ZERO, 0)));
     }
-    let (kind, s) = if s.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("snan")) {
-        (Kind::Signaling, &s[4..])
-    } else if s.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("nan")) {
-        (Kind::Quiet, &s[3..])
-    } else {
-        (Kind::Finite, s)
-    };
     let mut point = false;
     let mut any = false;
     let mut n = 0;
@@ -44,7 +57,11 @@ pub(crate) fn parse(s: &str) -> Result<(Kind, Value), ParseError> {
             }
             b'.' if !point && kind == Kind::Finite => point = true,
             b'e' | b'E' if kind == Kind::Finite => {
-                let e = s[i + 1..].parse::<i64>().map_err(|_| ParseError)?;
+                let e = s
+                    .get(i + 1..)
+                    .ok_or(ParseError)?
+                    .parse::<i64>()
+                    .map_err(|_| ParseError)?;
                 exp = exp.checked_add(e).ok_or(ParseError)?;
                 break;
             }
@@ -109,10 +126,11 @@ pub(crate) fn display(x: Decoded, f: &mut fmt::Formatter<'_>, fixed: bool) -> fm
     let adjusted = e + d.len() as i64 - 1;
     if !fixed && precision.is_none() && (e > 0 || adjusted < -6) {
         let mut b = Buffer::default();
-        b.write_str(&d[..1])?;
-        if d.len() > 1 {
+        let (first, rest) = d.split_at_checked(1).ok_or(fmt::Error)?;
+        b.write_str(first)?;
+        if !rest.is_empty() {
             b.write_char('.')?;
-            b.write_str(&d[1..])?;
+            b.write_str(rest)?;
         }
         write!(b, "E{adjusted:+}")?;
         return f.pad_integral(!x.neg, "", b.text()?);
@@ -142,17 +160,19 @@ pub(crate) fn display(x: Decoded, f: &mut fmt::Formatter<'_>, fixed: bool) -> fm
     if f.sign_aware_zero_pad() {
         repeat(f, '0', pad)?;
     }
+    let (whole, rest) = d
+        .split_at_checked((pos.max(0) as usize).min(d.len()))
+        .ok_or(fmt::Error)?;
     if pos <= 0 {
         f.write_char('0')?;
     } else {
-        f.write_str(&d[..d.len().min(pos as usize)])?;
+        f.write_str(whole)?;
         repeat(f, '0', (pos as usize).saturating_sub(d.len()))?;
     }
     if fraction > 0 {
         f.write_char('.')?;
         let zeros = ((-pos).max(0) as usize).min(fraction);
         repeat(f, '0', zeros)?;
-        let rest = &d[(pos.max(0) as usize).min(d.len())..];
         f.write_str(rest)?;
         repeat(f, '0', fraction.saturating_sub(zeros + rest.len()))?;
     }
@@ -182,7 +202,7 @@ impl Default for Buffer {
 impl Buffer {
     /// Borrow the initialized bytes as a string.
     fn text(&self) -> Result<&str, fmt::Error> {
-        core::str::from_utf8(&self.bytes[..self.len]).map_err(|_| fmt::Error)
+        core::str::from_utf8(self.bytes.get(..self.len).ok_or(fmt::Error)?).map_err(|_| fmt::Error)
     }
 }
 

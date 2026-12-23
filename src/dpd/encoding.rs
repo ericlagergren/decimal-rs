@@ -24,6 +24,10 @@ const fn declet(n: u16) -> u16 {
 }
 
 /// Canonical declets indexed by three-digit integers.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "all table writes are checked at compile time"
+)]
 pub(crate) const ENCODE: [u16; 1000] = {
     let mut t = [0; 1000];
     let mut n = 0;
@@ -37,6 +41,10 @@ pub(crate) const ENCODE: [u16; 1000] = {
 /// Only 1,000 of the 1,024 bit patterns are canonical.
 /// For three large digits the top two bits are ignored. Fill
 /// all four encodings so decoding is a single lookup.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "all table writes are checked at compile time"
+)]
 pub(crate) const DECODE: [u16; 1024] = {
     let mut t = [0; 1024];
     let mut n = 0;

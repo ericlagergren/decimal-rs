@@ -2,6 +2,10 @@ name: Rust
 on: [push, pull_request]
 permissions:
   contents: read
+env:
+  CARGO_BUILD_WARNINGS: deny
+  RUSTFLAGS: "-D warnings"
+  RUSTDOCFLAGS: "-D warnings"
 jobs:
   test:
     strategy:
@@ -16,9 +20,9 @@ jobs:
       - run: cargo test --locked --features std
       - run: cargo test --locked --features alloc,serde
       - run: cargo test --locked --all-features
-      - run: cargo check --locked --features serde
-      - run: cargo check --locked --features std,serde
-      - run: cargo check --locked --features std,alloc
+      - run: cargo test --locked --features serde
+      - run: cargo test --locked --features std,serde
+      - run: cargo test --locked --features std,alloc
   checks:
     runs-on: ubuntu-latest
     steps:
@@ -48,18 +52,27 @@ jobs:
             fi
           done
       - run: cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
-      - run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
+      - name: Lint each combination without workspace feature unification
+        run: |
+          for features in "" alloc std serde alloc,std alloc,serde std,serde alloc,std,serde; do
+            cargo clippy --locked -p decimal --all-targets --no-default-features --features "$features" -- -D warnings
+          done
+      - name: Lint standalone client configurations
+        run: |
+          cargo clippy --locked --manifest-path tools/noalloc/Cargo.toml --release --target wasm32-unknown-unknown -- -D warnings
+          cargo clippy --locked --manifest-path tools/noalloc/Cargo.toml --release --features serde --target wasm32-unknown-unknown -- -D warnings
+          cargo clippy --locked --manifest-path tools/noalloc/Cargo.toml --release --features count -- -D warnings
       - name: Link the default build without std or an allocator
         run: |
           cargo build --manifest-path tools/noalloc/Cargo.toml --locked --release --target wasm32-unknown-unknown
+          cargo build --manifest-path tools/noalloc/Cargo.toml --locked --release --features serde --target wasm32-unknown-unknown
           cargo +"$(cat rust-nightly.txt)" fmt --manifest-path tools/noalloc/Cargo.toml --check
       - name: Check fixed-width allocation counts with arbitrary precision enabled
         run: cargo run --locked --release --manifest-path tools/noalloc/Cargo.toml --features count
       - run: cargo test --locked --release --features alloc --test bounded
       - run: cargo check --locked --all-features --target aarch64-apple-darwin
+      - run: cargo doc --locked --no-deps
       - run: cargo doc --locked --no-deps --all-features
-        env:
-          RUSTDOCFLAGS: -D warnings
   conformance:
     runs-on: ubuntu-latest
     steps:

@@ -6,8 +6,8 @@ use core::{cmp::Ordering, fmt, ops, str::FromStr};
 use super::rescale;
 use crate::{
     ConversionError, Kind, Rounding,
-    bid::Decoded,
     bounded::{Value, Wide, ten},
+    interchange::Decoded,
     literal,
 };
 #[cfg(feature = "alloc")]

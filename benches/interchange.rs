@@ -1,0 +1,105 @@
+//! Paired BID and DPD timings with equal inputs and result-bit checks.
+
+use std::{hint::black_box, time::Instant};
+
+use decimal::{Bid32, Bid64, Bid128, DecimalMath, Dpd32, Dpd64, Dpd128};
+
+/// Double the batch size until timing overhead is small. Return the
+/// iterations and elapsed nanoseconds of the last batch only.
+fn sample<T>(f: impl Fn() -> T) -> (u64, u128) {
+    let mut n = 128;
+    loop {
+        let start = Instant::now();
+        for _ in 0..n {
+            black_box(f());
+        }
+        let ns = start.elapsed().as_nanos();
+        if ns >= 3_000_000 {
+            return (n, ns);
+        }
+        n *= 2;
+    }
+}
+
+/// Alternate execution order to distribute clock and load changes.
+fn paired<B, D>(label: &str, bid: impl Fn() -> B, dpd: impl Fn() -> D) {
+    for i in 0..16 {
+        let ((bn, bt), (dn, dt)) = if i % 2 == 0 {
+            (sample(&bid), sample(&dpd))
+        } else {
+            let d = sample(&dpd);
+            (sample(&bid), d)
+        };
+        println!("{label},{i},{bn},{bt},{dn},{dt}");
+    }
+}
+
+/// Time the same expression at each encoding. Decimal inputs are
+/// parsed independently. No transcoding takes place in the timed loop.
+macro_rules! width {
+    ($bid:ty, $dpd:ty, $full:literal, $rhs:literal) => {{
+        let bits = size_of::<$bid>() * 8;
+        for (case, a, b) in [("short", "123.45", "2.50"), ("full", $full, $rhs)] {
+            let (x, y) = (a.parse::<$bid>()?, b.parse::<$bid>()?);
+            let (p, q) = (a.parse::<$dpd>()?, b.parse::<$dpd>()?);
+            assert_eq!(x.to_bid_bits(), p.to_bid_bits());
+            assert_eq!(y.to_bid_bits(), q.to_bid_bits());
+            macro_rules! compare {
+                ($op:literal, $left:expr, $right:expr) => {{
+                    let label = format!("{bits},{case},{}", $op);
+                    let bid = || $left;
+                    let dpd = || $right;
+                    assert_eq!(bid().to_bid_bits(), dpd().to_bid_bits(), "{label}");
+                    paired(&label, bid, dpd);
+                }};
+            }
+            compare!(
+                "add",
+                black_box(x) + black_box(y),
+                black_box(p) + black_box(q)
+            );
+            compare!(
+                "mul",
+                black_box(x) * black_box(y),
+                black_box(p) * black_box(q)
+            );
+            compare!(
+                "div",
+                black_box(x) / black_box(y),
+                black_box(p) / black_box(q)
+            );
+            compare!(
+                "rem",
+                black_box(x) % black_box(y),
+                black_box(p) % black_box(q)
+            );
+            compare!(
+                "fma",
+                black_box(x).mul_add(black_box(y), black_box(x)),
+                black_box(p).mul_add(black_box(q), black_box(p))
+            );
+            compare!("sqrt", black_box(x).sqrt(), black_box(p).sqrt());
+            let bid = || black_box(x).try_sqrt();
+            let dpd = || black_box(p).try_sqrt();
+            assert_eq!(bid()?.to_bid_bits(), dpd()?.to_bid_bits());
+            paired(&format!("{bits},{case},generic_sqrt"), bid, dpd);
+            let bid = || black_box(x).try_sin();
+            let dpd = || black_box(p).try_sin();
+            assert_eq!(bid()?.to_bid_bits(), dpd()?.to_bid_bits());
+            paired(&format!("{bits},{case},sin"), bid, dpd);
+        }
+    }};
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    println!("bits,case,operation,round,bid_iterations,bid_ns,dpd_iterations,dpd_ns");
+    width!(Bid32, Dpd32, "9.876543", "1.234567");
+    width!(Bid64, Dpd64, "9.876543210987654", "1.234567890123456");
+    width!(
+        Bid128,
+        Dpd128,
+        "9.876543210987654321098765432109876",
+        "1.234567890123456789012345678901234"
+    );
+    Ok(())
+}

@@ -18,6 +18,10 @@ pub(crate) enum Coeff {
 }
 
 /// All powers of ten representable as unsigned 128-bit integers.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "the compiler evaluates the entire table at build time"
+)]
 pub(crate) const POW10: [u128; 39] = {
     let mut p = [1; 39];
     let mut i = 1;
@@ -30,6 +34,10 @@ pub(crate) const POW10: [u128; 39] = {
 
 /// Count decimal digits, treating zero as a single digit.
 #[inline]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "the bit length is at most 128, giving k <= 38"
+)]
 pub(crate) const fn compact_digits(v: u128) -> usize {
     // Estimate the decimal length from the binary length, then
     // correct against a single power of ten. As in rdfp, setting
@@ -41,8 +49,8 @@ pub(crate) const fn compact_digits(v: u128) -> usize {
 
 /// Compute an exact power of ten for a bounded digit count.
 pub(crate) fn ten(n: usize) -> BigUint {
-    if n < 39 {
-        return POW10[n].into();
+    if let Some(&v) = POW10.get(n) {
+        return v.into();
     }
 
     // Avoid repeated general-purpose exponentiation by squaring for 2^n.
@@ -236,7 +244,7 @@ impl Coeff {
                 let mut left = n;
                 while left > 0 {
                     let step = left.min(block);
-                    let k = POW10[step];
+                    let Some(&k) = POW10.get(step) else { break };
                     let Some(v) = r.checked_mul(k) else { break };
                     let Some(next) = q.checked_mul(k).and_then(|x| x.checked_add(v / d)) else {
                         break;
@@ -275,9 +283,8 @@ impl Coeff {
         if n > digits {
             return (Small(0), sticky || *self != Small(0), Ordering::Less);
         }
-        let (q, nonzero, half) = match self {
-            Small(x) if n < 39 => {
-                let d = POW10[n as usize];
+        let (q, nonzero, half) = match (self, POW10.get(n as usize)) {
+            (Small(x), Some(&d)) => {
                 let r = x % d;
                 (Small(x / d), r != 0, r.cmp(&(d / 2)))
             }

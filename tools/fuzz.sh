@@ -14,7 +14,9 @@ fi
   unzip -q ref.zip
 )
 src=$dir/decNumber
-gcc -std=c11 -O2 -DDECNUMDIGITS=256 -I"$src" tools/decnumber.c "$src"/{decNumber,decContext}.c -lm -o "$dir/ref"
+# Apply the project lint policy to the drivers separately from decNumber.
+gcc -std=c11 -O2 -Wall -Wextra -Werror -DDECNUMDIGITS=256 -I"$src" -c tools/decnumber.c -o "$dir/ref.o"
+gcc -std=c11 -O2 -DDECNUMDIGITS=256 "$dir/ref.o" "$src"/{decNumber,decContext}.c -lm -o "$dir/ref"
 seed=${1:-7219}
 count=${2:-24000}
 echo "decNumber 3.68 profile=${PROFILE:-bounded} seed=$seed cases=$count"
@@ -28,7 +30,8 @@ else
   python3 tools/triage.py "$dir/generated.decTest" "$dir/log"
 fi
 
-gcc -std=gnu11 -O2 -I"$src" tools/dpd.c \
+gcc -std=gnu11 -O2 -Wall -Wextra -Werror -I"$src" -c tools/dpd.c -o "$dir/dpd.o"
+gcc -std=gnu11 -O2 "$dir/dpd.o" \
   "$src"/{decimal32,decimal64,decimal128,decNumber,decContext}.c -o "$dir/dpd"
 "$dir/dpd" > "$dir/words"
 DPD="$dir/words" cargo test --locked --release --test dpd -- --ignored --nocapture

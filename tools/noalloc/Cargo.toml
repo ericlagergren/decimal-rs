@@ -9,10 +9,13 @@ publish = false
 [dependencies]
 # Exercise the published defaults so accidentally enabling alloc breaks the link.
 decimal = { path = "../.." }
+serde = { version = "1", default-features = false, optional = true }
 
 [profile.release]
 panic = "abort"
 
 [features]
+# Exercise direct deserialization from borrowed input.
+serde = ["decimal/serde", "dep:serde"]
 # Run the same operations under a counting allocator on the host.
 count = ["decimal/alloc"]

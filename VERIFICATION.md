@@ -36,7 +36,8 @@ directly, set `DEC_TEST_DIR` to its extracted directory and omit `PINNED_DEC_TES
 | Python decimal, generated operands | 19,855 | All text and Rounded/Inexact flags matched |
 | Python decimal, Go-generated operands | 12,500 | All text and Rounded/Inexact flags matched |
 | Go decimal, same operands as previous row | 12,500 | All values and tested flags agreed, two scale differences |
-| GCC 14.2 decimal floating point | 36,000 | All result words identical |
+| GCC 14.2 decimal floating point | 36,000 per encoding | Both BID and DPD matched the reference BID words |
+| mpmath, fixed-width trigonometry | 1,154 per encoding | Both encodings matched |
 | Python Fraction | 80,000 | All checked fixed results and overflows agreed |
 | mpmath | 1,520 | All rounded trigonometric values matched |
 
@@ -206,7 +207,8 @@ a time through all 1,024 patterns in each of 2, 5 and 11 positions. The
 exponent continuation alternates between all zeros and all ones.
 
 All 1,179,648 comparisons matched the canonical DPD word and the BID encoding
-of the reference text. Some inputs repeat. This sweep does not exercise all
+of the reference text. Each case checks the numeric DPD type, including
+parsing the reference text, and the raw word wrapper. Some inputs repeat. This sweep does not exercise all
 combinations of multiple declets. For two decimal128 patterns with reserved
 bits set, decNumber prints a zero signaling NaN payload as `sNaN0` while
 this crate omits the zero. The comparison preserves the sign, NaN kind and

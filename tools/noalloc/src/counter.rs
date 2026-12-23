@@ -13,6 +13,8 @@ pub(super) fn calls() -> usize {
     CALLS.load(Ordering::Relaxed)
 }
 
+/// Forward allocation requests to the system allocator and count them.
+#[derive(Debug)]
 struct Counter;
 
 #[global_allocator]

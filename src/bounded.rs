@@ -6,7 +6,7 @@ use core::cmp::Ordering;
 
 pub(crate) use ruint::aliases::U512 as Wide;
 
-use crate::{ConversionError, Kind, Rounding, bid::Decoded};
+use crate::{ConversionError, Kind, Rounding, interchange::Decoded};
 
 /// Magnitude, sign and quantum before rounding to the destination.
 #[derive(Clone, Copy, Debug)]

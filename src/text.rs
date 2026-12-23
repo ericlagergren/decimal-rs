@@ -1,4 +1,4 @@
-//! Decimal literals, formatting and string serialization.
+//! Decimal literals, formatting and JSON input.
 
 use alloc::{
     string::{String, ToString},
@@ -15,18 +15,10 @@ impl FromStr for Decimal {
     type Err = ParseError;
 
     fn from_str(s: &str) -> Result<Self, ParseError> {
-        let neg = s.starts_with('-');
-        let s = s.strip_prefix(['+', '-']).unwrap_or(s);
-        if s.eq_ignore_ascii_case("inf") || s.eq_ignore_ascii_case("infinity") {
+        let (neg, kind, s) = crate::literal::prefix(s);
+        if kind == Kind::Infinite {
             return Ok(Self::INFINITY.with_sign(neg));
         }
-        let (kind, s) = if s.get(..4).is_some_and(|t| t.eq_ignore_ascii_case("snan")) {
-            (Kind::Signaling, &s[4..])
-        } else if s.get(..3).is_some_and(|t| t.eq_ignore_ascii_case("nan")) {
-            (Kind::Quiet, &s[3..])
-        } else {
-            (Kind::Finite, s)
-        };
         let mut point = None;
         let mut count = 0usize;
         // Accumulate in a word while scanning. On overflow
@@ -43,7 +35,11 @@ impl FromStr for Decimal {
                 }
                 b'.' if kind == Kind::Finite && point.is_none() => point = Some(count),
                 b'e' | b'E' if kind == Kind::Finite => {
-                    exponent = s[i + 1..].parse().map_err(|_| ParseError)?;
+                    exponent = s
+                        .get(i + 1..)
+                        .ok_or(ParseError)?
+                        .parse()
+                        .map_err(|_| ParseError)?;
                     break;
                 }
                 _ => return Err(ParseError),
@@ -209,21 +205,6 @@ impl fmt::UpperExp for Decimal {
     }
 }
 
-#[cfg(feature = "serde")]
-impl serde::Serialize for Decimal {
-    fn serialize<T: serde::Serializer>(&self, s: T) -> Result<T::Ok, T::Error> {
-        s.collect_str(self)
-    }
-}
-
-#[cfg(feature = "serde")]
-impl<'de> serde::Deserialize<'de> for Decimal {
-    fn deserialize<T: serde::Deserializer<'de>>(d: T) -> Result<Self, T::Error> {
-        let s = <String as serde::Deserialize>::deserialize(d)?;
-        s.parse().map_err(serde::de::Error::custom)
-    }
-}
-
 impl Decimal {
     /// Reads a single JSON number or quoted decimal string, preserving every digit.
     /// JSON null maps to None. No intermediate binary floating-point value is used.
@@ -277,7 +258,7 @@ impl Decimal {
         let unsigned = text.strip_prefix('-').unwrap_or(text);
         let bytes = unsigned.as_bytes();
         if !bytes.first().is_some_and(u8::is_ascii_digit)
-            || bytes[0] == b'0' && bytes.get(1).is_some_and(u8::is_ascii_digit)
+            || bytes.first() == Some(&b'0') && bytes.get(1).is_some_and(u8::is_ascii_digit)
             || unsigned
                 .find('.')
                 .is_some_and(|i| !bytes.get(i + 1).is_some_and(u8::is_ascii_digit))

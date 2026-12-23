@@ -7,12 +7,12 @@ The default build uses `core` and fixed-size integer storage. The two opt-ins
 
 | Features | Available API |
 |---|---|
-| None | All seven fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
+| None | All ten fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
 | `std` | Same numeric types with standard library support |
 | `alloc` | Adds `Decimal`, `Context`, arbitrary-precision conversions and series, still usable with `no_std` |
 | `alloc, std` | Also enables standard library support in the arbitrary-precision integer dependencies |
-| `alloc, serde` | Adds string serialization and deserialization for `Decimal`. Works with or without `std` |
-| `serde` without `alloc` | No decimal serialization implementations. No fixed type implements Serde yet |
+| `alloc, serde` | String serialization for all six IEEE types and `Decimal` |
+| `serde` without `alloc` | String serialization for all six IEEE types, independent of `std` |
 
 Cargo unifies features across dependents. The benchmark comparison package
 requests `alloc`. Use the [standalone client](tools/noalloc) to check the
@@ -22,18 +22,18 @@ default dependency independently of other workspace packages.
 
 | Type | Representation | Arithmetic entry points | Ordering and hashing |
 |---|---|---|---|
-| `Decimal32` / `d32` | BID, 7 digits, normal adjusted exponent −95…96 | Operators, explicit rounding, generic math | Partial, `total_cmp` |
-| `Decimal64` / `d64` | BID, 16 digits, −383…384 | Same as d32 | Partial, `total_cmp` |
-| `Decimal128` / `d128` | BID, 34 digits, −6143…6144 | Same as d32 | Partial, `total_cmp` |
+| `Bid32` (`Decimal32`, `d32`), `Dpd32` | BID or DPD, 7 digits, normal adjusted exponent −95…96 | Operators, explicit rounding, generic math | Partial, `total_cmp` |
+| `Bid64` (`Decimal64`, `d64`), `Dpd64` | BID or DPD, 16 digits, −383…384 | Same as d32 | Partial, `total_cmp` |
+| `Bid128` (`Decimal128`, `d128`), `Dpd128` | BID or DPD, 34 digits, −6143…6144 | Same as d32 | Partial, `total_cmp` |
 | `Fixed64<S>` | Signed 64-bit coefficient × 10⁻ˢ | Checked methods, generic math | `Eq`, `Ord`, `Hash` |
 | `Fixed96<S>` | Signed 96-bit coefficient × 10⁻ˢ | Same as Fixed64 | `Eq`, `Ord`, `Hash` |
 | `Fixed128<S>` | Signed 128-bit coefficient × 10⁻ˢ | Same as Fixed64 | `Eq`, `Ord`, `Hash` |
 | `DotNetDecimal` | 96-bit magnitude, separate sign, scale 0…28 in four words | Checked methods, unary `-`, generic math | Numeric `Eq` and `Ord`, no `Hash` |
 | `Decimal` (alloc) | Inline `u128` or `BigUint`, signed exponent | Operators, generic math, configurable `Context` | Partial, `total_cmp`, `total_cmp_abs` |
 
-All eight implement `Clone`, `Debug`, `Default`, `PartialEq`, `PartialOrd`,
+All eleven implement `Clone`, `Debug`, `Default`, `PartialEq`, `PartialOrd`,
 `FromStr`, `Display`, [`DecimalOperand` and `DecimalMath`](src/number.rs).
-The seven fixed-width numeric types are also `Copy`. Only `Decimal` implements
+The ten fixed-width numeric types are also `Copy`. Only `Decimal` implements
 `LowerExp` and `UpperExp`.
 
 ## Shared arithmetic
@@ -77,19 +77,20 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
 
 ## Operators, rounding and formats
 
-- [Floating-point operators](src/operators.rs) on `Decimal` and the three
-  BID types cover `+`, `-`, `*`, `/`, `%`, unary negation, the five compound
+- [Floating-point operators](src/operators.rs) on `Decimal` and the six
+  IEEE types cover `+`, `-`, `*`, `/`, `%`, unary negation, the five compound
   assignments, `Sum` and `Product`, including borrowed inputs. There are no
-  mixed-type operator overloads. All four support signed zero, infinities,
+  mixed-type operator overloads. All seven support signed zero, infinities,
   quiet and signaling NaNs, `abs`, `copy_sign`, `with_sign`, `is_sign_negative`,
   `is_finite`, `is_infinite`, `is_zero`, `is_nan` and `is_signaling`.
-- [BID](src/bid/mod.rs) operators use the format precision and nearest-even
+- [BID and DPD](src/interchange/mod.rs) operators use the format precision and nearest-even
   rounding. Inherent `sqrt` and `mul_add` return the same type. Only
   `add_round`, `sub_round`, `mul_round`, `div_round` and `mul_add_round`
   expose a rounding mode and return `(Self, Status)` for arithmetic.
   There is no corresponding flag-returning API for square root, remainder
   or transcendentals. Parsing rounds to nearest even. Raw access includes
-  `from_bits`, `to_bits`, big- and little-endian bytes, `from_dpd_bits`,
+  `from_bits`, `to_bits`, big- and little-endian bytes,
+  `from_bid_bits`, `to_bid_bits`, `from_dpd_bits`,
   `to_dpd_bits`, `canonical` and `is_canonical`.
 - [Signed fixed point](src/fixed/mod.rs) uses `S: u8`, `SCALE`, `from_raw`
   and `raw`. Fixed96 checks that the supplied `i128` fits. All three have
@@ -106,8 +107,8 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   `DecimalOperand` and raw equality. It supports `from_bits`, `to_bits`,
   endian byte conversions, `from_bid`, `decode`, `canonical`, `is_canonical`,
   `with_sign`, `is_sign_negative` and unary negation. Sign changes preserve
-  redundant encodings. Decode to the matching BID type for numerical
-  comparison, text or arithmetic.
+  redundant encodings. Call `numeric()` to keep the same DPD bits with
+  numeric semantics, or `decode()` to convert to canonical BID.
 
 [Rounding](src/midpoint.rs) has eight modes, `HalfEven`, `HalfUp`, `HalfDown`,
 `Down`, `Up`, `Ceiling`, `Floor` and `ZeroFiveUp`.
@@ -146,8 +147,8 @@ exact `From<f32>` and `From<f64>`, `to_f64` with an exactness indicator,
 `compose` and `decompose` with `Parts`, `to_engineering_string`, `from_json`
 and `postgres_text`. The JSON reader is independent of Serde.
 
-All seven fixed-width numeric types support `From<T> for Decimal`,
-`TryFrom<&Decimal>` and `round_from` with a rounding mode. BID types
+All ten fixed-width numeric types support `From<T> for Decimal`,
+`TryFrom<&Decimal>` and `round_from` with a rounding mode. BID and DPD types
 also provide `to_decimal` and return flags from `round_from`.
 
 ## Verification boundaries

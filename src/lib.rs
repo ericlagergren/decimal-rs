@@ -1,15 +1,17 @@
 //! Fixed-point and IEEE decimal arithmetic without a heap dependency.
 //!
 //! The default build uses only `core`. [`DecimalMath`] works
-//! on [`d32`], [`d64`], [`d128`], [`Fixed64`], [`Fixed96`], [`Fixed128`] and
+//! on [`Bid32`], [`Bid64`], [`Bid128`], [`Dpd32`], [`Dpd64`], [`Dpd128`],
+//! [`Fixed64`], [`Fixed96`], [`Fixed128`] and
 //! [`DotNetDecimal`]. Use [`Dpd`] to preserve raw densely packed encodings.
 //! Enable `alloc` for arbitrary precision and contexts. Enable `std` separately
-//! for standard library support. The `serde` implementations for `Decimal`
-//! require both `alloc` and `serde`.
+//! for standard library support. Enable `serde` for string serialization
+//! of IEEE values and, with `alloc`, `Decimal`.
 //!
 #![cfg_attr(feature = "alloc", doc = include_str!("arbitrary.md"))]
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![deny(
+    clippy::indexing_slicing,
     clippy::missing_const_for_fn,
     clippy::missing_docs_in_private_items,
     clippy::missing_errors_doc,
@@ -23,6 +25,7 @@ extern crate alloc;
 mod bounded;
 mod elementary;
 mod errors;
+mod interchange;
 mod literal;
 
 #[cfg(feature = "alloc")]
@@ -43,6 +46,8 @@ mod math;
 mod midpoint;
 mod number;
 mod operators;
+#[cfg(feature = "serde")]
+mod serialization;
 #[cfg(feature = "alloc")]
 mod series;
 #[cfg(feature = "alloc")]
@@ -61,7 +66,7 @@ pub use Decimal64 as d64;
 /// Short name for [`Decimal128`].
 pub use Decimal128 as d128;
 #[doc(inline)]
-pub use bid::{Decimal32, Decimal64, Decimal128};
+pub use bid::{Bid32, Bid64, Bid128, Decimal32, Decimal64, Decimal128};
 #[cfg(feature = "alloc")]
 use coeff::Coeff::{self, Small};
 #[cfg(feature = "alloc")]
@@ -69,7 +74,7 @@ pub use context::{Context, InvalidContext};
 #[cfg(feature = "alloc")]
 pub use convert::Parts;
 #[doc(inline)]
-pub use dpd::Dpd;
+pub use dpd::{Dpd, Dpd32, Dpd64, Dpd128};
 pub use errors::{ConversionError, ParseError};
 pub use fixed::{DotNetDecimal, Fixed64, Fixed96, Fixed128};
 pub use midpoint::Rounding;
@@ -84,9 +89,12 @@ pub use status::Status;
 
 /// Commonly used decimal types and context settings.
 pub mod prelude {
+    pub use crate::{
+        Bid32, Bid64, Bid128, DecimalMath, DecimalOperand, Dpd32, Dpd64, Dpd128, Rounding, Status,
+        d32, d64, d128,
+    };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};
-    pub use crate::{DecimalMath, DecimalOperand, Rounding, Status, d32, d64, d128};
 }
 
 #[cfg(feature = "alloc")]

@@ -5,15 +5,15 @@
   signed exponent. Use [`Context`] to control rounding and inspect
   arithmetic conditions.
 - [`d32`], [`d64`] and [`d128`] are IEEE decimal interchange
-  values. Their native encoding is [BID][bid]. [`Dpd`] preserves
-  the raw bits of a densely packed decimal.
+  values in [BID][bid] encoding. [`Dpd32`], [`Dpd64`] and [`Dpd128`]
+  have the same arithmetic in densely packed decimal encoding.
 - [`Fixed64`], [`Fixed96`] and [`Fixed128`] have a signed
   coefficient and a compile-time scale. [`DotNetDecimal`] stores
   a variable scale and a separate sign bit.
 
 For generic code, [`DecimalMath`] returns the input type and
 [`DecimalOperand`] lets a context combine different representations.
-Computations on raw [`Dpd`] words decode them to numerical values.
+Use `numeric()` on a raw [`Dpd`] word to keep the bits for arithmetic.
 
 # Precision
 
@@ -42,7 +42,7 @@ final value fits in a word. Enabling this feature leaves fixed-width
 arithmetic on its bounded implementation.
 
 - `std` enables standard library support in the enabled integer dependencies.
-- `serde` serializes [`Decimal`] as a string, preserving signed
+- `serde` serializes IEEE values and [`Decimal`] as strings, preserving signed
   zero, the exponent and diagnostic digits.
 
 # Rounding guarantees
