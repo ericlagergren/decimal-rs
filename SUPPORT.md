@@ -9,7 +9,7 @@ The default build uses `core` and fixed-size integer storage. The two opt-ins
 |---|---|
 | None | All twenty-one fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
 | `std` | Same numeric types with standard library support |
-| `alloc` | Adds `Decimal`, `Context`, arbitrary-precision conversions and series, still usable with `no_std` |
+| `alloc` | Adds `Decimal`, `Context`, arbitrary-precision conversions and series, and adaptive decimal256 exact reductions. Works with `no_std` |
 | `alloc, std` | Also enables standard library support in the arbitrary-precision integer dependencies |
 | `alloc, serde` | String serialization for all twenty-two numeric types |
 | `serde` without `alloc` | String serialization for all twenty-one fixed-width numeric types |
@@ -335,10 +335,19 @@ through 1572795. The fixed-size trigonometric reduction table cannot cover
 that entire range. Radian methods report `INSUFFICIENT_STORAGE` if the
 required reciprocal digits are unavailable or the rounding is undecidable.
 
-Only exact reductions reserve bins across that range. `ExactSum<Bid256>`
-uses 174768 eight-byte bins and `ExactDot<Bid256>` uses 349535, with the
-same capacities for DPD. Allow stack space for copies, particularly in
-debug builds. Ordinary arithmetic needs neither of these accumulators.
+For `ExactSum` and `ExactDot` on either decimal256 encoding, the
+`alloc` feature selects a 24-bin inline buffer. The first nonzero input
+positions that buffer anywhere in the exponent range. A wider span
+grows the buffer on the heap. Empty inputs, zeros and repeated terms
+at one exponent need no allocation. Cloning a heap-backed accumulator
+also copies its buffer. A failed reservation during insertion or merge
+returns `ConversionError::Range` before changing the accumulator.
+
+Without `alloc`, decimal256 keeps the full capacity inline. Allow space
+for 174,768 eight-byte bins for sums (1.33 MiB) or 349,535 for dot
+products (2.67 MiB), plus metadata and any compiler-generated copies.
+Those bin counts also bound the length of each heap buffer with `alloc`.
+Scalar arithmetic and all smaller reduction layouts remain inline.
 
 ## Closed intervals
 
