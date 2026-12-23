@@ -1,0 +1,54 @@
+//! Finite paths that retain a full coefficient until the final rounding.
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::{SpecNeg, SpecOrd, proof, verus_spec};
+
+use super::encoding::{Decoded as Word, Format};
+use crate::{Rounding, Status, bounded::Value};
+#[cfg(verus_keep_ghost)]
+use crate::{contract, term_math as math};
+
+impl Format {
+    /// A compact intermediate has no implicit tail.
+    #[inline]
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        requires contract::format(self), -2500000000 <= e <= 2500000000,
+    ))]
+    pub(super) fn round_exact(self, neg: bool, m: u128, e: i64, r: Rounding) -> (Word, Status) {
+        let z = Word::finite(neg, m, e).wide();
+        #[cfg(verus_keep_ghost)]
+        proof! { math::ready(self,z,79); }
+        self.round(z, r)
+    }
+
+    /// Add after folding subtraction into the second sign.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        requires contract::format(self), math::operand(a), math::operand(b),
+    ))]
+    pub(super) fn round_sum(self, a: Word, b: Word, floor: bool, r: Rounding) -> (Word, Status) {
+        let z = a.wide().sum(b.wide(), floor);
+        #[cfg(verus_keep_ghost)]
+        proof! { math::ready(self,z,79); }
+        self.round(z, r)
+    }
+
+    /// Fuse the optional addend before rounding the product.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        requires contract::format(self), math::operand(a), math::operand(b),
+            c.is_some() ==> math::operand(c.unwrap()),
+    ))]
+    pub(super) fn round_product(
+        self,
+        a: Word,
+        b: Word,
+        c: Option<Word>,
+        r: Rounding,
+    ) -> (Word, Status) {
+        let mut z = Value::product(a, b);
+        if let Some(c) = c {
+            z = z.sum(c.wide(), matches!(r, Rounding::Floor));
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! { math::ready(self,z,79); }
+        self.round(z, r)
+    }
+}

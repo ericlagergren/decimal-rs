@@ -26,7 +26,7 @@ impl Value {
     #[cfg_attr(verus_keep_ghost, verus_spec(z =>
         ensures n >= 0 ==> cut(high(self.m.a,0), self.tail, n as nat, high(z.0.a,0), z.1, z.2),
     ))]
-    pub(crate) fn cut(self, n: i64) -> (Wide, bool, Ordering) {
+    pub(crate) const fn cut(self, n: i64) -> (Wide, bool, Ordering) {
         let (q, lost, side) = limbs::cut(self.m.into_limbs(), n, self.tail);
         (Wide::from_limbs(q), lost, side)
     }
@@ -37,7 +37,7 @@ impl Value {
         requires n >= 0, high(self.m.a,0) / pow(10,n as nat) <= u128::MAX,
         ensures cut(high(self.m.a,0), self.tail, n as nat, z.0 as vstd::prelude::int, z.1, z.2),
     ))]
-    pub(crate) fn cut_significand(self, n: i64) -> (u128, bool, Ordering) {
+    pub(crate) const fn cut_significand(self, n: i64) -> (u128, bool, Ordering) {
         let (q, lost, half) = self.cut(n);
         (limbs::low(q.into_limbs()), lost, half)
     }
@@ -61,7 +61,7 @@ impl Value {
             z.0 == if q > u128::MAX { None } else { Some(q as u128) }
         }),
     ))]
-    pub(crate) fn cut_word(self, n: i64) -> (Option<u128>, bool, Ordering) {
+    pub(crate) const fn cut_word(self, n: i64) -> (Option<u128>, bool, Ordering) {
         let (q, lost, half) = self.cut(n);
         (limbs::narrow(q.into_limbs()), lost, half)
     }

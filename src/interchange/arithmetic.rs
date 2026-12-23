@@ -88,7 +88,7 @@ impl Format {
                     if let Some(result) = self.reduce_sum(neg, m, y.exp, r) {
                         return result;
                     }
-                    return self.round(Value::new(neg, Wide::from(m), y.exp), r);
+                    return self.round_exact(neg, m, y.exp, r);
                 }
                 let tiny = m != 0
                     && y.exp < 1 - self.emax
@@ -103,7 +103,7 @@ impl Format {
                 );
             }
         }
-        self.round(a.wide().sum(b.wide(), floor), r)
+        self.round_sum(a, b, floor, r)
     }
 
     /// Compute an optional fused sum before applying the single rounding.
@@ -123,11 +123,10 @@ impl Format {
             if let Some(z) = self.reduce_product(a, b, small, r) {
                 return z;
             }
-            let v = match small {
-                Some(m) => Value::new(neg, Wide::from(m), e),
-                None => Value::product(a, b),
-            };
-            return self.round(v, r);
+            if let Some(m) = small {
+                return self.round_exact(neg, m, e, r);
+            }
+            return self.round_product(a, b, None, r);
         }
         let inf = a.kind == Kind::Infinite || b.kind == Kind::Infinite;
         if inf
@@ -146,14 +145,12 @@ impl Format {
             }
             return (Word::special(neg, Kind::Infinite), Status::EMPTY);
         }
-        let mut v = Value::product(a, b);
-        if let Some(c) = c {
-            if c.kind == Kind::Infinite {
-                return (c, Status::EMPTY);
-            }
-            v = v.sum(c.wide(), r == Rounding::Floor);
+        if let Some(c) = c
+            && c.kind == Kind::Infinite
+        {
+            return (c, Status::EMPTY);
         }
-        self.round(v, r)
+        self.round_product(a, b, c, r)
     }
 
     /// Divide with the preferred exponent of an exact quotient.
@@ -181,7 +178,7 @@ impl Format {
             return (Word::special(neg, Kind::Infinite), Status::DIVISION_BY_ZERO);
         }
         if a.coeff == 0 {
-            return self.round(Value::new(neg, Wide::ZERO, a.exp - b.exp), r);
+            return self.round_exact(neg, 0, a.exp - b.exp, r);
         }
         // In the two smaller formats the dividend needs at most
         // 32 digits. Produce exactly p digits and round straight from
@@ -207,7 +204,7 @@ impl Format {
                 if e >= 1 - self.emax && e <= self.etop() {
                     return (Word::finite(neg, u128::from(q), e), Status::EMPTY);
                 }
-                return self.round(Value::new(neg, Wide::from(q), e), r);
+                return self.round_exact(neg, u128::from(q), e, r);
             }
             if e >= self.etiny() && e < self.etop() {
                 let half = crate::midpoint::compare_half(rem, b.coeff);

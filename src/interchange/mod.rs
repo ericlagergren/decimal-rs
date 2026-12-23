@@ -15,6 +15,7 @@ mod coefficient;
 mod encoding;
 mod reciprocal;
 mod rounding;
+mod terms;
 
 /// Define the numeric API once for both coefficient encodings.
 macro_rules! interchange {
