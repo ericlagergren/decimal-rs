@@ -57,6 +57,50 @@ const fn split_wide(m: U256, k: usize) -> (u128, u128) {
     split_words(m.into_limbs(), power(k))
 }
 
+/// Seed 2^172/b from below without a software u128 division on AArch64.
+/// First estimate 2^143/b. Rounding b up loses less than 2^80/10^33
+/// and flooring the division loses less than 2^-30 in relative terms.
+/// Their sum is below 2.2e-9. One Newton step squares that error.
+/// Dropping 52 bits of the residual and flooring the correction cost
+/// less than 1 + 2^-28 units since s < 2^34. At scale 2^172/b > 2^59,
+/// the relative error is below (2.2e-9)^2 + (1 + 2^-28)/2^59 < 7e-18.
+#[inline]
+const fn narrow_seed(b: u128) -> u128 {
+    let high = ((b - 1) >> 80) as u64 + 1;
+    let s = ((1u64 << 63) / high) as u128;
+    // 0 <= 2^143 - s*b < 2^115. The low word is the entire residual.
+    let residual = s.wrapping_mul(b).wrapping_neg();
+    (s << 29) + ((s * (residual >> 52)) >> 62)
+}
+
+/// Divide two 34-digit coefficients. Their ratio lies strictly between
+/// 0.1 and 10, so one comparison chooses the decimal shift. For the
+/// scaled dividend m we have 10^33 <= m/b < 10^34.
+///
+/// Approximate 2^236/b from below. The relative error of the
+/// narrow seed is less than 7e-18.
+/// One Newton step squares it, losing less than 10^34 * (7e-18)^2
+/// = 0.49 quotient units before flooring the correction.
+///
+/// Dropping 108 bits of m costs less than 2^108/b < 1/3. Flooring the
+/// reciprocal correction costs less than 2^118/2^128 = 1/1024 because
+/// m < 10^68 < 2^226. Thus the estimate is exact or one low.
+#[inline]
+fn narrow_division(a: u128, b: u128) -> (u128, u128, usize) {
+    let k = if a < b { 34 } else { 33 };
+    let m = widening_mul(a, power(k).divisor);
+    let seed = narrow_seed(b);
+    // 0 <= 2^172 - seed*b < 2^116, so the low word is sufficient.
+    let residual = seed.wrapping_mul(b).wrapping_neg();
+    let correction = (widening_mul(seed, residual) >> 108usize).wrapping_to::<u128>();
+    let reciprocal = (seed << 64) + correction;
+    let n = (m >> 108usize).wrapping_to::<u128>();
+    let q = (widening_mul(n, reciprocal) >> 128usize).wrapping_to::<u128>();
+    // The exact residual is below 2b, which also fits in one word.
+    let r = m.wrapping_to::<u128>().wrapping_sub(q.wrapping_mul(b));
+    if r >= b { (q + 1, r - b, k) } else { (q, r, k) }
+}
+
 /// For digit counts A and B, start with k = 33+B-A. The dividend has
 /// 33+B digits and needs at most one further decimal shift. Splitting
 /// k at 34 keeps both factors in u128 and the dividend below 10^68.
@@ -89,7 +133,11 @@ impl Format {
         let (mut q, rem, mut k) = if a.coeff == b.coeff {
             (1, 0, 0)
         } else if a.coeff >= 10u128.pow(33) && b.coeff >= 10u128.pow(33) {
-            full_division(a.coeff, b.coeff)
+            if cfg!(target_arch = "aarch64") {
+                narrow_division(a.coeff, b.coeff)
+            } else {
+                full_division(a.coeff, b.coeff)
+            }
         } else {
             scaled_division(a.coeff, b.coeff)
         };
@@ -372,6 +420,7 @@ mod tests {
     fn reciprocal_division() {
         let check = |a: u128, b: u128| {
             let (q, rem, k) = super::full_division(a, b);
+            assert_eq!(super::narrow_division(a, b), (q, rem, k), "{a}/{b}");
             assert_eq!(k, if a < b { 34 } else { 33 });
             let m = U256::from(a) * U256::from(10u128.pow(k as u32));
             assert_eq!(
@@ -384,7 +433,15 @@ mod tests {
         let max = low * 10 - 1;
         let step = 1u128 << 50;
         let boundary = (low / step + 1) * step;
+        let narrow = ((low >> 80) + 1) << 80;
+        let last = (max >> 80) << 80;
         let edges = [
+            narrow - 1,
+            narrow,
+            narrow + 1,
+            last - 1,
+            last,
+            last + 1,
             low,
             low + 1,
             boundary - 1,
@@ -410,6 +467,13 @@ mod tests {
         };
         for _ in 0..4096 {
             check(next(), next());
+            let boundary = (next() >> 80) << 80;
+            if boundary > low + 1 && boundary < max - 1 {
+                for b in [boundary - 1, boundary, boundary + 1] {
+                    check(b - 1, b);
+                    check(b + 1, b);
+                }
+            }
         }
     }
 
