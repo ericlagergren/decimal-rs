@@ -480,55 +480,66 @@ const fn reduction_digits(x: Input) -> i64 {
 /// Reduce |x| to a quadrant and a residual in [0, pi/2). Only digits
 /// after the decimal point of 10^exp / (2 pi) affect the answer. The
 /// coefficient has at most 77 digits, leaving at least 133 places for wide reduction.
-fn reduce(x: Input) -> (u8, Int) {
+const fn reduce(x: Input) -> (u8, Int) {
     // A tiny argument already lies in the first octant.
     if x.wide().adjusted() < -1 {
         return (0, scaled(extend(x.coeff), x.exp));
     }
-    let mut m = Int::ZERO;
-    let start = x.exp.max(0) as usize;
     let places = reduction_digits(x);
-    let end = (x.exp + places).max(0) as usize;
-    for &digit in TURNS.iter().take(end).skip(start) {
-        m = m * Int::from(10) + Int::from(digit - b'0');
-    }
-    from_turns(m, x, places)
+    from_turns(window(x.exp, places), x, places)
 }
 
-/// Extend the fixed kernel with a packed reciprocal window when enabled.
-pub(crate) fn radians<const EXTENDED: bool>(x: Input) -> Option<(u8, Int)> {
-    if can_reduce(x) {
-        return Some(reduce(x));
-    }
-    #[cfg(feature = "alloc")]
-    {
-        if !EXTENDED {
-            return None;
+/// Read only the digits of 1/(2π) that contribute to the fractional
+/// turn. Accumulate in blocks of 19 to keep the const evaluator cheap.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "callers validate the end of the window and i is strictly below it"
+)]
+const fn window(exp: i64, places: i64) -> Int {
+    let mut i = if exp > 0 { exp } else { 0 };
+    let end = exp + places;
+    let mut m = Int::ZERO;
+    while i < end {
+        let mut block = 0u64;
+        let mut scale = 1u64;
+        while i < end && scale < 10_000_000_000_000_000_000 {
+            block = block * 10 + (TURNS[i as usize] - b'0') as u64;
+            scale *= 10;
+            i += 1;
         }
-        let m = crate::math::window::fixed(x.exp)?;
-        // The leading overlap contributes only whole turns. The modulo
-        // operation in from_turns discards them after multiplication.
-        Some(from_turns(m, x, 210))
+        m = product(m, word(scale)).wrapping_add(word(block));
     }
-    #[cfg(not(feature = "alloc"))]
-    None
+    m
+}
+
+/// Use a precomputed extended window only beyond the short table.
+pub(crate) const fn radians(x: Input, large: Option<Int>) -> Option<(u8, Int)> {
+    if can_reduce(x) {
+        Some(reduce(x))
+    } else if let Some(m) = large {
+        Some(from_turns(m, x, 210))
+    } else {
+        None
+    }
 }
 
 /// Convert a fractional turn to the quadrant and angle used by the series.
-fn from_turns(m: Int, x: Input, places: i64) -> (u8, Int) {
+const fn from_turns(m: Int, x: Input, places: i64) -> (u8, Int) {
     let unit = ten(places);
-    let (q, r) = (m * extend(x.coeff) * Int::from(4) % (unit << 2usize)).div_rem(unit);
+    // Discard whole turns by taking the quotient modulo four. This
+    // preserves the remainder and avoids a second wide division.
+    let (q, r) = div_rem(product(m, extend(x.coeff)).wrapping_shl(2), unit);
     // Truncate before multiplying by pi to stay within U1024.
     let (r, unit) = if places == 210 {
-        (r / ten(50), ten(160))
+        (quotient(r, ten(50)), ten(160))
     } else {
         (r, unit)
     };
-    (q.wrapping_to(), (r * PI) / (unit << 1usize))
+    (
+        q.as_limbs()[0] as u8 & 3,
+        quotient(product(r, PI), unit.wrapping_shl(1)),
+    )
 }
-
-/// Scratch integer for one longer reduction near an axis.
-type Long = ruint::Uint<1152, 18>;
 
 /// A small positive angle a * 10^k in radians, on the regular scale.
 #[derive(Clone, Copy, Debug)]
@@ -543,23 +554,23 @@ pub(crate) struct Offset {
 
 impl Offset {
     /// Convert a positive distance of n * 10^e quarter turns.
-    fn new(n: Int, e: i64, error: Int) -> Self {
+    const fn new(n: Int, e: i64, error: Int) -> Self {
         // The estimate gives 1 <= n / 10^d < 20 for up to 1024 bits.
         let d = (((n.bit_len() - 1) * 1233) >> 12) as i64;
         let shift = PLACES - d;
         // Truncate before multiplying by pi to stay within U1024.
         let m = scaled(n, shift - PLACES);
-        let error = scaled(error, shift - PLACES) + Int::ONE;
+        let error = scaled(error, shift - PLACES).wrapping_add(Int::ONE);
         Self {
-            a: (m * PI / ONE) >> 1usize,
+            a: mul(m, PI).wrapping_shr(1),
             k: e + d,
-            error: (error << 1usize) + Int::ONE,
+            error: error.wrapping_shl(1).wrapping_add(Int::ONE),
         }
     }
 
     /// Sine or tangent. The factor adds at most one unit of error.
-    pub(crate) fn odd(self, f: Even) -> Int {
-        self.a * f.at(small::square(self.a, self.k)) / small::one()
+    pub(crate) const fn odd(self, f: Even) -> Int {
+        small::mul(self.a, f.at(small::square(self.a, self.k)))
     }
 
     /// Whether 1 - cos is below half the spacing under one at p digits.
@@ -569,35 +580,56 @@ impl Offset {
 }
 
 /// Is this reduced angle in [0, pi/2] below 10^-16 from either end?
-pub(crate) fn near_axis(a: Int) -> bool {
-    a.min((PI.wrapping_shr(1)).saturating_sub(a)) < ten(PLACES - 16)
+pub(crate) const fn near_axis(a: Int) -> bool {
+    lt(nearer(a, PI.wrapping_shr(1)), ten(PLACES - 16))
 }
 
 /// Distance of a radian argument to the nearest multiple of pi/2. An
 /// operand of n digits can lie within about 10^-n of an axis, where the
 /// regular window leaves too few significant digits. The error is below
 /// one unit of the coefficient after 260 digits. The product has at
-/// most 338 digits. None means that the stored table is too short.
-pub(crate) fn axis_offset(x: Input) -> Option<Offset> {
+/// most 338 digits before modular reduction. None means that the stored table is too short.
+pub(crate) const fn axis_offset(x: Input) -> Option<Offset> {
     const WINDOW: i64 = 260;
     let end = x.exp + WINDOW;
     if end <= 0 || end > TURNS.len() as i64 {
         return None;
     }
-    let mut m = Long::ZERO;
-    let start = x.exp.max(0) as usize;
-    for &digit in TURNS.iter().take(end as usize).skip(start) {
-        m = m * Long::from(10) + Long::from(digit - b'0');
+    // Reduce after each limb of the coefficient. The residue is below
+    // 10^260, so even the sum of two 64-bit multiples fits in 1024 bits.
+    let m = window(x.exp, WINDOW);
+    let unit = ten(WINDOW);
+    let [a, b, c, d, ..] = x.coeff.into_limbs();
+    let mut r = Int::ZERO;
+    let mut limbs: &[u64] = &[d, c, b, a];
+    while let [digit, rest @ ..] = limbs {
+        r = div_rem(
+            r.wrapping_shl(64).wrapping_add(product(m, word(*digit))),
+            unit,
+        )
+        .1;
+        limbs = rest;
     }
-    let unit = Long::from(10).pow(Long::from(WINDOW));
-    let r = (m * Long::from(x.coeff) * Long::from(4)) % unit;
-    let distance = Int::from(r.min(unit - r));
-    // Four times the coefficient bounds the omitted digits.
-    Some(Offset::new(distance, -WINDOW, extend(x.coeff) << 2usize))
+    r = div_rem(r.wrapping_shl(2), unit).1;
+    let distance = nearer(r, unit);
+    if distance.const_is_zero() {
+        return None;
+    }
+    Some(Offset::new(
+        distance,
+        -WINDOW,
+        extend(x.coeff).wrapping_shl(2),
+    ))
+}
+
+/// Distance to the closer endpoint of [0,unit].
+pub(crate) const fn nearer(r: Int, unit: Int) -> Int {
+    let other = unit.wrapping_sub(r);
+    if lt(r, other) { r } else { other }
 }
 
 /// Distance to an axis for an exact fraction of a quarter turn.
-pub(crate) fn turn_offset(n: Int) -> Offset {
+pub(crate) const fn turn_offset(n: Int) -> Offset {
     Offset::new(n, -PLACES, Int::ZERO)
 }
 
@@ -625,7 +657,7 @@ fn large_output(pair: &crate::math::Reduced, op: Trig) -> Output {
 
 /// Simultaneous sine and cosine. Reflect about pi/4 to avoid cancellation
 /// at odd multiples of pi/2.
-fn trig<const EXTENDED: bool>(op: Trig, x: Input) -> Output {
+pub(crate) const fn trig(op: Trig, x: Input) -> Output {
     if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
         return quiet(x);
     }
@@ -634,23 +666,19 @@ fn trig<const EXTENDED: bool>(op: Trig, x: Input) -> Output {
     }
     // A runtime scale can exceed the stored range reduction digits.
     if !x.coeff.const_is_zero() && !can_reduce(x) {
-        #[cfg(feature = "alloc")]
-        if EXTENDED && let Some(pair) = x.large(100) {
-            return large_output(&pair, op);
-        }
         return Output::Range;
     }
     if x.coeff.const_is_zero() || x.wide().adjusted() < -45 {
-        return if op == Trig::Cos {
+        return if matches!(op, Trig::Cos) {
             integer(false, 1)
         } else {
             Output::Finite(x.wide())
         };
     }
-    if is_small(x) && op != Trig::Cos {
+    if is_small(x) && !matches!(op, Trig::Cos) {
         return small_odd(
             x,
-            if op == Trig::Sin {
+            if matches!(op, Trig::Sin) {
                 Even::Sin
             } else {
                 Even::Tan
@@ -664,7 +692,7 @@ fn trig<const EXTENDED: bool>(op: Trig, x: Input) -> Output {
         && let Some(offset) = axis_offset(x)
     {
         // Exactly one component is small. It determines the tangent.
-        let sine = s < c;
+        let sine = lt(s, c);
         match op {
             Trig::Tan if sine => return result(sn ^ cn, offset.odd(Even::Tan), offset.k),
             Trig::Tan => return result(sn ^ cn, div(ONE, offset.odd(Even::Tan)), -offset.k),
@@ -680,8 +708,8 @@ fn trig<const EXTENDED: bool>(op: Trig, x: Input) -> Output {
         Trig::Tan => {
             // Normalize the denominator before dividing near a pole.
             let mut e = 0;
-            while c < ONE / Int::from(10) {
-                c *= Int::from(10);
+            while lt(c, ten(PLACES - 1)) {
+                c = product(c, word(10));
                 e += 1;
             }
             result(sn ^ cn, div(s, c), e)
@@ -924,19 +952,17 @@ pub(crate) const fn log10(x: Input) -> Output {
     log(x, true)
 }
 
-/// Sine in radians.
-pub(crate) fn sin<const EXTENDED: bool>(x: Input) -> Output {
-    trig::<EXTENDED>(Trig::Sin, x)
-}
-
-/// Cosine in radians.
-pub(crate) fn cos<const EXTENDED: bool>(x: Input) -> Output {
-    trig::<EXTENDED>(Trig::Cos, x)
-}
-
-/// Tangent in radians.
-pub(crate) fn tan<const EXTENDED: bool>(x: Input) -> Output {
-    trig::<EXTENDED>(Trig::Tan, x)
+/// Runtime scales can require a heap-backed reduction beyond the table.
+#[cfg(feature = "alloc")]
+pub(crate) fn extended_trig(op: Trig, x: Input) -> Output {
+    if matches!(x.kind, Kind::Finite)
+        && !x.coeff.const_is_zero()
+        && !can_reduce(x)
+        && let Some(pair) = x.large(100)
+    {
+        return large_output(&pair, op);
+    }
+    trig(op, x)
 }
 
 /// Inverse sine in radians.
@@ -1261,24 +1287,24 @@ pub(crate) const fn atanh(x: Input) -> Output {
 
 /// Sine and cosine of a reduced angle, retaining both signs. Reflect
 /// about pi/4 to avoid cancellation near the quadrant boundaries.
-pub(crate) fn series(negative: bool, q: u8, mut a: Int) -> (bool, Int, bool, Int) {
-    let reflect = a > PI.wrapping_shr(2);
+pub(crate) const fn series(negative: bool, q: u8, mut a: Int) -> (bool, Int, bool, Int) {
+    let reflect = lt(PI.wrapping_shr(2), a);
     if reflect {
-        a = (PI.wrapping_shr(1)) - a;
+        a = PI.wrapping_shr(1).wrapping_sub(a);
     }
     let square = mul(a, a);
     let (mut s, mut c) = (a, ONE);
     let (mut u, mut v) = (s, c);
     let mut k = 2u32;
     while !u.const_is_zero() || !v.const_is_zero() {
-        u = mul(u, square) / Int::from(k * (k + 1));
-        v = mul(v, square) / Int::from(k * (k - 1));
+        u = arith::by_word(mul(u, square), (k * (k + 1)) as u64);
+        v = arith::by_word(mul(v, square), (k * (k - 1)) as u64);
         if k & 2 != 0 {
-            s -= u;
-            c -= v;
+            s = s.wrapping_sub(u);
+            c = c.wrapping_sub(v);
         } else {
-            s += u;
-            c += v;
+            s = s.wrapping_add(u);
+            c = c.wrapping_add(v);
         }
         k += 2;
     }
@@ -1292,30 +1318,39 @@ pub(crate) fn series(negative: bool, q: u8, mut a: Int) -> (bool, Int, bool, Int
 }
 
 /// One reduction and one series evaluation supply both results.
-pub(crate) fn sin_cos<const EXTENDED: bool>(x: Input) -> (Output, Output) {
+pub(crate) const fn sin_cos(x: Input) -> (Output, Output) {
     if matches!(x.kind, Kind::Finite) && !x.coeff.const_is_zero() && !can_reduce(x) {
-        #[cfg(feature = "alloc")]
-        if EXTENDED && let Some(pair) = x.large(100) {
-            return (
-                large_output(&pair, Trig::Sin),
-                large_output(&pair, Trig::Cos),
-            );
-        }
         return (Output::Range, Output::Range);
     }
     if !matches!(x.kind, Kind::Finite) || x.coeff.const_is_zero() || x.wide().adjusted() < -45 {
-        return (sin::<EXTENDED>(x), cos::<EXTENDED>(x));
+        return (trig(Trig::Sin, x), trig(Trig::Cos, x));
     }
     let (q, a) = reduce(x);
     if is_small(x) || (x.precision == 77 && near_axis(a)) {
-        return (sin::<EXTENDED>(x), cos::<EXTENDED>(x));
+        return (trig(Trig::Sin, x), trig(Trig::Cos, x));
     }
     let (sn, s, cn, c) = series(x.neg, q, a);
     (result(sn, s, 0), result(cn, c, 0))
 }
 
+/// Share the large reduction across both components.
+#[cfg(feature = "alloc")]
+pub(crate) fn extended_sin_cos(x: Input) -> (Output, Output) {
+    if matches!(x.kind, Kind::Finite)
+        && !x.coeff.const_is_zero()
+        && !can_reduce(x)
+        && let Some(pair) = x.large(100)
+    {
+        return (
+            large_output(&pair, Trig::Sin),
+            large_output(&pair, Trig::Cos),
+        );
+    }
+    sin_cos(x)
+}
+
 /// Work in half-turns so integer and half-integer answers are exact.
-fn half_turn(x: Input, cosine: bool) -> Output {
+const fn half_turn(x: Input, cosine: bool) -> Output {
     if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
         return quiet(x);
     }
@@ -1324,7 +1359,7 @@ fn half_turn(x: Input, cosine: bool) -> Output {
     }
     if x.coeff.const_is_zero() || x.exp >= 0 {
         return if cosine {
-            integer(x.exp == 0 && x.coeff.bit(0), 1)
+            integer(x.exp == 0 && x.coeff.as_limbs()[0] & 1 != 0, 1)
         } else {
             integer(x.neg, 0)
         };
@@ -1333,22 +1368,22 @@ fn half_turn(x: Input, cosine: bool) -> Output {
         return if cosine {
             integer(false, 1)
         } else {
-            result(x.neg, PI * extend(x.coeff), x.exp)
+            result(x.neg, product(PI, extend(x.coeff)), x.exp)
         };
     }
-    let twice = scaled(extend(x.coeff), x.exp) << 1usize;
-    let (n, r) = twice.div_rem(ONE);
-    let q = n.wrapping_to::<u8>() & 3;
+    let twice = scaled(extend(x.coeff), x.exp).wrapping_shl(1);
+    let (n, r) = div_rem(twice, ONE);
+    let q = n.as_limbs()[0] as u8 & 3;
     if r.const_is_zero() {
         return if cosine {
-            integer(q == 2, u128::from(q % 2 == 0))
+            integer(q == 2, (q & 1 == 0) as u128)
         } else {
-            integer(x.neg ^ (q == 3), u128::from(q % 2 == 1))
+            integer(x.neg ^ (q == 3), (q & 1 == 1) as u128)
         };
     }
-    let (sn, s, cn, c) = series(x.neg, q, mul(r, PI) >> 1usize);
-    let distance = r.min(ONE - r);
-    if distance < ten(PLACES - 16) && (s < c) != cosine {
+    let (sn, s, cn, c) = series(x.neg, q, mul(r, PI).wrapping_shr(1));
+    let distance = nearer(r, ONE);
+    if lt(distance, ten(PLACES - 16)) && lt(s, c) != cosine {
         let offset = turn_offset(distance);
         let sign = if cosine { cn } else { sn };
         return result(sign, offset.odd(Even::Sin), offset.k);
@@ -1361,12 +1396,12 @@ fn half_turn(x: Input, cosine: bool) -> Output {
 }
 
 /// Sine in half-turns.
-pub(crate) fn sin_pi(x: Input) -> Output {
+pub(crate) const fn sin_pi(x: Input) -> Output {
     half_turn(x, false)
 }
 
 /// Cosine in half-turns.
-pub(crate) fn cos_pi(x: Input) -> Output {
+pub(crate) const fn cos_pi(x: Input) -> Output {
     half_turn(x, true)
 }
 

@@ -256,8 +256,13 @@ expressions, including their directed variants. All bounded types also support
 such as `exp_round` and `asin_round` keep their interval checks and status
 flags. The two-argument `atan2` and `try_atan2` accept the same type in
 constant expressions. Mixed-encoding `atan2_round` uses a runtime trait.
-Trait calls and
-arbitrary-precision operations run at runtime.
+The half-turn methods `try_sin_pi` and `try_cos_pi` are const on all bounded
+formats. The same holds for `try_sin`, `try_cos`, `try_tan`, `try_sin_cos`
+and their IEEE and directed counterparts in the default build. With `alloc`
+enabled, `Bid256`, `Dpd256`, `Scaled96`, `Scaled128` and `Scaled256` use
+runtime radian methods to preserve adaptive reduction for large exponents.
+Cargo feature unification can enable this path through another dependency.
+Trait calls and arbitrary-precision operations run at runtime.
 
 ```rust
 use decimal::{ConversionError, Fixed64, Rounding};

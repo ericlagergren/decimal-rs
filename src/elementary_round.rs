@@ -9,7 +9,7 @@ use crate::{
     decompose::formats,
     elementary::{self, Output},
     interchange::Decoded,
-    number::extended_trig,
+    number::radians,
 };
 
 /// Near an exactly representable anchor, the sign of an omitted term
@@ -79,25 +79,47 @@ impl Limit {
 
 /// Unary operations sharing the fixed-point destination finish.
 macro_rules! unary {
-    ([$($qual:ident)?] $($name:ident => $kernel:ident $([$extended:expr])?, $limit:ident;)+) => {
-        unary!(@list [$($qual)?] $($name => $kernel $([$extended])?, $limit;)+);
+    ($qual:tt $($name:ident => $kernel:ident $(($op:ident))?, $limit:ident;)+) => {
+        $(unary!(@one $qual $name => $kernel $(($op))?, $limit);)+
     };
-    (@list $qual:tt $($name:ident => $kernel:ident $([$extended:expr])?, $limit:ident;)+) => {$(unary!(@one $qual $name => $kernel $([$extended])?, $limit);)+};
-    (@one [$($qual:ident)?] $name:ident => $kernel:ident $([$extended:expr])?, $limit:ident) => {
-        #[doc=concat!("Round the computed `",stringify!($kernel),"` approximation at the destination.")]
+    (@one [$($qual:ident)?] $name:ident => $kernel:ident $(($op:ident))?, $limit:ident) => {
+        #[doc=concat!("Round the computed approximation for `",stringify!($name),"` at the destination.")]
         /// The mode controls final rounding. This is not a certified interval bound.
         ///
         /// # Errors
         ///
         /// Rejects domain, range and argument reduction failures.
         pub $($qual)? fn $name(&self,mode:Rounding)->Result<Self,ConversionError>{
-            let x=self.fields();
             if !matches!(mode,Rounding::HalfEven)
                 && let Some(v)=self.finite_value()
                 && let Some(z)=Limit::$limit.near(v){
                 return Self::finish_math(z,mode);
             }
-            Self::finish_math(elementary::$kernel$(::<{ $extended }>)?(x.elementary()),mode)
+            Self::finish_math(elementary::$kernel($(elementary::Trig::$op,)? self.fields().elementary()),mode)
+        }
+    };
+}
+
+/// A pair propagates the first failed rounding just as the trait does.
+macro_rules! directed {
+    ([$($qual:ident)?] $trig:ident,$pair:ident) => {
+        unary!([$($qual)?] try_sin_round=>$trig(Sin),Smaller;
+            try_cos_round=>$trig(Cos),Cos; try_tan_round=>$trig(Tan),Larger;);
+        /// Round both approximations after one shared angle reduction.
+        ///
+        /// # Errors
+        ///
+        /// Rejects a reduction failure or an unrepresentable component.
+        pub $($qual)? fn try_sin_cos_round(&self,mode:Rounding)->Result<(Self,Self),ConversionError>{
+            let (s,c)=if !matches!(mode,Rounding::HalfEven)
+                && let Some(v)=self.finite_value()
+                && v.adjusted() < -45 {
+                (self.try_sin_round(mode),self.try_cos_round(mode))
+            }else{
+                let (s,c)=elementary::$pair(self.fields().elementary());
+                (Self::finish_math(s,mode),Self::finish_math(c,mode))
+            };
+            match (s,c){(Ok(a),Ok(b))=>Ok((a,b)),(Err(e),_)|(_,Err(e))=>Err(e)}
         }
     };
 }
@@ -113,33 +135,15 @@ macro_rules! methods {
             try_ln_1p_round=>ln_1p,Log1p; try_log2_round=>log2,Other;
             try_log10_round=>log10,Other;
         );
-        unary!([]
-            try_sin_round=>sin[extended_trig!($t)],Smaller; try_cos_round=>cos[extended_trig!($t)],Cos;
-            try_tan_round=>tan[extended_trig!($t)],Larger; try_sin_pi_round=>sin_pi,Other;
-            try_cos_pi_round=>cos_pi,Cos;
-        );
+        radians!($t,directed);
         unary!([const]
+            try_sin_pi_round=>sin_pi,Other; try_cos_pi_round=>cos_pi,Cos;
             try_asin_round=>asin,Larger;
             try_acos_round=>acos,Other; try_atan_round=>atan,Smaller;
             try_sinh_round=>sinh,Larger; try_cosh_round=>cosh,Cosh;
             try_tanh_round=>tanh,Tanh; try_asinh_round=>asinh,Smaller;
             try_acosh_round=>acosh,Other; try_atanh_round=>atanh,Larger;
         );
-        /// Round both approximations after one shared angle reduction.
-        /// These are not certified interval bounds.
-        ///
-        /// # Errors
-        ///
-        /// Rejects a reduction failure or an unrepresentable component.
-        pub fn try_sin_cos_round(&self,mode:Rounding)->Result<(Self,Self),ConversionError>{
-            if !matches!(mode,Rounding::HalfEven)
-                && let Some(v)=self.finite_value()
-                && v.adjusted() < -45 {
-                return Ok((self.try_sin_round(mode)?,self.try_cos_round(mode)?));
-            }
-            let (s,c)=elementary::sin_cos::<{ extended_trig!($t) }>(self.fields().elementary());
-            Ok((Self::finish_math(s,mode)?,Self::finish_math(c,mode)?))
-        }
         /// Round the computed polar angle in radians at the destination.
         ///
         /// # Errors

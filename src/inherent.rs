@@ -1,12 +1,13 @@
 //! Concrete entry points for the shared elementary function traits.
 
 use crate::{
-    Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DecimalTrig, DotNetDecimal,
-    Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric,
-    Rounding, Scaled96, Scaled128, Scaled256, Status, decompose::formats, elementary,
+    Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64,
+    Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Rounding,
+    Scaled96, Scaled128, Scaled256, Status, decompose::formats, elementary, number::radians,
 };
 
 /// Keep one inventory for concrete methods on every representation.
+#[cfg(feature = "alloc")]
 macro_rules! forward {
     ($group:ident; $($name:ident $(($arg:ident:$ty:ty))?;)+) => {$(
         #[doc=concat!("See [`",stringify!($group),"::",stringify!($name),"`].")]
@@ -57,6 +58,35 @@ macro_rules! checked {
     )+};
 }
 
+/// Bind the radian calls to the same directed methods as generic code.
+macro_rules! concrete {
+    ([$($q:ident)?] $trig:ident,$pair:ident,$kind:ident) => {
+        /// Sine in radians.
+        /// # Errors
+        /// Rejects unresolved or unrepresentable results.
+        pub $($q)? fn try_sin(&self)->Result<Self,ConversionError>{checked!(@call $kind,self,sin_round,try_sin_round)}
+        /// Cosine in radians.
+        /// # Errors
+        /// Rejects unresolved or unrepresentable results.
+        pub $($q)? fn try_cos(&self)->Result<Self,ConversionError>{checked!(@call $kind,self,cos_round,try_cos_round)}
+        /// Tangent in radians.
+        /// # Errors
+        /// Rejects unresolved or unrepresentable results.
+        pub $($q)? fn try_tan(&self)->Result<Self,ConversionError>{checked!(@call $kind,self,tan_round,try_tan_round)}
+        /// Sine and cosine after a shared reduction.
+        /// # Errors
+        /// Rejects unresolved or unrepresentable results.
+        pub $($q)? fn try_sin_cos(&self)->Result<(Self,Self),ConversionError>{concrete!(@pair $kind,self)}
+    };
+    (@pair ieee,$x:ident)=>{{
+        let ((s,sf),(c,cf))=$x.sin_cos_round(Rounding::HalfEven);
+        if sf.contains(Status::INSUFFICIENT_STORAGE)||cf.contains(Status::INSUFFICIENT_STORAGE){
+            Err(ConversionError::Range)
+        }else{Ok((s,c))}
+    }};
+    (@pair $kind:ident,$x:ident)=>{$x.try_sin_cos_round(Rounding::HalfEven)};
+}
+
 /// Inherent entry points for bounded and arbitrary precision.
 macro_rules! elementary_methods {
     (context) => {
@@ -66,7 +96,7 @@ macro_rules! elementary_methods {
         forward!(DecimalTrig; try_asin; try_acos; try_atan; try_atan2(x:&Self););
         elementary_methods!(@other);
     };
-    (bounded $kind:ident) => {
+    (bounded $t:ident $kind:ident) => {
         powers!(try_pow(exponent:&Self)=>try_pow_round; try_powi(exponent:i32)=>try_powi_round; try_log(base:&Self)=>try_log_round;);
         checked!($kind;
             try_exp => exp_round, try_exp_round;
@@ -85,9 +115,11 @@ macro_rules! elementary_methods {
             try_asinh => asinh_round, try_asinh_round;
             try_acosh => acosh_round, try_acosh_round;
             try_atanh => atanh_round, try_atanh_round;
+            try_sin_pi => sin_pi_round, try_sin_pi_round;
+            try_cos_pi => cos_pi_round, try_cos_pi_round;
             try_atan2(x) => polar_round, try_atan2_round;
         );
-        elementary_methods!(@other);
+        radians!($t,concrete,$kind);
     };
     (@other) => {
         forward!(DecimalTrig; try_sin; try_cos; try_tan; try_sin_pi; try_cos_pi;);
@@ -147,7 +179,7 @@ macro_rules! constant {
 macro_rules! bounded {
     ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $kind:ident) => {
         impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
-            elementary_methods!(bounded $kind);
+            elementary_methods!(bounded $t $kind);
             constant!($kind,PI,pi_round,try_pi,try_pi_round,pi,"Circle constant π.");
             constant!($kind,E,e_round,try_e,try_e_round,e,"Euler's number e.");
         }
@@ -187,7 +219,7 @@ impl crate::Decimal {
 }
 
 #[cfg(feature = "alloc")]
-use crate::{DecimalExp, DecimalHyperbolic, DecimalRoots};
+use crate::{DecimalExp, DecimalHyperbolic, DecimalRoots, DecimalTrig};
 
 /// IEEE convenience methods discard conditions just like `sqrt`.
 macro_rules! nearest {
@@ -199,25 +231,33 @@ macro_rules! nearest {
     )+};
 }
 
+/// IEEE nearest-even radian methods.
+macro_rules! plain {
+    ([$($q:ident)?] $trig:ident,$pair:ident) => {
+        nearest!([$($q)?] sin=>sin_round,[$($q)?] cos=>cos_round,[$($q)?] tan=>tan_round);
+            /// Sine and cosine with one argument reduction, discarding status flags.
+            #[inline]
+            pub $($q)? fn sin_cos(self)->(Self,Self){
+                let ((s,_),(c,_))=self.sin_cos_round(Rounding::HalfEven);
+                (s,c)
+            }
+    };
+}
+
 /// Bind directly to the interval-checked methods on interchange words.
 macro_rules! ieee {
     ($t:ident,ieee) => {
         impl $t {
             nearest!([const] exp=>exp_round,[const] exp2=>exp2_round,[const] exp_m1=>exp_m1_round,
                 [const] ln=>ln_round,[const] ln_1p=>ln_1p_round,[const] log2=>log2_round,[const] log10=>log10_round,
-                [] sin=>sin_round,[] cos=>cos_round,[] tan=>tan_round,[const] asin=>asin_round,
-                [const] acos=>acos_round,[const] atan=>atan_round,[] sin_pi=>sin_pi_round,[] cos_pi=>cos_pi_round,
+                [const] asin=>asin_round,
+                [const] acos=>acos_round,[const] atan=>atan_round,[const] sin_pi=>sin_pi_round,[const] cos_pi=>cos_pi_round,
                 [const] sinh=>sinh_round,[const] cosh=>cosh_round,[const] tanh=>tanh_round,[const] asinh=>asinh_round,
                 [const] acosh=>acosh_round,[const] atanh=>atanh_round);
             /// Nearest-even polar angle in radians, discarding status flags.
             #[inline]
             pub const fn atan2(self,x:Self)->Self { self.polar_round(x,Rounding::HalfEven).0 }
-            /// Sine and cosine with one argument reduction, discarding status flags.
-            #[inline]
-            pub fn sin_cos(self)->(Self,Self){
-                let ((s,_),(c,_))=self.sin_cos_round(Rounding::HalfEven);
-                (s,c)
-            }
+            radians!($t,plain);
         }
     };
     ($($other:tt)*)=>{};
