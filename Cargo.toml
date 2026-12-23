@@ -64,6 +64,9 @@ workspace = true
 [features]
 default = []
 
+# Spend an additional 8 KiB of read-only tables on DPD64 and DPD128 decoding.
+large-dpd-tables = []
+
 # Enable Decimal, Context and their arbitrary-precision dependencies.
 alloc = [
 	"dep:num-bigint",
