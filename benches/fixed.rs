@@ -83,6 +83,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let z = decimal::Interval::new(Fixed64::<2>::from_raw(-125), Fixed64::from_raw(150))?;
     measure("interval Fixed64 square", || black_box(z).try_square());
     let x = "123.45".parse::<d64>()?;
+    measure("d64 mean 32", || d64::mean(black_box(&[x; 32])));
+    measure("Fixed256 mean 8", || {
+        Fixed256::<2>::mean(black_box(&[Fixed256::MAX; 8]))
+    });
+    measure("Scaled128 sparse mean", || {
+        Scaled128::mean(black_box(&[Scaled128::MAX, Scaled128::new(1, i32::MAX)]))
+    });
     measure("d64 quantum", || black_box(x).quantum());
     measure("d64 spacing", || black_box(d64::ONE).spacing_down());
     measure("d64 next up 1", || black_box(x).next_up_by(1));

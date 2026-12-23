@@ -34,7 +34,7 @@ pub(crate) const fn greater(a: Wide, b: Wide) -> bool {
     accumulate::greater(a.into_limbs(), b.into_limbs())
 }
 
-/// Append zeros when the expanded integer has at most 78 digits.
+/// Append zeros when the expanded integer has fewer than 124 digits.
 pub(crate) const fn scale_256(m: Wide, n: u32) -> Wide {
     Wide::from_limbs(accumulate::scale(m.into_limbs(), n))
 }
