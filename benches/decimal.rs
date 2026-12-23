@@ -35,6 +35,18 @@ fn bench<T>(name: &str, mut f: impl FnMut() -> T) {
 }
 
 fn main() {
+    let mut wide = Context::new(10_000).unwrap();
+    let a = Decimal::from(10101);
+    let b = Decimal::from(11);
+    let digits = "10".repeat(512);
+    let large = digits.parse::<Decimal>().unwrap();
+    bench("wide precision XOR", || {
+        wide.xor(black_box(&a), black_box(&b))
+    });
+    bench("large XOR", || wide.xor(black_box(&large), black_box(&b)));
+    bench("1024 digit parse", || {
+        black_box(&digits).parse::<Decimal>().unwrap()
+    });
     let x = Decimal::new(12345, 2);
     let y = Decimal::new(6789, 2);
     let mut c = Context::default();

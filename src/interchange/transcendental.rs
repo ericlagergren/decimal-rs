@@ -11,8 +11,9 @@ use crate::{
     Kind, Rounding, Status,
     bounded::{Value, Wide, isqrt},
     elementary::{
-        self, Trig,
+        self, Offset, Trig,
         constants::{LN2, LN10, ONE, PI},
+        small::{self, Even},
     },
 };
 
@@ -224,6 +225,21 @@ impl Bounds {
     }
 }
 
+/// Enclose |x| * factor, normalized to one leading digit on the fine
+/// scale. The factor has the common series error and the exact
+/// significand is below ten.
+fn fine(x: Word, factor: Int) -> Bounds {
+    let m = small::mul(small::significand(x.wide().m), factor);
+    Bounds::around(m, Int::from(10 * small::ERROR + 1))
+}
+
+/// Square on the fine scale. Truncating x first costs <1 unit since
+/// |x| < 10^-16, within the allowance for the series.
+fn fine_square(x: Word) -> Int {
+    let a = small::fixed(x.wide().m, x.exp);
+    small::mul(a, a)
+}
+
 /// Exact one at the workspace scale.
 const UNIT: Bounds = Bounds::exact(ONE);
 
@@ -256,6 +272,41 @@ impl Format {
             flags |= Status::UNDERFLOW;
         }
         (a, flags)
+    }
+
+    /// Round x * factor for a factor close to one on the fine scale.
+    /// The exact significand is below ten, so the bound grows by ten.
+    /// Relative precision resolves rational corrections down to 10^-147.
+    fn small(self, x: Word, factor: Int, r: Rounding) -> Answer {
+        self.decide(x.neg, fine(x, factor), order(x) - small::EXTRA, r)
+    }
+
+    /// Round an odd function of a small operand.
+    fn small_odd(self, x: Word, f: Even, r: Rounding) -> Answer {
+        self.small(x, f.at(fine_square(x)), r)
+    }
+
+    /// Round 1 + d or 1 - d on the fine scale. The operand itself is exact
+    /// here, so the first omitted power decides every direct tie.
+    fn beside_one(self, d: Int, larger: bool, r: Rounding) -> Answer {
+        let one = small::one();
+        let v = if larger { one + d } else { one - d };
+        self.decide(
+            false,
+            Bounds::around(v, Int::from(small::ERROR)),
+            -small::EXTRA,
+            r,
+        )
+    }
+
+    /// Round a small angle's sine or tangent, or the reciprocal tangent.
+    fn axis(self, neg: bool, offset: Offset, f: Even, inverse: bool, r: Rounding) -> Answer {
+        let v = Bounds::around(offset.odd(f), offset.error + Int::from(4));
+        if inverse {
+            self.decide(neg, UNIT.ratio(v), -offset.k, r)
+        } else {
+            self.decide(neg, v, offset.k, r)
+        }
     }
 
     /// The true magnitude is strictly on one side of a representable
@@ -350,6 +401,10 @@ impl Format {
                 // ln(1+x) < x and the relative error is below 2|x|.
                 return self.beside(x, x.neg, r);
             }
+            if e < -16 {
+                let a = small::fixed(x.wide().m, x.exp);
+                return self.small(x, small::growth(a, x.neg, true), r);
+            }
             if e < 0 {
                 let a = Bounds::decimal(x, 0);
                 let v = if x.neg {
@@ -380,6 +435,18 @@ impl Format {
                 && let Some(k) = elementary::binary_power(x.coeff, x.exp)
             {
                 return integer(k < 0, u128::from(k.unsigned_abs()));
+            }
+            // Keep relative precision when the logarithm is itself small.
+            if let Some((below, d)) = small::near_one(x.wide().m, x.exp) {
+                let d = Word::new(below, d.wrapping_to(), x.exp);
+                let ratio = small::growth(small::fixed(d.wide().m, d.exp), below, true);
+                let v = fine(d, ratio);
+                let v = match op {
+                    Log::Natural | Log::PlusOne => v,
+                    Log::Decimal => v.ratio(Bounds::constant(LN10)),
+                    Log::Binary => v.ratio(Bounds::constant(LN2)),
+                };
+                return self.decide(below, v, order(d) - small::EXTRA, r);
             }
         }
         let mut m = Bounds::decimal(x, -e);
@@ -436,13 +503,27 @@ impl Format {
         }
         let e = order(x);
         let one = Word::finite(false, 1, 0);
-        if e < -(self.p as i64 + 2) {
+        let hyperbolic = matches!(op, Exp::Sinh | Exp::Cosh | Exp::Tanh);
+        // The even series start with a quadratic correction.
+        let p = self.p as i64;
+        if e < -(if hyperbolic { p / 2 + 3 } else { p + 2 }) {
             return match op {
                 Exp::Natural | Exp::Binary => self.beside(one, !x.neg, r),
                 Exp::MinusOne => self.beside(x, !x.neg, r),
                 Exp::Sinh => self.beside(x, true, r),
                 Exp::Cosh => self.beside(one, true, r),
                 Exp::Tanh => self.beside(x, false, r),
+            };
+        }
+        if e < -16 && op != Exp::Binary {
+            let a = small::fixed(x.wide().m, x.exp);
+            let one = small::one();
+            return match op {
+                Exp::Sinh => self.small_odd(x, Even::Sinh, r),
+                Exp::Tanh => self.small_odd(x, Even::Tanh, r),
+                Exp::Cosh => self.beside_one(Even::Cosh.at(fine_square(x)) - one, true, r),
+                Exp::MinusOne => self.small(x, small::growth(a, x.neg, false), r),
+                _ => self.beside_one(small::mul(a, small::growth(a, x.neg, false)), !x.neg, r),
             };
         }
         if (e >= 2 && op == Exp::Tanh)
@@ -570,6 +651,16 @@ impl Format {
                 r,
             );
         }
+        if e < -16 && !HALF_TURNS {
+            return match op {
+                Trig::Sin => self.small_odd(x, Even::Sin, r),
+                Trig::Tan => self.small_odd(x, Even::Tan, r),
+                Trig::Cos => {
+                    let v = Even::Cos.at(fine_square(x));
+                    self.beside_one(small::one() - v, false, r)
+                }
+            };
+        }
         let (q, a) = if HALF_TURNS {
             if x.exp >= 0 {
                 return if op == Trig::Cos {
@@ -588,6 +679,11 @@ impl Format {
                     integer(x.neg ^ (q == 3), u128::from(q % 2 != 0))
                 };
             }
+            let distance = fraction.min(ONE - fraction);
+            if distance < ten(112) {
+                let offset = elementary::turn_offset(distance);
+                return self.near_axis(x, op, r, q, fraction > distance, offset);
+            }
             (q, (fraction * PI) / (ONE << 1usize))
         } else {
             if self.p <= 16
@@ -600,6 +696,14 @@ impl Format {
             let Some(reduced) = elementary::radians::<EXTENDED>(x.into()) else {
                 return UNCERTAIN;
             };
+            // A coefficient of up to 34 digits stays far enough from an axis.
+            if self.p > 34
+                && elementary::near_axis(reduced.1)
+                && let Some(offset) = elementary::axis_offset(x.into())
+            {
+                let far = reduced.1 > ONE;
+                return self.near_axis(x, op, r, reduced.0, far, offset);
+            }
             reduced
         };
         let answer = self.trig_component(x, op, r, q, a);
@@ -613,6 +717,31 @@ impl Format {
             return large_answer(&pair, op, r);
         }
         answer
+    }
+
+    /// Evaluate next to a multiple of a quarter turn. The flag selects the
+    /// far end of quadrant q. One component is the sine of the offset.
+    /// The other differs from one by at most half the squared offset.
+    fn near_axis(self, x: Word, op: Trig, r: Rounding, q: u8, far: bool, offset: Offset) -> Answer {
+        let sn = x.neg ^ (q >= 2);
+        let cn = q == 1 || q == 2;
+        // Sine vanishes at the near end of even quadrants.
+        let sine = (q & 1 == 0) ^ far;
+        match op {
+            Trig::Tan => self.axis(sn ^ cn, offset, Even::Tan, !sine, r),
+            Trig::Sin if sine => self.axis(sn, offset, Even::Sin, false, r),
+            Trig::Cos if !sine => self.axis(cn, offset, Even::Sin, false, r),
+            _ => {
+                let neg = if op == Trig::Sin { sn } else { cn };
+                if offset.invisible(self.p) {
+                    return self.beside(Word::finite(neg, 1, 0), false, r);
+                }
+                // An irrational square leaves no exact ties to resolve.
+                let v = Even::Cos.at(small::square(offset.a, offset.k));
+                let v = Bounds::around(v, Int::from(2 * small::ERROR));
+                self.decide(neg, v, -small::EXTRA, r)
+            }
+        }
     }
 
     /// Evaluate one component with the fixed series and its rounding bounds.
@@ -656,6 +785,12 @@ impl Format {
         let Some((q, a)) = elementary::radians::<EXTENDED>(x.into()) else {
             return (UNCERTAIN, UNCERTAIN);
         };
+        if order(x) < -16 || (self.p > 34 && elementary::near_axis(a)) {
+            return (
+                self.trig::<EXTENDED, false>(x, Trig::Sin, r),
+                self.trig::<EXTENDED, false>(x, Trig::Cos, r),
+            );
+        }
         let (sn, s, cn, c) = elementary::series(x.neg, q, a);
         let err = trig_error(x);
         let sin = self.decide(sn, Bounds::around(s, err), 0, r);
@@ -716,6 +851,23 @@ impl Format {
         if e < -(self.p as i64 / 2 + 3) && op != Inverse::Acos {
             return self.beside(x, matches!(op, Inverse::Asin | Inverse::Atanh), r);
         }
+        if e < -16 {
+            let f = match op {
+                Inverse::Asin => Some(Even::Asin),
+                Inverse::Atan => Some(Even::Atan),
+                Inverse::Asinh => Some(Even::Asinh),
+                Inverse::Atanh => Some(Even::Atanh),
+                Inverse::Acos | Inverse::Acosh => None,
+            };
+            if let Some(f) = f {
+                return self.small_odd(x, f, r);
+            }
+        }
+        if let Some((_, d)) = small::near_one(x.wide().m, x.exp)
+            && (op == Inverse::Acosh || op == Inverse::Acos && !x.neg)
+        {
+            return self.near_unit(d, x.exp, op, r);
+        }
         let k = e.max(0);
         let a = Bounds::decimal(x, -k);
         let b = UNIT.shift(-k);
@@ -760,6 +912,29 @@ impl Format {
 }
 
 impl Format {
+    /// acos(1-d) = 2 asin(sqrt(d/2)) and acosh(1+d) = 2 asinh(sqrt(d/2)).
+    /// With z = sqrt(2d), both equal z times the normalized odd series at
+    /// the exact square d/2. The root and its scale cost <2 units.
+    fn near_unit(self, d: Wide, e: i64, op: Inverse, r: Rounding) -> Answer {
+        let order = crate::bounded::digits(d) - 1 + e;
+        let k = order.div_euclid(2);
+        // 2d = m * 10^(2k) with 2 <= m < 200.
+        let mut m = small::significand(d) << 1usize;
+        if order.rem_euclid(2) != 0 {
+            m *= Int::from(10);
+        }
+        let root = isqrt(m * small::one());
+        let f = if op == Inverse::Acos {
+            Even::Asin
+        } else {
+            Even::Asinh
+        };
+        let v = small::mul(root, f.at(small::fixed(d, e) >> 1usize));
+        // The root is below 15.
+        let v = Bounds::around(v, Int::from(16 * small::ERROR));
+        self.decide(false, v, k - small::EXTRA, r)
+    }
+
     /// Choose the quadrant before division. Tiny positive ratios need
     /// the sign of the cubic correction, even for exact halfway quotients.
     pub(super) fn polar(self, y: Word, x: Word, r: Rounding) -> Answer {
@@ -788,11 +963,11 @@ impl Format {
             pi.divide(Int::from(2))
         } else {
             let (ey, ex) = (order(y), order(x));
-            if ey - ex < -(self.p as i64 + 3) && !x.neg {
-                // The relative correction is <10^(-2p-6). An inexact ratio
-                // of two p-digit words is separated from a decimal
-                // rounding boundary by at least 10^(-2p-2) relative,
-                // unless it is exactly on that boundary.
+            if ey - ex < -(self.p as i64 + 1) && !x.neg {
+                // The ratio t is below 10^(-p-1) and the relative correction
+                // below t^2/3. A boundary b has at most p+1 digits, so an
+                // inexact ratio differs from it by |y-bx|/(bx) >= 10^(-2p-1)
+                // relative, unless it is exactly on that boundary.
                 let mut v = Value::long_quotient(y.wide(), x.wide(), 84);
                 if !v.tail {
                     let extra = (85 - crate::bounded::digits(v.m)).max(0);
@@ -801,6 +976,17 @@ impl Format {
                     v.tail = true;
                 }
                 return self.math_round(v, r);
+            }
+            if ey - ex < -17 && !x.neg {
+                // The quotient of two significands lies in (0.1, 10). Its
+                // truncation costs one unit before the correction factor.
+                let m =
+                    small::significand(y.wide().m) * small::one() / small::significand(x.wide().m);
+                let k = ey - ex;
+                let t = m / ten(-k);
+                let v = small::mul(m, Even::Atan.at(small::mul(t, t)));
+                let v = Bounds::around(v, Int::from(10 * small::ERROR + 2));
+                return self.decide(y.neg, v, k - small::EXTRA, r);
             }
             let k = ex.max(ey);
             angle(Bounds::decimal(y, -k), Bounds::decimal(x, -k))

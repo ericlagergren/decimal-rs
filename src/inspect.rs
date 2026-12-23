@@ -201,6 +201,18 @@ macro_rules! inspect {
 macro_rules! bounded {
     ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $kind:ident) => {
         impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
+            /// Exponent of the leading digit, including the stored exponent of zero.
+            pub const fn adjusted(&self) -> i64 {
+                self.exponent() + self.precision() as i64 - 1
+            }
+            /// Equal finite exponents, two infinities or two NaNs.
+            pub const fn same_quantum(&self, other: &Self) -> bool {
+                if self.is_finite() {
+                    other.is_finite() && self.exponent() == other.exponent()
+                } else {
+                    (self.is_nan() && other.is_nan()) || (self.is_infinite() && other.is_infinite())
+                }
+            }
             /// Exact unpacking without a context or allocation.
             pub(crate) const fn finite_value(self) -> Option<Value> {
                 bounded!(@get $kind, self)
@@ -210,7 +222,7 @@ macro_rules! bounded {
                 match self.finite_value() { Some(v) => v.e, None => 0 }
             }
             /// Either sign of finite zero.
-            const fn inspect_zero(&self) -> bool {
+            pub(crate) const fn inspect_zero(&self) -> bool {
                 matches!(self.finite_value(), Some(v) if v.exact_zero())
             }
             /// Iterate the stored coefficient, most significant digit first.

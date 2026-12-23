@@ -40,7 +40,8 @@ directly, set `DEC_TEST_DIR` to its extracted directory and omit `PINNED_DEC_TES
 | mpmath, fixed-width trigonometry | 1,154 per encoding | Both encodings matched |
 | Python Fraction | 80,000 | All checked fixed results and overflows agreed |
 | mpmath | 1,520 | All rounded trigonometric values matched |
-| mpmath, extended functions | 17,186 | All fifteen numeric types matched the applicable reference |
+| mpmath, extended functions | 19,913 | All sixteen numeric types matched the applicable reference |
+| MPFR, directed elementary functions | 222,912 | Both encodings at 7, 16, 34 and 70 digits matched in all eight modes, including status flags |
 
 The Go and second Python rows share inputs. Counts are deterministic regression
 coverage, with no sampling claim about real applications.
@@ -73,12 +74,19 @@ precision plus 160 digits. Python decimal rounds the reference to nearest
 with ties to even. Each vector is checked against the context and, for the
 three interchange precisions, both BID and DPD. The count includes those
 separate comparisons. The eight fixed-point formats contribute another
-7,174 of the 17,186 comparisons. These use 64 generated inputs and nine
+7,174 of the 19,913 comparisons. These use 64 generated inputs and nine
 boundary inputs per format. The reference uses 200 working digits and
 quantizes directly to 3, 6, 12, 24 or 70 places for the fixed scales. For
 `DotNetDecimal` it selects the largest scale up to 28 whose rounded
 coefficient fits 96 bits. For the two runtime-scale formats it checks
-the signed coefficient limits after rounding at each candidate scale. These tests check numerical results only.
+the signed coefficient limits after rounding at each candidate scale. `Scaled256`
+adds 2,727 comparisons next to zero, one, two and half-integers with 500
+working digits, including powers that magnify an error in the logarithm.
+These tests check numerical results only.
+
+[Directed vectors](tools/transcendental.py) add inputs at distances from
+1e-13 down to 10^(-p-2) from the zeros, extrema and poles of each IEEE
+function. Radian inputs include multiples of pi/2 rounded to the format.
 
 `tools/oracle.py` and `tools/oracle.go` use seed 1739. Arithmetic covers
 addition, subtraction, multiplication, division and fused multiply-add. Inputs

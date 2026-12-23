@@ -590,3 +590,46 @@ fn power_wide_exponent() {
     assert_eq!(z, Decimal::from(2));
     assert_eq!(z.exponent(), -2);
 }
+
+#[test]
+fn logical_width_and_validation() {
+    let mut c = Context::UNLIMITED;
+    assert_eq!(c.xor(&d("10101"), &d("11")), d("10110"));
+    let mut c = Context::new(39).unwrap();
+    let ones = d(&"1".repeat(39));
+    assert_eq!(c.invert(&Decimal::ZERO), ones);
+    assert_eq!(c.invert(&ones), Decimal::ZERO);
+    let mut c = Context::new(40).unwrap();
+    assert_eq!(c.invert(&ones), d(&format!("1{}", "0".repeat(39))));
+    let large = d(&"101".repeat(20));
+    assert_eq!(
+        c.or(&Decimal::ZERO, &large),
+        d(&format!("1{}", "101".repeat(13)))
+    );
+    assert_eq!(c.and(&large, &d("111")), d("101"));
+    assert_eq!(c.xor(&large, &large), Decimal::ZERO);
+    let mut c = Context::new(2).unwrap();
+    for bad in [
+        "211",
+        "2e0",
+        "1.0",
+        "-0",
+        "NaN",
+        "Inf",
+        &format!("2{}", "1".repeat(60)),
+    ] {
+        assert!(c.or(&Decimal::ONE, &d(bad)).is_nan());
+        assert_eq!(c.clear_status(), Status::INVALID_OPERATION);
+    }
+}
+
+#[test]
+fn large_significand_separates_point_exponent_and_payload() {
+    let digits = "1234567890".repeat(100);
+    let value = d(&format!("-000.{digits}E+17"));
+    assert_eq!(value.exponent(), -983);
+    assert_eq!(value.coefficient(), digits.parse::<BigUint>().unwrap());
+    let payload = format!("sNaN{digits}");
+    assert_eq!(d(&payload).to_string(), payload);
+    assert!(format!("{digits}x").parse::<Decimal>().is_err());
+}

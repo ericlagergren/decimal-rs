@@ -12,9 +12,15 @@ pub(crate) use gaussian::{erf, erfc};
 /// Precomputed range reduction constants.
 pub(crate) mod constants;
 
+/// Relative precision near zeros of the functions.
+pub(crate) mod small;
+
 use ruint::aliases::U1024 as Int;
 
-use self::constants::{E, LN2, LN10, ONE, PI, TURNS};
+use self::{
+    constants::{E, LN2, LN10, ONE, PI, TURNS},
+    small::Even,
+};
 use crate::{
     Kind,
     bounded::{Value, Wide, isqrt},
@@ -176,6 +182,14 @@ fn result(neg: bool, m: Int, e: i64) -> Output {
     Output::Finite(v)
 }
 
+/// Transfer a transcendental result from the fine scale with a sticky bit.
+fn sticky(neg: bool, m: Int, e: i64) -> Output {
+    Output::Finite(Value {
+        tail: true,
+        ..Value::new(neg, Wide::from(m), e - small::PLACES)
+    })
+}
+
 /// Fixed-point product of two magnitudes.
 fn mul(x: Int, y: Int) -> Int {
     x * y / ONE
@@ -222,9 +236,22 @@ pub(crate) fn log_mantissa(mut m: Int) -> Int {
     z
 }
 
+/// Return m * 10^k for the magnitude of a logarithm. Near one use the exact
+/// distance, so a later product keeps at least 111 significant digits.
+fn logarithm(x: Input, base10: bool) -> (bool, Int, i64) {
+    if let Some((below, d)) = small::near_one(x.coeff, x.exp) {
+        let ratio = small::growth(small::fixed(d, x.exp), below, true);
+        let m = small::mul(small::significand(d), ratio) / ten(small::EXTRA);
+        let k = crate::bounded::digits(d) - 1 + x.exp;
+        return (below, if base10 { div(m, LN10) } else { m }, k);
+    }
+    let (neg, m) = decades(x, base10);
+    (neg, m, 0)
+}
+
 /// Split off the exact decimal exponent before computing the logarithm.
 /// This keeps tiny inputs and powers of ten independent of the series scale.
-fn logarithm(x: Input, base10: bool) -> (bool, Int) {
+fn decades(x: Input, base10: bool) -> (bool, Int) {
     let d = crate::bounded::digits(x.coeff) - 1;
     let e = x.exp + d;
     let a = Int::from(e.unsigned_abs()) * if base10 { ONE } else { LN10 };
@@ -368,13 +395,15 @@ pub(crate) fn pow(x: Input, y: Input) -> Output {
     if y.wide().adjusted() > 87 {
         return extreme(neg, order.is_lt() ^ y.neg);
     }
-    let (negative, log) = logarithm(x, false);
-    let factor = scaled(Int::from(y.coeff), y.exp);
-    let Some(product) = log.checked_mul(factor) else {
-        // A product exceeding 308 digits still has at least 88 after scaling.
+    let (negative, log, k) = logarithm(x, false);
+    // The significand of the logarithm has 112 to 138 digits, so the
+    // product has at most 215. Apply the exponents only afterwards.
+    let shift = y.exp + k;
+    if shift > 90 {
         return extreme(neg, negative ^ y.neg);
-    };
-    exponential(neg, negative ^ y.neg, product / ONE)
+    }
+    let product = scaled(log * Int::from(y.coeff), shift - PLACES);
+    exponential(neg, negative ^ y.neg, product)
 }
 
 /// The stored reciprocal must include the entire reduction window.
@@ -436,6 +465,80 @@ fn from_turns(m: Int, x: Input, places: i64) -> (u8, Int) {
     (q.wrapping_to(), (r * PI) / (unit << 1usize))
 }
 
+/// Scratch integer for one longer reduction near an axis.
+type Long = ruint::Uint<1152, 18>;
+
+/// A small positive angle a * 10^k in radians, on the regular scale.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Offset {
+    /// Significand between 1.5 and 32.
+    pub(crate) a: Int,
+    /// Decimal exponent.
+    pub(crate) k: i64,
+    /// Error bound for the significand in units of 10^-128.
+    pub(crate) error: Int,
+}
+
+impl Offset {
+    /// Convert a positive distance of n * 10^e quarter turns.
+    fn new(n: Int, e: i64, error: Int) -> Self {
+        // The estimate gives 1 <= n / 10^d < 20 for up to 1024 bits.
+        let d = (((n.bit_len() - 1) * 1233) >> 12) as i64;
+        let shift = PLACES - d;
+        // Truncate before multiplying by pi to stay within U1024.
+        let m = scaled(n, shift - PLACES);
+        let error = scaled(error, shift - PLACES) + Int::ONE;
+        Self {
+            a: (m * PI / ONE) >> 1usize,
+            k: e + d,
+            error: (error << 1usize) + Int::ONE,
+        }
+    }
+
+    /// Sine or tangent. The factor adds at most one unit of error.
+    pub(crate) fn odd(self, f: Even) -> Int {
+        self.a * f.at(small::square(self.a, self.k)) / small::one()
+    }
+
+    /// Whether 1 - cos is below half the spacing under one at p digits.
+    pub(crate) const fn invisible(self, p: usize) -> bool {
+        self.k + 2 < -(p as i64 / 2)
+    }
+}
+
+/// Is this reduced angle in [0, pi/2] below 10^-16 from either end?
+pub(crate) fn near_axis(a: Int) -> bool {
+    a.min((PI >> 1usize).saturating_sub(a)) < ten(PLACES - 16)
+}
+
+/// Distance of a radian argument to the nearest multiple of pi/2. An
+/// operand of n digits can lie within about 10^-n of an axis, where the
+/// regular window leaves too few significant digits. The error is below
+/// one unit of the coefficient after 260 digits. The product has at
+/// most 338 digits. None means that the stored table is too short.
+pub(crate) fn axis_offset(x: Input) -> Option<Offset> {
+    const WINDOW: i64 = 260;
+    let end = x.exp + WINDOW;
+    if end <= 0 || end > TURNS.len() as i64 {
+        return None;
+    }
+    let mut m = Long::ZERO;
+    let start = x.exp.max(0) as usize;
+    for &digit in TURNS.iter().take(end as usize).skip(start) {
+        m = m * Long::from(10) + Long::from(digit - b'0');
+    }
+    let unit = Long::from(10).pow(Long::from(WINDOW));
+    let r = (m * Long::from(x.coeff) * Long::from(4)) % unit;
+    let distance = Int::from(r.min(unit - r));
+    // Four times the coefficient bounds the omitted digits.
+    Some(Offset::new(distance, -WINDOW, Int::from(x.coeff) << 2usize))
+}
+
+/// Distance to an axis for an exact fraction of a quarter turn.
+pub(crate) fn turn_offset(n: Int) -> Offset {
+    Offset::new(n, -PLACES, Int::ZERO)
+}
+
 /// Scaled formats take at most 77 digits. Preserve 100 truncated digits
 /// and a sticky bit for their existing coefficient and scale rounding.
 #[cfg(feature = "alloc")]
@@ -482,8 +585,32 @@ fn trig<const EXTENDED: bool>(op: Trig, x: Input) -> Output {
             Output::Finite(x.wide())
         };
     }
+    if is_small(x) && op != Trig::Cos {
+        return small_odd(
+            x,
+            if op == Trig::Sin {
+                Even::Sin
+            } else {
+                Even::Tan
+            },
+        );
+    }
     let (q, a) = reduce(x);
     let (sn, s, cn, mut c) = series(x.neg, q, a);
+    if x.precision == 77
+        && near_axis(a)
+        && let Some(offset) = axis_offset(x)
+    {
+        // Exactly one component is small. It determines the tangent.
+        let sine = s < c;
+        match op {
+            Trig::Tan if sine => return result(sn ^ cn, offset.odd(Even::Tan), offset.k),
+            Trig::Tan => return result(sn ^ cn, div(ONE, offset.odd(Even::Tan)), -offset.k),
+            Trig::Sin if sine => return result(sn, offset.odd(Even::Sin), offset.k),
+            Trig::Cos if !sine => return result(cn, offset.odd(Even::Sin), offset.k),
+            _ => {}
+        }
+    }
     match op {
         Trig::Sin => result(sn, s, 0),
         Trig::Cos => result(cn, c, 0),
@@ -550,6 +677,13 @@ pub(crate) fn atan2(y: Input, x: Input) -> Output {
         } else {
             Value::quotient(y.compact(), x.compact(), 84)
         };
+        if x.precision == 77 && !x.neg && (-45..-16).contains(&v.adjusted()) {
+            // Extend the quotient beyond the first correction term.
+            let v = Value::long_quotient(y.wide(), x.wide(), 150);
+            let t = small::fixed(v.m, v.e);
+            let m = small::mul(small::significand(v.m), Even::Atan.at(small::mul(t, t)));
+            return sticky(y.neg, m, v.adjusted());
+        }
         if v.adjusted() < -45 && !x.neg {
             // atan(t) is just below t for positive t. A true midpoint
             // therefore rounds toward zero, even for a subnormal.
@@ -586,6 +720,9 @@ fn inverse(x: Input, cosine: bool) -> Output {
     }
     if !cosine && (x.coeff.is_zero() || x.wide().adjusted() < -45) {
         return Output::Finite(x.wide());
+    }
+    if !cosine && is_small(x) {
+        return small_odd(x, Even::Asin);
     }
     let a = if x.coeff.is_zero() {
         Int::ZERO
@@ -661,6 +798,18 @@ pub(crate) fn exp(x: Input) -> Output {
     if x.wide().adjusted() > 9 {
         return extreme(false, x.neg);
     }
+    if is_small(x) {
+        // Keep a lower bound for both signs. The quadratic term
+        // is positive and can decide a tie of 1 + x.
+        let a = small::fixed(x.coeff, x.exp);
+        let d = small::mul(a, small::growth(a, x.neg, false));
+        let v = if x.neg {
+            small::one() - d - Int::ONE
+        } else {
+            small::one() + d
+        };
+        return sticky(false, v, 0);
+    }
     exponential(false, x.neg, scaled(Int::from(x.coeff), x.exp))
 }
 
@@ -678,8 +827,13 @@ fn log(x: Input, base10: bool) -> Output {
     if x.kind == Kind::Infinite {
         return infinity(false);
     }
-    let (neg, m) = logarithm(x, base10);
-    result(neg, m, 0)
+    let (neg, m, k) = logarithm(x, base10);
+    let mut z = result(neg, m, k);
+    // A natural logarithm next to one can look like a tie.
+    if let Output::Finite(v) = &mut z {
+        v.tail |= k < 0 && !base10;
+    }
+    z
 }
 
 /// Natural logarithm.
@@ -765,30 +919,31 @@ pub(crate) fn log2(x: Input) -> Output {
     if let Some(k) = binary_power(x.coeff, x.exp) {
         return integer(k < 0, k.unsigned_abs() as u128);
     }
-    let (neg, m) = logarithm(x, false);
-    result(neg, div(m, LN2), 0)
+    let (neg, m, k) = logarithm(x, false);
+    result(neg, div(m, LN2), k)
 }
 
-/// Retain the input exponent for tiny wide arguments. The ratio to x
-/// has magnitude close to one, so it keeps all 128 fractional places.
-/// Here |x| < 10^-16 and eight corrections suffice for the workspace.
+/// Below this bound the destination needs relative precision long
+/// before the correction itself becomes invisible.
+fn is_small(x: Input) -> bool {
+    !x.coeff.is_zero() && x.wide().adjusted() < -16
+}
+
+/// Multiply a small operand by a factor close to one on the fine scale.
+fn small_product(x: Input, factor: Int) -> Output {
+    let m = small::mul(small::significand(x.coeff), factor);
+    sticky(x.neg, m, x.wide().adjusted())
+}
+
+/// Odd function with the given normalized series.
+fn small_odd(x: Input, f: Even) -> Output {
+    let a = small::fixed(x.coeff, x.exp);
+    small_product(x, f.at(small::mul(a, a)))
+}
+
+/// exp(x) - 1 or ln(1 + x) for a small operand.
 fn small_ratio(x: Input, log: bool) -> Output {
-    let a = scaled(Int::from(x.coeff), x.exp);
-    let mut factor = ONE;
-    let mut term = ONE;
-    for k in 2..=9u32 {
-        term = mul(term, a);
-        if !log {
-            term /= Int::from(k);
-        }
-        let delta = if log { term / Int::from(k) } else { term };
-        if log != x.neg && k % 2 == 0 {
-            factor -= delta;
-        } else {
-            factor += delta;
-        }
-    }
-    result(x.neg, factor * Int::from(x.coeff), x.exp)
+    small_product(x, small::growth(small::fixed(x.coeff, x.exp), x.neg, log))
 }
 
 /// Keep the leading nonzero term for tiny x, then perform subtraction
@@ -800,7 +955,7 @@ pub(crate) fn exp_m1(x: Input) -> Output {
     if x.kind != Kind::Finite {
         return exp(x);
     }
-    if x.precision == 77 && !x.coeff.is_zero() && x.wide().adjusted() < -16 {
+    if is_small(x) {
         return small_ratio(x, false);
     }
     if x.coeff.is_zero() || x.wide().adjusted() < -45 {
@@ -826,7 +981,7 @@ pub(crate) fn ln_1p(x: Input) -> Output {
     if x.kind != Kind::Finite {
         return ln(x);
     }
-    if x.precision == 77 && !x.coeff.is_zero() && x.wide().adjusted() < -16 {
+    if is_small(x) {
         return small_ratio(x, true);
     }
     if x.coeff.is_zero() || x.wide().adjusted() < -45 {
@@ -869,6 +1024,13 @@ fn hyperbolic(x: Input, cosine: bool) -> Output {
     if x.wide().adjusted() > 9 {
         return extreme(neg, false);
     }
+    if is_small(x) {
+        if cosine {
+            let a = small::fixed(x.coeff, x.exp);
+            return sticky(false, Even::Cosh.at(small::mul(a, a)), 0);
+        }
+        return small_odd(x, Even::Sinh);
+    }
     let a = scaled(Int::from(x.coeff), x.exp);
     let Output::Finite(v) = exponential(false, false, a) else {
         return INVALID;
@@ -908,6 +1070,9 @@ pub(crate) fn tanh(x: Input) -> Output {
     if x.wide().adjusted() > 1 {
         return integer(x.neg, 1);
     }
+    if is_small(x) {
+        return small_odd(x, Even::Tanh);
+    }
     let a = scaled(Int::from(x.coeff), x.exp);
     let Output::Finite(v) = exponential(false, true, a + a) else {
         return INVALID;
@@ -931,10 +1096,13 @@ fn inverse_hyperbolic(x: Input, cosine: bool) -> Output {
     if x.coeff.is_zero() || x.wide().adjusted() < -45 {
         return Output::Finite(x.wide());
     }
+    if is_small(x) {
+        return small_odd(x, Even::Asinh);
+    }
     if x.wide().adjusted() > 24 {
         // Factor out |x| before squaring. At 77 digits the inverse
         // square can still affect the result even beyond 10^24.
-        let log = logarithm(x, false).1;
+        let log = decades(x, false).1;
         if x.precision < 77 || x.wide().adjusted() > 40 {
             return result(x.neg, log + LN2, 0);
         }
@@ -978,6 +1146,9 @@ pub(crate) fn atanh(x: Input) -> Output {
     }
     if x.coeff.is_zero() || x.wide().adjusted() < -45 {
         return Output::Finite(x.wide());
+    }
+    if is_small(x) {
+        return small_odd(x, Even::Atanh);
     }
     let a = scaled(Int::from(x.coeff), x.exp);
     result(x.neg, log_mantissa(div(ONE + a, ONE - a)) >> 1usize, 0)
@@ -1031,6 +1202,9 @@ pub(crate) fn sin_cos<const EXTENDED: bool>(x: Input) -> (Output, Output) {
         return (sin::<EXTENDED>(x), cos::<EXTENDED>(x));
     }
     let (q, a) = reduce(x);
+    if is_small(x) || (x.precision == 77 && near_axis(a)) {
+        return (sin::<EXTENDED>(x), cos::<EXTENDED>(x));
+    }
     let (sn, s, cn, c) = series(x.neg, q, a);
     (result(sn, s, 0), result(cn, c, 0))
 }
@@ -1068,6 +1242,12 @@ fn half_turn(x: Input, cosine: bool) -> Output {
         };
     }
     let (sn, s, cn, c) = series(x.neg, q, mul(r, PI) >> 1usize);
+    let distance = r.min(ONE - r);
+    if distance < ten(PLACES - 16) && (s < c) != cosine {
+        let offset = turn_offset(distance);
+        let sign = if cosine { cn } else { sn };
+        return result(sign, offset.odd(Even::Sin), offset.k);
+    }
     if cosine {
         result(cn, c, 0)
     } else {
@@ -1113,7 +1293,7 @@ pub(crate) fn log_base(x: Input, b: Input) -> Output {
         let den = Decoded::finite(d < 0, d.unsigned_abs() as u128, 0);
         return Output::Finite(Value::quotient(num, den, 84));
     }
-    let (bn, den) = logarithm(b, false);
+    let (bn, den, bk) = logarithm(b, false);
     if x.kind == Kind::Infinite {
         return infinity(bn);
     }
@@ -1123,7 +1303,7 @@ pub(crate) fn log_base(x: Input, b: Input) -> Output {
     if x.exp == b.exp && x.coeff == b.coeff {
         return integer(false, 1);
     }
-    let (xn, num) = logarithm(x, false);
+    let (xn, num, xk) = logarithm(x, false);
     let quotient = div(num, den);
-    result(xn ^ bn, quotient, 0)
+    result(xn ^ bn, quotient, xk - bk)
 }

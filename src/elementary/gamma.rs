@@ -1,8 +1,8 @@
 //! Real gamma via shifted Stirling expansion and reflection.
 use super::{
-    INVALID, Input, Int, Kind, LN10, ONE, Output, PI, Value, Wide, div, exponential, extreme,
-    infinity, integral, log_mantissa, logarithm, mul, quiet, scaled, series,
-    stirling::COEFFICIENTS, ten,
+    INVALID, Input, Int, Kind, LN10, ONE, Output, PI, Value, Wide, decades, div, exponential,
+    extreme, infinity, integral, log_mantissa, mul, quiet, scaled, series, stirling::COEFFICIENTS,
+    ten,
 };
 
 /// Compute ln Γ(1+a) as a difference of positive magnitudes. Keep the
@@ -35,7 +35,7 @@ fn shifted(a: Int) -> (Int, Int) {
 /// fractional distance before forming the angle, especially near poles.
 fn reflection(x: Input, a: Int) -> (Int, bool) {
     if x.wide().adjusted() < -44 {
-        return (logarithm(x, false).1, true);
+        return (decades(x, false).1, true);
     }
     let (whole, r) = a.div_rem(ONE);
     let f = r.min(ONE - r);
@@ -92,7 +92,7 @@ pub(crate) fn gamma(x: Input) -> Output {
         (pos, neg) = (neg + extra, pos);
         sign
     } else {
-        let (negative, log) = logarithm(x, false);
+        let (negative, log) = decades(x, false);
         if negative {
             pos += log;
         } else {

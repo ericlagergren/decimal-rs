@@ -1,7 +1,7 @@
 //! Full-width, mixed-encoding and range boundaries for decimal256.
 use decimal::{
-    Bid256 as B, Bits256 as U, ConversionError, DecimalClassify, DecimalConvert, Dpd, Dpd256 as D,
-    ExactDot, ExactSum, Fixed256,
+    Bid256 as B, Bits256 as U, ConversionError, DecimalConvert, Dpd, Dpd256 as D, ExactDot,
+    ExactSum, Fixed256,
     Rounding::{Ceiling, Floor, HalfEven},
     Status,
 };
@@ -173,12 +173,12 @@ fn elementary() {
 
 #[test]
 fn exact_accumulators() {
-    // With alloc the entire operation, including construction and cloning,
-    // must fit on a small stack. The core-only layout reserves all bins.
+    // With alloc the entire operation must fit on a small stack. The
+    // core-only layout has one copy of each accumulator, 4 MiB in all.
     #[cfg(feature = "alloc")]
     let stack = 128 << 10;
     #[cfg(not(feature = "alloc"))]
-    let stack = 64 << 20;
+    let stack = 5 << 20;
     std::thread::Builder::new()
         .stack_size(stack)
         .spawn(|| {
@@ -191,7 +191,7 @@ fn exact_accumulators() {
             let x = D::parse_exact(&"9".repeat(70)).unwrap();
             let y = x.scaleb_round(17 - (2 * 1_572_932) % 18, HalfEven).0;
             dot.add_product(x, y).unwrap();
-            assert_eq!(dot.clone().finish_round(HalfEven), x.mul_round(y, HalfEven));
+            assert_eq!(dot.finish_round(HalfEven), x.mul_round(y, HalfEven));
             dot.add_product(D::ONE, D::ONE).unwrap();
             dot.add_product(x, -y).unwrap();
             assert_eq!(dot.finish_round(HalfEven).0, D::ONE);
@@ -199,6 +199,68 @@ fn exact_accumulators() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+/// A static accumulator keeps every bin off the stack in all builds.
+/// Finishing and averaging only borrow it, so it can also continue.
+#[test]
+fn static_accumulators() {
+    use std::sync::Mutex;
+    static SUM: Mutex<ExactSum<D>> = Mutex::new(ExactSum::new());
+    static OTHER: Mutex<ExactSum<D>> = Mutex::new(ExactSum::new());
+    static DOT: Mutex<ExactDot<B>> = Mutex::new(ExactDot::new());
+    std::thread::Builder::new()
+        .stack_size(128 << 10)
+        .spawn(|| {
+            let mut sum = SUM.lock().unwrap();
+            let mut other = OTHER.lock().unwrap();
+            sum.push(D::MAX).unwrap();
+            sum.push(D::ONE).unwrap();
+            assert_eq!(sum.finish_round(HalfEven).0, D::MAX);
+            other.push(D::MIN).unwrap();
+            sum.merge(&other).unwrap();
+            assert_eq!(sum.finish_round(HalfEven), (D::ONE, Status::EMPTY));
+            assert_eq!(
+                sum.mean_round(Floor).unwrap().0,
+                D::ONE / D::try_from(3).unwrap()
+            );
+            other.clone_from(&sum);
+            assert_eq!(other.finish_round(HalfEven).0, D::ONE);
+
+            let mut dot = DOT.lock().unwrap();
+            assert_eq!(dot.finish_round(HalfEven).0, B::ZERO);
+            for (x, y) in [(B::MAX, B::MAX), (B::ONE, B::ONE), (B::MIN, B::MAX)] {
+                dot.add_product(x, y).unwrap();
+            }
+            assert_eq!(dot.finish_round(HalfEven), (B::ONE, Status::EMPTY));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// One local accumulator fits on the default stack of a main thread and
+/// of a spawned thread, respectively, with only the bins themselves.
+#[test]
+fn local_accumulators() {
+    fn on(stack: usize, f: fn()) {
+        std::thread::Builder::new()
+            .stack_size(stack)
+            .spawn(f)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+    on(3 << 20, || {
+        let mut dot = ExactDot::<B>::new();
+        dot.add_product(B::ONE, B::ONE).unwrap();
+        assert_eq!(dot.finish_round(HalfEven).0, B::ONE);
+    });
+    on(2 << 20, || {
+        let mut sum = ExactSum::<B>::new();
+        sum.push(B::ONE).unwrap();
+        assert_eq!(sum.finish_round(HalfEven).0, B::ONE);
+    });
 }
 
 #[cfg(feature = "alloc")]
