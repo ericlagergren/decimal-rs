@@ -613,6 +613,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("Fixed64 negative div recurring", || {
         black_box(k).try_div(&black_box(Fixed64::from_raw(7)))
     });
+    let lhs = Fixed128::<2>::from_raw(12345);
+    let rhs = Fixed128::<2>::from_raw(79);
+    measure("Fixed128 const division", || {
+        black_box(lhs).const_div(black_box(rhs), Rounding::HalfEven)
+    });
+    measure("Fixed128 runtime division", || {
+        black_box(lhs).checked_div(black_box(rhs), Rounding::HalfEven)
+    });
+    measure("Fixed128 const ratio", || {
+        black_box(lhs).const_mul_div_to::<2, 2, 2>(
+            black_box(rhs),
+            black_box(lhs),
+            Rounding::HalfEven,
+        )
+    });
     let large = Fixed128::<-1>::from_raw(i128::MIN);
     measure("Fixed128 negative div large divisor", || {
         black_box(large).checked_div(black_box(large), Rounding::Floor)

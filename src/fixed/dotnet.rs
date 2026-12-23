@@ -180,15 +180,21 @@ impl DotNetDecimal {
         Self::from_decimal(x, Some(r))
     }
 
+    /// Align a signed magnitude without dropping digits.
+    const fn aligned(self, scale: u8) -> Option<i128> {
+        let v = self.coefficient() as i128;
+        (if self.is_sign_negative() { -v } else { v })
+            .checked_mul(10i128.pow((scale - self.scale()) as u32))
+    }
+
     /// Align the two scales before performing signed addition or subtraction.
-    fn add_sub(self, b: Self, sub: bool) -> Result<Self, ConversionError> {
-        let s = self.scale().max(b.scale());
-        let scaled = |x: Self| -> Option<i128> {
-            let v = x.coefficient() as i128;
-            (if x.is_sign_negative() { -v } else { v })
-                .checked_mul(10i128.pow(u32::from(s - x.scale())))
+    const fn add_sub(self, b: Self, sub: bool) -> Result<Self, ConversionError> {
+        let s = if self.scale() > b.scale() {
+            self.scale()
+        } else {
+            b.scale()
         };
-        if let (Some(a), Some(b)) = (scaled(self), scaled(b))
+        if let (Some(a), Some(b)) = (self.aligned(s), b.aligned(s))
             && let Some(z) = a.checked_add(if sub { -b } else { b })
             && z.unsigned_abs() <= Self::MAX_COEFFICIENT
         {
@@ -208,7 +214,7 @@ impl DotNetDecimal {
     ///
     /// Returns [`ConversionError::Range`] if the rounded sum exceeds the
     /// coefficient range.
-    pub fn checked_add(self, b: Self) -> Result<Self, ConversionError> {
+    pub const fn checked_add(self, b: Self) -> Result<Self, ConversionError> {
         self.add_sub(b, false)
     }
 
@@ -218,7 +224,7 @@ impl DotNetDecimal {
     ///
     /// Returns [`ConversionError::Range`] if the rounded difference exceeds
     /// the coefficient range.
-    pub fn checked_sub(self, b: Self) -> Result<Self, ConversionError> {
+    pub const fn checked_sub(self, b: Self) -> Result<Self, ConversionError> {
         self.add_sub(b, true)
     }
 
@@ -254,7 +260,7 @@ impl DotNetDecimal {
     ///
     /// Rejects a zero divisor with [`ConversionError::DivisionByZero`] and an
     /// oversized quotient with [`ConversionError::Range`].
-    pub fn checked_div(self, b: Self) -> Result<Self, ConversionError> {
+    pub const fn checked_div(self, b: Self) -> Result<Self, ConversionError> {
         self.checked_div_round(b, Rounding::HalfEven)
     }
 
@@ -263,7 +269,7 @@ impl DotNetDecimal {
     /// # Errors
     ///
     /// Rejects overflow and zero divisors.
-    pub fn checked_div_round(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
+    pub const fn checked_div_round(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
         if b.coefficient() == 0 {
             return Err(ConversionError::DivisionByZero);
         }
@@ -278,13 +284,62 @@ impl DotNetDecimal {
             return Self::new(neg, a / d, preferred);
         }
         let v = Value::quotient(self.fields(), b.fields(), 30);
-        let q = Self::fit(v, Some(mode))?;
+        let q = match Self::fit(v, Some(mode)) {
+            Ok(q) => q,
+            Err(e) => return Err(e),
+        };
         let (mut m, mut s) = (q.coefficient(), q.scale());
         while s > preferred && m % 10 == 0 {
             m /= 10;
             s -= 1;
         }
         Self::new(neg, m, s)
+    }
+
+    /// Divide with explicit rounding.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a zero divisor or overflow.
+    pub const fn const_div(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
+        self.checked_div_round(b, mode)
+    }
+
+    /// Exact signed remainder in a constant expression.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a zero divisor.
+    pub const fn const_rem(self, b: Self) -> Result<Self, ConversionError> {
+        match crate::integer::truncating(self.fields().wide(), b.fields().wide()).1 {
+            Ok(r) => Self::fit(r, None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Multiply without rounding the coefficient.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an inexact product or overflow.
+    pub const fn checked_mul_exact(self, b: Self) -> Result<Self, ConversionError> {
+        Self::fit(Value::product(self.fields(), b.fields()), None)
+    }
+
+    /// Divide without rounding the coefficient.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a zero divisor, an inexact quotient or overflow.
+    pub const fn checked_div_exact(self, b: Self) -> Result<Self, ConversionError> {
+        if b.coefficient() == 0 {
+            return Err(ConversionError::DivisionByZero);
+        }
+        if self.coefficient() == 0 {
+            return self.checked_div(b);
+        }
+        let q = Value::quotient(self.fields(), b.fields(), 30);
+        Self::fit(q, None)
     }
 
     /// Exact remainder.

@@ -6,7 +6,7 @@ use core::cmp::Ordering;
 use super::{Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric};
 use crate::{
     ConversionError, Rounding,
-    bounded::{Value, Wide, ten},
+    bounded::{Value, Wide, div_small, greater, last_digit, mul_digit, product_256, ten},
 };
 
 /// Expand only representable powers. Both arguments to division are nonzero.
@@ -47,6 +47,78 @@ fn ratio(a: Value, b: Value, out: i16, mode: Rounding) -> Result<Value, Conversi
     Ok(Value::new(neg, q, e))
 }
 
+/// Append digits in blocks bounded by a single unsigned word. Compare
+/// against floor(MAX / factor) before every multiplication.
+const fn expand(mut m: Wide, mut places: i64) -> Option<Wide> {
+    if places > 154 {
+        return None;
+    }
+    while places > 0 {
+        let n = if places > 19 { 19 } else { places };
+        let factor = 10u64.pow(n as u32);
+        if greater(m, div_small(Wide::MAX, factor).0) {
+            return None;
+        }
+        m = mul_digit(m, factor);
+        places -= n;
+    }
+    Some(m)
+}
+
+/// The coefficient ratio at the requested scale, retaining the entire
+/// remainder. Inputs have at most 510 and 255 bits respectively, so a
+/// numerator overflow implies range and a denominator overflow is below half.
+const fn const_ratio(
+    a: Value,
+    b: Value,
+    out: i16,
+    mode: Option<Rounding>,
+) -> Result<Value, ConversionError> {
+    if b.exact_zero() {
+        return Err(ConversionError::DivisionByZero);
+    }
+    let e = -(out as i64);
+    if a.exact_zero() {
+        return Ok(Value::new(false, Wide::ZERO, e));
+    }
+    let neg = a.neg ^ b.neg;
+    let k = a.e - b.e - e;
+    let Some(n) = expand(a.m, k) else {
+        return Err(ConversionError::Range);
+    };
+    let (mut q, lost, half) = if let Some(d) = expand(b.m, -k) {
+        let (q, r) = crate::integer::divide(n, d);
+        let other = d.wrapping_sub(r);
+        let half = if greater(r, other) {
+            Ordering::Greater
+        } else if greater(other, r) {
+            Ordering::Less
+        } else {
+            Ordering::Equal
+        };
+        (q, r.bit_len() != 0, half)
+    } else {
+        (Wide::ZERO, true, Ordering::Less)
+    };
+    if lost {
+        let Some(r) = mode else {
+            return Err(ConversionError::Inexact);
+        };
+        if r.increment(neg, last_digit(q), half) {
+            let Some(next) = q.checked_add(Wide::ONE) else {
+                return Err(ConversionError::Range);
+            };
+            q = next;
+        }
+    }
+    Ok(Value::new(neg, q, e))
+}
+
+/// Exact product for constant evaluation. Each input fits four words.
+const fn full(a: Value, b: Value) -> Value {
+    Value::new(a.neg ^ b.neg, product_256(a.m, b.m), a.e + b.e)
+}
+
 /// The product of two signed 256-bit magnitudes is at most 2^510.
 pub(super) fn product(a: Value, b: Value) -> Value {
     Value::new(a.neg ^ b.neg, a.m * b.m, a.e + b.e)
@@ -63,6 +135,84 @@ impl<const S: i16> Fixed256<S> {
 macro_rules! mixed {
     ($ty:ident $(<$p:ident>)? $(, $raw:ident)?) => {
         impl<$(const $p:i16,)?const S:i16> $ty<$($p,)?S> $(where (): crate::NumericPrecision<$p>)? {
+            /// Round a quotient to the declared scale in a constant expression.
+            ///
+            /// # Errors
+            ///
+            /// Rejects a zero divisor or overflow.
+            pub const fn const_div(self,b:Self,mode:Rounding)->Result<Self,ConversionError>{
+                self.const_div_to(b,mode)
+            }
+
+            /// Divide without dropping any nonzero digits.
+            ///
+            /// # Errors
+            ///
+            /// Rejects a zero divisor, inexactness or overflow.
+            pub const fn checked_div_exact(self,b:Self)->Result<Self,ConversionError>{
+                match const_ratio(self.mixed_term(),b.mixed_term(),S,None){
+                    Ok(q)=>Self::fit(q,None),Err(e)=>Err(e)
+                }
+            }
+
+            /// Multiply exactly at the declared scale.
+            ///
+            /// # Errors
+            ///
+            /// Rejects a fractional coefficient or overflow.
+            pub const fn checked_mul_exact(self,b:Self)->Result<Self,ConversionError>{
+                Self::fit(full(self.mixed_term(),b.mixed_term()),None)
+            }
+
+            /// Signed remainder of truncating division, independent of quotient overflow.
+            ///
+            /// # Errors
+            ///
+            /// Rejects a zero divisor.
+            pub const fn const_rem(self,b:Self)->Result<Self,ConversionError>{
+                match crate::integer::truncating(self.mixed_term(),b.mixed_term()).1 {
+                    Ok(r)=>Self::fit(r,None),Err(e)=>Err(e)
+                }
+            }
+
+            /// Evaluate mixed-scale division with one rounding in a constant expression.
+            ///
+            /// # Errors
+            ///
+            /// Rejects a zero divisor or overflow.
+            pub const fn const_div_to<const B:i16,const OUT:i16>(self,b:$ty<$($p,)?B>,mode:Rounding)->Result<$ty<$($p,)?OUT>,ConversionError>{
+                match const_ratio(self.mixed_term(),b.mixed_term(),OUT,Some(mode)){
+                    Ok(q)=>$ty::fit(q,None),Err(e)=>Err(e)
+                }
+            }
+
+            /// Multiply and divide in a constant expression without rounding the product.
+            ///
+            /// # Errors
+            ///
+            /// Rejects a zero divisor or overflow.
+            pub const fn const_mul_div_to<const B:i16,const C:i16,const OUT:i16>(
+                self,b:$ty<$($p,)?B>,d:$ty<$($p,)?C>,mode:Rounding,
+            )->Result<$ty<$($p,)?OUT>,ConversionError>{
+                let n=full(self.mixed_term(),b.mixed_term());
+                match const_ratio(n,d.mixed_term(),OUT,Some(mode)){
+                    Ok(q)=>$ty::fit(q,None),Err(e)=>Err(e)
+                }
+            }
+
+            /// Round to a positive increment, with ties using the step count.
+            ///
+            /// # Errors
+            ///
+            /// Rejects a nonpositive step or overflow.
+            pub const fn const_round_to_increment(self,step:Self,mode:Rounding)->Result<Self,ConversionError>{
+                let u=step.mixed_term();
+                if u.neg||u.exact_zero(){return Err(ConversionError::Invalid);}
+                match const_ratio(self.mixed_term(),u,0,Some(mode)){
+                    Ok(n)=>Self::fit(full(n,u),None),Err(e)=>Err(e)
+                }
+            }
+
             /// Change scale with a single rounding operation.
             ///
             /// # Errors

@@ -182,6 +182,17 @@ impl Scaled256 {
         let p = product(self.fields(), b.fields());
         Self::fit(fused_sum(p, c.fields(), false), Some(mode))
     }
+    /// Preserve exact zero's scale and guard every nonzero ratio.
+    const fn const_quotient(self, b: Self) -> Result<Value, ConversionError> {
+        let (x, y) = (self.fields(), b.fields());
+        if y.exact_zero() {
+            return Err(ConversionError::DivisionByZero);
+        }
+        if x.exact_zero() {
+            return Ok(Value::new(false, Wide::ZERO, x.e - y.e));
+        }
+        Ok(Value::guarded_quotient(x, y, 77))
+    }
     /// Generate at least one guard digit for every nonterminating quotient.
     fn quotient(self, b: Self) -> Result<Value, ConversionError> {
         let (a, b) = (self.fields(), b.fields());
