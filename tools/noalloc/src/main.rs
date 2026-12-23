@@ -61,6 +61,12 @@ fn exercise<T: DecimalMath + Display + FromStr + fmt::LowerExp + fmt::UpperExp>(
     let _ = black_box(a.same_quantum(&b));
     let _ = black_box(a.is_integer());
     let sample = [a, b];
+    let _ = black_box(sample.first().map(|x| x.try_polyval(&sample)));
+    let _ = black_box(
+        sample
+            .first()
+            .map(|x| x.try_polyval_with_derivative(&sample)),
+    );
     let _ = black_box(T::try_mean(&sample));
     let _ = black_box(T::try_weighted_mean(&sample, &sample));
     let _ = black_box(T::try_norm_l1(&sample));
