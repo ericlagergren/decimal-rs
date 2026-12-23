@@ -327,7 +327,18 @@ impl<const S: i16> Ord for Fixed256<S> {
     fn cmp(&self, b: &Self) -> Ordering {
         b.is_sign_negative()
             .cmp(&self.is_sign_negative())
-            .then_with(|| self.0.cmp(&b.0))
+            .then_with(|| {
+                // For equal signs, unsigned order is signed order. Use the
+                // portable borrow so Kani can check this same implementation.
+                let (diff, borrow) = self.0.overflowing_sub(b.0);
+                if borrow {
+                    Ordering::Less
+                } else if diff.is_zero() {
+                    Ordering::Equal
+                } else {
+                    Ordering::Greater
+                }
+            })
     }
 }
 

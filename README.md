@@ -3,7 +3,8 @@
 Decimal arithmetic for Rust, with checked fixed point, decimal floating point
 and optional arbitrary precision. Choose a type for storage and a rounding
 policy for calculations. The [API guide](SUPPORT.md) compares the formats.
-Rust 2024, minimum Rust 1.88. The default build uses only `core`.
+Rust 2024, minimum Rust 1.94. CI tests Rust 1.94.0 and the latest stable
+release. The default build uses only `core`.
 The crate forbids unsafe code.
 
 ## Choose a representation
@@ -63,6 +64,10 @@ Use `serde` for string serialization of any numeric type. The optional
 plus bounds for each fixed-width format.
 Cargo combines features across dependencies. Check `cargo tree -e features`
 if another dependency enables `alloc` in an embedded build.
+
+With `alloc`, import `decimal::{BigInt, BigUint}` to use the same integer
+types as `Decimal` and `Context`. Code that passes integers from a direct
+`num-bigint` dependency must use version 0.5. Types from 0.4 are distinct.
 
 For workloads that frequently decode DPD64, DPD96 or DPD128, the optional
 `large-dpd-tables` feature replaces part of the multiply chain with two
