@@ -91,3 +91,77 @@ fn narrow_256() {
         }
     }
 }
+
+/// A quarter-unit witness for each possible fractional classification.
+/// The corresponding rational identity for arbitrary tails is proved in Lean.
+fn quarters(lost: bool, half: core::cmp::Ordering) -> i128 {
+    use core::cmp::Ordering;
+    if !lost {
+        return 0;
+    }
+    match half {
+        Ordering::Less => 1,
+        Ordering::Equal => 2,
+        Ordering::Greater => 3,
+    }
+}
+
+/// Check a + b + carry = c in unsigned base-2^64 columns.
+fn sum(a: [u64; 8], b: [u64; 8], mut carry: u128, c: [u64; 8]) {
+    for i in 0..8 {
+        let column = u128::from(a[i]) + u128::from(b[i]) + carry;
+        assert_eq!(column as u64, c[i]);
+        carry = column >> 64;
+    }
+    assert_eq!(carry, 0);
+}
+
+/// Orient the sum by the input sign and move negative terms to the right.
+/// The addend is the decoded coefficient from narrow_256. Allow every
+/// four-word magnitude and either sign, a superset of signed addends.
+#[kani::proof]
+#[kani::unwind(10)]
+fn fused_alignment() {
+    let q: [u64; 8] = kani::any();
+    let add: [u64; 4] = kani::any();
+    let negative: bool = kani::any();
+    let lost: bool = kani::any();
+    let half = kani::any::<i8>().cmp(&0);
+    let [a, b, c, d] = add;
+    let m = Wide::from_limbs([a, b, c, d, 0, 0, 0, 0]);
+    let rhs = super::Value::new(kani::any(), m, -2);
+    let z = T::combine(Wide::from_limbs(q), negative, rhs, lost, half);
+    let same = negative == rhs.neg;
+    // Only equal signs can overflow. Check the carry independently of
+    // the reported output against the full eight-column addition.
+    let mut carry = 0u128;
+    for i in 0..8 {
+        let sum = u128::from(q[i]) + u128::from(m.as_limbs()[i]) + carry;
+        carry = sum >> 64;
+    }
+    assert_eq!(z.is_err(), same && carry != 0);
+    let (sign, mag, side) = match z {
+        Ok(v) => v,
+        Err(e) => {
+            assert_eq!(e, ConversionError::Range);
+            return;
+        }
+    };
+    let flip = sign != negative;
+    let input = quarters(lost, half);
+    let output = quarters(lost, side);
+    let residual = if flip { input + output } else { input - output };
+    assert_eq!(residual % 4, 0);
+    // In quarters the remaining integer correction is either zero
+    // or a single borrow. Check the inverse identity on every limb.
+    if same {
+        assert!(!flip);
+        assert_eq!(residual, 0);
+        sum(q, m.into_limbs(), 0, mag.into_limbs());
+    } else if flip {
+        sum(q, mag.into_limbs(), (residual / 4) as u128, m.into_limbs());
+    } else {
+        assert_eq!(residual, 0);
+        sum(mag.into_limbs(), m.into_limbs(), 0, q);
+    }
+}
