@@ -35,7 +35,7 @@ fn paired<B, D>(label: &str, bid: impl Fn() -> B, dpd: impl Fn() -> D) {
 }
 
 /// Time the same expression at each encoding. Decimal inputs are
-/// parsed independently. Only the transcode row converts between formats.
+/// parsed independently. The transcode and pack rows convert between formats.
 macro_rules! width {
     ($bid:ty, $dpd:ty, $full:literal, $rhs:literal) => {{
         let bits = size_of::<$bid>() * 8;
@@ -106,6 +106,17 @@ macro_rules! width {
             assert_eq!(bid()?.to_bid_bits(), dpd()?.to_bid_bits());
             paired(&format!("{bits},{case},sin"), bid, dpd);
         }
+
+        // Use all nines to exercise a large leading digit and every
+        // declet, including the split at 18 digits in decimal128.
+        let all_nines = <$bid>::MAX_COEFFICIENT.to_string();
+        let x = all_nines.parse::<$bid>()?;
+        let p = all_nines.parse::<$dpd>()?;
+        let bid = || black_box(x).to_dpd_bits();
+        let dpd = || black_box(p).to_bid_bits();
+        assert_eq!(bid(), p.to_bits());
+        assert_eq!(dpd(), x.to_bits());
+        paired(&format!("{bits},nines,pack"), bid, dpd);
 
         // DPD 0x3ff and 0x0ff both represent 999. Repair only the first.
         for (case, tail) in [("canonical", 0x0ff), ("redundant", 0x3ff)] {

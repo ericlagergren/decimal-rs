@@ -97,7 +97,7 @@ const fn power(k: usize) -> Reciprocal {
 /// Split off k digits, 1 <= k <= 18, with a quotient below 10^16.
 /// Both the shifted dividend and the residual fit in 64 bits.
 #[inline]
-const fn split(m: u128, k: usize) -> (u64, u64) {
+pub(super) const fn split(m: u128, k: usize) -> (u64, u64) {
     let Reciprocal {
         divisor,
         shift,
