@@ -263,10 +263,11 @@ impl Scaled256 {
 /// The leading term has at most 154 digits. Keeping 157 positions
 /// makes it exact. Only the smaller term can have a fractional tail,
 /// in which case cancellation cannot consume the guard digits.
-fn fused_sum(a: Value, b: Value) -> Value {
-    if a.m.bit_len() <= 256 {
+pub(crate) fn fused_sum(a: Value, b: Value) -> Value {
+    if a.m.bit_len() <= 256 && b.m.bit_len() <= 256 {
         return a.sum(b, false);
     }
+    let (a, b) = if a.m.is_zero() { (b, a) } else { (a, b) };
     let top = if b.m.is_zero() {
         a.adjusted()
     } else {

@@ -495,6 +495,66 @@ macro_rules! interchange {
                 Self::result(Self::FORMAT.product(self.fields(), b.decode(), Some(d.decode()), r))
             }
 
+            /// Compare two exact products. NaNs and zero times infinity are unordered.
+            pub fn cmp_products(
+                &self,
+                b: &impl DecimalEncoding<Bits = $storage>,
+                c: &impl DecimalEncoding<Bits = $storage>,
+                d: &impl DecimalEncoding<Bits = $storage>,
+            ) -> Option<Ordering> {
+                arithmetic::compare_products([self.fields(), b.decode(), c.decode(), d.decode()])
+            }
+
+            /// Compute `self * b + c * d`, rounding once to nearest, ties to even.
+            pub fn mul_add_mul(
+                self,
+                b: impl DecimalEncoding<Bits = $storage>,
+                c: impl DecimalEncoding<Bits = $storage>,
+                d: impl DecimalEncoding<Bits = $storage>,
+            ) -> Self {
+                self.mul_add_mul_round(b, c, d, Rounding::HalfEven).0
+            }
+
+            /// Compute `self * b + c * d`, returning only the final rounding conditions.
+            pub fn mul_add_mul_round(
+                self,
+                b: impl DecimalEncoding<Bits = $storage>,
+                c: impl DecimalEncoding<Bits = $storage>,
+                d: impl DecimalEncoding<Bits = $storage>,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.products(
+                    [self.fields(), b.decode(), c.decode(), d.decode()],
+                    false,
+                    mode,
+                ))
+            }
+
+            /// Compute `self * b - c * d`, rounding once to nearest, ties to even.
+            pub fn mul_sub_mul(
+                self,
+                b: impl DecimalEncoding<Bits = $storage>,
+                c: impl DecimalEncoding<Bits = $storage>,
+                d: impl DecimalEncoding<Bits = $storage>,
+            ) -> Self {
+                self.mul_sub_mul_round(b, c, d, Rounding::HalfEven).0
+            }
+
+            /// Compute `self * b - c * d`, returning only the final rounding conditions.
+            pub fn mul_sub_mul_round(
+                self,
+                b: impl DecimalEncoding<Bits = $storage>,
+                c: impl DecimalEncoding<Bits = $storage>,
+                d: impl DecimalEncoding<Bits = $storage>,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.products(
+                    [self.fields(), b.decode(), c.decode(), d.decode()],
+                    true,
+                    mode,
+                ))
+            }
+
             /// Square root rounded to nearest, ties to even.
             #[inline]
             pub fn sqrt(self) -> Self {

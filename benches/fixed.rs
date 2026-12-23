@@ -3,8 +3,8 @@
 use std::{hint::black_box, time::Instant};
 
 use decimal::{
-    Compact64, DecimalArithmetic, DecimalRoots, DecimalTrig, DotNetDecimal, Fixed32, Fixed64,
-    Fixed96, Fixed128, Fixed256, Rounding, Scaled96, Scaled128, Scaled256, d32, d64, d128,
+    Compact64, DecimalArithmetic, DecimalFused, DecimalRoots, DecimalTrig, DotNetDecimal, Fixed32,
+    Fixed64, Fixed96, Fixed128, Fixed256, Rounding, Scaled96, Scaled128, Scaled256, d32, d64, d128,
 };
 
 fn measure<T: core::fmt::Debug>(name: &str, mut f: impl FnMut() -> T) {
@@ -94,6 +94,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let v = "1.234567890123456".parse::<d64>()?;
     measure("d64 full fma", || {
         black_box(u).mul_add(black_box(v), black_box(u))
+    });
+    measure("d64 fused product sum", || {
+        black_box(u).mul_add_mul(black_box(v), black_box(x), black_box(y))
+    });
+    measure("d64 fused cancellation", || {
+        black_box(u).mul_sub_mul(black_box(v), black_box(v), black_box(u))
+    });
+    measure("d64 compare products", || {
+        black_box(u).cmp_products(&black_box(v), &black_box(x), &black_box(y))
+    });
+    let t = Fixed256::<2>::MAX;
+    measure("Fixed256 fused cancellation", || {
+        black_box(t).try_mul_sub_mul(&black_box(t), &black_box(t), &black_box(t))
     });
     let price = "123.45".parse::<d128>()?;
     let rate = "2.50".parse::<d128>()?;

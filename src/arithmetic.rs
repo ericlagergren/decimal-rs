@@ -190,7 +190,7 @@ impl Context {
     }
 
     /// Compute the exact intermediate shared by multiplication and FMA.
-    fn product(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
+    pub(crate) fn product(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
         let neg = x.neg ^ y.neg;
         if x.is_infinite() || y.is_infinite() {
             if x.is_zero() || y.is_zero() {
@@ -239,6 +239,63 @@ impl Context {
         z: &impl DecimalOperand,
     ) -> Decimal {
         self.fused(&x.as_decimal(), &y.as_decimal(), &z.as_decimal())
+    }
+
+    /// Compute `a * b + c * d` with a single final rounding.
+    pub fn mul_add_mul(
+        &mut self,
+        a: &impl DecimalOperand,
+        b: &impl DecimalOperand,
+        c: &impl DecimalOperand,
+        d: &impl DecimalOperand,
+    ) -> Decimal {
+        self.products(
+            &a.as_decimal(),
+            &b.as_decimal(),
+            &c.as_decimal(),
+            &d.as_decimal(),
+            false,
+        )
+    }
+
+    /// Compute `a * b - c * d` with a single final rounding.
+    pub fn mul_sub_mul(
+        &mut self,
+        a: &impl DecimalOperand,
+        b: &impl DecimalOperand,
+        c: &impl DecimalOperand,
+        d: &impl DecimalOperand,
+    ) -> Decimal {
+        self.products(
+            &a.as_decimal(),
+            &b.as_decimal(),
+            &c.as_decimal(),
+            &d.as_decimal(),
+            true,
+        )
+    }
+
+    /// An invalid product takes precedence over NaNs in the other pair.
+    fn products(
+        &mut self,
+        a: &Decimal,
+        b: &Decimal,
+        c: &Decimal,
+        d: &Decimal,
+        sub: bool,
+    ) -> Decimal {
+        if [(a, b), (c, d)]
+            .iter()
+            .any(|(x, y)| (x.is_infinite() && y.is_zero()) || (x.is_zero() && y.is_infinite()))
+        {
+            return self.invalid();
+        }
+        if let Some(n) = self.nan(&[a, b, c, d]) {
+            return n;
+        }
+        let x = self.product(a, b);
+        let y = self.product(c, d);
+        self.sum(&x, &y, sub)
     }
 
     /// Give invalid products priority over a NaN addend.

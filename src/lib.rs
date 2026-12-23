@@ -27,6 +27,7 @@ mod bounded;
 mod capabilities;
 mod elementary;
 mod errors;
+mod fused;
 mod interchange;
 mod interchange_context;
 mod literal;
@@ -95,6 +96,7 @@ pub use fixed::{
     Compact64, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, PostgresNumeric,
     Scaled96, Scaled128, Scaled256,
 };
+pub use fused::DecimalFused;
 pub use interchange::{DecimalExpRound, DecimalHyperbolicRound, DecimalTrigRound};
 pub use interchange_context::InterchangeContext;
 pub use midpoint::Rounding;
@@ -118,10 +120,10 @@ pub mod prelude {
     pub use crate::{
         Bid32, Bid64, Bid128, Compact64, ConversionError, DecimalArithmetic, DecimalClassify,
         DecimalConvert, DecimalEncoding, DecimalExp, DecimalExpRound, DecimalFixed, DecimalFloat,
-        DecimalHyperbolic, DecimalHyperbolicRound, DecimalInterchange, DecimalMath, DecimalOperand,
-        DecimalRoots, DecimalRound, DecimalTrig, DecimalTrigRound, DotNetDecimal, Dpd32, Dpd64,
-        Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Rounding,
-        Scaled96, Scaled128, Scaled256, Status, d32, d64, d128,
+        DecimalFused, DecimalHyperbolic, DecimalHyperbolicRound, DecimalInterchange, DecimalMath,
+        DecimalOperand, DecimalRoots, DecimalRound, DecimalTrig, DecimalTrigRound, DotNetDecimal,
+        Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext,
+        Rounding, Scaled96, Scaled128, Scaled256, Status, d32, d64, d128,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};

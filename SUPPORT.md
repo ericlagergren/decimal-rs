@@ -49,7 +49,7 @@ These conversions reject fractions, nonfinite values and range errors.
 ## Shared arithmetic
 
 Each row names the trait to import for a concrete method. A generic
-`T: DecimalMath` includes all eight groups. Algorithms can also ask for
+`T: DecimalMath` includes all groups. Algorithms can also ask for
 one group or a combination like `DecimalArithmetic + DecimalRoots`.
 Every `try_*` returns a `Result` with `ConversionError`. Arithmetic takes
 same-type operands, including the scale parameter, and returns the same
@@ -61,6 +61,7 @@ representation. `try_powi` takes an `i32` and `try_sin_cos` returns a pair.
 | `DecimalClassify` | `is_sign_negative`, `is_finite`, `is_infinite`, `is_nan`, `is_signaling`, `is_zero`, `is_integer`, `exponent`, `precision`, `adjusted`, `same_quantum`, `total_cmp`, `total_cmp_abs` |
 | `DecimalArithmetic` | `try_abs`, `try_neg`, `try_copy_sign`, `try_add`, `try_sub`, `try_mul`, `try_div`, `try_rem`, `try_mul_add` |
 | `DecimalRound` | `try_quantize`, `try_scaleb`, `try_round_to_int`, `try_floor`, `try_ceil`, `try_trunc` |
+| `DecimalFused` | `cmp_products`, `try_mul_add_mul`, `try_mul_sub_mul` and both arithmetic methods with a `_round` suffix |
 | `DecimalRoots` | `try_sqrt`, `try_cbrt`, `try_hypot`, `try_hypot3` |
 | `DecimalExp` | `try_e`, `try_pow`, `try_powi`, `try_exp`, `try_exp2`, `try_exp_m1`, `try_ln`, `try_ln_1p`, `try_log2`, `try_log10`, `try_log` |
 | `DecimalTrig` | `try_pi`, `try_sin`, `try_cos`, `try_sin_cos`, `try_tan`, `try_asin`, `try_acos`, `try_atan`, `try_atan2` in radians. `try_sin_pi` and `try_cos_pi` in half-turns |
@@ -171,6 +172,18 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
 `Down`, `Up`, `Ceiling`, `Floor` and `ZeroFiveUp`.
 [Status](src/status.rs) represents 14 conditions. It supports `contains`,
 `intersects`, `is_empty`, union, intersection and complement.
+
+## Pairs of products
+
+For all numeric types, `a.cmp_products(&b, &c, &d)` compares the exact
+products, including those outside the representable range. Signed zeros
+compare equal. A NaN or zero times infinity is unordered.
+`try_mul_add_mul` and `try_mul_sub_mul` round only the sum or difference.
+Use `mul_add_mul` or `mul_sub_mul` on either context to collect conditions.
+The IEEE methods also accept mixed encodings of the same width and return
+flags with the `_round` suffix. As for FMA, zero times infinity signals
+invalid before propagating NaNs. Otherwise the first signaling NaN takes
+precedence over quiet NaNs, without changing its sign for subtraction.
 
 ## Directed elementary functions
 

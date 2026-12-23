@@ -175,7 +175,7 @@ pub trait DecimalEncoding: crate::interchange::Sealed + Copy {
 /// assert_eq!(flags, Status::DIVISION_BY_ZERO);
 /// ```
 pub trait DecimalInterchange:
-    DecimalFloat + DecimalArithmetic + DecimalConvert + DecimalEncoding
+    DecimalFloat + DecimalArithmetic + DecimalConvert + DecimalEncoding + crate::DecimalFused
 {
     /// Number of significant decimal digits.
     const DIGITS: usize;
@@ -273,6 +273,22 @@ pub trait DecimalInterchange:
         c: impl DecimalEncoding<Bits = Self::Bits>,
         mode: Rounding,
     ) -> (Self, Status);
+    /// Compute `self * b + c * d` with one rounding and flags.
+    fn mul_add_mul_round(
+        self,
+        b: impl DecimalEncoding<Bits = Self::Bits>,
+        c: impl DecimalEncoding<Bits = Self::Bits>,
+        d: impl DecimalEncoding<Bits = Self::Bits>,
+        mode: Rounding,
+    ) -> (Self, Status);
+    /// Compute `self * b - c * d` with one rounding and flags.
+    fn mul_sub_mul_round(
+        self,
+        b: impl DecimalEncoding<Bits = Self::Bits>,
+        c: impl DecimalEncoding<Bits = Self::Bits>,
+        d: impl DecimalEncoding<Bits = Self::Bits>,
+        mode: Rounding,
+    ) -> (Self, Status);
     /// Adjust the decimal exponent with rounding and flags.
     fn scaleb_round(self, power: i32, mode: Rounding) -> (Self, Status);
     /// Round to a fixed number of fractional places.
@@ -282,7 +298,9 @@ pub trait DecimalInterchange:
 }
 
 /// Operations for finite fixed-point numbers, including variable scale.
-pub trait DecimalFixed: DecimalRound + DecimalArithmetic + Ord + Copy {
+pub trait DecimalFixed:
+    DecimalRound + DecimalArithmetic + crate::DecimalFused + Ord + Copy
+{
     /// Number of fractional decimal places in this representation.
     fn scale(&self) -> i32;
 
@@ -535,6 +553,26 @@ macro_rules! floating {
                 mode: Rounding,
             ) -> (Self, Status) {
                 self.mul_add_round(b, c, mode)
+            }
+
+            fn mul_add_mul_round(
+                self,
+                b: impl DecimalEncoding<Bits = Self::Bits>,
+                c: impl DecimalEncoding<Bits = Self::Bits>,
+                d: impl DecimalEncoding<Bits = Self::Bits>,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                self.mul_add_mul_round(b, c, d, mode)
+            }
+
+            fn mul_sub_mul_round(
+                self,
+                b: impl DecimalEncoding<Bits = Self::Bits>,
+                c: impl DecimalEncoding<Bits = Self::Bits>,
+                d: impl DecimalEncoding<Bits = Self::Bits>,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                self.mul_sub_mul_round(b, c, d, mode)
             }
 
             fn scaleb_round(self, power: i32, mode: Rounding) -> (Self, Status) {

@@ -31,6 +31,25 @@ impl Format {
         self.round(z, r)
     }
 
+    /// The two products may each exceed the destination exponent range.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        requires contract::format(self), math::operand(a), math::operand(b),
+            math::operand(c), math::operand(d),
+    ))]
+    pub(super) fn round_products(
+        self,
+        a: Word,
+        b: Word,
+        c: Word,
+        d: Word,
+        r: Rounding,
+    ) -> (Word, Status) {
+        let z = Value::products(a, b, c, d, matches!(r, Rounding::Floor));
+        #[cfg(verus_keep_ghost)]
+        proof! { math::ready(self,z,79); }
+        self.round(z, r)
+    }
+
     /// Fuse the optional addend before rounding the product.
     #[cfg_attr(verus_keep_ghost, verus_spec(
         requires contract::format(self), math::operand(a), math::operand(b),
