@@ -7,13 +7,13 @@ The default build uses `core` and fixed-size integer storage. The two opt-ins
 
 | Features | Available API |
 |---|---|
-| None | All seventeen fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
+| None | All nineteen fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
 | `std` | Same numeric types with standard library support |
 | `alloc` | Adds `Decimal`, `Context`, arbitrary-precision conversions and series, still usable with `no_std` |
 | `alloc, std` | Also enables standard library support in the arbitrary-precision integer dependencies |
-| `alloc, serde` | String serialization for all eighteen numeric types |
-| `serde` without `alloc` | String serialization for all seventeen fixed-width numeric types |
-| `large-dpd-tables` | Use 8 KiB of additional read-only lookup tables when decoding DPD64 and DPD128 |
+| `alloc, serde` | String serialization for all twenty numeric types |
+| `serde` without `alloc` | String serialization for all nineteen fixed-width numeric types |
+| `large-dpd-tables` | Use 8 KiB of additional read-only lookup tables when decoding DPD64, DPD96 and DPD128 |
 | `num-traits` | `Bounded` on fixed-width types. `Zero`, `One` and `MulAdd` on floating types |
 
 Cargo unifies features across dependents. The benchmark comparison package
@@ -26,6 +26,7 @@ default dependency independently of other workspace packages.
 |---|---|---|---|
 | `Bid32` (`d32`), `Dpd32` | BID or DPD, 7 digits, normal adjusted exponent −95…96 | Operators, explicit rounding, generic math | Partial, `total_cmp` |
 | `Bid64` (`d64`), `Dpd64` | BID or DPD, 16 digits, −383…384 | Same as d32 | Partial, `total_cmp` |
+| `Bid96` (`d96`), `Dpd96` | BID or DPD, 25 digits, −1535…1536 | Same as d32 | Partial, `total_cmp` |
 | `Bid128` (`d128`), `Dpd128` | BID or DPD, 34 digits, −6143…6144 | Same as d32 | Partial, `total_cmp` |
 | `Fixed32<S>` | Signed 32-bit coefficient × 10⁻ˢ | Checked methods, generic math | `Eq`, `Ord`, `Hash` |
 | `Fixed64<S>` | Signed 64-bit coefficient × 10⁻ˢ | Checked methods, generic math | `Eq`, `Ord`, `Hash` |
@@ -40,9 +41,9 @@ default dependency independently of other workspace packages.
 | `DotNetDecimal` | 96-bit magnitude, separate sign, scale 0…28 in four words | Checked methods, unary `-`, generic math | Numeric `Eq`, `Ord`, `Hash` |
 | `Decimal` (alloc) | Inline `u128` or `BigUint`, signed exponent | Operators, generic math, configurable `Context` | Partial, `total_cmp`, `total_cmp_abs` |
 
-All eighteen implement `Clone`, `Debug`, `Default`, `PartialEq`, `PartialOrd`,
+All twenty implement `Clone`, `Debug`, `Default`, `PartialEq`, `PartialOrd`,
 `FromStr`, `Display`, [`DecimalOperand` and `DecimalMath`](src/number.rs).
-The seventeen fixed-width numeric types are also `Copy`. All eighteen implement
+The nineteen fixed-width numeric types are also `Copy`. All twenty implement
 `LowerExp` and `UpperExp`. All fixed-width numbers support exact
 `TryFrom` conversions to and from every primitive integer width.
 These conversions reject fractions, nonfinite values and range errors.
@@ -114,7 +115,7 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
 
 ## Operators, rounding and formats
 
-- [Floating-point operators](src/operators.rs) on `Decimal` and the six
+- [Floating-point operators](src/operators.rs) on `Decimal` and the eight
   IEEE types cover `+`, `-`, `*`, `/`, `%`, unary negation, the five compound
   assignments, `Sum` and `Product`, including borrowed inputs. Binary operators,
   assignments, fused multiply-add and their explicit rounding variants take
@@ -165,7 +166,7 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   allow explicit rounding. The layout follows `System.Decimal.GetBits`.
 - Fixed-point types have no binary arithmetic operators, compound
   assignments, `Sum` or `Product`. They return errors through checked methods.
-- [Dpd](src/dpd/mod.rs) wraps a `u32`, `u64` or `u128` word. It implements
+- [Dpd](src/dpd/mod.rs) wraps a `u32`, `u64`, `Bits96` or `u128` word. It implements
   `DecimalOperand` and raw equality. It supports `from_bits`, `to_bits`,
   endian byte conversions, `from_bid`, `decode`, `canonical`, `is_canonical`,
   `with_sign`, `is_sign_negative` and unary negation. Sign changes preserve
@@ -193,7 +194,7 @@ precedence over quiet NaNs, without changing its sign for subtraction.
 
 ## Directed elementary functions
 
-All six IEEE word types support the following methods without an allocator.
+All eight IEEE word types support the following methods without an allocator.
 Append `_round` to each name and supply the rounding mode as the final
 argument. Each returns `(Self, Status)`. The paired `sin_cos_round`
 returns one such pair per component. Use `InterchangeContext::record`
@@ -228,7 +229,7 @@ Enable `alloc` to use this section. `Decimal` parses exactly. The operators
 use `Context::UNLIMITED`. Division and elementary functions use
 `Context::DEFAULT` with 16 significant digits. For
 a different result precision or observable flags use a mutable context.
-For allocation-free sticky status and deferred traps on the six native
+For allocation-free sticky status and deferred traps on the eight native
 IEEE types, use `InterchangeContext`. Its `scope` method also reports
 conditions raised again while the parent already holds those flags.
 
@@ -242,7 +243,7 @@ methods return the arithmetic result and accumulate conditions until
 
 | Area | API |
 |---|---|
-| Configuration | `DEFAULT`, `UNLIMITED`, `DECIMAL32`, `DECIMAL64`, `DECIMAL128`, `new`, `new_gda`, `with_exponents`, `with_math_limits`, `with_rounding`, `with_traps`, `with_clamp`, `precision`, `exponents`, `etiny`, `rounding`, `traps` |
+| Configuration | `DEFAULT`, `UNLIMITED`, `DECIMAL32`, `DECIMAL64`, `DECIMAL96`, `DECIMAL128`, `new`, `new_gda`, `with_exponents`, `with_math_limits`, `with_rounding`, `with_traps`, `with_clamp`, `precision`, `exponents`, `etiny`, `rounding`, `traps` |
 | Conditions and input | `eval`, `checked`, `raise`, `status`, `clear_status`, `check`, `class`, `require_operand`, `parse`, `from_ratio` |
 | Mixed decimal operands | `add`, `sub`, `mul`, `div`, `rem`, `fma` and the math functions and constants above without the `try_` prefix. `try_log` maps to `log_base`. `sqrt_round` accepts a rounding mode |
 | Decimal operands | `plus`, `minus`, `abs`, `div_int`, `div_rem`, `rem_near` |
@@ -265,7 +266,7 @@ exact `From<f32>` and `From<f64>`, `to_f64` with an exactness indicator,
 `compose` and `decompose` with `Parts`, `to_engineering_string`, `from_json`
 and `postgres_text`. The JSON reader is independent of Serde.
 
-All seventeen fixed-width numeric types support `From<T> for Decimal`,
+All nineteen fixed-width numeric types support `From<T> for Decimal`,
 `TryFrom<&Decimal>` and `round_from` with a rounding mode. BID and DPD types
 also provide `to_decimal` and return flags from `round_from`.
 
@@ -326,7 +327,7 @@ compared with the divisor. If necessary, the operation reports an error.
 
 ## Auditing IEEE input
 
-All six IEEE types and `DecimalInterchange` expose `parse_round(text, mode)`
+All eight IEEE types and `DecimalInterchange` expose `parse_round(text, mode)`
 with flags, `parse_exact` for an unchanged numerical value, and
 `parse_quantum` for unchanged value and exponent. An exact subnormal is
 accepted by both strict methods. Both allow explicit infinities and NaNs.

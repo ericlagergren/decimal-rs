@@ -91,6 +91,9 @@ impl Context {
     /// decimal64 arithmetic, including exponent clamping.
     pub const DECIMAL64: Self = Self::ieee(16, 384);
 
+    /// decimal96 arithmetic, including exponent clamping.
+    pub const DECIMAL96: Self = Self::ieee(25, 1536);
+
     /// decimal128 arithmetic, including exponent clamping.
     pub const DECIMAL128: Self = Self::ieee(34, 6144);
 

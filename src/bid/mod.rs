@@ -21,4 +21,4 @@
 //! ```
 
 #[doc(inline)]
-pub use crate::interchange::{Bid32, Bid64, Bid128};
+pub use crate::interchange::{Bid32, Bid64, Bid96, Bid128};

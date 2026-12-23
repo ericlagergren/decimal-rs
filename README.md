@@ -11,6 +11,7 @@ The crate forbids unsafe code.
 | `Decimal` | Inline `u128` or heap-backed `BigUint` coefficient | General Decimal Arithmetic with a configurable context |
 | `Bid32`, `Dpd32` | 4 bytes | 7 significant digits, adjusted Emax 96 |
 | `Bid64`, `Dpd64` | 8 bytes | 16 significant digits, adjusted Emax 384 |
+| `Bid96`, `Dpd96` | 12 bytes | 25 significant digits, adjusted Emax 1536 |
 | `Bid128`, `Dpd128` | 16 bytes | 34 significant digits, adjusted Emax 6144 |
 | `Fixed32<S>` | 4 bytes | Signed 32-bit coefficient, scale S |
 | `Fixed64<S>` | 8 bytes | Signed 64-bit coefficient, scale S |
@@ -45,7 +46,7 @@ plus bounds for each fixed-width format.
 Cargo combines features across dependencies. Check `cargo tree -e features`
 if another dependency enables `alloc` in an embedded build.
 
-For workloads that frequently decode DPD64 or DPD128, the optional
+For workloads that frequently decode DPD64, DPD96 or DPD128, the optional
 `large-dpd-tables` feature replaces part of the multiply chain with two
 additional lookup tables totaling 8 KiB. It works without `alloc` or `std`.
 Compare `cargo bench --bench interchange` with the same command plus
@@ -237,7 +238,7 @@ Guard digits do not guarantee correct rounding for transcendental functions.
 - `Context::UNLIMITED` requests exact basic arithmetic within resource limits.
   A nonterminating quotient produces NaN and raises `INVALID_OPERATION`.
   Use a finite context for transcendental functions.
-- `Context::DECIMAL32`, `DECIMAL64` and `DECIMAL128` apply interchange
+- `Context::DECIMAL32`, `DECIMAL64`, `DECIMAL96` and `DECIMAL128` apply interchange
   clamping. Use `with_clamp(false)` for wider quantum bounds. Flags accumulate
   until `clear_status()`. Set the trap mask and call `check()?` at the desired
   boundary. There is no process-global environment.

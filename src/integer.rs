@@ -1,8 +1,8 @@
 //! Exact division of finite decimal values with an integral quotient.
 
 use crate::{
-    Bid32, Bid64, Bid128, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32,
-    Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96, Scaled128, Scaled256,
+    Bid32, Bid64, Bid96, Bid128, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd96,
+    Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96, Scaled128, Scaled256,
     bounded::{POWERS, Value, Wide, greater, product_256},
 };
 #[cfg(feature = "alloc")]
@@ -407,9 +407,11 @@ macro_rules! bounded {
 }
 bounded!(Bid32, ieee);
 bounded!(Bid64, ieee);
+bounded!(Bid96, ieee);
 bounded!(Bid128, ieee);
 bounded!(Dpd32, ieee);
 bounded!(Dpd64, ieee);
+bounded!(Dpd96, ieee);
 bounded!(Dpd128, ieee);
 bounded!(Fixed32<S>, fixed);
 bounded!(Fixed64<S>, fixed);

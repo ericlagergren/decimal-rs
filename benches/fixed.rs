@@ -296,6 +296,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     compare!(Scaled96);
     compare!(Fixed64<2>);
     compare!(d64);
+    compare!(decimal::Bid96);
+    compare!(decimal::Dpd96);
+    let a = "9.999999999999999999999997".parse::<decimal::Bid96>()?;
+    let b = "3.141592653589793238462643".parse::<decimal::Dpd96>()?;
+    measure("Bid96 full mul", || black_box(a) * black_box(a));
+    measure("Dpd96 full div", || black_box(b) / black_box(a));
+    measure("Bid96 full sqrt", || black_box(a).try_sqrt());
+    measure("Bid96 to DPD", || black_box(a).to_dpd_bits());
     let a = "123.450".parse::<Scaled96>()?;
     let b = "3.25".parse::<Scaled96>()?;
     measure("Scaled96 add", || black_box(a).try_add(&black_box(b)));

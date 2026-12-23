@@ -1,8 +1,8 @@
 //! Exact finite decomposition, independent of the arithmetic context.
 
 use crate::{
-    Bid32, Bid64, Bid128, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32,
-    Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96, Scaled128, Scaled256,
+    Bid32, Bid64, Bid96, Bid128, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd96,
+    Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96, Scaled128, Scaled256,
     bounded::{Value, Wide, digits, div_small, scale_256},
     inspect::zeros,
 };
@@ -149,9 +149,11 @@ macro_rules! formats {
     ($apply:ident) => {
         $apply!(Bid32, ieee);
         $apply!(Bid64, ieee);
+        $apply!(Bid96, ieee);
         $apply!(Bid128, ieee);
         $apply!(Dpd32, ieee);
         $apply!(Dpd64, ieee);
+        $apply!(Dpd96, ieee);
         $apply!(Dpd128, ieee);
         $apply!(Fixed32<S>, fixed);
         $apply!(Fixed64<S>, fixed);

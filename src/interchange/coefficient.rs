@@ -153,7 +153,9 @@ fn product_cut(m: U256) -> usize {
 /// Digits to discard from an oversized product that fits in u128.
 #[inline]
 fn compact_product_cut(m: u128, p: usize, limit: u128) -> usize {
-    if p > 16 {
+    if p == 25 {
+        compact_digits(m) - p
+    } else if p > 16 {
         // Here 10^34 <= m < 10^39. Only four thresholds matter.
         1 + usize::from(m >= 10u128.pow(35))
             + usize::from(m >= 10u128.pow(36))
@@ -177,13 +179,18 @@ const fn sum_cut(m: u128, p: usize) -> usize {
 }
 
 impl Format {
-    /// Only decimal128 products can overflow u128. Their 39 to 68 digits
+    /// Decimal96 and decimal128 products may overflow u128. Their 39 to 68 digits
     /// always require reduction. Keep the wide temporaries out of the
     /// caller and retain the exact operands for range-boundary rounding.
     #[inline(never)]
     pub(super) fn wide_product(self, a: Word, b: Word, mode: Rounding) -> (Word, Status) {
         let m = widening_mul(a.coeff, b.coeff);
-        let k = product_cut(m);
+        let k = if self.p == 25 {
+            // product_cut uses thresholds specialized for 34 digits.
+            crate::bounded::digits(crate::bounded::Wide::from(m)) as usize - self.p
+        } else {
+            product_cut(m)
+        };
         let (q, rem) = split_wide(m, k);
         if let Some(z) = self.round_reduced(
             a.neg ^ b.neg,

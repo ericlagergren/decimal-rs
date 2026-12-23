@@ -815,9 +815,11 @@ macro_rules! operations {
         }
         implement!(Bid32);
         implement!(Bid64);
+        implement!(Bid96);
         implement!(Bid128);
         implement!(Dpd32);
         implement!(Dpd64);
+        implement!(Dpd96);
         implement!(Dpd128);
     };
 }

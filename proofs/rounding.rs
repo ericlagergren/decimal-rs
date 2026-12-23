@@ -302,11 +302,11 @@ mod contract {
         }
 
         pub(super) open spec fn bottom(f: Format) -> int {
-            if f.p == 7 { -101 } else if f.p == 16 { -398 } else { -6176 }
+            if f.p == 7 { -101 } else if f.p == 16 { -398 } else if f.p == 25 { -1559 } else { -6176 }
         }
 
         pub(super) open spec fn top(f: Format) -> int {
-            if f.p == 7 { 90 } else if f.p == 16 { 369 } else { 6111 }
+            if f.p == 7 { 90 } else if f.p == 16 { 369 } else if f.p == 25 { 1512 } else { 6111 }
         }
 
         pub(super) open spec fn shift(f: Format, v: Summary) -> int {
@@ -381,7 +381,7 @@ mod contract {
 
         pub(super) open spec fn format(f: Format) -> bool {
             (f.p == 7 && f.emax == 96) || (f.p == 16 && f.emax == 384) ||
-            (f.p == 34 && f.emax == 6144)
+            (f.p == 25 && f.emax == 1536) || (f.p == 34 && f.emax == 6144)
         }
 
         pub(super) proof fn power_bound(n: nat)
