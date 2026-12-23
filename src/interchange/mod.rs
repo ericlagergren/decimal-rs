@@ -52,9 +52,15 @@ pub use transcendental::{DecimalExpRound, DecimalHyperbolicRound, DecimalTrigRou
 
 /// Only the IEEE word types may feed decoded fields directly to the
 /// format kernels. They must satisfy the coefficient and exponent bounds.
-pub trait Sealed {
+pub trait Sealed: Sized {
     /// Whether the native coefficient uses declets.
     const DPD: bool;
+    /// Decode into the carrier shared by every width.
+    #[doc(hidden)]
+    fn unpack(self) -> Fields;
+    /// Encode fields that already satisfy this format's bounds.
+    #[doc(hidden)]
+    fn pack(x: Fields) -> Self;
 }
 
 impl Fields {
@@ -397,12 +403,22 @@ macro_rules! numeric {
             ///
             /// # Errors
             ///
-            /// Rejects invalid syntax, unsupported exponents and oversized NaN payloads.
+            /// Rejects invalid syntax and oversized NaN payloads. An exponent of
+            /// any length is valid and can overflow or underflow.
             pub const fn parse_round(
                 s: &str,
                 mode: Rounding,
             ) -> Result<(Self, Status), ParseError> {
-                let Ok((kind, v)) = literal::parse(s) else {
+                Self::read(literal::scan(s), mode)
+            }
+
+            /// Round scanned text. The exact parsers supply a scan that rejects
+            /// exponents outside every format.
+            const fn read(
+                text: Result<(Kind, crate::bounded::Value), ParseError>,
+                mode: Rounding,
+            ) -> Result<(Self, Status), ParseError> {
+                let Ok((kind, v)) = text else {
                     return Err(ParseError);
                 };
                 if matches!(kind, Kind::Finite) {
@@ -428,7 +444,7 @@ macro_rules! numeric {
             ///
             /// Rejects invalid input, overflow and any numerical rounding.
             pub const fn parse_exact(s: &str) -> Result<Self, ConversionError> {
-                let Ok(result) = Self::parse_round(s, Rounding::HalfEven) else {
+                let Ok(result) = Self::read(literal::parse(s), Rounding::HalfEven) else {
                     return Err(ConversionError::Invalid);
                 };
                 Self::exact_result(result, false)
@@ -441,7 +457,7 @@ macro_rules! numeric {
             ///
             /// Also rejects exact clamping and discarded trailing zeros.
             pub const fn parse_quantum(s: &str) -> Result<Self, ConversionError> {
-                let Ok(result) = Self::parse_round(s, Rounding::HalfEven) else {
+                let Ok(result) = Self::read(literal::parse(s), Rounding::HalfEven) else {
                     return Err(ConversionError::Invalid);
                 };
                 Self::exact_result(result, true)
@@ -766,6 +782,14 @@ macro_rules! interchange {
         pub struct $name(Bits256);
         impl Sealed for $name {
             const DPD: bool = $dpd;
+
+            fn unpack(self) -> Fields {
+                self.fields()
+            }
+
+            fn pack(x: Fields) -> Self {
+                Self::encode(x)
+            }
         }
         impl $name {
             const FORMAT: wide::Format256 = wide::Format256;
@@ -918,6 +942,15 @@ macro_rules! interchange {
 
         impl Sealed for $name {
             const DPD: bool = $dpd;
+
+            fn unpack(self) -> Fields {
+                self.fields().into()
+            }
+
+            fn pack(x: Fields) -> Self {
+                // At most 34 digits, so the narrow carrier always fits.
+                x.compact().map_or(Self::NAN, Self::encode)
+            }
         }
 
         impl $name {

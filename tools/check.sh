@@ -28,7 +28,16 @@ fi
   unzip -q dectest0.zip -d subset
 )
 python3 tools/check_ln.py
-DEC_TEST_DIR="$dir/subset" PINNED_SUBSET=1 cargo test --locked --features alloc --release --test dectest -- --ignored --nocapture
+DEC_TEST_DIR="$dir/subset" PINNED_SUBSET=1 cargo test --locked --features alloc --release --test dectest -- --ignored --nocapture --exact dectest
+
+# Every operation against libmpdec, first in varied contexts and then in the
+# five interchange widths, which also run on the native kernels.
+mkdir "$dir/varied" "$dir/words"
+python3 tools/libmpdec.py 1739 200000 > "$dir/varied/generated.decTest"
+python3 tools/libmpdec.py 7219 200000 words > "$dir/words/generated.decTest"
+for vectors in varied words; do
+  DEC_TEST_DIR="$dir/$vectors" cargo test --locked --features alloc --release --test dectest -- --ignored --nocapture
+done
 
 python3 tools/oracle.py > "$dir/arithmetic"
 python3 tools/oracle.py trig > "$dir/trig"

@@ -201,6 +201,49 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
 [Status](src/status.rs) represents 14 conditions. It supports `contains`,
 `intersects`, `is_empty`, union, intersection and complement.
 
+## General Decimal Arithmetic
+
+This section states how each type relates to version 1.70 of the [General
+Decimal Arithmetic specification](https://speleotrove.com/decimal/decarith.html)
+(GDA). [Verification](VERIFICATION.md#gda) describes the tests.
+
+| Types | Status |
+| --- | --- |
+| `Decimal` with `Context` | Every operation, condition and rounding mode |
+| `Bid*` and `Dpd*` with `InterchangeContext` | The same, without allocation, except for the operations below |
+| `DotNetDecimal`, `Fixed*`, `Numeric`, `Scaled*`, `Compact64` | Outside GDA by design |
+
+On the IEEE words these operations differ or need `alloc`:
+
+| Operation | IEEE words |
+| --- | --- |
+| power, to-engineering-string | Convert to `Decimal`. `try_pow` reports no conditions |
+| square-root, exp, ln, log10 | Take a rounding mode. GDA always uses `Rounding::HalfEven` |
+| ln and log10 of zero | Raise `DIVISION_BY_ZERO` as in IEEE 754. GDA raises nothing |
+| `try_rem_near`, `scaleb` with an `i32` | IEEE 754 operations without the GDA limits. Use `InterchangeContext::rem_near` and `scaleb_like` |
+
+The fixed-point types cannot conform. They have no infinities, NaNs, flags or
+context precision, and they report overflow and division by zero as errors.
+`DotNetDecimal` has a signed zero and preserves trailing zeros, but its
+coefficient limit of 2⁹⁶ − 1 is not a whole number of digits, its scale stops
+at 28 and it has no positive exponents. All of them follow the layout or type
+they represent instead.
+
+GDA leaves some choices to an implementation. This crate makes the following.
+
+- Traps are deferred. Operations always return the defined result, and `check`,
+  `checked` or `eval` reports trapped conditions.
+- Conversion syntax, division impossible, division undefined and invalid
+  context each have a flag and also raise `INVALID_OPERATION`. Insufficient
+  storage has its own flag only.
+- `Context::BASIC` is the basic default context. `DECIMAL32`, `DECIMAL64` and
+  `DECIMAL128` enable the same traps. Add `.with_traps(Status::EMPTY)` for the
+  extended default contexts.
+- `with_exponents` accepts unbalanced bounds, which GDA does not allow. Keep
+  Emin within one of −Emax and Emax above five times the precision.
+- `"1E+99999999999999999999".parse::<Decimal>()` is an error because an exact
+  conversion has nothing to round to. `Context::parse` overflows as GDA requires.
+
 ## Pairs of products
 
 For all numeric types, `a.cmp_products(&b, &c, &d)` compares the exact
@@ -269,8 +312,8 @@ methods return the arithmetic result and accumulate conditions until
 
 | Area | API |
 |---|---|
-| Configuration | `DEFAULT`, `UNLIMITED`, `DECIMAL32`, `DECIMAL64`, `DECIMAL96`, `DECIMAL128`, `DECIMAL256`, `new`, `new_gda`, `with_exponents`, `with_math_limits`, `with_rounding`, `with_traps`, `with_clamp`, `precision`, `exponents`, `etiny`, `rounding`, `traps` |
-| Conditions and input | `eval`, `checked`, `raise`, `status`, `clear_status`, `check`, `class`, `require_operand`, `parse`, `from_ratio` |
+| Configuration | `DEFAULT`, `BASIC`, `UNLIMITED`, `DECIMAL32`, `DECIMAL64`, `DECIMAL96`, `DECIMAL128`, `DECIMAL256`, `new`, `new_gda`, `with_exponents`, `with_math_limits`, `with_rounding`, `with_traps`, `with_clamp`, `precision`, `exponents`, `etiny`, `rounding`, `traps` |
+| Conditions and input | `eval`, `checked`, `raise`, `status`, `clear_status`, `check`, `class`, `is_normal`, `is_subnormal`, `radix`, `require_operand`, `parse`, `from_ratio` |
 | Mixed decimal operands | `add`, `sub`, `mul`, `div`, `rem`, `fma` and the math functions and constants above without the `try_` prefix. `try_log` maps to `log_base`. `sqrt_round` accepts a rounding mode |
 | Decimal operands | `plus`, `minus`, `abs`, `div_int`, `div_rem`, `rem_near` |
 | Rounding and scale | `round`, `quantize`, `quantize_like`, `rescale`, `reduce`, `round_to_int`, `integral_value`, `floor`, `ceil` |
@@ -298,8 +341,9 @@ also provide `to_decimal` and return flags from `round_from`.
 
 ## Verification boundaries
 
-The [GDA suite](VERIFICATION.md) exercises the context and adapters.
-Those vector counts do not establish conformance for each native kernel.
+The [GDA suites](VERIFICATION.md#gda) exercise the context and the native
+kernels of the 32-, 64- and 128-bit words. No published vectors exist for
+decimal96 and decimal256, which are checked against libmpdec instead.
 The [fixed-width checks](comparison/fixed.md) cover encoding, arithmetic,
 allocation and sampled math results. Transcendental functions use guard
 digits and have no universal correct-rounding guarantee. The extended functions use

@@ -8,6 +8,11 @@ use crate::{DecimalInterchange, Rounding, Status};
 /// Use [`Self::checked`] for an automatic trap check at the end of a block.
 /// Use [`Self::record`] to include a result from a directed math operation.
 ///
+/// The remaining operations of the General Decimal Arithmetic specification,
+/// such as [`Self::max`], [`Self::shift`] and [`Self::next_toward`], follow
+/// that document. [Support](https://github.com/ericlagergren/decimal-rs/blob/main/SUPPORT.md#general-decimal-arithmetic)
+/// lists the few differences between the two standards.
+///
 /// ```
 /// use decimal::{Bid64, InterchangeContext, Rounding, Status};
 /// let mut cx = InterchangeContext::new(Rounding::Floor);

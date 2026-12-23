@@ -206,6 +206,45 @@ pub trait DecimalInterchange:
     const NAN: Self;
     /// Signaling NaN.
     const SNAN: Self;
+    /// True for a nonzero finite number whose adjusted exponent is at least
+    /// [`Self::EMIN`].
+    fn is_normal(&self) -> bool {
+        self.is_finite() && !self.is_zero() && self.adjusted() >= Self::EMIN
+    }
+    /// True for a nonzero finite number whose adjusted exponent is below
+    /// [`Self::EMIN`].
+    fn is_subnormal(&self) -> bool {
+        self.is_finite() && !self.is_zero() && self.adjusted() < Self::EMIN
+    }
+    /// Name one of the ten classes defined by the General Decimal Arithmetic
+    /// specification. The sign of a NaN is ignored.
+    ///
+    /// ```
+    /// use decimal::{Bid64, DecimalInterchange};
+    /// assert_eq!(Bid64::ONE.class(), "+Normal");
+    /// assert_eq!((-Bid64::MIN_POSITIVE_SUBNORMAL).class(), "-Subnormal");
+    /// ```
+    fn class(&self) -> &'static str {
+        let names = if self.is_signaling() {
+            return "sNaN";
+        } else if self.is_nan() {
+            return "NaN";
+        } else if self.is_infinite() {
+            ["+Infinity", "-Infinity"]
+        } else if self.is_zero() {
+            ["+Zero", "-Zero"]
+        } else if self.is_subnormal() {
+            ["+Subnormal", "-Subnormal"]
+        } else {
+            ["+Normal", "-Normal"]
+        };
+        let [positive, negative] = names;
+        if self.is_sign_negative() {
+            negative
+        } else {
+            positive
+        }
+    }
     /// Round to this format, returning the IEEE conditions raised.
     ///
     /// # Errors
@@ -219,7 +258,7 @@ pub trait DecimalInterchange:
     ///
     /// # Errors
     ///
-    /// Rejects malformed input and unsupported exponents or payloads.
+    /// Rejects malformed input and oversized payloads.
     fn parse_round(s: &str, mode: Rounding) -> Result<(Self, Status), crate::ParseError>;
     /// Parse an exact numerical value.
     ///

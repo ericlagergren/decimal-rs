@@ -1,8 +1,12 @@
 //! Run with DEC_TEST_DIR pointing at the extracted GDA test archive.
 
-use std::{collections::BTreeMap, env, fs};
+use std::{collections::BTreeMap, env, fmt, fs, ops::Neg};
 
-use decimal::{Bid32, Bid64, Bid128, Context, Decimal, Rounding, Status};
+use decimal::{
+    Bid32, Bid64, Bid96, Bid128, Bid256, Bits96, Bits256, Context, Decimal, DecimalDivRem,
+    DecimalExpRound, DecimalInterchange, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, InterchangeContext,
+    Rounding, Status,
+};
 
 fn operand(v: &str) -> Option<Decimal> {
     if let Some((width, s)) = v.split_once('#').filter(|(a, _)| !a.is_empty()) {
@@ -137,6 +141,17 @@ fn run(c: &mut Context, op: &str, args: &[&str], want: &str, ext: bool) -> Optio
         "tointegral" => c.integral_value(x),
         "tointegralx" => c.round_to_int(x),
         "class" => return Some(c.class(x).into()),
+        // Each abstract value has one representation as a Decimal.
+        "iscanonical" => Decimal::ONE,
+        "isfinite" => u8::from(x.is_finite()).into(),
+        "isinfinite" => u8::from(x.is_infinite()).into(),
+        "isnan" => u8::from(x.is_nan()).into(),
+        "isnormal" => u8::from(c.is_normal(x)).into(),
+        "isqnan" => u8::from(x.is_nan() && !x.is_signaling()).into(),
+        "issigned" => u8::from(x.is_sign_negative()).into(),
+        "issnan" => u8::from(x.is_signaling()).into(),
+        "issubnormal" => u8::from(c.is_subnormal(x)).into(),
+        "iszero" => u8::from(x.is_zero()).into(),
         "samequantum" => Decimal::from(u8::from(x.same_quantum(y))),
         "nextplus" => c.next_plus(x),
         "nextminus" => c.next_minus(x),
@@ -212,27 +227,66 @@ fn fields(line: &str) -> Vec<&str> {
     v
 }
 
-#[test]
-#[ignore = "requires the external GDA archive"]
-fn dectest() {
+/// One vector with the directives in effect on its line.
+struct Case<'a> {
+    line: &'a str,
+    id: &'a str,
+    op: String,
+    args: &'a [&'a str],
+    want: &'a str,
+    flags: Status,
+    precision: usize,
+    exponents: (i64, i64),
+    rounding: Rounding,
+    clamp: bool,
+    extended: bool,
+}
+
+impl Case<'_> {
+    fn context(&self) -> Context {
+        Context::new_gda(self.precision)
+            .unwrap()
+            .with_exponents(self.exponents.0, self.exponents.1)
+            .unwrap()
+            .with_rounding(self.rounding)
+            .with_clamp(self.clamp)
+            // CPython's additional vectors assume no limits on power.
+            .with_math_limits(env::var_os("UNRESTRICTED_MATH").is_none())
+    }
+}
+
+/// The aggregate signals required by the exceptional conditions section.
+fn condition(name: &str) -> Status {
+    match name.to_ascii_lowercase().as_str() {
+        "invalid_context" => Status::INVALID_CONTEXT | Status::INVALID_OPERATION,
+        "clamped" => Status::CLAMPED,
+        "conversion_syntax" => Status::CONVERSION_SYNTAX | Status::INVALID_OPERATION,
+        "division_by_zero" => Status::DIVISION_BY_ZERO,
+        "division_impossible" => Status::DIVISION_IMPOSSIBLE | Status::INVALID_OPERATION,
+        "division_undefined" => Status::DIVISION_UNDEFINED | Status::INVALID_OPERATION,
+        "inexact" => Status::INEXACT,
+        "lost_digits" => Status::LOST_DIGITS,
+        "invalid_operation" => Status::INVALID_OPERATION,
+        "overflow" => Status::OVERFLOW,
+        "rounded" => Status::ROUNDED,
+        "subnormal" => Status::SUBNORMAL,
+        "underflow" => Status::UNDERFLOW,
+        _ => panic!("unknown condition {name}"),
+    }
+}
+
+/// Visit every vector below DEC_TEST_DIR and return the number of files.
+fn visit(mut f: impl FnMut(&Case<'_>)) -> usize {
     let mut files = fs::read_dir(env::var("DEC_TEST_DIR").unwrap())
         .unwrap()
         .map(|e| e.unwrap().path())
+        .filter(|p| p.to_string_lossy().ends_with(".decTest"))
         .collect::<Vec<_>>();
     files.sort();
-    let mut tested = 0;
-    let mut conditions_only = 0;
-    let mut errata = 0;
-    let mut failed = BTreeMap::new();
-    let mut file_count = 0;
-    for path in files {
-        if !path.to_string_lossy().ends_with(".decTest") {
-            continue;
-        }
-        file_count += 1;
+    for path in &files {
         let (mut p, mut min, mut max, mut r, mut clamp, mut ext) =
             (9, -999999999, 999999999, Rounding::HalfUp, false, true);
-        for line in String::from_utf8_lossy(&fs::read(&path).unwrap()).lines() {
+        for line in String::from_utf8_lossy(&fs::read(path).unwrap()).lines() {
             let v = fields(line);
             if v.len() < 2 {
                 continue;
@@ -265,75 +319,97 @@ fn dectest() {
             let Some(i) = v.iter().position(|s| *s == "->") else {
                 continue;
             };
-            let expected = v[i + 1];
-            let normalized = if expected.contains('#') && !expected.starts_with('#') {
-                operand(expected).map(|d| format!("{}#{d}", expected.split_once('#').unwrap().0))
-            } else {
-                None
-            };
-            let want = normalized.as_deref().unwrap_or(expected);
-            assert!(!ext || want != "?", "unsupported vector: {line}");
-            let mut c = Context::new_gda(p)
-                .unwrap()
-                .with_exponents(min, max)
-                .unwrap()
-                .with_rounding(r)
-                .with_clamp(clamp);
-            let Some(got) = run(&mut c, &arg, &v[2..i], want, ext) else {
-                panic!("unhandled case in {}: {line}", path.display());
-            };
-            let mut flags = Status::EMPTY;
-            for flag in &v[i + 2..] {
-                flags |= match flag.to_ascii_lowercase().as_str() {
-                    "invalid_context" => Status::INVALID_CONTEXT,
-                    "clamped" => Status::CLAMPED,
-                    "conversion_syntax" => Status::CONVERSION_SYNTAX,
-                    "division_by_zero" => Status::DIVISION_BY_ZERO,
-                    "division_impossible" => {
-                        Status::DIVISION_IMPOSSIBLE | Status::INVALID_OPERATION
-                    }
-                    "division_undefined" => Status::DIVISION_UNDEFINED | Status::INVALID_OPERATION,
-                    "inexact" => Status::INEXACT,
-                    "lost_digits" => Status::LOST_DIGITS,
-                    "invalid_operation" => Status::INVALID_OPERATION,
-                    "overflow" => Status::OVERFLOW,
-                    "rounded" => Status::ROUNDED,
-                    "subnormal" => Status::SUBNORMAL,
-                    "underflow" => Status::UNDERFLOW,
-                    _ => panic!("unknown flag {line}"),
-                }
-            }
-            tested += 1;
-            conditions_only += usize::from(want == "?");
-            // The two archives disagree. Only accept the corrected reference
-            // on the hash-pinned subset suite, after checking the full input.
-            let want = if env::var_os("PINNED_SUBSET").is_some()
-                && !ext
-                && v[0] == "ln116"
-                && arg == "ln"
-                && p == 17
-                && v[2..i] == ["0.99999991000000405"]
-                && want == "-8.9999999999999879E-8"
-            {
-                errata += 1;
-                eprintln!("ln116: subset reference {want}, extended lnx116 -8.9999999999999878E-8");
-                "-8.9999999999999878E-8"
-            } else {
-                want
-            };
-            if !(want == "?"
-                || got == want
-                || want.starts_with('#') && got.eq_ignore_ascii_case(want))
-                || flags != c.status()
-            {
-                let n = failed.entry(arg).or_insert(0);
-                *n += 1;
-                if *n <= 10 || env::var_os("VERBOSE").is_some() {
-                    eprintln!("{line} | {got} {:?} [p={p}, {r:?}]", c.status())
-                }
-            }
+            f(&Case {
+                line,
+                id: v[0],
+                // CPython's additional vectors spell two names differently.
+                op: match arg.as_str() {
+                    "max_mag" => "maxmag".into(),
+                    "min_mag" => "minmag".into(),
+                    _ => arg,
+                },
+                args: &v[2..i],
+                want: v[i + 1],
+                flags: v[i + 2..]
+                    .iter()
+                    .fold(Status::EMPTY, |a, s| a | condition(s)),
+                precision: p,
+                exponents: (min, max),
+                rounding: r,
+                clamp,
+                extended: ext,
+            });
         }
     }
+    files.len()
+}
+
+/// Count failures by operation and print the first few of each.
+#[derive(Default)]
+struct Failures(BTreeMap<String, usize>);
+
+impl Failures {
+    fn add(&mut self, case: &Case<'_>, kind: &str, got: &str, flags: Status) {
+        let n = self.0.entry(format!("{kind}{}", case.op)).or_insert(0);
+        *n += 1;
+        if *n <= 10 || env::var_os("VERBOSE").is_some() {
+            eprintln!(
+                "{} | {kind}{got} {flags:?} [p={}, {:?}]",
+                case.line, case.precision, case.rounding
+            )
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the external GDA archive"]
+fn dectest() {
+    let mut tested = 0;
+    let mut conditions_only = 0;
+    let mut errata = 0;
+    let mut failed = Failures::default();
+    let file_count = visit(|case| {
+        let expected = case.want;
+        let normalized = if expected.contains('#') && !expected.starts_with('#') {
+            operand(expected).map(|d| format!("{}#{d}", expected.split_once('#').unwrap().0))
+        } else {
+            None
+        };
+        let want = normalized.as_deref().unwrap_or(expected);
+        assert!(
+            !case.extended || want != "?",
+            "unsupported vector: {}",
+            case.line
+        );
+        let mut c = case.context();
+        let Some(got) = run(&mut c, &case.op, case.args, want, case.extended) else {
+            panic!("unhandled case: {}", case.line);
+        };
+        tested += 1;
+        conditions_only += usize::from(want == "?");
+        // The two archives disagree. Only accept the corrected reference
+        // on the hash-pinned subset suite, after checking the full input.
+        let want = if env::var_os("PINNED_SUBSET").is_some()
+            && !case.extended
+            && case.id == "ln116"
+            && case.op == "ln"
+            && case.precision == 17
+            && case.args == ["0.99999991000000405"]
+            && want == "-8.9999999999999879E-8"
+        {
+            errata += 1;
+            eprintln!("ln116: subset reference {want}, extended lnx116 -8.9999999999999878E-8");
+            "-8.9999999999999878E-8"
+        } else {
+            want
+        };
+        if !(want == "?" || got == want || want.starts_with('#') && got.eq_ignore_ascii_case(want))
+            || case.flags != c.status()
+        {
+            failed.add(case, "", &got, c.status());
+        }
+    });
+    let failed = failed.0;
     eprintln!(
         "Ran {tested} in {file_count} files ({conditions_only} flags only, {errata} errata), failed {failed:?}"
     );
@@ -349,4 +425,208 @@ fn dectest() {
     }
     assert!(tested > 0);
     assert!(failed.is_empty());
+}
+
+/// Text of the result and the conditions the kernel raised.
+type Native = (String, Status);
+
+/// Hexadecimal words in the vectors exist for three widths.
+trait Word: Sized {
+    fn read(s: &str) -> Option<Self>;
+    fn write(self) -> String;
+}
+macro_rules! word {
+    ($($t:ty),*) => {$(
+        impl Word for $t {
+            fn read(s: &str) -> Option<Self> {
+                let s = s.strip_prefix('#')?;
+                (s.len() == Self::BITS as usize / 4)
+                    .then(|| Self::from_str_radix(s, 16).unwrap())
+            }
+            fn write(self) -> String {
+                format!("#{self:0width$X}", width = Self::BITS as usize / 4)
+            }
+        }
+    )*};
+}
+word!(u32, u64, u128);
+macro_rules! no_word {
+    ($($t:ty),*) => {$(
+        impl Word for $t {
+            fn read(_: &str) -> Option<Self> {
+                None
+            }
+            fn write(self) -> String {
+                unreachable!("no published words")
+            }
+        }
+    )*};
+}
+no_word!(Bits96, Bits256);
+
+/// Execute a vector in one interchange type, without a Context. None means
+/// the type cannot hold an operand exactly or IEEE 754 defines the
+/// operation differently.
+fn native<T>(case: &Case<'_>) -> Option<Native>
+where
+    T: DecimalInterchange + DecimalDivRem + DecimalExpRound + fmt::Display,
+    T: Neg<Output = T>,
+    T::Bits: Word,
+{
+    let op = case.op.as_str();
+    // Redundant declets survive only in the DPD types.
+    let dpd = T::ONE.to_bits() == T::ONE.to_dpd_bits();
+    let mut cx = InterchangeContext::new(case.rounding);
+    let show = |x: T| {
+        if case.want.starts_with('#') {
+            if dpd { x.to_bits() } else { x.to_dpd_bits() }.write()
+        } else {
+            x.to_string()
+        }
+    };
+    // Clamped formats fold large exponents down. Unclamped vectors only
+    // apply when every value already has the exponent it needs.
+    if !case.clamp
+        && !case.want.starts_with('#')
+        && case.want.parse::<Decimal>().is_ok()
+        && T::parse_quantum(case.want).is_err()
+    {
+        return None;
+    }
+    if op == "tosci" || op == "apply" && !case.args[0].contains('#') {
+        let z = cx.parse::<T>(case.args[0]);
+        return Some((show(z), cx.status()));
+    }
+    let mut v = [T::ZERO; 3];
+    for (slot, s) in v.iter_mut().zip(case.args) {
+        *slot = match T::Bits::read(s) {
+            // Retain redundant declets where the storage can hold them.
+            Some(w) if dpd => T::from_bits(w),
+            Some(w) => T::from_dpd_bits(w),
+            None => T::parse_quantum(s).ok()?,
+        };
+    }
+    let [x, y, z] = v;
+    // Copying a redundant DPD word cannot be observed through BID.
+    if !dpd
+        && op.starts_with("copy")
+        && T::Bits::read(case.want).is_some_and(|w| T::from_dpd_bits(w).to_dpd_bits() != w)
+    {
+        return None;
+    }
+    let value = match op {
+        "add" => cx.add(x, y),
+        "subtract" => cx.sub(x, y),
+        "multiply" => cx.mul(x, y),
+        "divide" => cx.div(x, y),
+        "divideint" => cx.div_int(x, y),
+        "remainder" => cx.rem(x, y),
+        "remaindernear" => cx.rem_near(x, y),
+        "fma" => cx.fma(x, y, z),
+        "abs" => cx.abs(x),
+        "plus" => cx.plus(x),
+        "minus" => cx.minus(x),
+        "reduce" => cx.reduce(x),
+        // The specification fixes the rounding mode of these four. IEEE
+        // 754 raises division by zero for the logarithm of zero.
+        "squareroot" => cx.record(x.sqrt_round(Rounding::HalfEven)),
+        "exp" => cx.record(x.exp_round(Rounding::HalfEven)),
+        "ln" | "log10" if x.is_zero() => return None,
+        "ln" => cx.record(x.ln_round(Rounding::HalfEven)),
+        "log10" => cx.record(x.log10_round(Rounding::HalfEven)),
+        "quantize" => cx.quantize_like(x, y),
+        "tointegral" => cx.integral_value(x),
+        "tointegralx" => cx.round_to_int(x),
+        "scaleb" => cx.scaleb_like(x, y),
+        "logb" => cx.logb(x),
+        "shift" => cx.shift(x, y),
+        "rotate" => cx.rotate(x, y),
+        "and" => cx.and(x, y),
+        "or" => cx.or(x, y),
+        "xor" => cx.xor(x, y),
+        "invert" => cx.invert(x),
+        "nextplus" => cx.next_plus(x),
+        "nextminus" => cx.next_minus(x),
+        "nexttoward" => cx.next_toward(x, y),
+        "max" => cx.max(x, y),
+        "min" => cx.min(x, y),
+        "maxmag" => cx.max_mag(x, y),
+        "minmag" => cx.min_mag(x, y),
+        "compare" => cx.compare(x, y),
+        "comparesig" => cx.compare_signal(x, y),
+        "canonical" => x.canonical(),
+        "copy" => x,
+        "copyabs" => x.try_abs().unwrap(),
+        "copynegate" => -x,
+        "copysign" => x.try_copy_sign(&y).unwrap(),
+        "comparetotal" => return Some(((x.total_cmp(&y) as i8).to_string(), cx.status())),
+        "comparetotmag" => return Some(((x.total_cmp_abs(&y) as i8).to_string(), cx.status())),
+        "class" => return Some((x.class().into(), cx.status())),
+        _ => {
+            let bit = match op {
+                "samequantum" => x.same_quantum(&y),
+                "iscanonical" => x.is_canonical(),
+                "isfinite" => x.is_finite(),
+                "isinfinite" => x.is_infinite(),
+                "isnan" => x.is_nan(),
+                "isnormal" => x.is_normal(),
+                "isqnan" => x.is_nan() && !x.is_signaling(),
+                "issigned" => x.is_sign_negative(),
+                "issnan" => x.is_signaling(),
+                "issubnormal" => x.is_subnormal(),
+                "iszero" => x.is_zero(),
+                // Context::pow and Decimal::to_engineering_string cover these.
+                "power" | "toeng" | "apply" => return None,
+                _ => panic!("unhandled case: {}", case.line),
+            };
+            return Some((u8::from(bit).to_string(), cx.status()));
+        }
+    };
+    Some((show(value), cx.status()))
+}
+
+/// Run the published vectors directly on the BID and DPD kernels.
+#[test]
+#[ignore = "requires the external GDA archive"]
+fn native_words() {
+    let mut failed = Failures::default();
+    let mut ran = BTreeMap::<String, usize>::new();
+    let mut skipped = BTreeMap::<String, usize>::new();
+    visit(|case| {
+        type Run = fn(&Case<'_>) -> Option<Native>;
+        let formats: [(&str, Run); 2] = match (case.precision, case.exponents) {
+            (7, (-95, 96)) => [("Bid32 ", native::<Bid32>), ("Dpd32 ", native::<Dpd32>)],
+            (16, (-383, 384)) => [("Bid64 ", native::<Bid64>), ("Dpd64 ", native::<Dpd64>)],
+            (25, (-1535, 1536)) => [("Bid96 ", native::<Bid96>), ("Dpd96 ", native::<Dpd96>)],
+            (34, (-6143, 6144)) => [("Bid128 ", native::<Bid128>), ("Dpd128 ", native::<Dpd128>)],
+            (70, (-1572863, 1572864)) => {
+                [("Bid256 ", native::<Bid256>), ("Dpd256 ", native::<Dpd256>)]
+            }
+            _ => return,
+        };
+        if !case.extended {
+            return;
+        }
+        for (name, f) in formats {
+            let Some((got, flags)) = f(case) else {
+                *skipped.entry(case.op.clone()).or_default() += 1;
+                continue;
+            };
+            *ran.entry(case.op.clone()).or_default() += 1;
+            let want = if case.want.starts_with('#') {
+                &case.want.to_ascii_uppercase()
+            } else {
+                case.want
+            };
+            if got != want || flags != case.flags {
+                failed.add(case, name, &got, flags);
+            }
+        }
+    });
+    let total = ran.values().sum::<usize>();
+    eprintln!("Ran {total} native cases: {ran:?}");
+    eprintln!("Not representable or defined by IEEE 754: {skipped:?}");
+    eprintln!("Failed {:?}", failed.0);
+    assert!(total > 0);
+    assert!(failed.0.is_empty());
 }
