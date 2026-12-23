@@ -349,13 +349,17 @@ impl Decoded {
         self.coeff == 0
     }
     /// Count significant digits, including a single zero.
-    fn precision(self) -> usize {
-        self.coeff.max(1).ilog10() as usize + 1
+    const fn precision(self) -> usize {
+        if self.coeff == 0 {
+            1
+        } else {
+            self.coeff.ilog10() as usize + 1
+        }
     }
 
     /// Test divisibility by the denominator without expanding a large power of ten.
-    fn integer(self) -> bool {
-        self.kind == Kind::Finite
+    const fn integer(self) -> bool {
+        matches!(self.kind, Kind::Finite)
             && (self.coeff == 0
                 || self.exp >= 0
                 || (-self.exp <= 38 && self.coeff.is_multiple_of(10u128.pow((-self.exp) as u32))))
@@ -365,6 +369,14 @@ impl Decoded {
 /// Implement queries on the unpacked representation shared by all word types.
 macro_rules! classify {
     ($t:ident $(<$s:ident>)?) => {
+        impl$(<const $s: i16>)? $t$(<$s>)? {
+            /// Number of coefficient or diagnostic digits. Zero has one digit.
+            pub const fn precision(&self) -> usize { self.fields().precision() }
+            /// Exponent of the least significant stored digit.
+            pub const fn exponent(&self) -> i64 { self.fields().exp }
+            /// Whether this value is finite with no fractional part.
+            pub const fn is_integer(&self) -> bool { self.fields().integer() }
+        }
         impl$(<const $s: i16>)? DecimalClassify for $t$(<$s>)? {
             fn is_sign_negative(&self) -> bool {
                 self.fields().neg
@@ -392,15 +404,15 @@ macro_rules! classify {
             }
 
             fn precision(&self) -> usize {
-                self.fields().precision()
+                Self::precision(self)
             }
 
             fn exponent(&self) -> i64 {
-                self.fields().exp
+                Self::exponent(self)
             }
 
             fn is_integer(&self) -> bool {
-                self.fields().integer()
+                Self::is_integer(self)
             }
 
             fn total_cmp(&self, b: &Self) -> Ordering {
@@ -795,6 +807,17 @@ impl<const S: i16> Fixed256<S> {
 /// Both wide representations use full-width terms throughout.
 macro_rules! wide_fixed {
     ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?) => {
+        impl$(<$(const $s: i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
+            /// Number of coefficient digits. Zero has one digit.
+            pub const fn precision(&self) -> usize { crate::bounded::digits(self.fields().m) as usize }
+            /// Exponent of the least significant stored digit.
+            pub const fn exponent(&self) -> i64 { self.fields().e }
+            /// Whether the value has no fractional part.
+            pub const fn is_integer(&self) -> bool {
+                let v = self.fields();
+                v.e >= 0 || !v.cut(-v.e).1
+            }
+        }
         impl$(<$(const $s: i16),+>)? DecimalClassify for $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn is_sign_negative(&self) -> bool {
                 Self::is_sign_negative(*self)
@@ -821,15 +844,15 @@ macro_rules! wide_fixed {
             }
 
             fn is_integer(&self) -> bool {
-                self.fields().e >= 0 || !self.fields().cut(-self.fields().e).1
+                Self::is_integer(self)
             }
 
             fn exponent(&self) -> i64 {
-                self.fields().e
+                Self::exponent(self)
             }
 
             fn precision(&self) -> usize {
-                crate::bounded::digits(self.fields().m) as usize
+                Self::precision(self)
             }
 
             fn total_cmp(&self, other: &Self) -> Ordering {

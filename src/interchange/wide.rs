@@ -246,8 +246,8 @@ impl Fields {
         digits(self.wide().m) as usize
     }
     /// Test integrality without expanding positive exponents.
-    pub(crate) fn integer(self) -> bool {
-        self.kind == Kind::Finite && (self.exp >= 0 || !self.wide().cut(-self.exp).1)
+    pub(crate) const fn integer(self) -> bool {
+        matches!(self.kind, Kind::Finite) && (self.exp >= 0 || !self.wide().cut(-self.exp).1)
     }
     /// Reject nonfinite and fractional operands during primitive conversion.
     pub(crate) fn integer_magnitude(self) -> Result<u128, ConversionError> {
