@@ -1,8 +1,8 @@
 name: Interchange benchmarks
 on:
   workflow_dispatch:
-  push:
-    branches: [perf/interchange-native]
+  pull_request:
+    paths: [".github/workflows/native.yml", "tools/native.rs", "tools/compare-native.sh"]
 permissions:
   contents: read
 jobs:
