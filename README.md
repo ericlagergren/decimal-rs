@@ -262,6 +262,25 @@ With `alloc`, `Decimal` uses `BigInt` terms and `(BigInt, BigUint)` ratios.
 For generalized continued fractions supplied as a sequence of terms, use
 `Context::wallis` or `Context::lentz` with an iteration limit.
 
+## Polynomial evaluation
+
+Pass coefficients in descending order. For example, the calibration
+curve `2x² − 3x + 1` at `x = 1.5` has value 1 and slope 3.
+
+```rust
+use decimal::{DecimalPolynomial, d64};
+
+let x = "1.5".parse::<d64>()?;
+let c = ["2".parse()?, "-3".parse()?, d64::ONE];
+let (value, slope) = x.try_polyval_with_derivative(&c)?;
+assert_eq!((value, slope), (d64::ONE, "3".parse()?));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Use `try_polyval` to skip the derivative. Each Horner step rounds its
+fused multiply-add once. For sticky flags and a chosen rounding mode, use
+`InterchangeContext::polyval` or `Context::polyval`.
+
 ## Semantics
 
 - Parsing a `Decimal` preserves trailing zeros, signed zeros and NaN diagnostics.

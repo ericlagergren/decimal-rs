@@ -1,7 +1,7 @@
 //! Small, dependency-free timings for reusable mathematical operations.
 use std::{hint::black_box, time::Instant};
 
-use decimal::d64;
+use decimal::{DecimalPolynomial, d64};
 
 fn run<T>(name: &str, mut f: impl FnMut() -> T) {
     let mut samples = [0u128; 9];
@@ -26,6 +26,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     run("d64 denominator <= 100", || {
         black_box(x).limit_denominator(black_box(100))
+    });
+    let coefficients = [d64::ONE; 9];
+    run("d64 degree 8", || {
+        black_box(x).try_polyval(black_box(&coefficients))
+    });
+    run("d64 degree 8 with derivative", || {
+        black_box(x).try_polyval_with_derivative(black_box(&coefficients))
     });
     Ok(())
 }
