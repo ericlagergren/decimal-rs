@@ -55,6 +55,7 @@ mod dotnet;
 mod mixed;
 mod numeric;
 mod parquet;
+pub(crate) use numeric::BinCount;
 pub use numeric::{Numeric, NumericPrecision};
 pub use parquet::{ParquetDecimal, ParquetStorage};
 mod postgres;
