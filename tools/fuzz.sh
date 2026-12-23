@@ -27,3 +27,8 @@ else
   grep -q "^Ran $count in 1 files" "$dir/log"
   python3 tools/triage.py "$dir/generated.decTest" "$dir/log"
 fi
+
+gcc -std=gnu11 -O2 -I"$src" tools/dpd.c \
+  "$src"/{decimal32,decimal64,decimal128,decNumber,decContext}.c -o "$dir/dpd"
+"$dir/dpd" > "$dir/words"
+DPD="$dir/words" cargo test --locked --release --test dpd -- --ignored --nocapture

@@ -4,7 +4,10 @@
 use core::cmp::Ordering;
 
 #[cfg(verus_keep_ghost)]
-use vstd::prelude::*;
+use vstd::prelude::{
+    SpecAdd, SpecEuclideanMod, SpecEuclideanOrRealDiv, SpecMul, SpecOrd, int, verus_spec,
+    verus_verify,
+};
 
 /// Compare the remainder to half without doubling a possibly full-width integer.
 #[inline]
@@ -15,7 +18,7 @@ use vstd::prelude::*;
         (result == Ordering::Equal) == (2 * (r as int) == divisor as int),
         (result == Ordering::Greater) == (2 * (r as int) > divisor as int),
 ))]
-pub(crate) fn compare_half(r: u128, divisor: u128) -> Ordering {
+pub(crate) const fn compare_half(r: u128, divisor: u128) -> Ordering {
     let complement = divisor - r;
     if r < complement {
         Ordering::Less
@@ -77,6 +80,7 @@ pub enum Rounding {
 }
 
 impl Rounding {
+    /// Decide whether an inexact result needs a unit added to its magnitude.
     #[cfg_attr(verus_keep_ghost, verus_spec(inc =>
         requires last < 10,
         ensures inc == match self {
@@ -89,7 +93,7 @@ impl Rounding {
             Rounding::ZeroFiveUp => last % 5 == 0,
         },
     ))]
-    pub(crate) fn increment(self, negative: bool, last: u8, half: Ordering) -> bool {
+    pub(crate) const fn increment(self, negative: bool, last: u8, half: Ordering) -> bool {
         match self {
             Self::HalfEven => {
                 matches!(half, Ordering::Greater)
@@ -128,7 +132,7 @@ impl Rounding {
         }
     }),
 ))]
-pub(crate) fn round_parts(
+pub(crate) const fn round_parts(
     q: u128,
     r: u128,
     divisor: u128,
@@ -162,6 +166,6 @@ pub(crate) fn round_parts(
         }
     }),
 ))]
-pub(crate) fn rounded_div(a: u128, b: u128, negative: bool, mode: Rounding) -> Option<u128> {
+pub(crate) const fn rounded_div(a: u128, b: u128, negative: bool, mode: Rounding) -> Option<u128> {
     round_parts(a / b, a % b, b, negative, mode)
 }

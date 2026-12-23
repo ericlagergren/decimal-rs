@@ -195,7 +195,7 @@ fn declet_round_trips() {
 
 #[test]
 fn interchange_limits() {
-    use decimal::prelude::*;
+    use decimal::prelude::{d32, d64, d128};
 
     assert_eq!((d32::DIGITS, d32::EMIN, d32::EMAX), (7, -95, 96));
     assert_eq!((d64::DIGITS, d64::EMIN, d64::EMAX), (16, -383, 384));

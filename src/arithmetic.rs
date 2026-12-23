@@ -4,7 +4,7 @@ use core::cmp::Ordering;
 
 use num_integer::Integer;
 
-use crate::{BigUint, Context, Decimal, MAX_PRECISION, Rounding, Small, Status};
+use crate::{BigUint, Context, Decimal, DecimalOperand, MAX_PRECISION, Rounding, Small, Status};
 
 impl Context {
     /// Unary plus, with context rounding.
@@ -49,15 +49,20 @@ impl Context {
     /// assert_eq!(ctx.add(&x, &-&x).to_string(), "0.00");
     /// # Ok::<(), decimal::ParseError>(())
     /// ```
-    pub fn add(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
+    pub fn add(&mut self, x: &impl DecimalOperand, y: &impl DecimalOperand) -> Decimal {
+        let x = &*x.as_decimal();
+        let y = &*y.as_decimal();
         self.sum(x, y, false)
     }
 
     /// Subtracts the second operand.
-    pub fn sub(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
+    pub fn sub(&mut self, x: &impl DecimalOperand, y: &impl DecimalOperand) -> Decimal {
+        let x = &*x.as_decimal();
+        let y = &*y.as_decimal();
         self.sum(x, y, true)
     }
 
+    /// Combine signs before alignment so subtraction never negates a NaN.
     fn sum(&mut self, x: &Decimal, y: &Decimal, subtract: bool) -> Decimal {
         if let Some(n) = self.nan(&[x, y]) {
             return n;
@@ -133,6 +138,7 @@ impl Context {
         self.finish(Decimal::raw(neg, coeff, e), false)
     }
 
+    /// Compute the exact intermediate shared by multiplication and FMA.
     fn product(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
         let neg = x.neg ^ y.neg;
         if x.is_infinite() || y.is_infinite() {
@@ -145,7 +151,9 @@ impl Context {
     }
 
     /// Multiplies two values.
-    pub fn mul(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
+    pub fn mul(&mut self, x: &impl DecimalOperand, y: &impl DecimalOperand) -> Decimal {
+        let x = &*x.as_decimal();
+        let y = &*y.as_decimal();
         if let Some(n) = self.nan(&[x, y]) {
             return n;
         }
@@ -170,7 +178,15 @@ impl Context {
     /// assert_eq!(ctx.add(&rounded, &z), Decimal::from(3));
     /// # Ok::<(), decimal::InvalidContext>(())
     /// ```
-    pub fn fma(&mut self, x: &Decimal, y: &Decimal, z: &Decimal) -> Decimal {
+    pub fn fma(
+        &mut self,
+        x: &impl DecimalOperand,
+        y: &impl DecimalOperand,
+        z: &impl DecimalOperand,
+    ) -> Decimal {
+        let x = &*x.as_decimal();
+        let y = &*y.as_decimal();
+        let z = &*z.as_decimal();
         if (x.is_infinite() && y.is_zero()) || (x.is_zero() && y.is_infinite()) {
             return self.invalid();
         }
@@ -190,7 +206,9 @@ impl Context {
     /// A nonzero finite dividend divided by zero returns a signed
     /// infinity and raises [`Status::DIVISION_BY_ZERO`]. Zero divided
     /// by zero returns a quiet NaN and signals division undefined.
-    pub fn div(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
+    pub fn div(&mut self, x: &impl DecimalOperand, y: &impl DecimalOperand) -> Decimal {
+        let x = &*x.as_decimal();
+        let y = &*y.as_decimal();
         if let Some(n) = self.nan(&[x, y]) {
             return n;
         }
@@ -281,7 +299,9 @@ impl Context {
     }
 
     /// Remainder with the sign of the dividend.
-    pub fn rem(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
+    pub fn rem(&mut self, x: &impl DecimalOperand, y: &impl DecimalOperand) -> Decimal {
+        let x = &*x.as_decimal();
+        let y = &*y.as_decimal();
         self.quot_rem(x, y, false, false).1
     }
 
@@ -299,6 +319,7 @@ impl Context {
         self.quot_rem(x, y, false, false)
     }
 
+    /// Compute the integer quotient and optionally its signed remainder.
     fn quot_rem(
         &mut self,
         x: &Decimal,
@@ -467,6 +488,7 @@ impl Context {
         self.integral(x, Rounding::Ceiling, false)
     }
 
+    /// Round to exponent zero and optionally report discarded digits.
     fn integral(&mut self, x: &Decimal, r: Rounding, signal: bool) -> Decimal {
         if let Some(n) = self.nan(&[x]) {
             return n;
@@ -508,6 +530,7 @@ impl Context {
         self.next(x, true)
     }
 
+    /// Step in the direction selected by the sign of a tiny perturbation.
     fn next(&mut self, x: &Decimal, neg: bool) -> Decimal {
         if let Some(n) = self.nan(&[x]) {
             return n;

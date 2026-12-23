@@ -1,6 +1,6 @@
 //! Variable-scale arithmetic for the four-word decimal layout.
 
-use core::{cmp::Ordering, fmt, str::FromStr};
+use core::{cmp::Ordering, fmt, ops, str::FromStr};
 
 use super::{rescale, rounded};
 use crate::{Context, ConversionError, Decimal, Rounding, Small};
@@ -34,6 +34,11 @@ impl DotNetDecimal {
     pub const MAX_COEFFICIENT: u128 = (1 << 96) - 1;
 
     /// Constructs a decimal, preserving a possible negative zero.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConversionError::Range`] if the coefficient exceeds 96 bits
+    /// or the scale exceeds 28.
     pub const fn new(
         negative: bool,
         coefficient: u128,
@@ -83,6 +88,8 @@ impl DotNetDecimal {
         self.0[3] >> 31 != 0
     }
 
+    /// Find the finest fitting scale. Without a rounding mode require exact
+    /// conversion.
     fn fit(x: &Decimal, r: Option<Rounding>) -> Result<Self, ConversionError> {
         if !x.is_finite() {
             return Err(ConversionError::NonFinite);
@@ -102,10 +109,16 @@ impl DotNetDecimal {
     }
 
     /// Converts with a single rounding at the finest scale that fits.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConversionError::NonFinite`] for special values or
+    /// [`ConversionError::Range`] if no scale fits.
     pub fn round_from(x: &Decimal, r: Rounding) -> Result<Self, ConversionError> {
         Self::fit(x, Some(r))
     }
 
+    /// Align the two scales before performing signed addition or subtraction.
     fn add_sub(self, b: Self, sub: bool) -> Result<Self, ConversionError> {
         let s = self.scale().max(b.scale());
         let scaled = |x: Self| -> Option<i128> {
@@ -121,24 +134,39 @@ impl DotNetDecimal {
         }
         let mut c = Context::UNLIMITED;
         let z = if sub {
-            c.sub(&self.into(), &b.into())
+            c.sub(&self, &b)
         } else {
-            c.add(&self.into(), &b.into())
+            c.add(&self, &b)
         };
         Self::round_from(&z, Rounding::HalfEven)
     }
 
     /// Checked addition.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConversionError::Range`] if the rounded sum exceeds the
+    /// coefficient range.
     pub fn checked_add(self, b: Self) -> Result<Self, ConversionError> {
         self.add_sub(b, false)
     }
 
     /// Checked subtraction.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConversionError::Range`] if the rounded difference exceeds
+    /// the coefficient range.
     pub fn checked_sub(self, b: Self) -> Result<Self, ConversionError> {
         self.add_sub(b, true)
     }
 
     /// Checked multiplication.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConversionError::Range`] if the rounded product exceeds the
+    /// coefficient range.
     pub fn checked_mul(self, b: Self) -> Result<Self, ConversionError> {
         let m = Small(self.coefficient()).mul(&Small(b.coefficient()));
         let neg = self.is_sign_negative() ^ b.is_sign_negative();
@@ -153,6 +181,11 @@ impl DotNetDecimal {
     }
 
     /// Checked division. Trailing zeros stop at the preferred scale.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a zero divisor with [`ConversionError::DivisionByZero`] and an
+    /// oversized quotient with [`ConversionError::Range`].
     pub fn checked_div(self, b: Self) -> Result<Self, ConversionError> {
         if b.coefficient() == 0 {
             return Err(ConversionError::DivisionByZero);
@@ -196,12 +229,16 @@ impl DotNetDecimal {
     }
 
     /// Exact remainder.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConversionError::DivisionByZero`] for a zero divisor.
     pub fn checked_rem(self, b: Self) -> Result<Self, ConversionError> {
         if b.coefficient() == 0 {
             return Err(ConversionError::DivisionByZero);
         }
         let mut c = Context::UNLIMITED;
-        Self::try_from(&c.rem(&self.into(), &b.into()))
+        Self::try_from(&c.rem(&self, &b))
     }
 }
 
@@ -256,5 +293,22 @@ impl Ord for DotNetDecimal {
         Decimal::from(*self)
             .partial_cmp(&Decimal::from(*b))
             .unwrap_or(Ordering::Equal)
+    }
+}
+
+impl ops::Neg for DotNetDecimal {
+    type Output = Self;
+
+    fn neg(mut self) -> Self {
+        self.0[3] ^= 1 << 31;
+        self
+    }
+}
+
+impl ops::Neg for &DotNetDecimal {
+    type Output = DotNetDecimal;
+
+    fn neg(self) -> DotNetDecimal {
+        -*self
     }
 }

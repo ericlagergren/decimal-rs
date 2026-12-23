@@ -3,6 +3,7 @@
 //! The low bit of each digit has a fixed position. The other
 //! seven bits depend on which digits are large (8 or 9).
 
+/// Pack three decimal digits from 000 through 999 into a canonical declet.
 const fn declet(n: u16) -> u16 {
     let (a, b, c) = (n / 100, n / 10 % 10, n % 10);
     let (x, y, z) = (a & 6, b & 6, c & 6);
@@ -22,6 +23,7 @@ const fn declet(n: u16) -> u16 {
         }
 }
 
+/// Canonical declets indexed by three-digit integers.
 pub(crate) const ENCODE: [u16; 1000] = {
     let mut t = [0; 1000];
     let mut n = 0;
@@ -32,9 +34,9 @@ pub(crate) const ENCODE: [u16; 1000] = {
     t
 };
 
-// Only 1,000 of the 1,024 bit patterns are canonical.
-// For three large digits the top two bits are ignored. Fill
-// all four encodings so decoding is a single lookup.
+/// Only 1,000 of the 1,024 bit patterns are canonical.
+/// For three large digits the top two bits are ignored. Fill
+/// all four encodings so decoding is a single lookup.
 pub(crate) const DECODE: [u16; 1024] = {
     let mut t = [0; 1024];
     let mut n = 0;

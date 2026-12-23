@@ -42,16 +42,23 @@ impl core::error::Error for InvalidContext {}
 /// ```
 #[derive(Copy, Clone, Debug)]
 pub struct Context {
+    /// Maximum number of significant digits in a rounded result.
     pub(crate) p: usize,
+    /// Minimum adjusted exponent of a normal result.
     pub(crate) emin: i64,
+    /// Maximum adjusted exponent of a finite result.
     pub(crate) emax: i64,
+    /// Apply decNumber limits to elementary functions.
     pub(crate) restricted: bool,
+    /// Enforce the interchange bound on the stored exponent.
     pub(crate) clamp: bool,
+    /// Reject rounding in basic arithmetic.
     pub(crate) exact: bool,
     /// Direction used for rounding.
     pub rounding: Rounding,
     /// Conditions reported by [`check`](Self::check).
     pub traps: Status,
+    /// Accumulated conditions, independent of the trap mask.
     pub(crate) flags: Status,
 }
 
@@ -91,6 +98,8 @@ impl Context {
         ..Self::DEFAULT
     };
 
+    /// Construct a clamped IEEE format with the corresponding normal exponent
+    /// range.
     const fn ieee(p: usize, emax: i64) -> Self {
         Self {
             p,
@@ -111,8 +120,8 @@ impl Context {
     ///
     /// Returns [`InvalidContext`] if `precision` is zero or exceeds
     /// [`MAX_PRECISION`].
-    pub fn new(precision: usize) -> Result<Self, InvalidContext> {
-        if !(1..=MAX_PRECISION).contains(&precision) {
+    pub const fn new(precision: usize) -> Result<Self, InvalidContext> {
+        if precision == 0 || precision > MAX_PRECISION {
             return Err(InvalidContext);
         }
         Ok(Self {
@@ -125,8 +134,13 @@ impl Context {
     ///
     /// Only use trusted precision values. A context is cheap to construct, but
     /// operations such as division can allocate space for all requested digits.
-    pub fn new_gda(precision: usize) -> Result<Self, InvalidContext> {
-        if !(1..=999_999_999).contains(&precision) {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidContext`] for zero precision or more than 999,999,999
+    /// digits.
+    pub const fn new_gda(precision: usize) -> Result<Self, InvalidContext> {
+        if precision == 0 || precision > 999_999_999 {
             return Err(InvalidContext);
         }
         Ok(Self {
@@ -144,8 +158,8 @@ impl Context {
     ///
     /// Returns [`InvalidContext`] unless `min <= 0 <= max` and both
     /// magnitudes are at most [`MAX_EXPONENT`].
-    pub fn with_exponents(mut self, min: i64, max: i64) -> Result<Self, InvalidContext> {
-        if !(-MAX_EXPONENT..=0).contains(&min) || !(0..=MAX_EXPONENT).contains(&max) {
+    pub const fn with_exponents(mut self, min: i64, max: i64) -> Result<Self, InvalidContext> {
+        if min < -MAX_EXPONENT || min > 0 || max < 0 || max > MAX_EXPONENT {
             return Err(InvalidContext);
         }
         self.emin = min;
@@ -191,7 +205,8 @@ impl Context {
         self.emin - self.p as i64 + 1
     }
 
-    pub(crate) fn etop(&self) -> i64 {
+    /// Highest stored exponent permitted by the current clamp setting.
+    pub(crate) const fn etop(&self) -> i64 {
         if self.clamp {
             self.emax - self.p as i64 + 1
         } else {
@@ -200,8 +215,8 @@ impl Context {
     }
 
     /// Merges conditions raised by a nested calculation or interchange conversion.
-    pub fn raise(&mut self, status: Status) {
-        self.flags |= status;
+    pub const fn raise(&mut self, status: Status) {
+        self.flags.0 |= status.0;
     }
 
     /// All conditions raised since the last reset.
@@ -210,13 +225,18 @@ impl Context {
     }
 
     /// Returns and clears accumulated conditions.
-    pub fn clear_status(&mut self) -> Status {
-        core::mem::take(&mut self.flags)
+    pub const fn clear_status(&mut self) -> Status {
+        core::mem::replace(&mut self.flags, Status::EMPTY)
     }
 
     /// Reports accumulated trapped conditions.
-    pub fn check(&self) -> Result<(), Status> {
-        let flags = self.flags & self.traps;
+    ///
+    /// # Errors
+    ///
+    /// Returns the intersection of accumulated conditions and enabled traps
+    /// when nonempty.
+    pub const fn check(&self) -> Result<(), Status> {
+        let flags = Status(self.flags.0 & self.traps.0);
         if flags.is_empty() { Ok(()) } else { Err(flags) }
     }
 
@@ -248,23 +268,35 @@ impl Context {
 
     /// Validates an optional operand at a nullable API boundary. A missing
     /// operand signals InvalidOperation and returns the quiet NaN result.
-    pub fn require_operand<'a>(
+    ///
+    /// # Errors
+    ///
+    /// A missing operand signals invalid operation and returns a quiet NaN in
+    /// `Err`.
+    pub const fn require_operand<'a>(
         &mut self,
         operand: Option<&'a Decimal>,
     ) -> Result<&'a Decimal, Decimal> {
-        operand.ok_or_else(|| self.invalid())
+        match operand {
+            Some(x) => Ok(x),
+            None => Err(self.invalid()),
+        }
     }
 
-    pub(crate) fn invalid(&mut self) -> Decimal {
-        self.flags |= Status::INVALID_OPERATION;
+    /// Signal an invalid operation and return a quiet NaN.
+    pub(crate) const fn invalid(&mut self) -> Decimal {
+        self.raise(Status::INVALID_OPERATION);
         Decimal::NAN
     }
 
-    pub(crate) fn limit(&mut self) -> Decimal {
-        self.flags |= Status::INSUFFICIENT_STORAGE;
+    /// Report an exhausted work or precision budget.
+    pub(crate) const fn limit(&mut self) -> Decimal {
+        self.raise(Status::INSUFFICIENT_STORAGE);
         Decimal::NAN
     }
 
+    /// Propagate the first signaling NaN, falling back to the first quiet
+    /// NaN.
     pub(crate) fn nan(&mut self, args: &[&Decimal]) -> Option<Decimal> {
         // Signaling NaNs take priority over quiet NaNs. Within
         // each class propagate the leftmost diagnostic.
@@ -273,7 +305,7 @@ impl Context {
             .find(|x| x.is_signaling())
             .or_else(|| args.iter().find(|x| x.is_nan()))?;
         if x.is_signaling() {
-            self.flags |= Status::INVALID_OPERATION;
+            self.raise(Status::INVALID_OPERATION);
         }
         let mut y = (*x).clone();
         y.kind = Kind::Quiet;
@@ -284,6 +316,7 @@ impl Context {
         Some(y)
     }
 
+    /// Largest finite magnitude with the requested sign.
     pub(crate) fn max_finite(&self, neg: bool) -> Decimal {
         Decimal::raw(
             neg,
@@ -292,6 +325,7 @@ impl Context {
         )
     }
 
+    /// Signal overflow and select infinity or the largest finite magnitude.
     pub(crate) fn overflow(&mut self, neg: bool) -> Decimal {
         self.flags |= Status::OVERFLOW | Status::INEXACT | Status::ROUNDED;
         if self.rounding.increment(neg, 9, Ordering::Greater) {
@@ -306,8 +340,8 @@ impl Context {
         self.finish(x.clone(), false)
     }
 
-    // A sticky remainder is strictly less than one unit of the input coefficient.
-    // Callers supply at least one explicit guard digit when sticky is set.
+    /// A sticky remainder is strictly less than one unit of the input coefficient.
+    /// Callers supply at least one explicit guard digit when sticky is set.
     pub(crate) fn finish(&mut self, mut x: Decimal, sticky: bool) -> Decimal {
         if !x.is_finite() {
             return self.nan(&[&x]).unwrap_or(x);

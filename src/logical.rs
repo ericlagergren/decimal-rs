@@ -41,6 +41,8 @@ impl Context {
         self.select(x, y, true, true)
     }
 
+    /// Choose an extremum by value or magnitude, breaking ties by total
+    /// order.
     fn select(&mut self, x: &Decimal, y: &Decimal, max: bool, mag: bool) -> Decimal {
         if x.is_signaling() || y.is_signaling() || (x.is_nan() && y.is_nan()) {
             return self.nan(&[x, y]).unwrap_or(Decimal::NAN);
@@ -101,6 +103,7 @@ impl Context {
         self.move_digits(x, y, true)
     }
 
+    /// Shift or rotate a precision-wide window of decimal digits.
     fn move_digits(&mut self, x: &Decimal, y: &Decimal, rotate: bool) -> Decimal {
         if let Some(n) = self.nan(&[x, y]) {
             return n;
@@ -157,10 +160,10 @@ impl Context {
         self.logic(x, &Decimal::ZERO, |a, _| a ^ 1)
     }
 
-    // Logical operands are unsigned, have exponent zero and
-    // contain only decimal digits 0 and 1. The operation is
-    // digitwise. A binary operation on the coefficient would
-    // instead act on its base-two representation.
+    /// Logical operands are unsigned, have exponent zero and
+    /// contain only decimal digits 0 and 1. The operation is
+    /// digitwise. A binary operation on the coefficient would
+    /// instead act on its base-two representation.
     fn logic(&mut self, x: &Decimal, y: &Decimal, op: impl Fn(u8, u8) -> u8) -> Decimal {
         let digits = |v: &Decimal| -> Option<Vec<u8>> {
             if v.neg || v.exp != 0 || !v.is_finite() {

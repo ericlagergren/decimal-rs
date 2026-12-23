@@ -3,7 +3,9 @@
 use num_integer::Integer;
 use num_traits::{Signed, ToPrimitive};
 
-use crate::{BigInt, Context, Decimal, MAX_EXPONENT, Rounding, Small, Status, coeff::ten};
+use crate::{
+    BigInt, Context, Decimal, DecimalOperand, MAX_EXPONENT, Rounding, Small, Status, coeff::ten,
+};
 
 mod trig;
 
@@ -23,10 +25,12 @@ impl Context {
     /// assert_eq!(ctx.sqrt(&Decimal::new(400, 2)).to_string(), "2.0");
     /// # Ok::<(), decimal::InvalidContext>(())
     /// ```
-    pub fn sqrt(&mut self, x: &Decimal) -> Decimal {
+    pub fn sqrt(&mut self, x: &impl DecimalOperand) -> Decimal {
+        let x = &*x.as_decimal();
         self.sqrt_with(x, Rounding::HalfEven)
     }
 
+    /// Round the integer-root approximation in the requested direction.
     fn sqrt_with(&mut self, x: &Decimal, rounding: Rounding) -> Decimal {
         if let Some(n) = self.nan(&[x]) {
             return n;
@@ -79,14 +83,18 @@ impl Context {
     }
 }
 
-// Integer fixed-point workspace. One unit is 10^-places. Only the final
-// conversion back to Decimal uses the caller's exponent limits or flags.
+/// Integer fixed-point workspace. One unit is 10^-places. Only the final
+/// conversion back to Decimal uses the caller's exponent limits or flags.
+#[derive(Debug)]
 struct Work {
+    /// Integer representing the real number one.
     unit: BigInt,
+    /// Fractional digits carried by every scaled integer.
     places: usize,
 }
 
 impl Work {
+    /// Choose a common scale once for all intermediate results.
     fn new(places: usize) -> Self {
         Self {
             unit: ten(places).into(),
@@ -94,6 +102,7 @@ impl Work {
         }
     }
 
+    /// Convert to the working scale, truncating excess fractional digits.
     fn fixed(&self, x: &Decimal) -> BigInt {
         let shift = x.exp + self.places as i64;
         let m = if shift < 0 {
@@ -105,25 +114,30 @@ impl Work {
         if x.neg { -z } else { z }
     }
 
+    /// Remove the working scale exactly, before rounding in the destination
+    /// context.
     fn decimal(&self, v: BigInt) -> Decimal {
         let mut z = Decimal::from(v);
         z.exp = -(self.places as i64);
         z
     }
 
+    /// Multiply two scaled integers and restore the original scale.
     fn mul(&self, a: &BigInt, b: &BigInt) -> BigInt {
         a * b / &self.unit
     }
 
+    /// Divide by a nonzero scaled integer, truncating toward zero.
     fn div(&self, a: &BigInt, b: &BigInt) -> BigInt {
         a * &self.unit / b
     }
 
+    /// Compute the nonnegative root of a nonnegative scaled integer.
     fn sqrt(&self, a: &BigInt) -> BigInt {
         (a * &self.unit).sqrt()
     }
 
-    // ln(m) = 2^(k+1) atanh((m^(1/2^k)-1)/(m^(1/2^k)+1)).
+    /// ln(m) = 2^(k+1) atanh((m^(1/2^k)-1)/(m^(1/2^k)+1)).
     fn ln_mantissa(&self, mut m: BigInt) -> BigInt {
         let k = (self.places.isqrt() + 1).min(64);
         for _ in 0..k {
@@ -144,10 +158,12 @@ impl Work {
         sum << (k + 1)
     }
 
+    /// Evaluate the natural logarithm of ten at the working scale.
     fn ln10(&self) -> BigInt {
         self.ln_mantissa(&self.unit * 10)
     }
 
+    /// Combine a normalized logarithm and its base-ten exponent contribution.
     fn ln(&self, x: &Decimal, ln10: &BigInt) -> BigInt {
         let mut m = x.abs();
         let e = m.adjusted();
@@ -155,6 +171,8 @@ impl Work {
         self.ln_mantissa(self.fixed(&m)) + ln10 * e
     }
 
+    /// Reduce by ln(10), evaluate the exponential series and restore the
+    /// exponent.
     fn exp(&self, x: &BigInt, ln10: &BigInt) -> Decimal {
         // Write x = power × ln(10) + r, with 0 <= r < ln(10).
         // Evaluate exp(r / 2^k) near zero, square k times,
@@ -185,6 +203,8 @@ impl Work {
 }
 
 impl Context {
+    /// Validate restricted context and operand bounds before allocating a
+    /// workspace.
     fn check_math(&mut self, args: &[&Decimal]) -> bool {
         if !self.restricted {
             return true;
@@ -203,6 +223,8 @@ impl Context {
         true
     }
 
+    /// Budget for precision, cancellation, argument reduction and guard
+    /// digits.
     fn math_work(&mut self, extra: usize) -> Option<Work> {
         // The extra places compensate for cancellation and
         // argument reduction. The 32 guard places are a working
@@ -216,6 +238,7 @@ impl Context {
         }
     }
 
+    /// Round an inexact approximation, restoring the caller's rounding mode.
     fn approximate(&mut self, x: Decimal, nearest: bool) -> Decimal {
         let old = self.rounding;
         if nearest {
@@ -230,6 +253,7 @@ impl Context {
         z
     }
 
+    /// Produce an out-of-range result without expanding a huge power of ten.
     fn extreme(&mut self, neg: bool, large: bool) -> Decimal {
         if large {
             self.overflow(neg)
@@ -239,7 +263,8 @@ impl Context {
     }
 
     /// Natural exponential, rounded to nearest with even ties.
-    pub fn exp(&mut self, x: &Decimal) -> Decimal {
+    pub fn exp(&mut self, x: &impl DecimalOperand) -> Decimal {
+        let x = &*x.as_decimal();
         if !self.check_math(&[x]) {
             return Decimal::NAN;
         }
@@ -280,15 +305,18 @@ impl Context {
     /// Both signs of zero yield negative infinity. A negative
     /// nonzero operand signals [`Status::INVALID_OPERATION`].
     /// The result for one is exactly zero.
-    pub fn ln(&mut self, x: &Decimal) -> Decimal {
+    pub fn ln(&mut self, x: &impl DecimalOperand) -> Decimal {
+        let x = &*x.as_decimal();
         self.logarithm(x, false)
     }
 
     /// Logarithm to base ten, exact for powers of ten when representable.
-    pub fn log10(&mut self, x: &Decimal) -> Decimal {
+    pub fn log10(&mut self, x: &impl DecimalOperand) -> Decimal {
+        let x = &*x.as_decimal();
         self.logarithm(x, true)
     }
 
+    /// Handle logarithm domains and exact powers before series evaluation.
     fn logarithm(&mut self, x: &Decimal, base10: bool) -> Decimal {
         if !self.check_math(&[x]) {
             return Decimal::NAN;
@@ -339,7 +367,9 @@ impl Context {
     ///
     /// Zero to the power zero and a negative finite nonzero base
     /// with a fractional exponent signal [`Status::INVALID_OPERATION`].
-    pub fn pow(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
+    pub fn pow(&mut self, x: &impl DecimalOperand, y: &impl DecimalOperand) -> Decimal {
+        let x = &*x.as_decimal();
+        let y = &*y.as_decimal();
         if let Some(n) = self.nan(&[x, y]) {
             return n;
         }
@@ -486,7 +516,9 @@ impl Context {
 
 impl Context {
     /// Euclidean norm computed from the sum of squared coefficients.
-    pub fn hypot(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
+    pub fn hypot(&mut self, x: &impl DecimalOperand, y: &impl DecimalOperand) -> Decimal {
+        let x = &*x.as_decimal();
+        let y = &*y.as_decimal();
         if x.is_signaling() || y.is_signaling() {
             return self.nan(&[x, y]).unwrap_or(Decimal::NAN);
         }

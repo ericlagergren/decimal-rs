@@ -92,6 +92,8 @@ impl FromStr for Decimal {
 }
 
 impl Decimal {
+    /// Build the unsigned significand and optional exponent before sign
+    /// padding.
     fn render(
         &self,
         scientific: Option<char>,
@@ -116,7 +118,13 @@ impl Decimal {
                 return Err(fmt::Error);
             }
             if scientific.is_some() {
+                // Literals can carry exponents outside an arithmetic
+                // context. Round only the significand, then restore the
+                // original exponent plus any carry from rounding.
+                let exp = x.exp;
+                x.exp = 0;
                 x = Context::new(p + 1).map_err(|_| fmt::Error)?.round(&x);
+                x.exp += exp;
             } else {
                 let mut c = Context::UNLIMITED;
                 c.exact = false;
@@ -188,12 +196,14 @@ impl Decimal {
         s
     }
 
+    /// Format a fixed-point number using its scale as the default precision.
     pub(crate) fn format_fixed(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let places = f.precision().unwrap_or(self.scale() as usize);
         let s = self.render(None, Some(places), false)?;
         f.pad_integral(!self.neg, "", &s)
     }
 
+    /// Apply Rust sign and width options to a decimal representation.
     fn format(&self, f: &mut fmt::Formatter<'_>, marker: Option<char>) -> fmt::Result {
         let s = self.render(marker, f.precision(), false)?;
         f.pad_integral(!self.neg, "", &s)
@@ -236,6 +246,11 @@ impl<'de> serde::Deserialize<'de> for Decimal {
 impl Decimal {
     /// Reads a single JSON number or quoted decimal string, preserving every digit.
     /// JSON null maps to None. No intermediate binary floating-point value is used.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] for invalid UTF-8, malformed literals or
+    /// unsupported JSON values.
     pub fn from_json(input: &[u8]) -> Result<Option<Self>, ParseError> {
         let text = core::str::from_utf8(input)
             .map_err(|_| ParseError)?

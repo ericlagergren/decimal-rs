@@ -26,19 +26,25 @@ pub struct Factors {
     pub q: Decimal,
 }
 
-// For an interval [lo, hi), b, p and q are the products
-// of the corresponding factors. The partial sum is t/(b*q).
-// Merging adjacent intervals scales the right-hand sum by
-// p_left/q_left. Keeping t integral defers division until
-// the root, so no intermediate quotient needs rounding.
+/// For an interval [lo, hi), b, p and q are the products
+/// of the corresponding factors. The partial sum is t/(b*q).
+/// Merging adjacent intervals scales the right-hand sum by
+/// p_left/q_left. Keeping t integral defers division until
+/// the root, so no intermediate quotient needs rounding.
+#[derive(Debug)]
 struct Split {
+    /// Product of term denominators.
     b: Decimal,
+    /// Product of cumulative numerators.
     p: Decimal,
+    /// Product of cumulative denominators.
     q: Decimal,
+    /// Combined numerator over the product of b and q.
     t: Decimal,
 }
 
 impl Split {
+    /// Join adjacent intervals in order, preserving the cumulative product.
     fn merge(self, right: Self, c: &mut Context) -> Self {
         let lp = c.mul(&self.b, &self.p);
         let rq = c.mul(&right.b, &right.q);
@@ -52,6 +58,7 @@ impl Split {
         }
     }
 
+    /// Recursively split a nonempty half-open interval.
     fn compute(c: &mut Context, r: Range<u64>, f: &mut impl FnMut(u64) -> Factors) -> Self {
         let n = r.end - r.start;
         if n == 1 {
@@ -66,6 +73,7 @@ impl Split {
         }
     }
 
+    /// Perform the deferred division in the caller's context.
     fn eval(&self, c: &mut Context) -> Decimal {
         let mut exact = Context::UNLIMITED;
         let d = exact.mul(&self.b, &self.q);
@@ -75,6 +83,7 @@ impl Split {
 }
 
 impl Context {
+    /// Add guard digits for convergence checks within the precision ceiling.
     fn guard(&self) -> Self {
         if self.exact {
             return Self::UNLIMITED;
@@ -85,6 +94,7 @@ impl Context {
         }
     }
 
+    /// Discard intermediate rounding flags and round the final approximation.
     fn series_result(&mut self, c: &Self, x: &Decimal) -> Decimal {
         self.flags |= c.flags & !(Status::ROUNDED | Status::INEXACT | Status::SUBNORMAL);
         self.round(x)

@@ -28,7 +28,7 @@ fn arithmetic() {
         let mut c = Context::new(p)
             .unwrap()
             .with_rounding(modes[v[2].parse::<usize>().unwrap()]);
-        let (x, y, z) = (
+        let (x, y, z): (Decimal, Decimal, Decimal) = (
             v[3].parse().unwrap(),
             v[4].parse().unwrap(),
             v[5].parse().unwrap(),
@@ -68,7 +68,7 @@ fn trig() {
         let v = line.split_whitespace().collect::<Vec<_>>();
         let p = v[1].parse().unwrap();
         let mut c = Context::new(p).unwrap();
-        let x = v[2].parse().unwrap();
+        let x: Decimal = v[2].parse().unwrap();
         let z = match v[0] {
             "sin" => c.sin(&x),
             "cos" => c.cos(&x),

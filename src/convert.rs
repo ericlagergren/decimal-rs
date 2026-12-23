@@ -45,6 +45,7 @@ impl fmt::Display for ConversionError {
 
 impl core::error::Error for ConversionError {}
 
+/// Implement primitive integer conversions that reject fractional inputs.
 macro_rules! integers {
     ($($t:ty),*) => {
         $(
@@ -198,6 +199,12 @@ impl Decimal {
     }
 
     /// Returns a reduced exact numerator and positive denominator.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConversionError::NonFinite`] for special values or
+    /// [`ConversionError::Range`] if the required power of ten exceeds the
+    /// expansion limit.
     pub fn to_ratio(&self) -> Result<(BigInt, BigUint), ConversionError> {
         if self.exp >= 0 || self.is_zero() {
             return Ok((self.to_bigint()?, 1u8.into()));
@@ -225,6 +232,11 @@ impl Decimal {
 
     /// PostgreSQL NUMERIC text adapter with the bounds used by the Go adapter.
     /// Optionally rounds excess fractional places before checking for a carry.
+    ///
+    /// # Errors
+    ///
+    /// Rejects infinities and values outside the PostgreSQL digit bounds.
+    /// Excess fractional digits require a rounding mode.
     pub fn postgres_text(&self, round: Option<crate::Rounding>) -> Result<String, ConversionError> {
         if self.is_nan() {
             return Ok("NaN".into());
@@ -253,7 +265,7 @@ impl Decimal {
 impl Context {
     /// Divides two arbitrary precision integers in this context.
     pub fn from_ratio(&mut self, n: BigInt, d: BigUint) -> Decimal {
-        self.div(&n.into(), &d.into())
+        self.div(&Decimal::from(n), &Decimal::from(d))
     }
 }
 
@@ -273,6 +285,10 @@ pub struct Parts {
 
 impl Decimal {
     /// Composes a value exactly from the Go database/sql representation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConversionError::Invalid`] for an unknown form.
     pub fn compose(parts: &Parts) -> Result<Self, ConversionError> {
         match parts.form {
             0 => Self::from_parts(
@@ -287,6 +303,11 @@ impl Decimal {
     }
 
     /// Decomposes a value for interoperability with Go database/sql.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConversionError::Range`] if the exponent does not fit an
+    /// `i32`.
     pub fn decompose(&self) -> Result<Parts, ConversionError> {
         let form = if self.is_nan() {
             2

@@ -405,24 +405,29 @@ fn nullable_operand_and_gda_context() {
 
 #[test]
 fn simplified_dialect() {
-    use decimal::Simplified::*;
+    use decimal::Simplified;
     let mut c = Context::new_gda(9).unwrap().with_rounding(Rounding::HalfUp);
     let delta = d("77e-9");
     assert_eq!(
-        c.simplified(Sub(&Decimal::ONE, &delta)).to_string(),
+        c.simplified(Simplified::Sub(&Decimal::ONE, &delta))
+            .to_string(),
         "0.99999992"
     );
     assert_eq!(c.clear_status(), Status::ROUNDED | Status::INEXACT);
     assert_eq!(c.sub(&Decimal::ONE, &delta).to_string(), "0.999999923");
     assert_eq!(
-        c.simplified(Div(&d("2.40"), &Decimal::ONE)).to_string(),
+        c.simplified(Simplified::Div(&d("2.40"), &Decimal::ONE))
+            .to_string(),
         "2.4"
     );
     assert_eq!(
-        c.simplified(Pow(&Decimal::ZERO, &Decimal::ZERO)),
+        c.simplified(Simplified::Pow(&Decimal::ZERO, &Decimal::ZERO)),
         Decimal::ONE
     );
-    assert_eq!(c.simplified(Plus(&d("1.111111111"))), d("1.11111111"));
+    assert_eq!(
+        c.simplified(Simplified::Plus(&d("1.111111111"))),
+        d("1.11111111")
+    );
     assert!(c.clear_status().contains(Status::LOST_DIGITS));
     assert_eq!(c.parse_simplified("-0E+6").to_string(), "0");
     assert!(c.parse_simplified("NaN").is_nan());
@@ -505,4 +510,14 @@ fn power_does_not_report_an_intermediate_clamp() {
         .with_clamp(true);
     assert_eq!(c.pow(&d("4E+6"), &d("0.5")).to_string(), "2000.000");
     assert_eq!(c.status(), Status::INEXACT | Status::ROUNDED);
+}
+
+#[test]
+fn scientific_format_outside_context_limits() {
+    let x = d("1e1000000000000000000");
+    assert_eq!(format!("{x:.2e}"), "1.00e1000000000000000000");
+    let x = d("-9.998e1000000000000000000");
+    assert_eq!(format!("{x:.2E}"), "-1.00E1000000000000000001");
+    let x = d("1.235e-1000000000000000010");
+    assert_eq!(format!("{x:.2e}"), "1.24e-1000000000000000010");
 }

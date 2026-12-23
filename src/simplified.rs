@@ -82,6 +82,7 @@ impl Context {
         self.subset_result(work, z, false, false)
     }
 
+    /// Apply subset underflow and zero rules to an extended result.
     fn subset_result(
         &mut self,
         mut work: Self,
@@ -111,6 +112,8 @@ impl Context {
         z
     }
 
+    /// Round an input first, signaling LostDigits when significant digits
+    /// disappear.
     fn subset_operand(&mut self, x: &Decimal) -> Decimal {
         if x.precision() <= self.p {
             return x.clone();
@@ -132,9 +135,9 @@ impl Context {
         z
     }
 
-    // X3.274 counts from the leading position of the larger operand,
-    // even after cancellation. Retain extra digits with round-for-reround
-    // so the final quantization sees which side of a midpoint applies.
+    /// X3.274 counts from the leading position of the larger operand,
+    /// even after cancellation. Retain extra digits with round-for-reround
+    /// so the final quantization sees which side of a midpoint applies.
     fn subset_add(&mut self, a: &Decimal, b: &Decimal) -> Decimal {
         if a.is_zero() {
             return self.round(b);
@@ -161,8 +164,8 @@ impl Context {
         }
     }
 
-    // The simplified integer-power algorithm rounds its accumulator after
-    // each multiply and takes the reciprocal only after exponentiation.
+    /// The simplified integer-power algorithm rounds its accumulator after
+    /// each multiply and takes the reciprocal only after exponentiation.
     fn subset_pow(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
         if y.is_zero() {
             return Decimal::ONE;
@@ -200,60 +203,63 @@ impl Context {
     /// Performs a simplified operation, accumulating conditions in this context.
     /// Check the status before consuming results of exceptional operations.
     pub fn simplified(&mut self, op: Simplified<'_>) -> Decimal {
-        use Simplified::*;
         let mut c = Self {
             flags: Status::EMPTY,
             ..*self
         };
         let mut arg = |x: &Decimal| self.subset_operand(x);
         let z = match op {
-            Add(x, y) | Sub(x, y) => {
+            Simplified::Add(x, y) | Simplified::Sub(x, y) => {
                 let (a, b) = (arg(x), arg(y));
-                let b = if matches!(op, Sub(..)) { -b } else { b };
+                let b = if matches!(op, Simplified::Sub(..)) {
+                    -b
+                } else {
+                    b
+                };
                 c.subset_add(&a, &b)
             }
-            Abs(x) => c.abs(&arg(x)),
-            Plus(x) => c.plus(&arg(x)),
-            Minus(x) => c.minus(&arg(x)),
-            Mul(x, y) => c.mul(&arg(x), &arg(y)),
-            Div(x, y) => c.div(&arg(x), &arg(y)).trim(),
-            DivInt(x, y) => c.div_int(&arg(x), &arg(y)),
-            Rem(x, y) => c.rem(&arg(x), &arg(y)),
-            RemNear(x, y) => c.rem_near(&arg(x), &arg(y)),
-            Pow(x, y) => c.subset_pow(&arg(x), &arg(y)),
-            Exp(x) => c.exp(&arg(x)),
+            Simplified::Abs(x) => c.abs(&arg(x)),
+            Simplified::Plus(x) => c.plus(&arg(x)),
+            Simplified::Minus(x) => c.minus(&arg(x)),
+            Simplified::Mul(x, y) => c.mul(&arg(x), &arg(y)),
+            Simplified::Div(x, y) => c.div(&arg(x), &arg(y)).trim(),
+            Simplified::DivInt(x, y) => c.div_int(&arg(x), &arg(y)),
+            Simplified::Rem(x, y) => c.rem(&arg(x), &arg(y)),
+            Simplified::RemNear(x, y) => c.rem_near(&arg(x), &arg(y)),
+            Simplified::Pow(x, y) => c.subset_pow(&arg(x), &arg(y)),
+            Simplified::Exp(x) => c.exp(&arg(x)),
             // The older subset dialect checks its eight-digit precision
             // ceiling before testing the logarithm's domain.
-            Ln(_) | Log10(_) if c.restricted && c.p > 99_999_999 => {
+            Simplified::Ln(_) | Simplified::Log10(_) if c.restricted && c.p > 99_999_999 => {
                 c.raise(Status::INVALID_CONTEXT);
                 Decimal::NAN
             }
-            Ln(x) | Log10(x) if x.is_zero() => c.invalid(),
-            Ln(x) | Log10(x) => {
+            Simplified::Ln(x) | Simplified::Log10(x) if x.is_zero() => c.invalid(),
+            Simplified::Ln(x) | Simplified::Log10(x) => {
                 let a = arg(x);
                 if c.restricted && a.adjusted() > 999_999 && x.adjusted() <= 999_999 {
                     c.raise(Status::OVERFLOW);
                     Decimal::NAN
-                } else if matches!(op, Ln(_)) {
+                } else if matches!(op, Simplified::Ln(_)) {
                     c.ln(&a)
                 } else {
                     c.log10(&a)
                 }
             }
-            Sqrt(x) => c.sqrt(&arg(x)),
-            Max(x, y) | Min(x, y) => {
+            Simplified::Sqrt(x) => c.sqrt(&arg(x)),
+            Simplified::Max(x, y) | Simplified::Min(x, y) => {
                 let (a, b) = (arg(x), arg(y));
                 if a == b {
                     c.round(&a)
-                } else if matches!(op, Max(..)) {
+                } else if matches!(op, Simplified::Max(..)) {
                     c.max(&a, &b)
                 } else {
                     c.min(&a, &b)
                 }
             }
-            Compare(x, y) => c.compare(&arg(x), &arg(y)),
-            CompareTotal(x, y) => Decimal::from(arg(x).total_cmp(&arg(y)) as i8),
-            Quantize(x, y) => {
+            Simplified::Compare(x, y) => c.compare(&arg(x), &arg(y)),
+            Simplified::CompareTotal(x, y) => Decimal::from(arg(x).total_cmp(&arg(y)) as i8),
+            Simplified::Quantize(x, y) => {
                 let (a, b) = (arg(x), arg(y));
                 let e = if b.adjusted() < -999_999_999 {
                     0
@@ -266,7 +272,7 @@ impl Context {
                     c.quantize(&a, -e)
                 }
             }
-            Rescale(x, y) => {
+            Simplified::Rescale(x, y) => {
                 let (a, b) = (arg(x), arg(y));
                 if !y.is_integer() {
                     c.invalid()
@@ -274,17 +280,24 @@ impl Context {
                     c.rescale(&a, &b)
                 }
             }
-            Integral(x) => c.integral_value(&arg(x)),
-            Reduce(x) => c.reduce(&arg(x)),
-            Trim(x) => x.trim(),
-            SameQuantum(x, y) => Decimal::from(u8::from(x.same_quantum(y))),
-            Fma(..) => c.invalid(),
+            Simplified::Integral(x) => c.integral_value(&arg(x)),
+            Simplified::Reduce(x) => c.reduce(&arg(x)),
+            Simplified::Trim(x) => x.trim(),
+            Simplified::SameQuantum(x, y) => Decimal::from(u8::from(x.same_quantum(y))),
+            Simplified::Fma(..) => c.invalid(),
         };
-        let quantum = matches!(op, Quantize(..) | Rescale(..));
-        let integer = !quantum && !matches!(op, Reduce(..) | Trim(..) | Sqrt(..) | Integral(..));
+        let quantum = matches!(op, Simplified::Quantize(..) | Simplified::Rescale(..));
+        let integer = !quantum
+            && !matches!(
+                op,
+                Simplified::Reduce(..)
+                    | Simplified::Trim(..)
+                    | Simplified::Sqrt(..)
+                    | Simplified::Integral(..)
+            );
         // Only underflow to zero in the extended accumulator clamps.
         // Subsequent hard underflow at the requested precision does not.
-        if let Exp(x) = op
+        if let Simplified::Exp(x) = op
             && c.flags.contains(Status::CLAMPED)
         {
             let h = (x.adjusted() + 1 + i64::from(x.precision() > 8)).clamp(0, 8) as usize;

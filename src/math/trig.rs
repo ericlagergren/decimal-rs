@@ -4,10 +4,10 @@ use num_integer::Integer;
 use num_traits::ToPrimitive;
 
 use super::Work;
-use crate::{BigInt, Context, Decimal, Small, Status};
+use crate::{BigInt, Context, Decimal, DecimalOperand, Small, Status};
 
 impl Work {
-    // atan(z) after reduction to |z| < 1. For pi use Machin's identity.
+    /// atan(z) after reduction to |z| < 1. For pi use Machin's identity.
     fn atan_series(&self, z: BigInt) -> BigInt {
         let step = -self.mul(&z, &z);
         let mut a = z.clone();
@@ -23,10 +23,12 @@ impl Work {
         sum
     }
 
+    /// Evaluate Machin's formula at the working scale.
     fn pi(&self) -> BigInt {
         self.atan_series(&self.unit / 5) * 16 - self.atan_series(&self.unit / 239) * 4
     }
 
+    /// Evaluate arctangent for a nonnegative fixed-point argument.
     fn atan_pos(&self, mut z: BigInt, pi: &BigInt) -> BigInt {
         let invert = z > self.unit;
         if invert {
@@ -45,6 +47,7 @@ impl Work {
         if invert { pi / 2 - v } else { v }
     }
 
+    /// Compute both functions after a single quadrant reduction.
     fn sin_cos(&self, x: &BigInt) -> (BigInt, BigInt) {
         let pi = self.pi();
         let half = &pi / 2u8;
@@ -76,13 +79,20 @@ impl Work {
     }
 }
 
-#[derive(Copy, Clone, PartialEq)]
+/// Dispatch shared argument checks and reduction by function.
+#[derive(Copy, Clone, Debug, PartialEq)]
 enum Trig {
+    /// Sine.
     Sin,
+    /// Cosine.
     Cos,
+    /// Tangent.
     Tan,
+    /// Inverse sine.
     Asin,
+    /// Inverse cosine.
     Acos,
+    /// Inverse tangent.
     Atan,
 }
 
@@ -96,64 +106,79 @@ impl Context {
     }
 
     /// Sine of an angle in radians.
-    pub fn sin(&mut self, x: &Decimal) -> Decimal {
+    pub fn sin(&mut self, x: &impl DecimalOperand) -> Decimal {
+        let x = &*x.as_decimal();
         self.trig(x, Trig::Sin)
     }
 
     /// Cosine of an angle in radians.
-    pub fn cos(&mut self, x: &Decimal) -> Decimal {
+    pub fn cos(&mut self, x: &impl DecimalOperand) -> Decimal {
+        let x = &*x.as_decimal();
         self.trig(x, Trig::Cos)
     }
 
     /// Tangent of an angle in radians.
-    pub fn tan(&mut self, x: &Decimal) -> Decimal {
+    pub fn tan(&mut self, x: &impl DecimalOperand) -> Decimal {
+        let x = &*x.as_decimal();
         self.trig(x, Trig::Tan)
     }
 
     /// Inverse sine in radians.
-    pub fn asin(&mut self, x: &Decimal) -> Decimal {
+    pub fn asin(&mut self, x: &impl DecimalOperand) -> Decimal {
+        let x = &*x.as_decimal();
         self.trig(x, Trig::Asin)
     }
 
     /// Inverse cosine in radians.
-    pub fn acos(&mut self, x: &Decimal) -> Decimal {
+    pub fn acos(&mut self, x: &impl DecimalOperand) -> Decimal {
+        let x = &*x.as_decimal();
         self.trig(x, Trig::Acos)
     }
 
     /// Inverse tangent in radians.
-    pub fn atan(&mut self, x: &Decimal) -> Decimal {
+    pub fn atan(&mut self, x: &impl DecimalOperand) -> Decimal {
+        let x = &*x.as_decimal();
         self.trig(x, Trig::Atan)
     }
 
+    /// Handle special values and choose enough places for argument reduction.
     fn trig(&mut self, x: &Decimal, kind: Trig) -> Decimal {
-        use Trig::*;
         if let Some(n) = self.nan(&[x]) {
             return n;
         }
-        if x.is_infinite() && kind != Atan {
+        if x.is_infinite() && kind != Trig::Atan {
             return self.invalid();
         }
-        if matches!(kind, Asin | Acos) && x.abs() > Decimal::ONE {
+        if matches!(kind, Trig::Asin | Trig::Acos) && x.abs() > Decimal::ONE {
             return self.invalid();
         }
-        if kind == Acos && *x == Decimal::ONE {
+        if kind == Trig::Acos && *x == Decimal::ONE {
             return Decimal::ZERO;
         }
-        if x.is_zero() && kind != Acos {
-            return if kind == Cos { Decimal::ONE } else { x.clone() };
+        if x.is_zero() && kind != Trig::Acos {
+            return if kind == Trig::Cos {
+                Decimal::ONE
+            } else {
+                x.clone()
+            };
         }
         let adj = x.adjusted();
         // For tiny x, |f(x) - x| < |x|^3 for these odd functions.
         // Only substitute a signed sticky tail if that bound lies below
         // the input quantum. A long mantissa can straddle a boundary.
         let below_quantum = 3 * (adj + 1) <= x.exp;
-        if adj < -(self.p as i64) - 4 && kind != Acos && (kind == Cos || below_quantum) {
+        if adj < -(self.p as i64) - 4 && kind != Trig::Acos && (kind == Trig::Cos || below_quantum)
+        {
             // The first correction is too small to affect the retained digits
             // except at a boundary. Retain its sign for directed rounding.
-            let base = if kind == Cos { Decimal::ONE } else { x.clone() };
+            let base = if kind == Trig::Cos {
+                Decimal::ONE
+            } else {
+                x.clone()
+            };
             let neg = match kind {
-                Cos => true,
-                Sin | Atan => !x.neg,
+                Trig::Cos => true,
+                Trig::Sin | Trig::Atan => !x.neg,
                 _ => x.neg,
             };
             let eps = Decimal::raw(
@@ -164,9 +189,13 @@ impl Context {
             return self.add(&base, &eps);
         }
         let extra = match kind {
-            Sin | Cos | Tan => adj.unsigned_abs().saturating_add(x.precision() as u64),
-            Asin | Acos => x.precision() as u64 + (-adj).max(0).min(self.p as i64 + 5) as u64,
-            Atan => {
+            Trig::Sin | Trig::Cos | Trig::Tan => {
+                adj.unsigned_abs().saturating_add(x.precision() as u64)
+            }
+            Trig::Asin | Trig::Acos => {
+                x.precision() as u64 + (-adj).max(0).min(self.p as i64 + 5) as u64
+            }
+            Trig::Atan => {
                 (-adj).max(0) as u64
                     + if below_quantum {
                         0
@@ -179,11 +208,11 @@ impl Context {
             return Decimal::NAN;
         };
         let v = match kind {
-            Sin | Cos | Tan => {
+            Trig::Sin | Trig::Cos | Trig::Tan => {
                 let (s, c) = w.sin_cos(&w.fixed(x));
-                if kind == Cos {
+                if kind == Trig::Cos {
                     c
-                } else if kind == Sin {
+                } else if kind == Trig::Sin {
                     s
                 } else if c == BigInt::ZERO {
                     return self.limit();
@@ -191,10 +220,10 @@ impl Context {
                     w.div(&s, &c)
                 }
             }
-            Asin | Acos | Atan => {
+            Trig::Asin | Trig::Acos | Trig::Atan => {
                 let pi = w.pi();
                 let half = &pi / 2u8;
-                let mut angle = if kind == Atan {
+                let mut angle = if kind == Trig::Atan {
                     if x.is_infinite() || adj > w.places as i64 {
                         half.clone()
                     } else {
@@ -212,7 +241,11 @@ impl Context {
                 if x.neg {
                     angle = -angle;
                 }
-                if kind == Acos { half - angle } else { angle }
+                if kind == Trig::Acos {
+                    half - angle
+                } else {
+                    angle
+                }
             }
         };
         self.approximate(w.decimal(v), false)
@@ -223,7 +256,9 @@ impl Context {
     /// The arguments follow the `atan2(y, x)` convention. The sign
     /// of `y` distinguishes the two sides of the negative real
     /// axis, even when `y` is zero.
-    pub fn atan2(&mut self, y: &Decimal, x: &Decimal) -> Decimal {
+    pub fn atan2(&mut self, y: &impl DecimalOperand, x: &impl DecimalOperand) -> Decimal {
+        let y = &*y.as_decimal();
+        let x = &*x.as_decimal();
         if let Some(n) = self.nan(&[y, x]) {
             return n;
         }

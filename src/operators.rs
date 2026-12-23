@@ -1,0 +1,120 @@
+//! Shared forwarding implementations for floating-point arithmetic.
+//! The borrowed operation is the primitive for Decimal. The interchange
+//! types are Copy, so their primitive consumes two words.
+
+use core::{
+    iter::{Product, Sum},
+    ops,
+};
+
+use crate::{Context, Decimal, Decimal32, Decimal64, Decimal128};
+
+/// Supplies mixed ownership, assignments and the remaining ownership form.
+macro_rules! op {
+    (Decimal, $trait:ident, $name:ident, $assign:ident, $method:ident) => {
+        impl ops::$trait for &Decimal {
+            type Output = Decimal;
+
+            fn $name(self, rhs: Self) -> Decimal {
+                Context::default().$name(self, rhs)
+            }
+        }
+
+        impl ops::$trait for Decimal {
+            type Output = Self;
+
+            fn $name(self, rhs: Self) -> Self {
+                ops::$trait::$name(&self, &rhs)
+            }
+        }
+
+        op!(@forward Decimal, $trait, $name, $assign, $method);
+    };
+    ($ty:ident, $trait:ident, $name:ident, $assign:ident, $method:ident) => {
+        impl ops::$trait for &$ty {
+            type Output = $ty;
+
+            fn $name(self, rhs: Self) -> $ty {
+                ops::$trait::$name(*self, *rhs)
+            }
+        }
+
+        op!(@forward $ty, $trait, $name, $assign, $method);
+    };
+    (@forward $ty:ident, $trait:ident, $name:ident, $assign:ident, $method:ident) => {
+        impl ops::$trait<&$ty> for $ty {
+            type Output = Self;
+
+            fn $name(self, rhs: &Self) -> Self {
+                ops::$trait::$name(&self, rhs)
+            }
+        }
+
+        impl ops::$trait<$ty> for &$ty {
+            type Output = $ty;
+
+            fn $name(self, rhs: $ty) -> $ty {
+                ops::$trait::$name(self, &rhs)
+            }
+        }
+
+        impl ops::$assign<&$ty> for $ty {
+            fn $method(&mut self, rhs: &Self) {
+                *self = ops::$trait::$name(&*self, rhs)
+            }
+        }
+
+        impl ops::$assign for $ty {
+            fn $method(&mut self, rhs: Self) {
+                self.$method(&rhs)
+            }
+        }
+    };
+}
+
+/// Reduce left to right. Starting with the first operand preserves
+/// its quantum and avoids rounding a single arbitrary-precision input.
+macro_rules! arithmetic {
+    ($ty:ident) => {
+        op!($ty, Add, add, AddAssign, add_assign);
+        op!($ty, Sub, sub, SubAssign, sub_assign);
+        op!($ty, Mul, mul, MulAssign, mul_assign);
+        op!($ty, Div, div, DivAssign, div_assign);
+        op!($ty, Rem, rem, RemAssign, rem_assign);
+
+        impl Sum for $ty {
+            fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
+                iter.reduce(ops::Add::add).unwrap_or(Self::ZERO)
+            }
+        }
+
+        impl Product for $ty {
+            fn product<I: Iterator<Item = Self>>(iter: I) -> Self {
+                iter.reduce(ops::Mul::mul).unwrap_or(Self::ONE)
+            }
+        }
+
+        impl<'a> Sum<&'a $ty> for $ty {
+            fn sum<I: Iterator<Item = &'a $ty>>(mut iter: I) -> Self {
+                match iter.next() {
+                    Some(first) => iter.fold(first.clone(), ops::Add::add),
+                    None => Self::ZERO,
+                }
+            }
+        }
+
+        impl<'a> Product<&'a $ty> for $ty {
+            fn product<I: Iterator<Item = &'a $ty>>(mut iter: I) -> Self {
+                match iter.next() {
+                    Some(first) => iter.fold(first.clone(), ops::Mul::mul),
+                    None => Self::ONE,
+                }
+            }
+        }
+    };
+}
+
+arithmetic!(Decimal);
+arithmetic!(Decimal32);
+arithmetic!(Decimal64);
+arithmetic!(Decimal128);

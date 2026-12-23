@@ -196,3 +196,18 @@ mantissa could cross a rounding boundary after subtracting its cubic
 correction. The short path now requires the correction to fall below
 the operand quantum. Tiny exact ratios in atan2 use atan, and raising to
 one half no longer leaks an intermediate square-root clamp.
+
+### DPD interchange
+
+The last step of `tools/fuzz.sh` builds the decimal32, decimal64 and decimal128
+modules of the same pinned decNumber source on a little-endian host. It
+checks all 64 sign and combination prefixes, varying one ten-bit declet at
+a time through all 1,024 patterns in each of 2, 5 and 11 positions. The
+exponent continuation alternates between all zeros and all ones.
+
+All 1,179,648 comparisons matched the canonical DPD word and the BID encoding
+of the reference text. Some inputs repeat. This sweep does not exercise all
+combinations of multiple declets. For two decimal128 patterns with reserved
+bits set, decNumber prints a zero signaling NaN payload as `sNaN0` while
+this crate omits the zero. The comparison preserves the sign, NaN kind and
+numeric payload.

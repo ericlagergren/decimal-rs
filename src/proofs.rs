@@ -4,6 +4,7 @@ use core::cmp::Ordering;
 
 use crate::{ConversionError, DotNetDecimal, Fixed96, Rounding};
 
+/// Check sign extension and range rejection for every possible input.
 #[kani::proof]
 fn fixed96_all_signed_inputs() {
     let n: i128 = kani::any();
@@ -22,6 +23,7 @@ fn fixed96_all_signed_inputs() {
     }
 }
 
+/// Verify acceptance and reconstruction of all four-word layouts.
 #[kani::proof]
 fn net_all_bit_patterns() {
     let words: [u32; 4] = kani::any();
@@ -40,6 +42,7 @@ fn net_all_bit_patterns() {
     }
 }
 
+/// Compare each rounding decision with its mathematical rule.
 #[kani::proof]
 fn increment_all_modes() {
     let neg: bool = kani::any();
@@ -67,10 +70,11 @@ fn increment_all_modes() {
     );
 }
 
-// Fixed64 and Fixed96 additions and differences fit inside an i128.
-// Check both directions of the contract, including rejecting every overflow.
+/// Fixed64 and Fixed96 additions and differences fit inside an i128.
+/// Check both directions of the contract, including rejecting every overflow.
 macro_rules! narrow_arithmetic {
     ($proof:ident, $ty:ty, $bits:literal, $construct:expr) => {
+        /// Compare checked results with the wider exact sum and difference.
         #[kani::proof]
         #[kani::unwind(3)]
         fn $proof() {
@@ -102,6 +106,7 @@ narrow_arithmetic!(add_sub_96, Fixed96<2>, 96, || Fixed96::<2>::from_raw(
 )
 .unwrap());
 
+/// Check signed overflow at the full intermediate width.
 #[kani::proof]
 fn add_sub_128() {
     use crate::Fixed128;
@@ -131,6 +136,7 @@ fn add_sub_128() {
     );
 }
 
+/// Check both signs including the asymmetric minimum magnitude.
 #[kani::proof]
 fn signed_magnitudes() {
     let n: u128 = kani::any();
@@ -148,6 +154,7 @@ fn signed_magnitudes() {
     }
 }
 
+/// Compare the bit-length estimate to the exact decimal intervals.
 #[kani::proof]
 fn compact_digits() {
     let x: u128 = kani::any();

@@ -23,6 +23,7 @@ use core::{fmt, ops};
 #[derive(Copy, Clone, Default, Eq, PartialEq)]
 pub struct Status(pub(crate) u16);
 
+/// Define condition masks and their diagnostic names together.
 macro_rules! flags {
     ($(#[$doc:meta] $name:ident = $bit:literal;)*) => {
         impl Status {

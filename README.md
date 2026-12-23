@@ -71,6 +71,44 @@ assert_eq!(y.to_bits(), [12340, 0, 0, 0x8003_0000]);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+## Generic arithmetic
+
+Use `DecimalMath` for an algorithm whose result has the same representation
+as its inputs. Its `try_*` methods cover the five binary arithmetic operators,
+negation, fused multiply-add, square root, powers, exp, ln, log10, trigonometry,
+hypot, π and e. An IEEE result can be NaN or infinity. A fixed-point result
+can instead fail with a `ConversionError`.
+
+```rust
+use decimal::{Context, ConversionError, Decimal, DecimalMath, Fixed64, d64};
+
+fn squared<T: DecimalMath>(x: &T) -> Result<T, ConversionError> {
+    x.try_mul(x)
+}
+
+let a = Fixed64::<2>::from_raw(125);
+let b = "2.5".parse::<d64>()?;
+assert_eq!(squared(&a)?.raw(), 156);
+assert_eq!(squared(&b)?.to_string(), "6.25");
+
+let mut ctx = Context::DECIMAL128;
+assert_eq!(ctx.add(&a, &b), Decimal::new(375, 2));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+For mixed operands, `Context` accepts `DecimalOperand` for add, sub, mul, div,
+rem, fma and the mathematical functions. Inputs expand exactly. A borrowed
+`Decimal` keeps its existing coefficient. Results are `Decimal` at the
+chosen precision. Give parsed inputs a type when inference is ambiguous.
+
+The floating types implement owned and borrowed arithmetic, assignment,
+`Sum` and `Product`. Fixed-point arithmetic uses checked methods because
+overflow and division by zero need an error channel. Fixed-point math uses
+84 working digits before narrowing. Basic checked arithmetic and fused
+multiply-add avoid intermediate rounding. The guard digits used for
+transcendental functions give no general guarantee of correct rounding.
+`Dpd<T>` compares raw bits. Decode it for same-type arithmetic.
+
 ## Semantics
 
 - Parsing a `Decimal` preserves trailing zeros, signed zeros and NaN diagnostics.

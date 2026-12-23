@@ -22,11 +22,12 @@
 
 use core::{cmp::Ordering, fmt, ops, str::FromStr};
 
-use self::encoding::Format;
+use self::encoding::{Decoded, Format};
 use crate::{Context, Decimal, Kind, ParseError, Rounding, Status};
 
 mod encoding;
 
+/// Define a BID value and its native operations for one interchange width.
 macro_rules! interchange {
     (
         name = $name:ident,
@@ -139,23 +140,86 @@ macro_rules! interchange {
                 self.0
             }
 
+            /// Returns the raw BID word in big-endian order.
+            pub const fn to_be_bytes(self) -> [u8; size_of::<$storage>()] {
+                self.0.to_be_bytes()
+            }
+
+            /// Returns the raw BID word in little-endian order.
+            pub const fn to_le_bytes(self) -> [u8; size_of::<$storage>()] {
+                self.0.to_le_bytes()
+            }
+
+            /// Reads a big-endian BID word without canonicalization.
+            pub const fn from_be_bytes(bytes: [u8; size_of::<$storage>()]) -> Self {
+                Self(<$storage>::from_be_bytes(bytes))
+            }
+
+            /// Reads a little-endian BID word without canonicalization.
+            pub const fn from_le_bytes(bytes: [u8; size_of::<$storage>()]) -> Self {
+                Self(<$storage>::from_le_bytes(bytes))
+            }
+
             /// Decodes densely packed decimal interchange bits.
-            pub fn from_dpd_bits(bits: $storage) -> Self {
-                Self::pack(&Self::FORMAT.decode(bits as u128, true))
+            pub const fn from_dpd_bits(bits: $storage) -> Self {
+                Self(
+                    Self::FORMAT.encode(Self::FORMAT.decode(bits as u128, true), false) as $storage,
+                )
             }
 
             /// Canonical densely packed decimal encoding.
-            pub fn to_dpd_bits(self) -> $storage {
-                Self::FORMAT.encode(&self.to_decimal(), true) as $storage
+            pub const fn to_dpd_bits(self) -> $storage {
+                Self::FORMAT.encode(self.fields(), true) as $storage
             }
 
             /// Lossless conversion to arbitrary precision, canonicalizing redundant encodings.
-            pub fn to_decimal(self) -> Decimal {
+            pub const fn to_decimal(self) -> Decimal {
+                self.fields().decimal()
+            }
+
+            /// Decodes a BID word without constructing an allocation-backed value.
+            const fn fields(self) -> Decoded {
                 Self::FORMAT.decode(self.0 as u128, false)
             }
 
-            fn pack(x: &Decimal) -> Self {
-                Self(Self::FORMAT.encode(x, false) as $storage)
+            /// Re-encodes the value, clearing reserved bits and noncanonical coefficients.
+            pub const fn canonical(self) -> Self {
+                Self(Self::FORMAT.encode(self.fields(), false) as $storage)
+            }
+
+            /// Whether the raw BID encoding is canonical.
+            pub const fn is_canonical(self) -> bool {
+                self.canonical().0 == self.0
+            }
+
+            /// Tests either signed zero, including a noncanonical zero.
+            pub const fn is_zero(self) -> bool {
+                self.is_finite() && self.fields().coeff == 0
+            }
+
+            /// Tests for a signaling NaN without quieting it.
+            pub const fn is_signaling(self) -> bool {
+                self.is_nan() && self.0 & (1 << (Self::COMBINATION_SHIFT - 1)) != 0
+            }
+
+            /// Replaces only the raw sign bit.
+            pub const fn with_sign(self, negative: bool) -> Self {
+                Self(self.abs().0 | if negative { Self::SIGN_MASK } else { 0 })
+            }
+
+            /// Copies the sign without changing the coefficient or diagnostic bits.
+            pub const fn copy_sign(self, other: Self) -> Self {
+                self.with_sign(other.is_sign_negative())
+            }
+
+            /// Packs one rounded result and propagates its arithmetic conditions.
+            fn pack(x: &Decimal, flags: Status) -> (Self, Status) {
+                // A correctly rounded result has at most 34 digits. Fail closed
+                // if a future kernel accidentally supplies a wide intermediate.
+                match Decoded::from_rounded(x) {
+                    Some(fields) => (Self(Self::FORMAT.encode(fields, false) as $storage), flags),
+                    None => (Self::NAN, flags | Status::INVALID_OPERATION),
+                }
             }
 
             /// Converts a decimal and returns the conditions raised.
@@ -171,7 +235,7 @@ macro_rules! interchange {
                     z.kind = Kind::Signaling;
                     c.clear_status();
                 }
-                (Self::pack(&z), c.status())
+                Self::pack(&z, c.status())
             }
 
             /// Adds with explicit rounding and flags.
@@ -202,20 +266,20 @@ macro_rules! interchange {
             ) -> (Self, Status) {
                 let mut c = Context::$ctx.with_rounding(r);
                 let z = op(&mut c, &self.to_decimal(), &b.to_decimal());
-                (Self::pack(&z), c.status())
+                Self::pack(&z, c.status())
             }
 
             /// Fused multiply-add with explicit rounding and flags.
             pub fn mul_add_round(self, b: Self, d: Self, r: Rounding) -> (Self, Status) {
                 let mut c = Context::$ctx.with_rounding(r);
                 let z = c.fma(&self.to_decimal(), &b.to_decimal(), &d.to_decimal());
-                (Self::pack(&z), c.status())
+                Self::pack(&z, c.status())
             }
 
             /// Square root rounded to nearest, ties to even.
             pub fn sqrt(self) -> Self {
                 let mut c = Context::$ctx;
-                Self::pack(&c.sqrt(&self.to_decimal()))
+                Self::pack(&c.sqrt(&self.to_decimal()), c.status()).0
             }
         }
 
@@ -313,6 +377,14 @@ macro_rules! interchange {
 
             fn rem(self, b: Self) -> Self {
                 self.eval(b, Rounding::HalfEven, Context::rem).0
+            }
+        }
+
+        impl ops::Neg for &$name {
+            type Output = $name;
+
+            fn neg(self) -> $name {
+                -*self
             }
         }
 

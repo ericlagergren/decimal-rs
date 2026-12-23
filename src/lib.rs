@@ -12,6 +12,10 @@
 //!   coefficient and a compile-time scale. [`DotNetDecimal`] stores
 //!   a variable scale and a separate sign bit.
 //!
+//! For generic code, [`DecimalMath`] returns the input type and
+//! [`DecimalOperand`] lets a context combine different representations.
+//! Computations on raw [`Dpd`] words decode them to numerical values.
+//!
 //! # Precision
 //!
 //! Parsing a [`Decimal`] preserves all the digits. Arithmetic
@@ -20,7 +24,7 @@
 //! a context directly.
 //!
 //! ```
-//! use decimal::prelude::*;
+//! use decimal::{Context, Decimal, Status};
 //!
 //! let mut ctx = Context::DECIMAL128;
 //! let x: Decimal = "1.00".parse()?;
@@ -49,6 +53,12 @@
 //! See the [verification notes](https://github.com/ericlagergren/decimal-rs/blob/main/VERIFICATION.md).
 
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
+#![deny(
+    clippy::missing_const_for_fn,
+    clippy::missing_docs_in_private_items,
+    clippy::missing_errors_doc,
+    clippy::unreachable
+)]
 #![cfg_attr(not(any(feature = "std", test)), deny(clippy::std_instead_of_core))]
 
 extern crate alloc;
@@ -63,6 +73,8 @@ pub mod fixed;
 mod logical;
 mod math;
 mod midpoint;
+mod number;
+mod operators;
 mod series;
 mod simplified;
 mod status;
@@ -86,6 +98,7 @@ pub use dpd::Dpd;
 pub use fixed::{DotNetDecimal, Fixed64, Fixed96, Fixed128};
 pub use midpoint::Rounding;
 pub use num_bigint::{BigInt, BigUint};
+pub use number::{DecimalMath, DecimalOperand};
 pub use series::{Factors, Term};
 pub use simplified::Simplified;
 pub use status::Status;
@@ -93,7 +106,9 @@ pub use text::ParseError;
 
 /// Commonly used decimal types and context settings.
 pub mod prelude {
-    pub use crate::{Context, Decimal, Rounding, Status, d32, d64, d128};
+    pub use crate::{
+        Context, Decimal, DecimalMath, DecimalOperand, Rounding, Status, d32, d64, d128,
+    };
 }
 
 /// Maximum absolute adjusted exponent for configurable contexts.
@@ -102,11 +117,16 @@ pub const MAX_EXPONENT: i64 = 999_999_999_999_999_999;
 /// Precision limit for [`Context::new`] and [`Context::UNLIMITED`], in decimal digits.
 pub const MAX_PRECISION: usize = 10_000_000;
 
+/// Classification of the coefficient and exponent fields.
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Kind {
+    /// A signed coefficient and decimal exponent.
     Finite,
+    /// Signed infinity.
     Infinite,
+    /// Quiet NaN with optional diagnostic digits.
     Quiet,
+    /// NaN that signals invalid operation when consumed by arithmetic.
     Signaling,
 }
 
@@ -137,9 +157,13 @@ enum Kind {
 #[derive(Clone, Debug)]
 #[must_use]
 pub struct Decimal {
+    /// Magnitude of a finite value or the diagnostic digits of a NaN.
     coeff: Coeff,
+    /// Unbiased power of ten, zero for nonfinite values.
     exp: i64,
+    /// Sign bit, retained even for zero and NaNs.
     neg: bool,
+    /// Determines how to interpret the coefficient and exponent.
     kind: Kind,
 }
 
@@ -180,6 +204,7 @@ impl Decimal {
         coeff: Small(0),
     };
 
+    /// Construct a finite value from validated fields, without rounding.
     const fn raw(neg: bool, coeff: Coeff, exp: i64) -> Self {
         Self {
             neg,
@@ -205,6 +230,11 @@ impl Decimal {
     }
 
     /// Constructs a finite value, preserving negative zero.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConversionError::Range`] if the absolute exponent exceeds
+    /// [`MAX_EXPONENT`] plus [`MAX_PRECISION`].
     pub fn from_parts(
         negative: bool,
         coefficient: BigUint,
@@ -222,7 +252,7 @@ impl Decimal {
     }
 
     /// Returns the inline coefficient when it fits.
-    pub fn mantissa(&self) -> Option<u128> {
+    pub const fn mantissa(&self) -> Option<u128> {
         match self.coeff {
             Small(n) if self.is_finite() => Some(n),
             _ => None,
@@ -280,8 +310,8 @@ impl Decimal {
     }
 
     /// Tests for either sign of zero.
-    pub fn is_zero(&self) -> bool {
-        self.is_finite() && self.coeff == Small(0)
+    pub const fn is_zero(&self) -> bool {
+        self.is_finite() && matches!(self.coeff, Small(0))
     }
 
     /// Tests whether the value is finite and integral.
@@ -300,16 +330,21 @@ impl Decimal {
     }
 
     /// Replaces the sign bit.
-    pub fn with_sign(mut self, negative: bool) -> Self {
+    pub const fn with_sign(mut self, negative: bool) -> Self {
         self.neg = negative;
         self
     }
 
     /// Checks exponent equality. All NaNs share a quantum, as do both infinities.
-    pub fn same_quantum(&self, b: &Self) -> bool {
-        (self.is_nan() && b.is_nan()) || (self.kind == b.kind && self.exp == b.exp)
+    pub const fn same_quantum(&self, b: &Self) -> bool {
+        match self.kind {
+            Kind::Finite => b.is_finite() && self.exp == b.exp,
+            Kind::Infinite => b.is_infinite(),
+            Kind::Quiet | Kind::Signaling => b.is_nan(),
+        }
     }
 
+    /// Compare absolute values of two non-NaN operands.
     fn cmp_mag(&self, b: &Self) -> Ordering {
         if self.is_infinite() || b.is_infinite() {
             return self.is_infinite().cmp(&b.is_infinite());
@@ -382,60 +417,6 @@ impl ops::Neg for &Decimal {
         -self.clone()
     }
 }
-
-macro_rules! op {
-    ($trait:ident, $name:ident, $assign:ident, $method:ident) => {
-        impl ops::$trait for &Decimal {
-            type Output = Decimal;
-
-            fn $name(self, rhs: Self) -> Decimal {
-                Context::default().$name(self, rhs)
-            }
-        }
-
-        impl ops::$trait for Decimal {
-            type Output = Self;
-
-            fn $name(self, rhs: Self) -> Self {
-                (&self).$name(&rhs)
-            }
-        }
-
-        impl ops::$trait<&Decimal> for Decimal {
-            type Output = Self;
-
-            fn $name(self, rhs: &Self) -> Self {
-                (&self).$name(rhs)
-            }
-        }
-
-        impl ops::$trait<Decimal> for &Decimal {
-            type Output = Decimal;
-
-            fn $name(self, rhs: Decimal) -> Decimal {
-                self.$name(&rhs)
-            }
-        }
-
-        impl ops::$assign<&Decimal> for Decimal {
-            fn $method(&mut self, rhs: &Self) {
-                *self = ops::$trait::$name(&*self, rhs)
-            }
-        }
-
-        impl ops::$assign for Decimal {
-            fn $method(&mut self, rhs: Self) {
-                self.$method(&rhs)
-            }
-        }
-    };
-}
-
-op!(Add, add, AddAssign, add_assign);
-op!(Sub, sub, SubAssign, sub_assign);
-op!(Mul, mul, MulAssign, mul_assign);
-op!(Div, div, DivAssign, div_assign);
-op!(Rem, rem, RemAssign, rem_assign);
 
 // Keep the README examples executable without duplicating the crate docs.
 #[cfg(doctest)]

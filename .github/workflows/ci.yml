@@ -21,6 +21,12 @@ jobs:
       - run: rustup target add wasm32-unknown-unknown aarch64-apple-darwin
       - run: rustup toolchain install "$(cat rust-nightly.txt)" --profile minimal --component rustfmt
       - run: tools/fmt.sh --check
+      # Check imports in doctests and verification-only modules too.
+      - name: Reject glob imports
+        run: |
+          if git grep -nE '::[[:space:]]*\*' -- '*.rs' 'README.md'; then
+            exit 1
+          fi
       - run: cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
       - run: cargo check --locked --no-default-features --target wasm32-unknown-unknown
       - run: cargo check --locked --all-features --target aarch64-apple-darwin

@@ -14,7 +14,7 @@ repository = "https://github.com/ericlagergren/decimal-rs"
 rust-version = "1.88"
 
 [workspace.lints.rust]
-missing_debug_implementations = "warn"
+missing_debug_implementations = "deny"
 missing_docs = "deny"
 rust_2018_idioms = { level = "deny", priority = -1 }
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(verus_keep_ghost)'] }
@@ -24,6 +24,7 @@ unused_qualifications = "warn"
 
 [workspace.lints.clippy]
 alloc_instead_of_core = "warn"
+enum_glob_use = "deny"
 expect_used = "warn"
 implicit_saturating_sub = "warn"
 missing_panics_doc = "warn"
@@ -32,6 +33,7 @@ ptr_as_ptr = "warn"
 transmute_ptr_to_ptr = "warn"
 undocumented_unsafe_blocks = "warn"
 unwrap_used = "warn"
+wildcard_imports = "deny"
 
 [package]
 name = "decimal"

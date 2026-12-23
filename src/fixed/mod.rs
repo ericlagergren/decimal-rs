@@ -33,8 +33,8 @@ mod dotnet;
 #[doc(inline)]
 pub use dotnet::DotNetDecimal;
 
-// The magnitude of i128::MIN cannot be cast to a positive
-// i128. Recognize it before checking the positive range.
+/// The magnitude of i128::MIN cannot be cast to a positive
+/// i128. Recognize it before checking the positive range.
 pub(crate) fn signed(n: u128, neg: bool) -> Result<i128, ConversionError> {
     if neg && n == 1 << 127 {
         return Ok(i128::MIN);
@@ -43,6 +43,7 @@ pub(crate) fn signed(n: u128, neg: bool) -> Result<i128, ConversionError> {
     Ok(if neg { -v } else { v })
 }
 
+/// Divide compact magnitudes and report zero divisors or rounding overflow.
 #[inline]
 fn quick(a: u128, b: u128, neg: bool, mode: Rounding) -> Result<u128, ConversionError> {
     if b == 0 {
@@ -51,6 +52,7 @@ fn quick(a: u128, b: u128, neg: bool, mode: Rounding) -> Result<u128, Conversion
     crate::midpoint::rounded_div(a, b, neg, mode).ok_or(ConversionError::Range)
 }
 
+/// Round a ratio of wide coefficients to an unsigned 128-bit magnitude.
 fn rounded(a: Coeff, b: Coeff, neg: bool, mode: Rounding) -> Result<u128, ConversionError> {
     if b == Small(0) {
         return Err(ConversionError::DivisionByZero);
@@ -63,6 +65,7 @@ fn rounded(a: Coeff, b: Coeff, neg: bool, mode: Rounding) -> Result<u128, Conver
     q.checked_add(u128::from(inc)).ok_or(ConversionError::Range)
 }
 
+/// Convert the magnitude to a scaled integer, optionally allowing rounding.
 fn rescale(x: &Decimal, scale: u8, r: Option<Rounding>) -> Result<u128, ConversionError> {
     if !x.is_finite() {
         return Err(ConversionError::NonFinite);
@@ -128,15 +131,22 @@ impl<const S: u8> Fixed64<S> {
         self.0
     }
 
-    fn narrow(v: i128) -> Result<Self, ConversionError> {
-        i64::try_from(v)
-            .map(Self)
-            .map_err(|_| ConversionError::Range)
+    /// Check the coefficient against the signed 64-bit range.
+    const fn narrow(v: i128) -> Result<Self, ConversionError> {
+        if v < i64::MIN as i128 || v > i64::MAX as i128 {
+            Err(ConversionError::Range)
+        } else {
+            Ok(Self(v as i64))
+        }
     }
 }
 
 impl<const S: u8> Fixed96<S> {
     /// Constructs from a scaled integer, checking the signed 96-bit range.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConversionError::Range`] outside the signed 96-bit range.
     pub const fn from_raw(x: i128) -> Result<Self, ConversionError> {
         if x < -(1 << 95) || x >= 1 << 95 {
             return Err(ConversionError::Range);
@@ -154,7 +164,8 @@ impl<const S: u8> Fixed96<S> {
         self.0[0] as i128 | (self.0[1] as i128) << 32 | ((self.0[2] as i32) as i128) << 64
     }
 
-    fn narrow(v: i128) -> Result<Self, ConversionError> {
+    /// Share the signed 96-bit check with raw construction.
+    const fn narrow(v: i128) -> Result<Self, ConversionError> {
         Self::from_raw(v)
     }
 }
@@ -170,11 +181,13 @@ impl<const S: u8> Fixed128<S> {
         self.0
     }
 
-    fn narrow(v: i128) -> Result<Self, ConversionError> {
+    /// Keep an already full-width signed coefficient unchanged.
+    const fn narrow(v: i128) -> Result<Self, ConversionError> {
         Ok(Self(v))
     }
 }
 
+/// Define the arithmetic common to all three fixed scales.
 macro_rules! fixed {
     ($name:ident) => {
         impl<const S: u8> $name<S> {
@@ -182,26 +195,51 @@ macro_rules! fixed {
             pub const SCALE: u8 = S;
 
             /// Converts, rounding to the requested scale.
+            ///
+            /// # Errors
+            ///
+            /// Rejects nonfinite inputs and coefficients that exceed the
+            /// signed range after rounding.
             pub fn round_from(x: &Decimal, mode: Rounding) -> Result<Self, ConversionError> {
                 Self::narrow(signed(rescale(x, S, Some(mode))?, x.neg)?)
             }
 
+            /// Reverses the sign, checking the asymmetric signed range.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`ConversionError::Range`] for the most negative coefficient.
+            pub const fn checked_neg(self) -> Result<Self, ConversionError> {
+                match (self.raw() as i128).checked_neg() {
+                    Some(n) => Self::narrow(n),
+                    None => Err(ConversionError::Range),
+                }
+            }
+
             /// Exact checked addition.
-            pub fn checked_add(self, rhs: Self) -> Result<Self, ConversionError> {
-                Self::narrow(
-                    i128::from(self.raw())
-                        .checked_add(i128::from(rhs.raw()))
-                        .ok_or(ConversionError::Range)?,
-                )
+            ///
+            /// # Errors
+            ///
+            /// Returns [`ConversionError::Range`] if the sum exceeds the
+            /// signed range.
+            pub const fn checked_add(self, rhs: Self) -> Result<Self, ConversionError> {
+                match (self.raw() as i128).checked_add(rhs.raw() as i128) {
+                    Some(n) => Self::narrow(n),
+                    None => Err(ConversionError::Range),
+                }
             }
 
             /// Exact checked subtraction.
-            pub fn checked_sub(self, rhs: Self) -> Result<Self, ConversionError> {
-                Self::narrow(
-                    i128::from(self.raw())
-                        .checked_sub(i128::from(rhs.raw()))
-                        .ok_or(ConversionError::Range)?,
-                )
+            ///
+            /// # Errors
+            ///
+            /// Returns [`ConversionError::Range`] if the difference exceeds
+            /// the signed range.
+            pub const fn checked_sub(self, rhs: Self) -> Result<Self, ConversionError> {
+                match (self.raw() as i128).checked_sub(rhs.raw() as i128) {
+                    Some(n) => Self::narrow(n),
+                    None => Err(ConversionError::Range),
+                }
             }
 
             /// Multiplies and rounds the product back to scale `S`.
@@ -258,14 +296,19 @@ macro_rules! fixed {
             }
 
             /// Exact remainder with the sign of the dividend.
-            pub fn checked_rem(self, rhs: Self) -> Result<Self, ConversionError> {
-                let b = i128::from(rhs.raw());
+            ///
+            /// # Errors
+            ///
+            /// Returns [`ConversionError::DivisionByZero`] for a zero
+            /// divisor.
+            pub const fn checked_rem(self, rhs: Self) -> Result<Self, ConversionError> {
+                let b = rhs.raw() as i128;
                 if b == 0 {
                     return Err(ConversionError::DivisionByZero);
                 }
                 // MIN % -1 is zero even though MIN / -1 would
                 // overflow. The zero divisor was checked above.
-                Self::narrow(i128::from(self.raw()).wrapping_rem(b))
+                Self::narrow((self.raw() as i128).wrapping_rem(b))
             }
         }
 
