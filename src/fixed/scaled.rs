@@ -131,7 +131,7 @@ pub(super) fn remainder(a: Value, b: Value) -> Result<Value, ConversionError> {
 
 /// Preserve the preferred scale of exact quotients, with guard digits
 /// for the largest coefficient when the expansion does not terminate.
-fn quotient(a: Decoded, b: Decoded) -> Result<Value, ConversionError> {
+const fn quotient(a: Decoded, b: Decoded) -> Result<Value, ConversionError> {
     if b.coeff == 0 {
         Err(ConversionError::DivisionByZero)
     } else if a.coeff == 0 {
