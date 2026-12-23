@@ -235,3 +235,21 @@ fn tiny_exact_ratios_preserve_the_destination_scale() -> Result<(), ConversionEr
     assert_eq!(T::from_i128(3).try_atan2(&two)?, T::from_i128(1));
     Ok(())
 }
+
+/// Preserve the input quantum whenever it fits in the destination.
+#[test]
+fn exact_interchange_quantum() -> Result<(), ConversionError> {
+    use decimal::{Bid64, Dpd128};
+
+    for text in ["0.00", "1.20", "-20.00"] {
+        let x = text.parse::<Fixed256<2>>()?;
+        assert_eq!(Bid64::try_from_exact(&x)?.to_string(), text);
+        assert_eq!(Dpd128::try_from_exact(&x)?.to_string(), text);
+    }
+    let one = "1".parse::<Fixed256<76>>()?;
+    assert_eq!(
+        Dpd128::try_from_exact(&one)?.to_string(),
+        format!("1.{}", "0".repeat(33))
+    );
+    Ok(())
+}

@@ -310,10 +310,8 @@ macro_rules! floating {
                 if let Some(v) = x.bounded() {
                     return Self::exact(v);
                 }
-                if let Some(mut v) = extended(x) {
-                    v.strip(77);
-                    let m = u128::try_from(v.m).map_err(|_| ConversionError::Inexact)?;
-                    return Self::exact(Decoded::finite(v.neg, m, v.e));
+                if let Some(v) = extended(x) {
+                    return Self::exact_finite(v);
                 }
                 #[cfg(feature = "alloc")]
                 {
