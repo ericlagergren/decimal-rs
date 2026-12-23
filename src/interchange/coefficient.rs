@@ -117,11 +117,16 @@ fn product_cut(m: U256) -> usize {
     k + usize::from(m >= widening_mul(p, power(k).divisor))
 }
 
-/// Digits to discard from a product of two decimal32 or decimal64
-/// coefficients when the product exceeds the destination precision.
+/// Digits to discard from an oversized product that fits in u128.
 #[inline]
 fn compact_product_cut(m: u128, p: usize, limit: u128) -> usize {
-    if m >= (limit / 10) * (limit / 10) {
+    if p > 16 {
+        // Here 10^34 <= m < 10^39. Only four thresholds matter.
+        1 + usize::from(m >= 10u128.pow(35))
+            + usize::from(m >= 10u128.pow(36))
+            + usize::from(m >= 10u128.pow(37))
+            + usize::from(m >= 10u128.pow(38))
+    } else if m >= (limit / 10) * (limit / 10) {
         p - usize::from(m < limit * (limit / 10))
     } else {
         compact_digits(m) - p
@@ -173,19 +178,12 @@ impl Format {
         if m < limit {
             return None;
         }
+        let k = compact_product_cut(m, self.p, limit);
         if self.p > 16 {
-            // Here 10^34 <= m < 10^39. Find the cut without a general
-            // digit count, then normalize entirely in u128.
-            let k = 1
-                + usize::from(m >= 10u128.pow(35))
-                + usize::from(m >= 10u128.pow(36))
-                + usize::from(m >= 10u128.pow(37))
-                + usize::from(m >= 10u128.pow(38));
             let params = power(k);
             let (q, rem) = split_wide(U256::from(m), k);
             return self.round_reduced(neg, e + k as i64, q, rem, params.divisor, mode);
         }
-        let k = compact_product_cut(m, self.p, limit);
         let (q, rem) = split(m, k);
         self.round_reduced(
             neg,
@@ -302,7 +300,7 @@ mod tests {
                 for m in [lo, lo + 1, hi] {
                     let k = digits - f.p;
                     assert_eq!(super::sum_cut(m, f.p), k);
-                    if f.p <= 16 && digits <= 2 * f.p {
+                    if digits <= 2 * f.p {
                         assert_eq!(super::compact_product_cut(m, f.p, limit), k);
                     }
                     let mode = Rounding::HalfEven;
@@ -413,7 +411,7 @@ mod tests {
     }
 }
 
-/// Check all aligned sums and the products of the two smaller widths.
+/// Check aligned sums and products for every interchange precision.
 #[cfg(kani)]
 mod proofs {
     use super::{compact_product_cut, power, sum_cut};
@@ -441,7 +439,7 @@ mod proofs {
         assert!(P != 34 || k <= 5);
         assert!(POW10[P + k - 1] <= m);
         assert!(P + k == 39 || m < POW10[P + k]);
-        if P <= 16 && m < limit * limit {
+        if P == 34 || m < limit * limit {
             let cut = compact_product_cut(m, P, limit);
             assert!(cut == k && cut <= P);
         }

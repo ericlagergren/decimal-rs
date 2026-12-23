@@ -216,9 +216,11 @@ It also checks exactly when the shortcut must defer.
 Kani checks the number of excess digits for compact inputs against
 the shared u128 table. For sums that need more than 18 places discarded,
 the smaller formats defer. For decimal128 at most five places can be
-discarded from a u128. For products in the smaller formats, at most
-p digits can be discarded. These checks use the same allocation-free
-digit counter as the arbitrary-precision module.
+discarded from a u128. Kani checks the four thresholds in the compact
+decimal128 product path against the sum cut for every such input. For
+products in the smaller formats, at most p digits can be discarded.
+Sums and smaller products share the allocation-free digit counter with
+the arbitrary-precision module.
 
 For every 35–68 digit four-limb magnitude, Kani checks the production
 decimal128 cut against the separately certified U512 powers. An independent
