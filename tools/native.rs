@@ -167,6 +167,7 @@ fn division128() {
         "above",
         "equal",
         "neighbors",
+        "seed_edges",
         "mixed",
         "short",
     ] {
@@ -184,6 +185,21 @@ fn division128() {
                 "below" if x > y => std::mem::swap(&mut x, &mut y),
                 "above" if x < y => std::mem::swap(&mut x, &mut y),
                 "equal" => y = x,
+                "seed_edges" => {
+                    // Cover both ends of the seed interval and the
+                    // transitions across powers of two in the divisor.
+                    let lo = 10u128.pow(33);
+                    let hi = 10 * lo - 1;
+                    let high = match rng.next() % 5 {
+                        0 => (lo >> 80) + 1,
+                        1 => hi >> 80,
+                        k => 1 << (28 + k),
+                    };
+                    let d = (high << 80) + u128::from(rng.next() % 3) - 1;
+                    let n = if rng.next() & 1 == 0 { lo } else { hi };
+                    x = n.to_string().parse().unwrap();
+                    y = d.to_string().parse().unwrap();
+                }
                 "neighbors" => {
                     // Adjacent coefficients straddling the scale choice.
                     // Place the divisor on either side of a seed boundary.

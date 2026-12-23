@@ -11,13 +11,13 @@
 use vstd::{
     arithmetic::power2::pow2,
     prelude::{
-        SpecAdd, SpecEuclideanOrRealDiv, SpecMul, SpecOrd, SpecShl, SpecSub, int, nat, proof,
-        verus_spec,
+        SpecAdd, SpecEuclideanOrRealDiv, SpecMul, SpecOrd, SpecShl, SpecShr, SpecSub, int, nat,
+        proof, verus_spec,
     },
 };
 
 #[cfg(verus_keep_ghost)]
-use crate::{newton, reciprocal_math as math, short_division as short};
+use crate::{narrow, newton, reciprocal_math as math, short_division as short};
 
 /// Precomputed parameters for division by a decimal power.
 #[derive(Clone, Copy)]
@@ -181,6 +181,50 @@ const fn shift108(lo: u128, hi: u128) -> u128 {
     (lo >> 108) + (hi << 20)
 }
 
+/// Approximate 2^172/b from below using one native 64-bit division.
+/// Round b up at bit 80, then refine the 2^143 estimate. Dropping
+/// 52 low bits before the product keeps the correction within u128.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(z =>
+    requires newton::input(b as int),
+    ensures z < 9223372036854775808,
+        0 <= newton::scale()-z as int*b < newton::seed_bound(),
+))]
+const fn narrow_seed(b: u128) -> u128 {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        math::shift((b-1) as u128,80);
+        reveal(vstd::arithmetic::power::pow);
+        assert(pow2(80) == narrow::unit()) by(compute_only);
+        assert(1u64 << 63 == 9223372036854775808u64) by(bit_vector);
+    }
+    let high = ((b - 1) >> 80) as u64 + 1;
+    let s = ((1u64 << 63) / high) as u128;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        narrow::first(b as int, high as int, s as int);
+        math::residual(narrow::initial(),s as int*b,math::double());
+    }
+    // The residual fits in one low word because the seed is biased low.
+    let residual = 0u128.wrapping_sub(s.wrapping_mul(b));
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        math::shift(residual,52);
+        reveal(vstd::arithmetic::power::pow);
+        assert(pow2(52) == narrow::split()) by(compute_only);
+        narrow::product(s as int,residual as int);
+    }
+    let product = s * (residual >> 52);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        math::shift(product,62);
+        reveal(vstd::arithmetic::power::pow);
+        assert(pow2(62) == narrow::divisor()) by(compute_only);
+        narrow::finish(b as int,s as int,residual as int,(product >> 62) as int);
+    }
+    s * 536_870_912 + (product >> 62)
+}
+
 /// Divide two 34-digit coefficients. Their ratio lies strictly between
 /// 0.1 and 10, so one comparison chooses the decimal shift. For the
 /// scaled dividend m we have 10^33 <= m/b < 10^34.
@@ -196,7 +240,7 @@ const fn shift108(lo: u128, hi: u128) -> u128 {
         newton::input(z.0 as int), z.1 < b,
         a as int * vstd::arithmetic::power::pow(10,z.2 as nat) == z.0 as int*b + z.1,
 ))]
-pub(super) const fn full_division(a: u128, b: u128) -> (u128, u128, usize) {
+pub(super) const fn full_division(a: u128, b: u128, narrow: bool) -> (u128, u128, usize) {
     let factors = &[
         1_000_000_000_000_000_000_000_000_000_000_000u128,
         10_000_000_000_000_000_000_000_000_000_000_000u128,
@@ -205,18 +249,26 @@ pub(super) const fn full_division(a: u128, b: u128) -> (u128, u128, usize) {
     let k = 33 + i;
     #[expect(clippy::indexing_slicing, reason = "a boolean index is zero or one")]
     let factor = factors[i];
+    let seed = if narrow {
+        narrow_seed(b)
+    } else {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            math::shift((b-1) as u128,50);
+            reveal(vstd::arithmetic::power::pow);
+            assert(pow2(50) == 1125899906842624nat) by(compute_only);
+            assert(1u128 << 122 == 5316911983139663491615228241121378304u128) by(bit_vector);
+        }
+        let high = ((b - 1) >> 50) + 1;
+        let estimate = (1u128 << 122) / high;
+        #[cfg(verus_keep_ghost)]
+        proof! { newton::seed_error(b as int,high as int,estimate as int); }
+        estimate
+    };
     #[cfg(verus_keep_ghost)]
     proof! {
-        math::shift((b-1) as u128,50);
-        reveal(vstd::arithmetic::power::pow);
-        assert(pow2(50) == 1125899906842624nat) by(compute_only);
-        assert(1u128 << 122 == 5316911983139663491615228241121378304u128) by(bit_vector);
-    }
-    let high = ((b - 1) >> 50) + 1;
-    let seed = (1u128 << 122) / high;
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        newton::seed_error(b as int,high as int,seed as int);
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+            newton::scale(),math::double(),17592186044416,0);
         math::residual(newton::scale(),seed as int*b,math::double());
     }
     // 2^172 is a multiple of the word size and the error fits in u128.
@@ -404,11 +456,31 @@ pub(super) const fn scaled_division(
         short::pad(a as int,da as nat,x as int);
         short::pad(b as int,db as nat,y as int);
     }
-    let (q, r, shift) = full_division(a * x, b * y);
+    let (q, r, shift) = full_division(a * x, b * y, false);
     #[cfg(verus_keep_ghost)]
     proof! {
         short::cancel(a as int,b as int,da as nat,db as nat,x as int,y as int,
                       shift as nat,q as int,r as int);
     }
     (q, r / y, shift + db - da)
+}
+
+/// Check the seed bound independently of the correction that can
+/// mask a seed error. Exercise both sides of the 80-bit shift.
+#[test]
+fn narrow_seed_residual() {
+    use ruint::aliases::U256;
+
+    let scale = U256::from(1) << 172usize;
+    let bound = U256::from(1) << 114usize;
+    let lo = 10u128.pow(33);
+    let hi = 10 * lo - 1;
+    for h in [(lo >> 80) + 1, 1 << 30, 1 << 31, 1 << 32, hi >> 80] {
+        let edge = h << 80;
+        for b in [lo, edge - 1, edge, edge + 1, hi] {
+            let seed = narrow_seed(b);
+            let product = U256::from(seed) * U256::from(b);
+            assert!(product <= scale && scale - product < bound, "{b}");
+        }
+    }
 }
