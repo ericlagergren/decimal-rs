@@ -133,7 +133,7 @@ pub trait DecimalEncoding: crate::interchange::Sealed + Copy {
     /// Native unsigned interchange word.
     type Bits: Copy + Eq;
     /// Byte array the same size as the interchange word.
-    type Bytes: Copy + Eq + AsRef<[u8]>;
+    type Bytes: Copy + Eq + AsRef<[u8]> + for<'a> TryFrom<&'a [u8]>;
     /// Construct from native bits, preserving redundant encodings.
     fn from_bits(bits: Self::Bits) -> Self;
     /// Return the original native word.

@@ -79,7 +79,7 @@ jobs:
       - name: Check core, alloc and std feature boundaries
         run: |
           active_features() {
-            cargo tree --locked -p decimal --features "$1" --depth 0 --format '{f}'
+            cargo tree --locked -p decimal -e no-dev --features "$1" --depth 0 --format '{f}'
           }
           other=serde,num-traits,large-dpd-tables
           for features in "" "$other"; do
