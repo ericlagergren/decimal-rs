@@ -79,6 +79,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("Fixed256 fma", || {
         black_box(a).try_mul_add(&black_box(b), &black_box(a))
     });
+    {
+        use decimal::PostgresNumeric;
+        let v = Fixed128::<4>::from_raw(-1234500);
+        let mut buf = [0; 48];
+        let bytes = v.write_pg_numeric(&mut buf)?;
+        measure("PostgreSQL decode", || {
+            Fixed128::<4>::from_pg_numeric(black_box(bytes))
+        });
+        measure("PostgreSQL encode", || {
+            black_box(v)
+                .write_pg_numeric(&mut [0; 48])
+                .map(|b| black_box(b).len())
+        });
+    }
     let cost = Fixed64::<2>::from_raw(12345);
     let qty = Fixed64::<2>::from_raw(325);
     measure("Fixed64 cents fma", || {

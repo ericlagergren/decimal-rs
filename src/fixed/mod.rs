@@ -49,11 +49,13 @@ use crate::{Decimal, Small};
 
 mod dotnet;
 mod mixed;
+mod postgres;
 mod scaled;
 mod wide;
 
 #[doc(inline)]
 pub use dotnet::DotNetDecimal;
+pub use postgres::PostgresNumeric;
 pub use scaled::{Scaled96, Scaled128};
 pub use wide::Fixed256;
 

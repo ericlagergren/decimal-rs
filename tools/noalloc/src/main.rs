@@ -151,6 +151,13 @@ pub extern "C" fn exercise_decimals() {
     exercise::<Dpd32>();
     exercise::<Dpd64>();
     exercise::<Dpd128>();
+    {
+        use decimal::PostgresNumeric;
+        let mut buf = [0; 48];
+        if let Ok(bytes) = black_box(Fixed256::<2>::MAX).write_pg_numeric(&mut buf) {
+            let _ = black_box(Fixed256::<2>::from_pg_numeric(black_box(bytes)));
+        }
+    }
     exercise::<Fixed32<4>>();
     exercise::<Fixed64<2>>();
     exercise::<Fixed96<6>>();
