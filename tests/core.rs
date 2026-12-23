@@ -372,3 +372,28 @@ fn simplified_dialect() {
     assert!(c.parse_simplified("NaN").is_nan());
     assert_eq!(c.clear_status(), S::CONVERSION_SYNTAX);
 }
+
+#[test]
+fn integral_input_keeps_its_exponent_until_encoding() {
+    let mut c = Context::DECIMAL64;
+    for v in ["-0E+384", "1.23E+384", "1E+400"] {
+        assert_eq!(c.round_to_int(&d(v)).to_string(), v);
+        assert_eq!(c.integral_value(&d(v)).to_string(), v);
+        assert!(c.status().is_empty());
+    }
+}
+
+#[test]
+fn invalid_product_precedes_fma_addend_and_div_rem_unions_flags() {
+    let mut c = Context::DEFAULT;
+    assert_eq!(
+        c.fma(&D::ZERO, &D::INFINITY, &d("-NaN42")).to_string(),
+        "NaN"
+    );
+    assert_eq!(c.clear_status(), S::INVALID_OPERATION);
+    let (q, r) = c.div_rem(&D::ONE, &D::ZERO);
+    assert!(q.is_infinite() && r.is_nan());
+    assert_eq!(c.clear_status(), S::INVALID_OPERATION | S::DIVISION_BY_ZERO);
+    assert!(c.rem(&D::ONE, &D::ZERO).is_nan());
+    assert_eq!(c.clear_status(), S::INVALID_OPERATION);
+}

@@ -146,3 +146,38 @@ DEC_TEST_DIR=/path/to/both cargo test --release --test dectest -- --ignored --no
 Set `DEC_SUBSET_ARCHIVE` alongside `DEC_TEST_ARCHIVE` for offline runs of
 `tools/check.sh`. Coverage here means executing the published test vectors.
 It does not measure Rust branch coverage or prove the whole specification.
+
+### Differential fuzzing against decNumber
+
+`tools/fuzz.sh 7219 240000` downloads the SHA-256 pinned ICU decNumber 3.68
+source and builds a C oracle outside the crate. Set `DECNUMBER_ARCHIVE` to
+use a local copy. The deterministic generator cycles over 24 operations.
+Each result is compared as text including scale, sign and payload, together
+with its conditions. Set `STRICT=1` to fail on any disagreement.
+
+The bounded run uses 7, 16, 34 and 50 digits, adjusted exponent limits
+−383 and 384, both clamp settings, and eight rounding modes. Direct
+transcendental and square root tests use nearest-even. The 56 differences
+were ln (37), exp (9), log10 (7), and power (3). All matched Python
+libmpdec directly and after computing at 100 extra digits and rounding
+again. The runner reports these and accepts only a one-unit last-place
+difference with exactly Inexact and Rounded and both independent checks.
+This is corroboration, not a proof.
+
+`PROFILE=stress tools/fuzz.sh 7219 24000` also generates very long operands,
+signed zeros, nonfinite inputs, tight exponent bounds, one-digit contexts
+and exact cancellation. This deliberately adversarial profile still exits
+with differences. After fixes, 741 comparisons differed, down from 828.
+Python agreed with Rust on 674, with decNumber on 59 and with neither on 8.
+The latter two groups involve power or next-toward. These counts include
+differences in flags and quantum. They are neither a count of distinct bugs
+nor an estimate of error rates in user workloads. Use `VERBOSE=1` for
+full diagnostics. The stress run is kept separate from the bounded CI run.
+
+Three regression tests cover findings from fuzzing and code review.
+Integral rounding preserves an already-integral input even outside the
+interchange exponent range. Encoding may then clamp it. An invalid FMA
+product yields its own NaN before processing the addend. Combined division
+and remainder report both conditions for a nonzero finite dividend and
+zero divisor. The ordinary remainder operation still reports only invalid
+operation in that case.

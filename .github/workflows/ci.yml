@@ -35,3 +35,4 @@ jobs:
           python-version: "3.12"
       - run: python3 -m pip install mpmath==1.3.0
       - run: tools/check.sh
+      - run: tools/fuzz.sh 7219 24000

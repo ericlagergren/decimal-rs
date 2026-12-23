@@ -125,7 +125,7 @@ impl Context {
     /// Computes `x * y + z` without rounding the product.
     pub fn fma(&mut self, x: &D, y: &D, z: &D) -> D {
         if (x.is_infinite() && y.is_zero()) || (x.is_zero() && y.is_infinite()) {
-            self.flags |= S::INVALID_OPERATION
+            return self.invalid();
         }
         if let Some(n) = self.nan(&[x, y, z]) {
             return n;
@@ -215,6 +215,10 @@ impl Context {
     }
     /// Computes the truncating quotient and remainder together.
     pub fn div_rem(&mut self, x: &D, y: &D) -> (D, D) {
+        // Report the union of the quotient and remainder conditions.
+        if x.is_finite() && !x.is_zero() && y.is_zero() {
+            self.raise(S::DIVISION_BY_ZERO);
+        }
         self.quot_rem(x, y, false, false)
     }
     fn quot_rem(&mut self, x: &D, y: &D, near: bool, only_q: bool) -> (D, D) {
@@ -357,11 +361,7 @@ impl Context {
             return n;
         }
         if x.exp >= 0 {
-            return if self.clamp && x.exp > self.etop() {
-                self.round(x)
-            } else {
-                x.clone()
-            };
+            return x.clone();
         }
         let (mut q, lost, half) = x.coeff.discard(-x.exp, false);
         if lost && r.increment(x.neg, q.last(), half) {

@@ -170,6 +170,13 @@ fn run(c: &mut Context, op: &str, args: &[&str], want: &str, ext: bool) -> Optio
         return Some(format!("{w}#{value}"));
     }
     if want.starts_with('#') {
+        // Round-to-integral preserves integral inputs. The interchange
+        // conversion itself can still clamp the exponent.
+        let z = if matches!(op, "tointegral" | "tointegralx") {
+            c.round(&z)
+        } else {
+            z
+        };
         return Some(match want.len() {
             9 => format!(
                 "#{:08X}",
