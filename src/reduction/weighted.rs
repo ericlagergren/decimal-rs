@@ -53,7 +53,7 @@ pub trait DecimalWeightedMean: Sized {
 /// prefix errors change the scaled quotient by less than one. If either
 /// tail is present, compare against the original terms to settle the last
 /// digit and sticky bit. A zero denominator has already been rejected.
-const fn estimate(a: Value, b: Value) -> Value {
+const fn estimate(a: Value, b: Value, preferred: i64) -> Value {
     let mut n = a.m;
     let mut d = if b.tail {
         b.m.wrapping_add(Wide::ONE)
@@ -76,9 +76,22 @@ const fn estimate(a: Value, b: Value) -> Value {
         r = rem;
         left -= k;
     }
+    // Normalizing the divisor may have removed significant trailing
+    // zeros from a terminating result. Restore the preferred exponent
+    // up to the guard budget, letting the destination report any cut.
+    let mut e = a.e - b.e - shift - (80 - left) as i64;
+    if left > 0 && e > preferred {
+        let pad = if e - preferred > left as i64 {
+            left
+        } else {
+            (e - preferred) as u32
+        };
+        q = scale_256(q, pad);
+        e -= pad as i64;
+    }
     Value {
         m: q,
-        e: a.e - b.e - shift - (80 - left) as i64,
+        e,
         neg: a.neg ^ b.neg,
         tail: r.bit_len() != 0,
     }
@@ -203,7 +216,7 @@ macro_rules! bounded {
                 if n.exact_zero(){
                     return Self::finish_reduction(Value::new(n.neg^d.neg,Wide::ZERO,dot-low),mode);
                 }
-                let mut q=estimate(n,d);
+                let mut q=estimate(n,d,dot-low);
                 if n.tail || d.tail {
                     let next=Value { m:q.m.wrapping_add(Wide::ONE),..q };
                     let low_bound=if dot<low+q.e {dot}else{low+q.e};
