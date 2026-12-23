@@ -31,6 +31,7 @@ mod bounded;
 mod capabilities;
 mod decompose;
 mod elementary;
+mod elementary_round;
 mod errors;
 mod fraction;
 mod fused;
