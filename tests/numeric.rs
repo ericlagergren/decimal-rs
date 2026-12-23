@@ -227,3 +227,70 @@ fn compact_and_wide_kernels() {
     compare_kernels::<76, { i16::MAX }>();
     compare_kernels::<76, { i16::MIN }>();
 }
+
+#[test]
+fn exact_capacity_boundaries() -> Result<(), Error> {
+    macro_rules! check {
+        ($p:literal) => {{
+            type T = Numeric<$p, 0>;
+            let meta = size_of::<ExactSum<T>>() - 8 * ($p + 20_usize).div_ceil(18);
+            assert!(meta <= 24);
+            assert_eq!(size_of::<ExactDot<T>>(), meta + 8 * (2 * $p + 20_usize).div_ceil(18));
+            let mut sum = ExactSum::<T>::new();
+            let mut dot = ExactDot::<T>::new();
+            sum.push(T::MAX)?;
+            dot.add_product(T::MAX, T::MAX)?;
+            let mut sums = sum.clone();
+            let mut dots = dot.clone();
+            for _ in 0..63 {
+                sum.merge(&sum.clone())?;
+                dot.merge(&dot.clone())?;
+                sums.merge(&sum)?;
+                dots.merge(&dot)?;
+            }
+            assert_eq!(sums.len(), u64::MAX);
+            assert_eq!(dots.len(), u64::MAX);
+            assert_eq!(sums.push(T::MIN), Err(Error::Range));
+            assert_eq!(dots.merge(&dot), Err(Error::Range));
+            assert_eq!(sums.mean_round(HalfEven)?.0, T::MAX);
+            // The scaled coefficient is the half-even rounding of ((10^P - 1)^2 * (2^64 - 1) / 10^(P+20)).
+            // Compare to a full-width accumulator independent of P.
+            let max = T::MAX.to_string().parse::<Fixed256<0>>().unwrap();
+            let mut wide = ExactDot::<Fixed256<0>>::new();
+            wide.add_product(max, max)?;
+            let mut all = wide.clone();
+            for _ in 0..63 {
+                wide.merge(&wide.clone())?;
+                all.merge(&wide)?;
+            }
+            assert_eq!(
+                dots.finish_round::<{ -($p + 20) }>(HalfEven)?.to_string(),
+                all.finish_round::<{ -($p + 20) }>(HalfEven)?.to_string()
+            );
+        }};
+    }
+    // Both sides of each capacity transition for sums and products.
+    check!(1);
+    check!(8);
+    check!(9);
+    check!(16);
+    check!(17);
+    check!(18);
+    check!(26);
+    check!(27);
+    check!(34);
+    check!(35);
+    check!(36);
+    check!(44);
+    check!(45);
+    check!(52);
+    check!(53);
+    check!(54);
+    check!(62);
+    check!(63);
+    check!(70);
+    check!(71);
+    check!(72);
+    check!(76);
+    Ok(())
+}

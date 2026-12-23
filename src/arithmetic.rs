@@ -502,18 +502,30 @@ impl Context {
             };
             return (Decimal::ZERO.with_sign(neg), r);
         }
-        let a = x.coeff.scale((x.exp - e) as usize);
-        let b = y.coeff.scale((y.exp - e) as usize);
-        let (mut q, mut r) = a.div_rem(&b);
+        // Only the operand with the larger exponent needs alignment.
+        let scaled;
+        let (a, b) = match x.exp.cmp(&y.exp) {
+            Ordering::Equal => (&x.coeff, &y.coeff),
+            Ordering::Less => {
+                scaled = y.coeff.scale((y.exp - e) as usize);
+                (&x.coeff, &scaled)
+            }
+            Ordering::Greater => {
+                scaled = x.coeff.scale((x.exp - e) as usize);
+                (&scaled, &y.coeff)
+            }
+        };
+        let (mut q, mut r) = a.div_rem(b);
         let mut sign = x.neg;
         // Comparing r with b - r avoids doubling r. On a tie
         // choose the even quotient. Taking the next quotient
         // reverses the sign of the nonzero remainder.
         if near {
-            let c = r.cmp(&b.sub(&r));
+            let complement = b.sub(&r);
+            let c = r.cmp(&complement);
             if c.is_gt() || (c.is_eq() && q.odd()) {
                 q = q.add(&Small(1));
-                r = b.sub(&r);
+                r = complement;
                 sign = !sign;
             }
         }
