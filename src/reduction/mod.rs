@@ -2,6 +2,8 @@
 
 #[cfg(feature = "alloc")]
 mod big;
+#[cfg(feature = "alloc")]
+pub(crate) use big::sum;
 mod bins;
 
 use bins::Bins;
