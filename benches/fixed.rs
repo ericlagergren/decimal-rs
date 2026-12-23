@@ -581,6 +581,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("Fixed64 exact sqrt", || black_box(exact).try_sqrt());
     let wide = Fixed128::<18>::from_raw(10i128.pow(18) + 1);
     measure("Fixed128 compact sqrt", || black_box(wide).try_sqrt());
+    let operand = "12345.675".parse::<d128>()?;
+    measure("Numeric from BID128 const", || {
+        Numeric::<19, 2>::const_from_rounded(black_box(operand).const_operand(), Rounding::HalfEven)
+    });
+    measure("Numeric from BID128 trait", || {
+        <Numeric<19, 2> as decimal::DecimalConvert>::try_from_rounded(
+            &black_box(operand),
+            Rounding::HalfEven,
+        )
+    });
     let price = Fixed64::<4>::from_raw(12300);
     let units = Fixed64::<3>::from_raw(1004);
     measure("Fixed64 mixed product", || {

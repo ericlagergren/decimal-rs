@@ -29,6 +29,7 @@ extern crate alloc;
 
 mod bounded;
 mod capabilities;
+mod const_convert;
 mod decompose;
 mod elementary;
 mod elementary_round;
@@ -103,6 +104,7 @@ pub use capabilities::{
 };
 #[cfg(feature = "alloc")]
 use coeff::Coeff::{self, Small};
+pub use const_convert::ConstOperand;
 #[cfg(feature = "alloc")]
 pub use context::{Context, InvalidContext};
 #[cfg(feature = "alloc")]
