@@ -251,6 +251,7 @@ fn division128() {
 }
 
 fn main() {
+    scaled256();
     division128();
     width!(Bid32, Dpd32, 7, 32);
     width!(Bid64, Dpd64, 16, 64);
@@ -368,4 +369,80 @@ mod tests {
             }
         }
     }
+}
+
+/// Time prebuilt operands. Each revision reads its own native array stride.
+fn fixed_pair<A, B, R: Eq + std::fmt::Debug>(
+    name: &str,
+    left: &[A],
+    right: &[B],
+    a: impl Fn(&A) -> R,
+    b: impl Fn(&B) -> R,
+) {
+    fn measure<T, R>(src: &[T], reps: usize, f: &impl Fn(&T) -> R) -> u128 {
+        let start = Instant::now();
+        for _ in 0..reps {
+            for x in black_box(src) {
+                black_box(f(x));
+            }
+        }
+        start.elapsed().as_nanos()
+    }
+    assert_eq!(left.len(), right.len());
+    for (x, y) in left.iter().zip(right) {
+        assert_eq!(a(x), b(y), "{name}");
+    }
+    let l = |n| measure(left, n, &a);
+    let r = |n| measure(right, n, &b);
+    let reps = (6_000_000 / l(3).max(r(3)).max(1)).clamp(4, 2048) as usize;
+    for i in 0..24 {
+        let (x, y) = if i % 2 == 0 {
+            (l(reps), r(reps))
+        } else {
+            let y = r(reps);
+            (l(reps), y)
+        };
+        println!("PAIR,{name},{i},{},{x},{y}", reps * left.len());
+    }
+}
+
+fn scaled256() {
+    let mut rng = Stream(0x256);
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    for _ in 0..N * 16 {
+        let words = [rng.next(), rng.next(), rng.next(), rng.next()];
+        let scale = (rng.next() % 20) as i32;
+        left.push(base::Scaled256::new(words, scale));
+        right.push(trial::Scaled256::new(words, scale));
+    }
+    fixed_pair(
+        "256,full,Scaled256,read",
+        &left,
+        &right,
+        |x| (x.raw(), x.scale()),
+        |x| (x.raw(), x.scale()),
+    );
+    fixed_pair(
+        "256,full,Scaled256,neg",
+        &left,
+        &right,
+        |x| x.checked_neg().ok().map(|y| (y.raw(), y.scale())),
+        |x| x.checked_neg().ok().map(|y| (y.raw(), y.scale())),
+    );
+    fixed_pair(
+        "256,full,Scaled256,checked_add",
+        &left[..N],
+        &right[..N],
+        |x| {
+            x.checked_add(base::Scaled256::from_i128(17, 2))
+                .ok()
+                .map(|y| (y.raw(), y.scale()))
+        },
+        |x| {
+            x.checked_add(trial::Scaled256::from_i128(17, 2))
+                .ok()
+                .map(|y| (y.raw(), y.scale()))
+        },
+    );
 }

@@ -56,6 +56,11 @@ The budget is 29 or 39 decimal digits. A signed binary coefficient can
 still overflow at that scale. The retry bound below concerns capacity,
 leaving the choice of when to retry and the exactness error to be verified.
 
+The [Scaled256 harnesses](../src/fixed/scaled256.rs) check both directions
+between four arbitrary words and the four native byte arrays, preserving
+every signed scale. A compile-time size assertion checks the 36-byte stride
+on each target. The bytes within a word are private to the target.
+
 ### Numeric coefficient storage
 
 The [storage harness](../src/fixed/numeric.rs) takes arbitrary 256-bit
