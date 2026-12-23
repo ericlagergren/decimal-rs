@@ -267,6 +267,32 @@ mod tests {
         }
     }
 
+    /// Cross both cut transitions and the binary shift boundaries
+    /// adjacent to them. Check the exact residual as well as the quotient.
+    #[test]
+    fn full_product_shifts() {
+        let ten = U256::from(10);
+        for digits in [66, 67] {
+            let boundary = ten.pow(U256::from(digits));
+            for shift in [super::power(33).shift, super::power(34).shift] {
+                let step = U256::from(1) << shift;
+                let start = boundary - boundary % step;
+                for edge in [start, boundary, start + step] {
+                    for m in [edge - U256::from(1), edge, edge + U256::from(1)] {
+                        let k = if m < boundary {
+                            digits - 34
+                        } else {
+                            digits - 33
+                        };
+                        assert_eq!(product_cut(m), k);
+                        let (q, r) = m.div_rem(ten.pow(U256::from(k)));
+                        assert_eq!(split_wide(m, k), (q.to::<u128>(), r.to::<u128>()));
+                    }
+                }
+            }
+        }
+    }
+
     /// A dividend exactly at the word boundary has a zero low word.
     /// Subtracting the estimated product must wrap to a small residual.
     #[test]
