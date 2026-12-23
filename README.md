@@ -62,6 +62,8 @@ allocator. Enable `std` for the standard library and everything in `alloc`.
 Use `serde` to serialize any numeric type as a string or, in binary formats, as bytes. The optional
 `num-traits` feature supplies floating identities and fused multiply-add,
 plus bounds for each fixed-width format.
+Each other integration has a feature named after its package.
+[SUPPORT.md](SUPPORT.md#integrations) lists them.
 Cargo combines features across dependencies. Check `cargo tree -e features`
 if another dependency enables `alloc` in an embedded build.
 

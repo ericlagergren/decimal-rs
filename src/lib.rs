@@ -13,6 +13,7 @@
 //! and all `alloc` functionality. Enable `serde` to serialize
 //! all numeric types as strings or, in binary formats, as bytes. Enable `num-traits` for numeric identities, bounds
 //! and fused multiply-add where supported.
+//! Enable `postgres-types` to use decimals as NUMERIC parameters and columns.
 //!
 #![cfg_attr(feature = "alloc", doc = include_str!("arbitrary.md"))]
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
@@ -41,6 +42,8 @@ mod gda;
 mod inherent;
 mod inspect;
 mod integer;
+#[cfg(feature = "postgres-types")]
+mod integrations;
 mod interchange;
 mod interchange_context;
 mod interval;

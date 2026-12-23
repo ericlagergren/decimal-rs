@@ -434,7 +434,8 @@ slice operations above.
 
 | Interface | Payload |
 | --- | --- |
-| `PostgresNumeric` | Exact binary NUMERIC fields on all eleven fixed-point types |
+| `PostgresNumeric` | Exact binary NUMERIC fields on all twenty-one fixed-width types |
+| `Decimal::to_pg_numeric`, `Decimal::from_pg_numeric` | The same fields at any precision with `alloc` |
 | `Decimal::postgres_text`, `Parts` | Text formatting and database components with `alloc` |
 | `ArrowDecimal`, `ByteOrder` | Scalar fields of 4, 8, 16 or 32 bytes in the declared byte order |
 | `ParquetDecimal`, `ParquetStorage` | Integer, fixed-length or variable-length byte payloads |
@@ -443,6 +444,18 @@ slice operations above.
 The caller supplies buffers and handles nulls, transport and framing.
 With `serde`, use `deserialize_exact` on BID or DPD fields to reject
 loss of numerical precision during string deserialization.
+
+## Integrations
+
+Every feature has the name of the package that defines the traits.
+
+| Feature | Provides |
+| --- | --- |
+| `postgres-types` | `ToSql` and `FromSql` between NUMERIC and all numeric types, for the `postgres` and `tokio-postgres` drivers. Enables `std` |
+
+NUMERIC conversions never round. A value with more digits than the
+destination is an error in both directions. A fixed scale cannot hold NaN
+or infinity, and PostgreSQL drops the sign and payload of a NaN.
 
 ## Serde representation
 
