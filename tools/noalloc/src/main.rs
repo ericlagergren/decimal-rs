@@ -17,7 +17,7 @@ use decimal::{
     d64, d96, d128,
 };
 #[cfg(feature = "count")]
-use decimal::{DecimalArithmetic, DecimalRoots};
+use decimal::DecimalArithmetic;
 
 #[cfg(not(feature = "count"))]
 #[panic_handler]
