@@ -2,6 +2,9 @@
 //! fields. Finite numbers differ in how the exponent and the
 //! leading bits of the coefficient share the combination field.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::{SpecAdd, SpecSub, int};
+
 #[cfg(feature = "alloc")]
 use crate::{Decimal, Small};
 use crate::{
@@ -11,6 +14,7 @@ use crate::{
 
 /// Field widths and arithmetic limits of one interchange format.
 #[derive(Copy, Clone, Debug)]
+#[cfg_attr(verus_keep_ghost, vstd::prelude::verus_verify)]
 pub(super) struct Format {
     /// Total interchange width, including the sign bit.
     pub(super) bits: u32,
@@ -25,6 +29,7 @@ pub(super) struct Format {
 /// Decoded interchange fields shared by BID and DPD.
 /// Even the largest decimal128 coefficient fits in a single word.
 #[derive(Copy, Clone, Debug)]
+#[cfg_attr(verus_keep_ghost, vstd::prelude::verus_verify)]
 pub struct Decoded {
     /// Raw sign, including on zeros and NaNs.
     pub(crate) neg: bool,
@@ -34,6 +39,35 @@ pub struct Decoded {
     pub(crate) exp: i64,
     /// Coefficient or diagnostic digits, with redundant encodings removed.
     pub(crate) coeff: u128,
+}
+
+#[cfg_attr(verus_keep_ghost, vstd::prelude::verus_verify)]
+impl Decoded {
+    /// Constructs a finite word before encoding.
+    #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(z =>
+        ensures z.neg == neg, z.kind == Kind::Finite, z.coeff == coeff, z.exp == exp,
+    ))]
+    pub(crate) const fn finite(neg: bool, coeff: u128, exp: i64) -> Self {
+        Self {
+            neg,
+            kind: Kind::Finite,
+            coeff,
+            exp,
+        }
+    }
+
+    /// Constructs a special value with zero payload.
+    #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(z =>
+        ensures z.neg == neg, z.kind == kind, z.coeff == 0, z.exp == 0,
+    ))]
+    pub(crate) const fn special(neg: bool, kind: Kind) -> Self {
+        Self {
+            neg,
+            kind,
+            coeff: 0,
+            exp: 0,
+        }
+    }
 }
 
 #[cfg(feature = "alloc")]
@@ -104,11 +138,19 @@ const fn unpack(mut m: u64, word: u64, mut bits: u32) -> u64 {
 
 impl Format {
     /// Minimum quantum exponent of the format.
+    #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(e =>
+        requires crate::contract::format(self),
+        ensures e == 2 - self.emax as int - self.p as int,
+    ))]
     pub(super) const fn etiny(self) -> i64 {
         2 - self.emax - self.p as i64
     }
 
     /// Maximum quantum exponent of the format.
+    #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(e =>
+        requires crate::contract::format(self),
+        ensures e == self.emax as int + 1 - self.p as int,
+    ))]
     pub(super) const fn etop(self) -> i64 {
         self.emax + 1 - self.p as i64
     }

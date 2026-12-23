@@ -2,6 +2,9 @@
 
 use core::{fmt, ops};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::verus_spec;
+
 /// A set of conditions raised during decimal arithmetic.
 ///
 /// Combine conditions with `|`. [`Self::contains`] tests whether
@@ -22,8 +25,14 @@ use core::{fmt, ops};
 /// # }
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+// Only the standalone verifier needs to unfold public masks through
+// the field. Keep raw construction private to the library in all builds.
 #[derive(Copy, Clone, Default, Eq, PartialEq)]
-pub struct Status(pub(crate) u16);
+#[cfg_attr(verus_keep_ghost, vstd::prelude::verus_verify)]
+pub struct Status(
+    #[cfg(not(verus_keep_ghost))] pub(crate) u16,
+    #[cfg(verus_keep_ghost)] pub u16,
+);
 
 /// Define condition masks and their diagnostic names together.
 macro_rules! flags {
@@ -31,6 +40,7 @@ macro_rules! flags {
         impl Status {
             $(
                 #[$doc]
+                #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_verify)]
                 pub const $name: Self = Self(1 << $bit);
             )*
         }

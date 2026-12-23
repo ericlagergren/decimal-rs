@@ -3,6 +3,7 @@ use core::fmt;
 
 /// Cause of a failed conversion.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(verus_keep_ghost, vstd::prelude::verus_verify)]
 pub enum ConversionError {
     /// Value outside the destination range.
     Range,

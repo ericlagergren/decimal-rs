@@ -213,3 +213,19 @@ pub(crate) const fn cut_compact(m: u128, d: u128, tail: bool) -> (u128, bool, Or
     let (lost, side) = with_tail(r != 0, compare_half(r, d), tail);
     (m / d, lost, side)
 }
+
+/// The largest exponent needed for a u128 coefficient is 38.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(d =>
+    requires n <= 38,
+    ensures d as int == vstd::arithmetic::power::pow(10, n as vstd::prelude::nat),
+            d > 0, n > 0 ==> d >= 10,
+))]
+pub(crate) const fn power_of_ten(n: u32) -> u128 {
+    #[cfg(verus_keep_ghost)]
+    vstd::prelude::proof! { crate::contract::power_bound(n as vstd::prelude::nat); }
+    match 10u128.checked_pow(n) {
+        Some(d) => d,
+        None => 0,
+    }
+}

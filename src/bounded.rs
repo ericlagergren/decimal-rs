@@ -2,11 +2,13 @@
 //! digits. Alignment keeps the leading 81 positions and a sticky bit.
 //! Near cancellation is therefore always performed on exact integers.
 
+mod scaled;
+
 use core::cmp::Ordering;
 
 pub(crate) use ruint::aliases::U512 as Wide;
 
-use crate::{ConversionError, Kind, Rounding, interchange::Decoded};
+use crate::{Kind, interchange::Decoded};
 
 /// Magnitude, sign and quantum before rounding to the destination.
 #[derive(Clone, Copy, Debug)]
@@ -55,26 +57,6 @@ pub(crate) fn isqrt<const B: usize, const L: usize>(n: ruint::Uint<B, L>) -> rui
 }
 
 impl Decoded {
-    /// Constructs a finite word before encoding.
-    pub(crate) const fn finite(neg: bool, coeff: u128, exp: i64) -> Self {
-        Self {
-            neg,
-            kind: Kind::Finite,
-            coeff,
-            exp,
-        }
-    }
-
-    /// Constructs a special value with zero payload.
-    pub(crate) const fn special(neg: bool, kind: Kind) -> Self {
-        Self {
-            neg,
-            kind,
-            coeff: 0,
-            exp: 0,
-        }
-    }
-
     /// Converts a finite word to the working precision.
     pub(crate) fn wide(self) -> Value {
         Value::new(self.neg, Wide::from(self.coeff), self.exp)
@@ -175,29 +157,25 @@ impl Value {
         (q, lost, side)
     }
 
-    /// Convert to a fixed scale, rejecting discarded nonzero digits in exact mode.
-    pub(crate) fn scaled(self, scale: u8, mode: Option<Rounding>) -> Result<u128, ConversionError> {
-        if self.m.is_zero() && !self.tail {
-            return Ok(0);
-        }
-        let k = self.e + i64::from(scale);
-        if k > 38 {
-            return Err(ConversionError::Range);
-        }
-        let (mut q, lost, half) = self.cut(-k);
-        if q.bit_len() > 128 {
-            return Err(ConversionError::Range);
-        }
-        if k > 0 {
-            q *= ten(k as usize);
-        }
-        if lost {
-            let r = mode.ok_or(ConversionError::Inexact)?;
-            if r.increment(self.neg, (q % Wide::from(10)).wrapping_to(), half) {
-                q += Wide::ONE;
-            }
-        }
-        u128::try_from(q).map_err(|_| ConversionError::Range)
+    /// Discard digits selected to leave at most 34 significant digits.
+    #[inline]
+    pub(crate) fn cut_significand(self, n: i64) -> (u128, bool, Ordering) {
+        let (q, lost, half) = self.cut(n);
+        (q.wrapping_to(), lost, half)
+    }
+
+    /// Whether the exact input is zero, including discarded digits.
+    #[inline]
+    pub(crate) fn exact_zero(self) -> bool {
+        self.m.is_zero() && !self.tail
+    }
+
+    /// Narrow only after removing all requested positions. None records
+    /// an already out-of-range quotient, before any rounding increment.
+    #[inline]
+    pub(crate) fn cut_word(self, n: i64) -> (Option<u128>, bool, Ordering) {
+        let (q, lost, half) = self.cut(n);
+        (u128::try_from(q).ok(), lost, half)
     }
 
     /// Multiply two input coefficients exactly.

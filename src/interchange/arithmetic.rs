@@ -1,8 +1,6 @@
 //! Arithmetic on unpacked interchange fields. All precision and exponent
 //! limits come from the destination word, independent of the alloc feature.
 
-use core::cmp::Ordering;
-
 use super::encoding::{Decoded as Word, Format};
 use crate::{
     Kind, Rounding, Status,
@@ -33,65 +31,6 @@ fn nan(args: &[Word]) -> Option<(Word, Status)> {
 }
 
 impl Format {
-    /// Round once to both the precision and exponent range. A sticky
-    /// tail is always preceded by explicit guard digits.
-    pub(super) fn round(self, v: Value, r: Rounding) -> (Word, Status) {
-        let mut f = Status::EMPTY;
-        let neg = v.neg;
-        if v.m.is_zero() && !v.tail {
-            let e = v.e.clamp(self.etiny(), self.etop());
-            if e != v.e {
-                f |= Status::CLAMPED;
-            }
-            return (Word::finite(neg, 0, e), f);
-        }
-        let adj = v.adjusted();
-        let tiny = adj < 1 - self.emax;
-        if tiny {
-            f |= Status::SUBNORMAL;
-        }
-        let cut = (adj - self.p as i64 + 1).max(self.etiny()).max(v.e) - v.e;
-        let (q, lost, half) = v.cut(cut);
-        let mut m = q.wrapping_to::<u128>();
-        let mut e = v.e + cut;
-        if cut > 0 || lost {
-            f |= Status::ROUNDED;
-        }
-        if lost {
-            f |= Status::INEXACT;
-            if tiny {
-                f |= Status::UNDERFLOW;
-            }
-            if r.increment(neg, (m % 10) as u8, half) {
-                m += 1;
-            }
-        }
-        let limit = 10u128.pow(self.p as u32);
-        if m == limit {
-            m /= 10;
-            e += 1;
-        }
-        if m == 0 {
-            f |= Status::CLAMPED;
-        }
-        if e > self.etop() {
-            let n = e - self.etop();
-            if n >= self.p as i64 || m >= limit / 10u128.pow(n as u32) {
-                f |= Status::OVERFLOW | Status::INEXACT | Status::ROUNDED;
-                let z = if r.increment(neg, 9, Ordering::Greater) {
-                    Word::special(neg, Kind::Infinite)
-                } else {
-                    Word::finite(neg, limit - 1, self.etop())
-                };
-                return (z, f);
-            }
-            m *= 10u128.pow(n as u32);
-            e = self.etop();
-            f |= Status::CLAMPED;
-        }
-        (Word::finite(neg, m, e), f)
-    }
-
     /// Align small coefficients in a single word. Only a carry, a large
     /// scale difference or cancellation across many places needs more work.
     #[inline]

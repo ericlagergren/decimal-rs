@@ -14,6 +14,8 @@ mathematical models.
 | Kani | [Fixed and compact arithmetic](../src/proofs.rs) | Checked add and subtract including overflow for every raw pair at scale 2 at each signed width. Signed magnitude conversion, Fixed96 range and round trip, every four-word DotNetDecimal representation, eight rounding decisions and the alloc module's digit count for every u128. |
 | Verus 0.2026.12.20.7c69201 | [Rounding](../src/midpoint.rs) | For every u128 numerator and positive divisor, either sign and every mode, rounded division matches the unbounded integer rule. Separate quotient and remainder inputs require a proper remainder. Increment overflow returns None. |
 | Verus | [Discarded digits](../src/midpoint.rs) | For any u128 and positive even divisor, `cut_compact` returns the floor quotient, inexactness and midpoint relation with a sticky bit. Both widths use the verified `with_tail` rule given a correct remainder comparison. |
+| Verus | [Format::round](../src/interchange/rounding.rs) | For decimal32, decimal64 and decimal128 in both encodings, checks the selected quantum, carry, signed zero, clamping, directed overflow and complete status mask under the cut contract below. |
+| Verus | [Value::scaled](../src/bounded/scaled.rs) | Checks the unsigned result and exact Range/Inexact error selection, including overflow on multiplication and rounding under the same cut contract. |
 | Rust const evaluation | [DPD declets](declets.rs) | All 1,000 encodings and 1,024 decodings agree with a separate decoder driven by selector bits. Checks canonicalization of all 24 redundant encodings. |
 
 The BID specification uses literal field widths and biases, independently of
@@ -26,6 +28,49 @@ Kani runs 12 harnesses with alloc and 11 without it. Only
 loops, nine for BID (including integer powers) and 65 for the bytewise
 comparison of 64-byte coefficients. Unwinding assertions stay enabled. Other
 fixed scales are separate instantiations outside the scale-2 harnesses.
+
+## Rounding and conversion contracts
+
+The [Verus harness](rounding.rs) compiles the production methods, rounding
+modes, format limits, flag constants and error variants. The proof checks the
+requested shift against a separate specification. A shift of zero cannot
+resolve an implicit fraction, so an input with a sticky tail must have an
+explicit guard digit. Exact zeros take a separate path.
+
+For nonzero interchange inputs, the model admits 1 through 155 coefficient
+digits and exponents from `i64::MIN + 40` through `i64::MAX - 155` to leave room
+for adjusted exponent arithmetic. This covers the interchange exponent ranges.
+The proof derives a bound on the quotient from the decimal interval for the
+input coefficient. It verifies the signed output fields and **all 16 bits**
+of the returned mask using independent bit positions. In particular, the
+eight unrelated conditions and the two reserved bits stay clear.
+
+| Condition | When raised |
+| --- | --- |
+| Clamped | Exact zero outside the quantum range, nonzero rounded to zero, or an exponent folded down without overflow |
+| Rounded | Digits discarded, including zeros, or overflow |
+| Inexact | A nonzero fraction discarded, or overflow |
+| Subnormal | Nonzero magnitude tiny before rounding, even if the result rounds up to normal |
+| Underflow | Tiny before rounding and inexact |
+| Overflow | Rounded magnitude outside the finite range, including carry past the largest finite coefficient |
+
+For fixed scales, the contract covers every i64 exponent and u8 scale, both
+signs, all modes and exact conversion. An oversized quotient takes precedence
+over inexactness. If the quotient fits, exact conversion rejects a nonzero
+remainder with `Inexact`. Rounded conversion checks for overflow again on the
+increment. `Value::scaled` returns an unsigned magnitude or a conversion error.
+It has no status register. The destination performs signed narrowing separately.
+
+**Proof boundary.** The harness substitutes a symbolic summary for the U512
+input and its digit count, zero test and cut operations. The `round_cut` and
+`scale_cut` lemmas construct admissible summaries using integer division.
+The proof assumes that the production U512 operations deliver those fields.
+It does not verify the underlying multi-limb arithmetic, guard-digit generation
+at every call site, or flag propagation in surrounding operations.
+[Transition tests](../src/interchange/tests.rs) exercise the real cuts and
+compare raw words and masks with the arbitrary-precision context for both
+signs and all modes. The [scale tests](../src/bounded/scaled.rs) exercise
+the real conversion at u128 capacity and extreme exponents.
 
 ## Mathematical models
 
@@ -55,9 +100,8 @@ Callers that round such a tail must retain at least one explicit guard digit.
 1. Connect the wide division and power operations to quotient and remainder
    contracts. The current proofs trust the U512 implementation and its callers.
    Establish guard-digit and alignment preconditions for every producer of a tail.
-2. Verify `Format::round` and `Value::scaled` together with carry, exponent
-   clamping, signed zero, overflow, underflow and status flags. These feed
-   interchange arithmetic, fixed-point conversion and parsing.
+2. Connect fixed-scale conversion to signed narrowing at every width. Check
+   the choice of scale and retry logic in DotNetDecimal.
 3. Compose the finite arithmetic paths, including fast paths and fused operations,
    with exceptional-value and whole-word encoding contracts. Extend the same
    approach to arbitrary precision and context handling.
