@@ -1,0 +1,121 @@
+//! A final link must succeed with neither a global allocator nor std.
+//! The standalone workspace prevents feature unification with comparison.
+#![cfg_attr(not(feature = "count"), no_std, no_main)]
+
+#[cfg(feature = "count")]
+mod counter;
+
+use core::{
+    fmt::{self, Display, Write},
+    hint::black_box,
+    str::FromStr,
+};
+
+use decimal::{DecimalMath, DotNetDecimal, Dpd, Fixed64, Fixed96, Fixed128, d32, d64, d128};
+
+#[cfg(not(feature = "count"))]
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+struct Sink;
+
+impl Write for Sink {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        black_box(text);
+        Ok(())
+    }
+}
+
+fn exercise<T: DecimalMath + Display + FromStr>() {
+    let (Ok(a), Ok(b)) = (
+        black_box("0.5").parse::<T>(),
+        black_box("1.25").parse::<T>(),
+    ) else {
+        panic!("unexpected literal rejection");
+    };
+    let _ = write!(Sink, "{a} {b:.3}");
+    let _ = black_box(a.partial_cmp(&b));
+    let _ = black_box(T::try_from_exact(&a));
+    let _ = black_box(T::try_pi());
+    let _ = black_box(T::try_e());
+    let _ = black_box(a.try_mul_add(&b, &a));
+    for op in [
+        T::try_add,
+        T::try_sub,
+        T::try_mul,
+        T::try_div,
+        T::try_rem,
+        T::try_pow,
+        T::try_atan2,
+        T::try_hypot,
+    ] {
+        let _ = black_box(op(&a, &b));
+    }
+    for op in [
+        T::try_abs,
+        T::try_neg,
+        T::try_sqrt,
+        T::try_exp,
+        T::try_ln,
+        T::try_log10,
+        T::try_sin,
+        T::try_cos,
+        T::try_tan,
+        T::try_asin,
+        T::try_acos,
+        T::try_atan,
+    ] {
+        let _ = black_box(op(&a));
+    }
+}
+
+// SAFETY: This standalone wasm executable defines its only entry point here.
+#[cfg_attr(not(feature = "count"), unsafe(no_mangle))]
+pub extern "C" fn exercise_decimals() {
+    exercise::<d32>();
+    exercise::<d64>();
+    exercise::<d128>();
+    exercise::<Fixed64<2>>();
+    exercise::<Fixed96<6>>();
+    exercise::<Fixed128<18>>();
+    exercise::<DotNetDecimal>();
+    let _ = black_box(d64::try_from_exact(&Dpd(black_box(1u32))));
+    let _ = black_box(d128::try_from_exact(&Dpd(black_box(1u64))));
+    let _ = black_box(Fixed128::<8>::try_from_exact(&Dpd(black_box(1u128))));
+}
+
+#[cfg(feature = "count")]
+fn main() {
+    let before = counter::calls();
+    exercise_decimals();
+    let a = black_box("9.999999999999999e384".parse::<d64>().unwrap());
+    let _ = black_box(a.add_round(a, decimal::Rounding::Down));
+    let a = black_box(
+        "1.234567890123456789012345678901234"
+            .parse::<d128>()
+            .unwrap(),
+    );
+    let b = black_box(
+        "1.234567890123456789012345678901234e-10"
+            .parse::<d128>()
+            .unwrap(),
+    );
+    let _ = black_box(a + b);
+    let _ = black_box(a.try_add(&b));
+    let _ = black_box(a.sqrt());
+    let x = black_box(Fixed128::<38>::from_raw(10i128.pow(38)));
+    let _ = black_box(x.try_mul(&x));
+    let _ = black_box(x.try_sqrt());
+    let max = DotNetDecimal::new(false, DotNetDecimal::MAX_COEFFICIENT, 0).unwrap();
+    let min = DotNetDecimal::new(false, 1, 28).unwrap();
+    let _ = black_box(black_box(max).checked_add(black_box(min)));
+    assert_eq!(
+        counter::calls() - before,
+        0,
+        "fixed-width operations allocated"
+    );
+}

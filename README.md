@@ -19,8 +19,21 @@ The crate forbids unsafe code.
 
 Use `Fixed96<2>` for a twelve-byte integer number of cents. For data exchanged
 as four words with C# use `DotNetDecimal`. For IEEE decimal interchange use
-the numbered `Decimal` types. Widths describe storage. Wide intermediate
-products, large coefficients and formatting can allocate.
+the numbered `Decimal` types. All fixed-width types use bounded storage for
+arithmetic, math, parsing and writing to a formatter. A caller that collects
+the output into a `String` still needs an allocator.
+
+For a `no_std` build without `alloc`, disable default features.
+
+```toml
+[dependencies]
+decimal = { git = "https://github.com/ericlagergren/decimal-rs", default-features = false }
+```
+
+The default `alloc` feature adds `Decimal`, `Context` and conversions to and
+from arbitrary precision. The `std` and `serde` features imply `alloc`.
+Cargo combines features across dependencies. Check `cargo tree -e features`
+if another dependency enables `alloc` in an embedded build.
 
 The [BID](src/bid/mod.rs) types also have short names `d32`,
 `d64` and `d128`, available from `decimal::prelude`. Use
@@ -104,10 +117,14 @@ chosen precision. Give parsed inputs a type when inference is ambiguous.
 
 The floating types implement owned and borrowed arithmetic, assignment,
 `Sum` and `Product`. Fixed-point arithmetic uses checked methods because
-overflow and division by zero need an error channel. Fixed-point math uses
-84 working digits before narrowing. Basic checked arithmetic and fused
-multiply-add avoid intermediate rounding. The guard digits used for
-transcendental functions give no general guarantee of correct rounding.
+overflow and division by zero need an error channel.
+
+The generic API dispatches to the implementation for each type.
+IEEE arithmetic decodes the interchange
+fields and rounds directly to the destination format. Fixed-point products
+and fused sums use bounded integer intermediates. The elementary functions
+use a workspace with 110 fractional digits and a separate decimal exponent.
+Guard digits do not guarantee correct rounding for transcendental functions.
 `Dpd<T>` compares raw bits. Decode it for same-type arithmetic.
 
 ## Semantics
@@ -196,11 +213,14 @@ cargo clippy --workspace --locked --all-features --all-targets -- -D warnings
 
 ```sh
 cargo test --locked --all-features
+cargo test --locked --no-default-features
+cargo bench --bench fixed
 cargo run --example amount
 cargo bench --bench decimal
 cargo doc --no-deps --all-features --open
 ```
 
+See the [fixed-width benchmarks and allocation checks](comparison/fixed.md).
 The [verification guide](VERIFICATION.md) covers external vectors, reference
 comparisons and [benchmarks](comparison/README.md). The [proof guide](proofs/README.md) describes
 the Kani, Verus and Lean checks and their limits. License is BSD-3-Clause. See [LICENSE](LICENSE).

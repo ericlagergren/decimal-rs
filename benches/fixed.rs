@@ -1,0 +1,61 @@
+//! Fixed-width release timings. Inputs and formatting are outside the timed loop.
+
+use std::{hint::black_box, time::Instant};
+
+use decimal::{DecimalMath, DotNetDecimal, Fixed64, Fixed96, Fixed128, Rounding, d32, d64, d128};
+
+fn measure<T: core::fmt::Debug>(name: &str, mut f: impl FnMut() -> T) {
+    let result = f();
+    let mut n = 32u64;
+    loop {
+        let start = Instant::now();
+        for _ in 0..n {
+            black_box(f());
+        }
+        let elapsed = start.elapsed().as_nanos();
+        if elapsed >= 8_000_000 {
+            println!("{name}\t{n}\t{elapsed}\t{result:?}");
+            return;
+        }
+        n *= 2;
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let x = "123.45".parse::<d64>()?;
+    let y = "2.50".parse::<d64>()?;
+    let m = "9.999999999999999e384".parse::<d64>()?;
+    measure("d32 add", || black_box(d32::ONE) + black_box(d32::ONE));
+    measure("d64 add", || black_box(x) + black_box(y));
+    measure("d64 generic add", || black_box(x).try_add(&black_box(y)));
+    measure("d64 mul", || black_box(x) * black_box(y));
+    measure("d64 div", || black_box(x) / black_box(y));
+    measure("d64 overflow", || {
+        black_box(m).add_round(black_box(m), Rounding::Down)
+    });
+    measure("d64 sqrt", || black_box(x).sqrt());
+    measure("d64 generic sqrt", || black_box(x).try_sqrt());
+    measure("d64 sin", || black_box(x).try_sin());
+    let a = "1.234567890123456789012345678901234".parse::<d128>()?;
+    let b = "1.234567890123456789012345678901234e-10".parse::<d128>()?;
+    let z = "123.45".parse::<d128>()?;
+    measure("d128 add", || black_box(a) + black_box(b));
+    measure("d128 generic add", || black_box(a).try_add(&black_box(b)));
+    measure("d128 sqrt", || black_box(z).sqrt());
+    measure("d128 fma", || {
+        black_box(a).mul_add(black_box(b), black_box(z))
+    });
+    let a = DotNetDecimal::new(false, DotNetDecimal::MAX_COEFFICIENT, 0)?;
+    let b = DotNetDecimal::new(false, 1, 28)?;
+    measure("DotNetDecimal add", || {
+        black_box(a).checked_add(black_box(b))
+    });
+    let x = Fixed64::<2>::from_raw(12345);
+    measure("Fixed64 add", || black_box(x).try_add(&black_box(x)));
+    let x = Fixed96::<24>::from_raw(10i128.pow(24))?;
+    measure("Fixed96 div", || black_box(x).try_div(&black_box(x)));
+    let x = Fixed128::<38>::from_raw(10i128.pow(38));
+    measure("Fixed128 mul", || black_box(x).try_mul(&black_box(x)));
+    measure("Fixed128 sqrt", || black_box(x).try_sqrt());
+    Ok(())
+}

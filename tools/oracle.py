@@ -34,6 +34,25 @@ def arithmetic(cases):
               str(c.flags[d.Inexact]).lower())
 
 
+def fixed_trig():
+    # Generate representable inputs. Rounding an argument before
+    # reducing modulo pi can change the quadrant at large exponents.
+    import mpmath as mp
+    for p, top in [(7, 90), (16, 369), (34, 6111)]:
+        for i in range(80):
+            e = rng.choice([-p - 10, -p, -p + 2, 20, 60])
+            if i < 4:
+                e = top - i
+            x = f"{rng.randint(1, 10**p - 1) * (-1)**i}e{e}"
+            with mp.workdps(p + max(e, 0) + 140):
+                a = mp.mpf(x)
+                for op in ["sin", "cos", "tan", "atan", "asin", "acos"]:
+                    if op in ("asin", "acos") and abs(a) > 1:
+                        continue
+                    y = getattr(mp, op)(a)
+                    print(op, p, x, d.Context(prec=p).create_decimal(mp.nstr(y, p + 100)))
+
+
 def trig():
     import mpmath as mp
     for p in [7, 16, 34, 80]:
@@ -51,6 +70,8 @@ def trig():
 if __name__ == "__main__":
     if sys.argv[1:] == ["trig"]:
         trig()
+    elif sys.argv[1:] == ["fixed-trig"]:
+        fixed_trig()
     elif len(sys.argv) > 1:
         with open(sys.argv[1]) as f:
             arithmetic(line.split()[:6] for line in f)

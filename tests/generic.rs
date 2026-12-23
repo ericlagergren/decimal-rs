@@ -2,9 +2,10 @@
 
 use core::{fmt::Debug, str::FromStr};
 
+#[cfg(feature = "alloc")]
+use decimal::{Context, Decimal, Rounding, Status};
 use decimal::{
-    Context, ConversionError, Decimal, DecimalMath, DotNetDecimal, Dpd, Fixed64, Fixed96, Fixed128,
-    Rounding, Status, d32, d64, d128,
+    ConversionError, DecimalMath, DotNetDecimal, Dpd, Fixed64, Fixed96, Fixed128, d32, d64, d128,
 };
 
 fn arithmetic<T>()
@@ -42,6 +43,7 @@ where
 
 #[test]
 fn same_type_math() {
+    #[cfg(feature = "alloc")]
     arithmetic::<Decimal>();
     arithmetic::<d32>();
     arithmetic::<d64>();
@@ -52,6 +54,7 @@ fn same_type_math() {
     arithmetic::<DotNetDecimal>();
 }
 
+#[cfg(feature = "alloc")]
 #[test]
 fn mixed_operands() {
     let mut ctx = Context::DECIMAL128;
@@ -132,6 +135,7 @@ fn floating_operators() {
             assert_eq!(core::iter::empty::<$t>().sum::<$t>(), <$t>::ZERO);
         }};
     }
+    #[cfg(feature = "alloc")]
     check!(Decimal);
     check!(d32);
     check!(d64);
@@ -142,13 +146,17 @@ fn floating_operators() {
 fn const_interchange_and_fixed() {
     const RAW: Dpd<u64> = Dpd::<u64>::from_bits(0x77ffff3fcff3fcff);
     const BID: d64 = RAW.decode();
+    #[cfg(feature = "alloc")]
     const VALUE: Decimal = BID.to_decimal();
     const CANONICAL: u64 = RAW.canonical().to_bits();
     const SUM: Result<Fixed64<2>, ConversionError> =
         Fixed64::from_raw(2).checked_add(Fixed64::from_raw(5));
+    #[cfg(feature = "alloc")]
     const CTX: Result<Context, decimal::InvalidContext> = Context::new(17);
+    #[cfg(feature = "alloc")]
     assert_eq!(CTX.unwrap().precision(), 17);
     assert_eq!(SUM.unwrap().raw(), 7);
+    #[cfg(feature = "alloc")]
     assert_eq!(VALUE, BID.to_decimal());
     assert_eq!(CANONICAL, 0x77fcff3fcff3fcff);
     assert!(!RAW.is_canonical());
@@ -161,6 +169,7 @@ fn const_interchange_and_fixed() {
     let n = d32::from_bits(0x6fff_ffff);
     assert!(!n.is_canonical());
     assert!(n.is_zero());
+    #[cfg(feature = "alloc")]
     assert_eq!(
         n.canonical().to_decimal().exponent(),
         n.to_decimal().exponent()
@@ -168,8 +177,11 @@ fn const_interchange_and_fixed() {
     assert!(d128::SNAN.is_signaling());
     assert!(!d128::NAN.is_signaling());
     assert_eq!(d32::ONE.copy_sign(d32::NEG_INFINITY), -d32::ONE);
+    #[cfg(feature = "alloc")]
     let mut ctx = Context::DEFAULT.with_rounding(Rounding::Floor);
+    #[cfg(feature = "alloc")]
     ctx.raise(Status::ROUNDED);
+    #[cfg(feature = "alloc")]
     assert_eq!(ctx.clear_status(), Status::ROUNDED);
 }
 
@@ -180,6 +192,7 @@ fn cross_format_conversion() {
     assert_eq!(d32::try_from_exact(&x), Err(ConversionError::Inexact));
     let y = d64::try_from_exact(&x).unwrap();
     let bits = Dpd::<u64>::from_bid(y);
+    #[cfg(feature = "alloc")]
     assert_eq!(
         Decimal::try_from_exact(&bits).unwrap().to_string(),
         "1234567.89"
@@ -197,4 +210,70 @@ fn cross_format_conversion() {
     let nan = "-sNaN123".parse::<d32>().unwrap();
     assert_eq!(d128::try_from_exact(&nan).unwrap().to_string(), "-sNaN123");
     assert_eq!(nan.try_abs().unwrap().to_string(), "sNaN123");
+}
+
+#[test]
+fn extreme_arguments() {
+    // mpmath 1.3.0, evaluated at 6400 decimal places, then rounded to 34.
+    let x = "9.999999999999999999999999999999999e6144"
+        .parse::<d128>()
+        .unwrap();
+    assert_eq!(
+        x.try_sin(),
+        Ok("0.5582907749092521238056875912416942".parse().unwrap())
+    );
+    assert_eq!(
+        x.try_cos(),
+        Ok("-0.8296453523350967216289114223081673".parse().unwrap())
+    );
+    assert_eq!(
+        x.try_tan(),
+        Ok("-0.6729270203682844056779140311680751".parse().unwrap())
+    );
+    let pi = d128::try_pi().unwrap();
+    assert_eq!(
+        pi.try_sin(),
+        Ok("-1.158028306006248941790250554076922e-34".parse().unwrap())
+    );
+    assert_eq!(x.try_exp(), Ok(d128::INFINITY));
+    assert_eq!((-x).try_exp(), Ok(d128::ZERO));
+    assert_eq!(
+        d128::MIN_POSITIVE_SUBNORMAL.try_atan(),
+        Ok(d128::MIN_POSITIVE_SUBNORMAL)
+    );
+    assert!(
+        d128::MIN_POSITIVE_SUBNORMAL
+            .try_ln()
+            .unwrap()
+            .is_sign_negative()
+    );
+    assert_eq!((-d128::ZERO).try_atan2(&-d128::ZERO), Ok(-pi));
+    assert_eq!(d128::NAN.try_hypot(&d128::INFINITY), Ok(d128::INFINITY));
+    assert!(d128::SNAN.try_hypot(&d128::INFINITY).unwrap().is_nan());
+    assert!(d64::INFINITY.try_sin().unwrap().is_nan());
+    assert_eq!(
+        Fixed128::<0>::from_raw(2).try_pow(&Fixed128::from_raw(-1)),
+        Ok(Fixed128::from_raw(0))
+    );
+}
+
+#[test]
+fn guard_digits() {
+    let half = format!("1.0000005{}", "0".repeat(500));
+    assert_eq!(half.parse::<d32>(), Ok(d32::ONE));
+    assert_eq!(
+        format!("{half}1").parse::<d32>(),
+        Ok("1.000001".parse().unwrap())
+    );
+    assert!(format!("{half}x").parse::<d32>().is_err());
+    assert_eq!(
+        format!("{:+09.2}", "9.995".parse::<d64>().unwrap()),
+        "+00010.00"
+    );
+    assert_eq!(format!("{:.2}", "-0.005".parse::<d64>().unwrap()), "-0.00");
+    let tiny = Fixed128::<255>::from_raw(1);
+    assert_eq!(tiny.to_string().parse(), Ok(tiny));
+    assert_eq!(tiny.try_div(&tiny), Err(ConversionError::Range));
+    assert_eq!(tiny.try_mul_add(&tiny, &tiny), Ok(tiny));
+    assert_eq!(tiny.try_sin(), Ok(tiny));
 }

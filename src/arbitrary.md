@@ -1,0 +1,53 @@
+
+# Choosing a representation
+
+- [`Decimal`] stores an arbitrary-precision coefficient and a
+  signed exponent. Use [`Context`] to control rounding and inspect
+  arithmetic conditions.
+- [`d32`], [`d64`] and [`d128`] are IEEE decimal interchange
+  values. Their native encoding is [BID][bid]. [`Dpd`] preserves
+  the raw bits of a densely packed decimal.
+- [`Fixed64`], [`Fixed96`] and [`Fixed128`] have a signed
+  coefficient and a compile-time scale. [`DotNetDecimal`] stores
+  a variable scale and a separate sign bit.
+
+For generic code, [`DecimalMath`] returns the input type and
+[`DecimalOperand`] lets a context combine different representations.
+Computations on raw [`Dpd`] words decode them to numerical values.
+
+# Precision
+
+Parsing a [`Decimal`] preserves all the digits. Arithmetic
+operators use [`Context::DEFAULT`] (16 significant digits).
+For other precisions or rounding modes, call the methods on
+a context directly.
+
+```
+use decimal::{Context, Decimal, Status};
+
+let mut ctx = Context::DECIMAL128;
+let x: Decimal = "1.00".parse()?;
+let third = ctx.div(&x, &Decimal::from(3));
+
+assert_eq!(third.to_string(), "0.3333333333333333333333333333333333");
+assert!(ctx.status().contains(Status::INEXACT));
+# Ok::<(), decimal::ParseError>(())
+```
+
+# Cargo features
+
+The default `alloc` feature enables [`Decimal`] and [`Context`].
+An arbitrary-precision intermediate may allocate even when the
+final value fits in a word. Enabling this feature leaves fixed-width
+arithmetic on its bounded implementation.
+
+- `std` enables standard library support in the dependencies.
+- `serde` serializes [`Decimal`] as a string, preserving signed
+  zero, the exponent and diagnostic digits.
+
+# Rounding guarantees
+
+The elementary arithmetic operations round once. Transcendental
+functions use guard digits. Results near a rounding boundary or
+a pole can require more precision than the working context has.
+See the [verification notes](https://github.com/ericlagergren/decimal-rs/blob/main/VERIFICATION.md).

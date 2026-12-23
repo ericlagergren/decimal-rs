@@ -1,0 +1,482 @@
+//! Elementary functions on bounded decimal operands.
+
+/// Precomputed range reduction constants.
+mod constants;
+
+use ruint::aliases::U1024 as Int;
+
+use self::constants::{E, LN2, LN10, ONE, PI, TURNS};
+use crate::{
+    Kind,
+    bid::Decoded,
+    bounded::{Value, Wide, isqrt},
+};
+
+/// Operations supplied by the common math interface.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Function {
+    /// Circle constant.
+    Pi,
+    /// Euler’s number.
+    E,
+    /// Square root.
+    Sqrt,
+    /// Natural exponential.
+    Exp,
+    /// Natural logarithm.
+    Ln,
+    /// Base-ten logarithm.
+    Log10,
+    /// Power with a decimal exponent.
+    Pow,
+    /// Euclidean norm.
+    Hypot,
+    /// Sine in radians.
+    Sin,
+    /// Cosine in radians.
+    Cos,
+    /// Tangent in radians.
+    Tan,
+    /// Inverse sine.
+    Asin,
+    /// Inverse cosine.
+    Acos,
+    /// Inverse tangent.
+    Atan,
+    /// Signed polar angle.
+    Atan2,
+}
+
+/// Unrounded intermediate or an exceptional value.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Output {
+    /// Finite value with guard digits.
+    Finite(Value),
+    /// NaN or infinity.
+    Special(Decoded),
+}
+
+/// Decimal places in the fixed-point workspace. Integer products of
+/// two scaled significands and the 160-digit reduction window fit in
+/// 1024 bits. The decimal exponent stays separate for unbounded shifts.
+const PLACES: i64 = 110;
+
+/// A domain error in floating-point arithmetic.
+const INVALID: Output = Output::Special(Decoded::special(false, Kind::Quiet));
+
+/// A signed infinity, rejected by fixed-point targets.
+const fn infinity(neg: bool) -> Output {
+    Output::Special(Decoded::special(neg, Kind::Infinite))
+}
+
+/// Return a small integer with exponent zero.
+fn integer(neg: bool, n: u128) -> Output {
+    Output::Finite(Decoded::finite(neg, n, 0).wide())
+}
+
+/// Transfer up to 153 digits to the rounding step.
+fn result(neg: bool, m: Int, e: i64) -> Output {
+    if m.is_zero() {
+        return integer(neg, 0);
+    }
+    let mut v = Value::new(neg, Wide::from(m), e - PLACES);
+    v.strip((-v.e).max(0));
+    Output::Finite(v)
+}
+
+/// Fixed-point product of two magnitudes.
+fn mul(x: Int, y: Int) -> Int {
+    x * y / ONE
+}
+
+/// Fixed-point ratio with nonzero denominator.
+fn div(x: Int, y: Int) -> Int {
+    x * ONE / y
+}
+
+/// Small decimal shift in the series workspace.
+fn ten(n: i64) -> Int {
+    Int::from(10).pow(Int::from(n))
+}
+
+/// Scale a magnitude whose adjusted exponent is at most 45.
+fn scaled(m: Int, e: i64) -> Int {
+    let k = PLACES + e;
+    if k >= 0 {
+        m * ten(k)
+    } else if k < -200 {
+        Int::ZERO
+    } else {
+        m / ten(-k)
+    }
+}
+
+/// Evaluate log(m) by reducing to [1, 2) and summing the odd
+/// powers of (m-1)/(m+1). Each term shrinks by at least a factor of nine.
+fn log_mantissa(mut m: Int) -> Int {
+    let mut z = Int::ZERO;
+    while m >= ONE + ONE {
+        z += LN2;
+        m >>= 1usize;
+    }
+    let mut term = div(m - ONE, m + ONE);
+    let square = mul(term, term);
+    let mut k = 1u32;
+    while !term.is_zero() {
+        z += (term + term) / Int::from(k);
+        term = mul(term, square);
+        k += 2;
+    }
+    z
+}
+
+/// Split off the exact decimal exponent before computing the logarithm.
+/// This keeps tiny inputs and powers of ten independent of the series scale.
+fn logarithm(x: Decoded, base10: bool) -> (bool, Int) {
+    let d = i64::from(x.coeff.ilog10());
+    let e = x.exp + d;
+    let a = Int::from(e.unsigned_abs()) * if base10 { ONE } else { LN10 };
+    let mut b = log_mantissa(scaled(Int::from(x.coeff), -d));
+    if base10 {
+        b = div(b, LN10);
+    }
+    if e < 0 { (true, a - b) } else { (false, a + b) }
+}
+
+/// Beyond this exponent all formats have a known rounded value.
+/// Pass it through the regular overflow and underflow machinery.
+const fn extreme(neg: bool, tiny: bool) -> Output {
+    Output::Finite(Value::new(
+        neg,
+        Wide::ONE,
+        if tiny { -20000 } else { 20000 },
+    ))
+}
+
+/// Reduce modulo ln(10), sum exp(r/256), and undo the eight halvings.
+/// Only the decade is adjusted for large arguments.
+fn exponential(neg: bool, inverse: bool, x: Int) -> Output {
+    if x > ONE * Int::from(20000) {
+        return extreme(neg, inverse);
+    }
+    let (q, r) = x.div_rem(LN10);
+    let e = q.wrapping_to::<i64>();
+    let r = r >> 8usize;
+    let mut z = ONE;
+    let mut term = ONE;
+    let mut k = 1u32;
+    while !term.is_zero() {
+        term = mul(term, r) / Int::from(k);
+        z += term;
+        k += 1;
+    }
+    for _ in 0..8 {
+        z = mul(z, z);
+    }
+    if inverse {
+        result(neg, div(ONE, z), -e)
+    } else {
+        result(neg, z, e)
+    }
+}
+
+/// Determine parity without expanding a large exponent. Return a small
+/// magnitude too, for exact integer powers and preferred exponents.
+fn integral(y: Decoded) -> Option<(bool, Option<u32>)> {
+    if y.kind != Kind::Finite {
+        return None;
+    }
+    if y.exp > 0 {
+        return Some((
+            false,
+            u32::try_from(y.coeff)
+                .ok()
+                .and_then(|m| m.checked_mul(10u32.checked_pow(y.exp as u32)?)),
+        ));
+    }
+    let d = 10u128.checked_pow((-y.exp) as u32)?;
+    if !y.coeff.is_multiple_of(d) {
+        return None;
+    }
+    let n = y.coeff / d;
+    Some((n & 1 != 0, u32::try_from(n).ok()))
+}
+
+/// Handle exact powers before using exp(y log |x|).
+fn power(x: Decoded, y: Decoded) -> Output {
+    let zero = x.kind == Kind::Finite && x.coeff == 0;
+    if y.kind == Kind::Finite && y.coeff == 0 {
+        return if zero { INVALID } else { integer(false, 1) };
+    }
+    let n = integral(y);
+    if x.neg && !zero && n.is_none() {
+        return INVALID;
+    }
+    let neg = x.neg && n.is_some_and(|(odd, _)| odd);
+    if zero || x.kind == Kind::Infinite {
+        return if zero == y.neg {
+            infinity(neg)
+        } else {
+            integer(neg, 0)
+        };
+    }
+    let order = x.magnitude(Decoded::finite(false, 1, 0));
+    if let Some((_, Some(p))) = n
+        && p <= 512
+        && let Some(m) = Wide::from(x.coeff).checked_pow(Wide::from(p))
+        && m < crate::bounded::ten(153)
+    {
+        let e = x.exp * i64::from(p);
+        if !y.neg {
+            return Output::Finite(Value::new(neg, m, e));
+        }
+        // A reciprocal can lie exactly on a fixed-scale midpoint.
+        // Keep the integer remainder so logarithm error cannot move
+        // it to the wrong side, e.g. 2^(-1) at scale zero.
+        let shift = crate::bounded::digits(m) + 40;
+        let (q, r) = ten(shift).div_rem(Int::from(m));
+        let mut v = Value::new(neg, Wide::from(q), -e - shift);
+        v.tail = !r.is_zero();
+        if !v.tail {
+            v.strip(shift);
+        }
+        return Output::Finite(v);
+    }
+    if order.is_eq() {
+        return integer(neg, 1);
+    }
+    if y.kind == Kind::Infinite {
+        return if order.is_gt() ^ y.neg {
+            infinity(neg)
+        } else {
+            integer(neg, 0)
+        };
+    }
+    if !y.neg && y.magnitude(Decoded::finite(false, 5, -1)).is_eq() {
+        return Output::Finite(x.wide().sqrt(40));
+    }
+    // A non-unit operand differs from one by at least 10^-39.
+    if y.wide().adjusted() > 45 {
+        return extreme(neg, order.is_lt() ^ y.neg);
+    }
+    let (negative, log) = logarithm(x, false);
+    exponential(
+        neg,
+        negative ^ y.neg,
+        mul(log, scaled(Int::from(y.coeff), y.exp)),
+    )
+}
+
+/// Reduce |x| to a quadrant and a residual in [0, pi/2). Only digits
+/// after the decimal point of 10^exp / (2 pi) affect the answer. The
+/// coefficient has at most 39 digits, leaving 121 reliable places.
+fn reduce(x: Decoded) -> (u8, Int) {
+    let mut m = Int::ZERO;
+    for i in x.exp..x.exp + 160 {
+        if i >= 0 {
+            m = m * Int::from(10) + Int::from(TURNS[i as usize] - b'0');
+        }
+    }
+    let unit = ten(160);
+    let (q, r) = (m * Int::from(x.coeff) * Int::from(4) % (unit << 2usize)).div_rem(unit);
+    (q.wrapping_to(), (r * PI) / (unit << 1usize))
+}
+
+/// Simultaneous sine and cosine. Reflect about pi/4 to avoid cancellation
+/// at odd multiples of pi/2.
+fn trig(op: Function, x: Decoded) -> Output {
+    if x.kind == Kind::Infinite {
+        return INVALID;
+    }
+    if x.coeff == 0 || x.wide().adjusted() < -45 {
+        return if op == Function::Cos {
+            integer(false, 1)
+        } else {
+            Output::Finite(x.wide())
+        };
+    }
+    let (q, mut a) = reduce(x);
+    let reflect = a > PI >> 2usize;
+    if reflect {
+        a = (PI >> 1usize) - a;
+    }
+    let square = mul(a, a);
+    let (mut s, mut c) = (a, ONE);
+    let (mut u, mut v) = (s, c);
+    let mut k = 2u32;
+    while !u.is_zero() || !v.is_zero() {
+        u = mul(u, square) / Int::from(k * (k + 1));
+        v = mul(v, square) / Int::from(k * (k - 1));
+        if k & 2 != 0 {
+            s -= u;
+            c -= v;
+        } else {
+            s += u;
+            c += v;
+        }
+        k += 2;
+    }
+    if reflect ^ (q & 1 != 0) {
+        core::mem::swap(&mut s, &mut c);
+    }
+    let sn = x.neg ^ (q >= 2);
+    let cn = q == 1 || q == 2;
+    match op {
+        Function::Sin => result(sn, s, 0),
+        Function::Cos => result(cn, c, 0),
+        _ if c.is_zero() => infinity(sn ^ cn),
+        _ => {
+            // Normalize the denominator before dividing near a pole.
+            let mut e = 0;
+            while c < ONE / Int::from(10) {
+                c *= Int::from(10);
+                e += 1;
+            }
+            result(sn ^ cn, div(s, c), e)
+        }
+    }
+}
+
+/// Compute atan(a/b) from nonnegative magnitudes. Taking reciprocals
+/// and applying the half-angle identity keeps the series below 1/256.
+fn angle(a: Int, b: Int) -> Int {
+    if a.is_zero() {
+        return Int::ZERO;
+    }
+    if b.is_zero() {
+        return PI >> 1usize;
+    }
+    let mut x = div(a.min(b), a.max(b));
+    for _ in 0..8 {
+        x = div(x, ONE + isqrt(ONE * ONE + x * x));
+    }
+    let mut z = x;
+    let square = mul(x, x);
+    let mut k = 3u32;
+    while !x.is_zero() {
+        x = mul(x, square);
+        let term = x / Int::from(k);
+        if k & 2 != 0 {
+            z -= term;
+        } else {
+            z += term;
+        }
+        k += 2;
+    }
+    z <<= 8usize;
+    if a > b { (PI >> 1usize) - z } else { z }
+}
+
+/// Polar angle with signed axes and infinite arguments. Divide at
+/// decimal precision before choosing a fixed scale for a small ratio.
+fn polar(y: Decoded, x: Decoded) -> Output {
+    let yi = y.kind == Kind::Infinite;
+    let xi = x.kind == Kind::Infinite;
+    let a = if yi && xi {
+        PI >> 2usize
+    } else if xi || (!yi && y.coeff == 0) {
+        Int::ZERO
+    } else if yi || x.coeff == 0 {
+        PI >> 1usize
+    } else {
+        let v = Value::quotient(y, x, 84);
+        if v.adjusted() < -45 && !x.neg {
+            // atan(t) is just below t for positive t. A true midpoint
+            // therefore rounds toward zero, even for a subnormal.
+            let mut v = v;
+            if !v.tail {
+                v.m = v.m * crate::bounded::ten(45) - Wide::ONE;
+                v.e -= 45;
+                v.tail = true;
+            }
+            return Output::Finite(v);
+        }
+        if v.adjusted() > 45 {
+            PI >> 1usize
+        } else {
+            angle(scaled(Int::from(v.m), v.e), ONE)
+        }
+    };
+    result(y.neg, if x.neg { PI - a } else { a }, 0)
+}
+
+/// Inverse sine and cosine share a right triangle. Subtract the
+/// squares before taking the root to preserve accuracy near one.
+fn inverse(op: Function, x: Decoded) -> Output {
+    if x.magnitude(Decoded::finite(false, 1, 0)).is_gt() {
+        return INVALID;
+    }
+    if op == Function::Asin && (x.coeff == 0 || x.wide().adjusted() < -45) {
+        return Output::Finite(x.wide());
+    }
+    let a = if x.coeff == 0 {
+        Int::ZERO
+    } else {
+        scaled(Int::from(x.coeff), x.exp)
+    };
+    let b = isqrt(ONE * ONE - a * a);
+    if op == Function::Asin {
+        return result(x.neg, angle(a, b), 0);
+    }
+    let c = angle(b, a);
+    result(false, if x.neg { PI - c } else { c }, 0)
+}
+
+/// Dispatch to the bounded workspace after propagating diagnostics.
+pub(crate) fn evaluate(op: Function, x: Decoded, y: Decoded) -> Output {
+    for kind in [Kind::Signaling, Kind::Quiet] {
+        if kind == Kind::Quiet
+            && op == Function::Hypot
+            && (x.kind == Kind::Infinite || y.kind == Kind::Infinite)
+        {
+            return infinity(false);
+        }
+        for v in [x, y] {
+            if v.kind == kind {
+                return Output::Special(Decoded {
+                    kind: Kind::Quiet,
+                    ..v
+                });
+            }
+        }
+    }
+    match op {
+        Function::Pi => result(false, PI, 0),
+        Function::E => result(false, E, 0),
+        Function::Sqrt if x.neg && x.coeff != 0 => INVALID,
+        Function::Sqrt => Output::Finite(x.wide().sqrt(40)),
+        Function::Hypot => Output::Finite(
+            Value::product(x, x)
+                .sum(Value::product(y, y), false)
+                .sqrt(40),
+        ),
+        Function::Exp if x.kind == Kind::Infinite => {
+            if x.neg {
+                integer(false, 0)
+            } else {
+                infinity(false)
+            }
+        }
+        Function::Exp if x.coeff == 0 => integer(false, 1),
+        Function::Exp if x.wide().adjusted() > 4 => extreme(false, x.neg),
+        Function::Exp => exponential(false, x.neg, scaled(Int::from(x.coeff), x.exp)),
+        Function::Ln | Function::Log10 => {
+            if x.kind == Kind::Finite && x.coeff == 0 {
+                return infinity(true);
+            }
+            if x.neg {
+                return INVALID;
+            }
+            if x.kind == Kind::Infinite {
+                return infinity(false);
+            }
+            let (neg, m) = logarithm(x, op == Function::Log10);
+            result(neg, m, 0)
+        }
+        Function::Pow => power(x, y),
+        Function::Sin | Function::Cos | Function::Tan => trig(op, x),
+        Function::Atan => polar(x, Decoded::finite(false, 1, 0)),
+        Function::Atan2 => polar(x, y),
+        Function::Asin | Function::Acos => inverse(op, x),
+    }
+}

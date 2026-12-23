@@ -2,8 +2,10 @@
 //! fields. Finite numbers differ in how the exponent and the
 //! leading bits of the coefficient share the combination field.
 
+#[cfg(feature = "alloc")]
+use crate::{Decimal, Small};
 use crate::{
-    Context, Decimal, Kind, Small,
+    Kind,
     dpd::{DECODE, ENCODE},
 };
 
@@ -14,27 +16,30 @@ pub(super) struct Format {
     pub(super) bits: u32,
     /// Includes the two bits carried by the combination field.
     pub(super) exponent_bits: u32,
-    /// Clamped arithmetic context for the destination format.
-    pub(super) ctx: Context,
+    /// Coefficient digits.
+    pub(super) p: usize,
+    /// Largest adjusted exponent.
+    pub(super) emax: i64,
 }
 
 /// Decoded interchange fields shared by BID and DPD.
 /// Even the largest decimal128 coefficient fits in a single word.
 #[derive(Copy, Clone, Debug)]
-pub(super) struct Decoded {
+pub struct Decoded {
     /// Raw sign, including on zeros and NaNs.
-    neg: bool,
+    pub(crate) neg: bool,
     /// Finite, infinity, quiet NaN or signaling NaN.
-    kind: Kind,
+    pub(crate) kind: Kind,
     /// Unbiased exponent, zero for nonfinite values.
-    exp: i64,
+    pub(crate) exp: i64,
     /// Coefficient or diagnostic digits, with redundant encodings removed.
-    pub(super) coeff: u128,
+    pub(crate) coeff: u128,
 }
 
+#[cfg(feature = "alloc")]
 impl Decoded {
     /// Extracts fields after rounding to an interchange context.
-    pub(super) const fn from_rounded(x: &Decimal) -> Option<Self> {
+    pub(crate) const fn from_rounded(x: &Decimal) -> Option<Self> {
         let Small(coeff) = x.coeff else { return None };
         Some(Self {
             neg: x.neg,
@@ -61,8 +66,19 @@ const fn mask(n: u32) -> u128 {
 }
 
 impl Format {
+    /// Minimum quantum exponent of the format.
+    pub(super) const fn etiny(self) -> i64 {
+        2 - self.emax - self.p as i64
+    }
+
+    /// Maximum quantum exponent of the format.
+    pub(super) const fn etop(self) -> i64 {
+        self.emax + 1 - self.p as i64
+    }
+
     /// The caller has already rounded the coefficient and
     /// checked the exponent against the destination format.
+    #[inline(always)]
     pub(super) const fn encode(self, x: Decoded, dpd: bool) -> u128 {
         let s = self.bits - 1;
         let sign = (x.neg as u128) << s;
@@ -92,7 +108,7 @@ impl Format {
                 | tail
                 | m;
         }
-        let e = (x.exp - self.ctx.etiny()) as u128;
+        let e = (x.exp - self.etiny()) as u128;
         if dpd {
             let high = e >> (self.exponent_bits - 2);
             // Small leading digits use three bits. For 8 or
@@ -118,6 +134,7 @@ impl Format {
 
     /// Decode every bit pattern, including noncanonical coefficients and
     /// special values.
+    #[inline(always)]
     pub(super) const fn decode(self, bits: u128, dpd: bool) -> Decoded {
         let s = self.bits - 1;
         let neg = bits >> s != 0;
@@ -168,7 +185,7 @@ impl Format {
 
             // An out-of-range coefficient denotes zero. Keep
             // the sign and quantum of a finite input.
-            if m >= 10u128.pow(self.ctx.p as u32 - nan as u32) {
+            if m >= 10u128.pow(self.p as u32 - nan as u32) {
                 m = 0;
             }
         }
@@ -188,7 +205,7 @@ impl Format {
             neg,
             kind: Kind::Finite,
             coeff: m,
-            exp: e as i64 + self.ctx.etiny(),
+            exp: e as i64 + self.etiny(),
         }
     }
 }

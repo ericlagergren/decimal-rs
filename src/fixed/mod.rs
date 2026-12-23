@@ -26,7 +26,14 @@
 
 use core::{cmp::Ordering, fmt, str::FromStr};
 
-use crate::{Coeff, ConversionError, Decimal, Rounding, Small};
+use crate::{
+    ConversionError, Kind, Rounding,
+    bid::Decoded,
+    bounded::{Value, Wide, ten},
+    literal,
+};
+#[cfg(feature = "alloc")]
+use crate::{Decimal, Small};
 
 mod dotnet;
 
@@ -52,19 +59,7 @@ fn quick(a: u128, b: u128, neg: bool, mode: Rounding) -> Result<u128, Conversion
     crate::midpoint::rounded_div(a, b, neg, mode).ok_or(ConversionError::Range)
 }
 
-/// Round a ratio of wide coefficients to an unsigned 128-bit magnitude.
-fn rounded(a: Coeff, b: Coeff, neg: bool, mode: Rounding) -> Result<u128, ConversionError> {
-    if b == Small(0) {
-        return Err(ConversionError::DivisionByZero);
-    }
-    let (q, r) = a.div_rem(&b);
-    let Small(q) = q else {
-        return Err(ConversionError::Range);
-    };
-    let inc = r != Small(0) && mode.increment(neg, (q % 10) as u8, r.cmp(&b.sub(&r)));
-    q.checked_add(u128::from(inc)).ok_or(ConversionError::Range)
-}
-
+#[cfg(feature = "alloc")]
 /// Convert the magnitude to a scaled integer, optionally allowing rounding.
 fn rescale(x: &Decimal, scale: u8, r: Option<Rounding>) -> Result<u128, ConversionError> {
     if !x.is_finite() {
@@ -194,6 +189,18 @@ macro_rules! fixed {
             /// Number of places after the decimal point.
             pub const SCALE: u8 = S;
 
+            /// Expand the signed coefficient and its compile-time quantum.
+            pub(crate) const fn fields(self) -> Decoded {
+                let n = self.raw() as i128;
+                Decoded::finite(n < 0, n.unsigned_abs(), -(S as i64))
+            }
+
+            /// Narrow a bounded result directly to the destination scale.
+            pub(crate) fn fit(v: Value, r: Option<Rounding>) -> Result<Self, ConversionError> {
+                Self::narrow(signed(v.scaled(S, r)?, v.neg)?)
+            }
+
+            #[cfg(feature = "alloc")]
             /// Converts, rounding to the requested scale.
             ///
             /// # Errors
@@ -244,7 +251,7 @@ macro_rules! fixed {
 
             /// Multiplies and rounds the product back to scale `S`.
             ///
-            /// An intermediate that exceeds 128 bits may allocate.
+            /// Wide products stay in fixed-size storage.
             ///
             /// # Errors
             ///
@@ -261,11 +268,7 @@ macro_rules! fixed {
                 ) {
                     return Self::narrow(signed(quick(m, d, neg, r)?, neg)?);
                 }
-                let product = Small(a.unsigned_abs()).mul(&Small(b.unsigned_abs()));
-                Self::narrow(signed(
-                    rounded(product, Small(1).scale(S as usize), neg, r)?,
-                    neg,
-                )?)
+                Self::fit(Value::product(self.fields(), rhs.fields()), Some(r))
             }
 
             /// Divides two values of the same scale and rounds once.
@@ -286,13 +289,24 @@ macro_rules! fixed {
                 {
                     return Self::narrow(signed(quick(m, b.unsigned_abs(), neg, r)?, neg)?);
                 }
-                let q = rounded(
-                    Small(a.unsigned_abs()).scale(S as usize),
-                    Small(b.unsigned_abs()),
-                    neg,
-                    r,
-                )?;
-                Self::narrow(signed(q, neg)?)
+                if b == 0 {
+                    return Err(ConversionError::DivisionByZero);
+                }
+                if a == 0 {
+                    return Self::narrow(0);
+                }
+                // Even 1 / 2^127 scaled by 10^77 exceeds i128::MAX.
+                // Below that bound, the entire numerator fits in 383 bits.
+                if S >= 77 {
+                    return Err(ConversionError::Range);
+                }
+                let d = b.unsigned_abs();
+                let m = Wide::from(a.unsigned_abs()) * ten(usize::from(S));
+                let (q, rem) = m.div_rem(Wide::from(d));
+                let q = u128::try_from(q).map_err(|_| ConversionError::Range)?;
+                let z = crate::midpoint::round_parts(q, rem.wrapping_to(), d, neg, r)
+                    .ok_or(ConversionError::Range)?;
+                Self::narrow(signed(z, neg)?)
             }
 
             /// Exact remainder with the sign of the dividend.
@@ -312,12 +326,14 @@ macro_rules! fixed {
             }
         }
 
+        #[cfg(feature = "alloc")]
         impl<const S: u8> From<$name<S>> for Decimal {
             fn from(x: $name<S>) -> Self {
                 Decimal::new(i128::from(x.raw()), i32::from(S))
             }
         }
 
+        #[cfg(feature = "alloc")]
         impl<const S: u8> TryFrom<&Decimal> for $name<S> {
             type Error = ConversionError;
 
@@ -330,13 +346,17 @@ macro_rules! fixed {
             type Err = ConversionError;
 
             fn from_str(s: &str) -> Result<Self, ConversionError> {
-                Self::try_from(&s.parse::<Decimal>().map_err(|_| ConversionError::Invalid)?)
+                let (kind, v) = literal::parse(s).map_err(|_| ConversionError::Invalid)?;
+                if kind != Kind::Finite {
+                    return Err(ConversionError::NonFinite);
+                }
+                Self::fit(v, None)
             }
         }
 
         impl<const S: u8> fmt::Display for $name<S> {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                Decimal::from(*self).format_fixed(f)
+                literal::display(self.fields(), f, true)
             }
         }
 

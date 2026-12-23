@@ -1,0 +1,199 @@
+//! Streaming input and output for bounded decimal representations.
+
+use core::{fmt, fmt::Write};
+
+use crate::{
+    Kind, ParseError, Rounding,
+    bid::Decoded,
+    bounded::{Value, Wide},
+};
+
+/// Scan every byte, keeping only enough leading digits for any destination.
+/// Trailing discarded zeros still contribute to the preferred exponent.
+pub(crate) fn parse(s: &str) -> Result<(Kind, Value), ParseError> {
+    let neg = s.starts_with('-');
+    let s = s.strip_prefix(['+', '-']).unwrap_or(s);
+    if s.eq_ignore_ascii_case("inf") || s.eq_ignore_ascii_case("infinity") {
+        return Ok((Kind::Infinite, Value::new(neg, Wide::ZERO, 0)));
+    }
+    let (kind, s) = if s.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("snan")) {
+        (Kind::Signaling, &s[4..])
+    } else if s.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("nan")) {
+        (Kind::Quiet, &s[3..])
+    } else {
+        (Kind::Finite, s)
+    };
+    let mut point = false;
+    let mut any = false;
+    let mut n = 0;
+    let mut exp = 0i64;
+    let mut m = Wide::ZERO;
+    let mut tail = false;
+    for (i, b) in s.bytes().enumerate() {
+        match b {
+            b'0'..=b'9' => {
+                any = true;
+                exp -= i64::from(point);
+                if n == 76 {
+                    exp += 1;
+                    tail |= b != b'0';
+                } else if n != 0 || b != b'0' {
+                    m = m * Wide::from(10) + Wide::from(b - b'0');
+                    n += 1;
+                }
+            }
+            b'.' if !point && kind == Kind::Finite => point = true,
+            b'e' | b'E' if kind == Kind::Finite => {
+                let e = s[i + 1..].parse::<i64>().map_err(|_| ParseError)?;
+                exp = exp.checked_add(e).ok_or(ParseError)?;
+                break;
+            }
+            _ => return Err(ParseError),
+        }
+    }
+    if (!any && kind == Kind::Finite) || exp.unsigned_abs() > 1_000_000_000_009_999_999 {
+        return Err(ParseError);
+    }
+    Ok((
+        kind,
+        Value {
+            neg,
+            m,
+            e: exp,
+            tail,
+        },
+    ))
+}
+
+/// Write padding directly to the caller's formatter, even at a large precision.
+fn repeat(f: &mut fmt::Formatter<'_>, ch: char, n: usize) -> fmt::Result {
+    for _ in 0..n {
+        f.write_char(ch)?;
+    }
+    Ok(())
+}
+
+/// Produce a decimal expansion with at most 40 explicit digits. Long
+/// runs of leading or trailing zeros are streamed to the destination.
+pub(crate) fn display(x: Decoded, f: &mut fmt::Formatter<'_>, fixed: bool) -> fmt::Result {
+    if x.kind != Kind::Finite {
+        let label = match x.kind {
+            Kind::Infinite => "Infinity",
+            Kind::Signaling => "sNaN",
+            _ => "NaN",
+        };
+        let mut buf = Buffer::default();
+        buf.write_str(label)?;
+        if x.coeff != 0 {
+            write!(buf, "{}", x.coeff)?;
+        }
+        return f.pad_integral(!x.neg, "", buf.text()?);
+    }
+    let mut m = x.coeff;
+    let mut e = x.exp;
+    let precision = f.precision();
+    if let Some(p) = precision {
+        let cut = -e - i64::try_from(p).unwrap_or(i64::MAX);
+        if cut > 0 {
+            let (q, lost, half) = x.wide().cut(cut);
+            m = q.wrapping_to();
+            if lost && Rounding::HalfEven.increment(x.neg, (m % 10) as u8, half) {
+                m += 1;
+            }
+            e += cut;
+        }
+    }
+    let mut digits = Buffer::default();
+    write!(digits, "{m}")?;
+    let d = digits.text()?;
+    let adjusted = e + d.len() as i64 - 1;
+    if !fixed && precision.is_none() && (e > 0 || adjusted < -6) {
+        let mut b = Buffer::default();
+        b.write_str(&d[..1])?;
+        if d.len() > 1 {
+            b.write_char('.')?;
+            b.write_str(&d[1..])?;
+        }
+        write!(b, "E{adjusted:+}")?;
+        return f.pad_integral(!x.neg, "", b.text()?);
+    }
+    let pos = if m == 0 { 1 } else { adjusted + 1 };
+    let fraction = precision.unwrap_or((-e).max(0) as usize);
+    let width = pos.max(1) as usize
+        + fraction
+        + usize::from(fraction > 0)
+        + usize::from(x.neg || f.sign_plus());
+    let pad = f.width().unwrap_or(0).saturating_sub(width);
+    let left = if f.sign_aware_zero_pad() {
+        0
+    } else {
+        match f.align() {
+            Some(fmt::Alignment::Left) => 0,
+            Some(fmt::Alignment::Center) => pad / 2,
+            _ => pad,
+        }
+    };
+    repeat(f, f.fill(), left)?;
+    if x.neg {
+        f.write_char('-')?;
+    } else if f.sign_plus() {
+        f.write_char('+')?;
+    }
+    if f.sign_aware_zero_pad() {
+        repeat(f, '0', pad)?;
+    }
+    if pos <= 0 {
+        f.write_char('0')?;
+    } else {
+        f.write_str(&d[..d.len().min(pos as usize)])?;
+        repeat(f, '0', (pos as usize).saturating_sub(d.len()))?;
+    }
+    if fraction > 0 {
+        f.write_char('.')?;
+        let zeros = ((-pos).max(0) as usize).min(fraction);
+        repeat(f, '0', zeros)?;
+        let rest = &d[(pos.max(0) as usize).min(d.len())..];
+        f.write_str(rest)?;
+        repeat(f, '0', fraction.saturating_sub(zeros + rest.len()))?;
+    }
+    if !f.sign_aware_zero_pad() {
+        repeat(f, f.fill(), pad - left)?;
+    }
+    Ok(())
+}
+
+/// Scratch space for a signless significand and an optional exponent.
+struct Buffer {
+    /// ASCII digits and punctuation.
+    bytes: [u8; 56],
+    /// Initialized prefix.
+    len: usize,
+}
+
+impl Default for Buffer {
+    fn default() -> Self {
+        Self {
+            bytes: [0; 56],
+            len: 0,
+        }
+    }
+}
+
+impl Buffer {
+    /// Borrow the initialized bytes as a string.
+    fn text(&self) -> Result<&str, fmt::Error> {
+        core::str::from_utf8(&self.bytes[..self.len]).map_err(|_| fmt::Error)
+    }
+}
+
+impl Write for Buffer {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        let end = self.len + s.len();
+        self.bytes
+            .get_mut(self.len..end)
+            .ok_or(fmt::Error)?
+            .copy_from_slice(s.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}

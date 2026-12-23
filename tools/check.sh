@@ -32,10 +32,11 @@ DEC_TEST_DIR="$dir/subset" PINNED_SUBSET=1 cargo test --locked --release --test 
 
 python3 tools/oracle.py > "$dir/arithmetic"
 python3 tools/oracle.py trig > "$dir/trig"
+python3 tools/oracle.py fixed-trig > "$dir/fixed-trig"
 python3 tools/fixed.py > "$dir/fixed"
 gcc -std=gnu11 -O2 -Wall -Wextra -Werror tools/bid.c -o "$dir/gcc-bid"
 "$dir/gcc-bid" > "$dir/bid"
-ORACLE="$dir/arithmetic" TRIG="$dir/trig" FIXED="$dir/fixed" BID="$dir/bid" \
+ORACLE="$dir/arithmetic" FIXED_TRIG="$dir/fixed-trig" TRIG="$dir/trig" FIXED="$dir/fixed" BID="$dir/bid" \
   cargo test --locked --release --test differential -- --ignored --nocapture --test-threads=1
 
 # Optional comparison against a local checkout of the reference Go module.

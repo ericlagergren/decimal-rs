@@ -62,27 +62,55 @@ rust-version.workspace = true
 workspace = true
 
 [features]
-default = []
+default = ["alloc"]
+alloc = ["dep:num-bigint", "dep:num-integer", "dep:num-traits"]
 
 # Implement exact string serialization and deserialization.
-serde = ["dep:serde"]
+serde = ["alloc", "dep:serde"]
 
 # Enable standard library support in the integer dependencies.
 std = [
+	"alloc",
 	"num-bigint/std",
 	"num-integer/std",
 	"num-traits/std",
 ]
 
 [dependencies]
-num-bigint = { version = "0.4.6", default-features = false }
-num-integer = { version = "0.1.46", default-features = false }
-num-traits = { version = "0.2.19", default-features = false }
+num-bigint = { version = "0.4.6", optional = true, default-features = false }
+num-integer = { version = "0.1.46", optional = true, default-features = false }
+num-traits = { version = "0.2.19", optional = true, default-features = false }
+ruint = { version = "1.17.2", default-features = false }
 serde = { version = "1", optional = true, default-features = false, features = ["alloc"] }
+
+[[example]]
+name = "amount"
+required-features = ["alloc"]
 
 [[bench]]
 name = "decimal"
 harness = false
+required-features = ["alloc"]
+
+[[bench]]
+name = "fixed"
+harness = false
+
+[[test]]
+name = "bounded"
+required-features = ["alloc"]
+
+[[test]]
+name = "core"
+required-features = ["alloc"]
+
+[[test]]
+name = "dectest"
+required-features = ["alloc"]
+
+[[test]]
+name = "differential"
+required-features = ["alloc"]
 
 [package.metadata.docs.rs]
 all-features = true

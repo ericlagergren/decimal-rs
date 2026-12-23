@@ -1,57 +1,11 @@
-//! Base-ten arithmetic for `no_std` and `std`.
+//! Fixed-point and IEEE decimal arithmetic without a heap dependency.
 //!
-//! # Choosing a representation
+//! Disable default features for a `core`-only build. [`DecimalMath`] works
+//! on [`d32`], [`d64`], [`d128`], [`Fixed64`], [`Fixed96`], [`Fixed128`] and
+//! [`DotNetDecimal`]. Use [`Dpd`] to preserve raw densely packed encodings.
+//! The default `alloc` feature adds arbitrary precision and contexts.
 //!
-//! - [`Decimal`] stores an arbitrary-precision coefficient and a
-//!   signed exponent. Use [`Context`] to control rounding and inspect
-//!   arithmetic conditions.
-//! - [`d32`], [`d64`] and [`d128`] are IEEE decimal interchange
-//!   values. Their native encoding is [BID][bid]. [`Dpd`] preserves
-//!   the raw bits of a densely packed decimal.
-//! - [`Fixed64`], [`Fixed96`] and [`Fixed128`] have a signed
-//!   coefficient and a compile-time scale. [`DotNetDecimal`] stores
-//!   a variable scale and a separate sign bit.
-//!
-//! For generic code, [`DecimalMath`] returns the input type and
-//! [`DecimalOperand`] lets a context combine different representations.
-//! Computations on raw [`Dpd`] words decode them to numerical values.
-//!
-//! # Precision
-//!
-//! Parsing a [`Decimal`] preserves all the digits. Arithmetic
-//! operators use [`Context::DEFAULT`] (16 significant digits).
-//! For other precisions or rounding modes, call the methods on
-//! a context directly.
-//!
-//! ```
-//! use decimal::{Context, Decimal, Status};
-//!
-//! let mut ctx = Context::DECIMAL128;
-//! let x: Decimal = "1.00".parse()?;
-//! let third = ctx.div(&x, &Decimal::from(3));
-//!
-//! assert_eq!(third.to_string(), "0.3333333333333333333333333333333333");
-//! assert!(ctx.status().contains(Status::INEXACT));
-//! # Ok::<(), decimal::ParseError>(())
-//! ```
-//!
-//! # Cargo features
-//!
-//! The default build uses `core` and `alloc`. Operations on small
-//! coefficients usually stay on the stack. An intermediate may
-//! require allocation even if the final result fits in a word.
-//!
-//! - `std` enables standard library support in the dependencies.
-//! - `serde` serializes [`Decimal`] as a string, preserving signed
-//!   zero, the exponent and diagnostic digits.
-//!
-//! # Rounding guarantees
-//!
-//! The elementary arithmetic operations round once. Transcendental
-//! functions use guard digits. Results near a rounding boundary or
-//! a pole can require more precision than the working context has.
-//! See the [verification notes](https://github.com/ericlagergren/decimal-rs/blob/main/VERIFICATION.md).
-
+#![cfg_attr(feature = "alloc", doc = include_str!("arbitrary.md"))]
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![deny(
     clippy::missing_const_for_fn,
@@ -61,25 +15,41 @@
 )]
 #![cfg_attr(not(any(feature = "std", test)), deny(clippy::std_instead_of_core))]
 
+#[cfg(feature = "alloc")]
 extern crate alloc;
 
+mod bounded;
+mod elementary;
+mod errors;
+mod literal;
+
+#[cfg(feature = "alloc")]
 mod arithmetic;
 pub mod bid;
+#[cfg(feature = "alloc")]
 mod coeff;
+#[cfg(feature = "alloc")]
 mod context;
+#[cfg(feature = "alloc")]
 mod convert;
 pub mod dpd;
 pub mod fixed;
+#[cfg(feature = "alloc")]
 mod logical;
+#[cfg(feature = "alloc")]
 mod math;
 mod midpoint;
 mod number;
 mod operators;
+#[cfg(feature = "alloc")]
 mod series;
+#[cfg(feature = "alloc")]
 mod simplified;
 mod status;
+#[cfg(feature = "alloc")]
 mod text;
 
+#[cfg(feature = "alloc")]
 use core::{cmp::Ordering, ops};
 
 /// Short name for [`Decimal32`].
@@ -90,30 +60,38 @@ pub use Decimal64 as d64;
 pub use Decimal128 as d128;
 #[doc(inline)]
 pub use bid::{Decimal32, Decimal64, Decimal128};
+#[cfg(feature = "alloc")]
 use coeff::Coeff::{self, Small};
+#[cfg(feature = "alloc")]
 pub use context::{Context, InvalidContext};
-pub use convert::{ConversionError, Parts};
+#[cfg(feature = "alloc")]
+pub use convert::Parts;
 #[doc(inline)]
 pub use dpd::Dpd;
+pub use errors::{ConversionError, ParseError};
 pub use fixed::{DotNetDecimal, Fixed64, Fixed96, Fixed128};
 pub use midpoint::Rounding;
+#[cfg(feature = "alloc")]
 pub use num_bigint::{BigInt, BigUint};
 pub use number::{DecimalMath, DecimalOperand};
+#[cfg(feature = "alloc")]
 pub use series::{Factors, Term};
+#[cfg(feature = "alloc")]
 pub use simplified::Simplified;
 pub use status::Status;
-pub use text::ParseError;
 
 /// Commonly used decimal types and context settings.
 pub mod prelude {
-    pub use crate::{
-        Context, Decimal, DecimalMath, DecimalOperand, Rounding, Status, d32, d64, d128,
-    };
+    #[cfg(feature = "alloc")]
+    pub use crate::{Context, Decimal};
+    pub use crate::{DecimalMath, DecimalOperand, Rounding, Status, d32, d64, d128};
 }
 
+#[cfg(feature = "alloc")]
 /// Maximum absolute adjusted exponent for configurable contexts.
 pub const MAX_EXPONENT: i64 = 999_999_999_999_999_999;
 
+#[cfg(feature = "alloc")]
 /// Precision limit for [`Context::new`] and [`Context::UNLIMITED`], in decimal digits.
 pub const MAX_PRECISION: usize = 10_000_000;
 
@@ -130,6 +108,7 @@ enum Kind {
     Signaling,
 }
 
+#[cfg(feature = "alloc")]
 /// An arbitrary-precision decimal floating-point number.
 ///
 /// A finite value represents `(-1)^sign × coefficient × 10^exponent`.
@@ -167,12 +146,14 @@ pub struct Decimal {
     kind: Kind,
 }
 
+#[cfg(feature = "alloc")]
 impl Default for Decimal {
     fn default() -> Self {
         Self::ZERO
     }
 }
 
+#[cfg(feature = "alloc")]
 impl Decimal {
     /// Positive zero with exponent zero.
     pub const ZERO: Self = Self::raw(false, Small(0), 0);
@@ -382,12 +363,14 @@ impl Decimal {
     }
 }
 
+#[cfg(feature = "alloc")]
 impl PartialEq for Decimal {
     fn eq(&self, b: &Self) -> bool {
         self.partial_cmp(b) == Some(Ordering::Equal)
     }
 }
 
+#[cfg(feature = "alloc")]
 impl PartialOrd for Decimal {
     fn partial_cmp(&self, b: &Self) -> Option<Ordering> {
         if self.is_nan() || b.is_nan() {
@@ -401,6 +384,7 @@ impl PartialOrd for Decimal {
     }
 }
 
+#[cfg(feature = "alloc")]
 impl ops::Neg for Decimal {
     type Output = Self;
 
@@ -410,6 +394,7 @@ impl ops::Neg for Decimal {
     }
 }
 
+#[cfg(feature = "alloc")]
 impl ops::Neg for &Decimal {
     type Output = Decimal;
 
@@ -419,7 +404,7 @@ impl ops::Neg for &Decimal {
 }
 
 // Keep the README examples executable without duplicating the crate docs.
-#[cfg(doctest)]
+#[cfg(all(doctest, feature = "alloc"))]
 #[doc = include_str!("../README.md")]
 mod readme {}
 

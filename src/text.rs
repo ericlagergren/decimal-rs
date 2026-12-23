@@ -9,19 +9,7 @@ use core::{
     str::FromStr,
 };
 
-use crate::{BigUint, Context, Decimal, Kind, MAX_EXPONENT, MAX_PRECISION, Small};
-
-/// A malformed literal or an unsupported exponent.
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub struct ParseError;
-
-impl fmt::Display for ParseError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("invalid decimal literal")
-    }
-}
-
-impl core::error::Error for ParseError {}
+use crate::{BigUint, Context, Decimal, Kind, MAX_EXPONENT, MAX_PRECISION, ParseError, Small};
 
 impl FromStr for Decimal {
     type Err = ParseError;
@@ -194,13 +182,6 @@ impl Decimal {
             s.insert(0, '-');
         }
         s
-    }
-
-    /// Format a fixed-point number using its scale as the default precision.
-    pub(crate) fn format_fixed(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let places = f.precision().unwrap_or(self.scale() as usize);
-        let s = self.render(None, Some(places), false)?;
-        f.pad_integral(!self.neg, "", &s)
     }
 
     /// Apply Rust sign and width options to a decimal representation.

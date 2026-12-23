@@ -9,6 +9,7 @@ use core::{fmt, ops};
 /// whether at least one is set.
 ///
 /// ```
+/// # #[cfg(feature = "alloc")] {
 /// use decimal::{Context, Decimal, Status};
 ///
 /// let mut ctx = Context::new(2)?;
@@ -18,7 +19,8 @@ use core::{fmt, ops};
 /// // Only a trailing zero was discarded.
 /// assert_eq!(ctx.status(), Status::ROUNDED);
 /// assert!(!ctx.status().contains(Status::INEXACT));
-/// # Ok::<(), decimal::InvalidContext>(())
+/// # }
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Copy, Clone, Default, Eq, PartialEq)]
 pub struct Status(pub(crate) u16);

@@ -1,19 +1,26 @@
 //! Arithmetic across decimal representations.
 
+#[cfg(feature = "alloc")]
 use alloc::borrow::Cow;
 
+#[cfg(feature = "alloc")]
+use crate::{Context, Decimal};
 use crate::{
-    Context, ConversionError, Decimal, Decimal32, Decimal64, Decimal128, DotNetDecimal, Fixed64,
-    Fixed96, Fixed128, Rounding,
+    ConversionError, Decimal32, Decimal64, Decimal128, DotNetDecimal, Fixed64, Fixed96, Fixed128,
+    Kind, Rounding,
+    bid::Decoded,
+    bounded::Value,
+    elementary::{self, Function, Output},
 };
 
 /// A decimal operand that can be expanded exactly, without rounding.
 ///
-/// Borrowing a [`Decimal`] leaves even a heap-backed coefficient in
+/// Borrowing a `Decimal` leaves even a heap-backed coefficient in
 /// place. The compact types expand into a stack value. Use this trait
 /// for mixed inputs when the caller chooses the result precision.
 ///
 /// ```
+/// # #[cfg(feature = "alloc")] {
 /// use decimal::{Context, Decimal, DecimalOperand, Fixed64, d32};
 ///
 /// fn norm(x: &impl DecimalOperand, y: &impl DecimalOperand) -> Decimal {
@@ -24,14 +31,27 @@ use crate::{
 /// let a = Fixed64::<2>::from_raw(300);
 /// let b = "4".parse::<d32>()?;
 /// assert_eq!(norm(&a, &b), Decimal::from(5));
-/// # Ok::<(), decimal::ParseError>(())
+/// # }
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub trait DecimalOperand {
+    /// Provide the bounded representation when the coefficient is inline.
+    #[doc(hidden)]
+    fn bounded(&self) -> Option<Decoded> {
+        None
+    }
+
+    #[cfg(feature = "alloc")]
     /// Borrows or expands an operand, preserving its sign and exponent.
     fn as_decimal(&self) -> Cow<'_, Decimal>;
 }
 
+#[cfg(feature = "alloc")]
 impl DecimalOperand for Decimal {
+    fn bounded(&self) -> Option<Decoded> {
+        Decoded::from_rounded(self)
+    }
+
     fn as_decimal(&self) -> Cow<'_, Decimal> {
         Cow::Borrowed(self)
     }
@@ -39,18 +59,16 @@ impl DecimalOperand for Decimal {
 
 /// Conversion policy for a result computed by a shared math kernel.
 pub trait Target: DecimalOperand + Sized {
-    /// Precision and exponent bounds used for transcendental evaluation.
-    const WORK: Context;
-
-    /// Context for the fused operation. Fixed-point inputs use exact intermediates.
-    const FUSED: Context = Self::WORK;
-
-    /// Narrows the final result according to this format's rounding policy.
-    fn finish(x: Decimal) -> Result<Self, ConversionError>;
+    /// Evaluate an elementary function with this representation's backend.
+    fn evaluate(op: Function, x: Option<&Self>, y: Option<&Self>) -> Result<Self, ConversionError>;
+    /// Form a product and sum with a single final rounding.
+    fn fused(&self, b: &Self, c: &Self) -> Result<Self, ConversionError>;
 }
 
 /// Declares the unary and binary functions and their common implementations.
 macro_rules! functions {
+    (@rhs) => { None };
+    (@rhs $rhs:ident) => { Some($rhs) };
     ($($(#[$doc:meta])* $method:ident => $op:ident $(($rhs:ident))?;)*) => {
         $(
             $(#[$doc])*
@@ -60,9 +78,7 @@ macro_rules! functions {
             /// A fixed-point destination rejects nonfinite results and
             /// magnitudes that cannot fit after rounding.
             fn $method(&self, $($rhs: &Self,)?) -> Result<Self, ConversionError> {
-                let mut ctx = Self::WORK;
-                let result = ctx.$op(self, $($rhs,)?);
-                Self::finish(result)
+                Self::evaluate(Function::$op, Some(self), functions!(@rhs $($rhs)?))
             }
         )*
     };
@@ -71,9 +87,9 @@ macro_rules! functions {
 /// Shared, same-type decimal arithmetic.
 ///
 /// Floating-point results use the format's native precision and
-/// nearest-even rounding. [`Decimal`] uses [`Context::DEFAULT`].
+/// nearest-even rounding. `Decimal` uses `Context::DEFAULT`.
 /// Infinities and NaNs are valid floating-point results. Call the
-/// methods on [`Context`] directly when conditions or a different
+/// methods on `Context` directly when conditions or a different
 /// precision matter.
 ///
 /// Fixed-point arithmetic checks overflow and division by zero.
@@ -123,7 +139,14 @@ pub trait DecimalMath: DecimalOperand + Clone + PartialOrd + Sized + Target {
     ///
     /// Signed fixed-point types reject the minimum coefficient.
     fn try_abs(&self) -> Result<Self, ConversionError> {
-        if self.as_decimal().is_sign_negative() {
+        let neg = match self.bounded() {
+            Some(v) => v.neg,
+            #[cfg(feature = "alloc")]
+            None => self.as_decimal().is_sign_negative(),
+            #[cfg(not(feature = "alloc"))]
+            None => return Err(ConversionError::Range),
+        };
+        if neg {
             self.try_neg()
         } else {
             Ok(self.clone())
@@ -179,8 +202,7 @@ pub trait DecimalMath: DecimalOperand + Clone + PartialOrd + Sized + Target {
     /// A fixed-point result outside the coefficient range returns
     /// [`ConversionError::Range`].
     fn try_mul_add(&self, b: &Self, c: &Self) -> Result<Self, ConversionError> {
-        let mut ctx = Self::FUSED;
-        Self::finish(ctx.fma(self, b, c))
+        self.fused(b, c)
     }
 
     /// The circle constant rounded to the destination format.
@@ -189,8 +211,7 @@ pub trait DecimalMath: DecimalOperand + Clone + PartialOrd + Sized + Target {
     ///
     /// A fixed-point scale may leave too few integer digits to hold pi.
     fn try_pi() -> Result<Self, ConversionError> {
-        let mut ctx = Self::WORK;
-        Self::finish(ctx.pi())
+        Self::evaluate(Function::Pi, None, None)
     }
 
     /// Euler's number rounded to the destination format.
@@ -199,54 +220,85 @@ pub trait DecimalMath: DecimalOperand + Clone + PartialOrd + Sized + Target {
     ///
     /// A fixed-point scale may leave too few integer digits to hold e.
     fn try_e() -> Result<Self, ConversionError> {
-        let mut ctx = Self::WORK;
-        Self::finish(ctx.e())
+        Self::evaluate(Function::E, None, None)
     }
 
     functions! {
         /// Square root.
-        try_sqrt => sqrt;
+        try_sqrt => Sqrt;
         /// Natural exponential.
-        try_exp => exp;
+        try_exp => Exp;
         /// Natural logarithm.
-        try_ln => ln;
+        try_ln => Ln;
         /// Base-ten logarithm.
-        try_log10 => log10;
+        try_log10 => Log10;
         /// Power with a decimal exponent.
-        try_pow => pow(exponent);
+        try_pow => Pow(exponent);
         /// Euclidean norm.
-        try_hypot => hypot(other);
+        try_hypot => Hypot(other);
         /// Sine in radians.
-        try_sin => sin;
+        try_sin => Sin;
         /// Cosine in radians.
-        try_cos => cos;
+        try_cos => Cos;
         /// Tangent in radians.
-        try_tan => tan;
+        try_tan => Tan;
         /// Inverse sine in radians.
-        try_asin => asin;
+        try_asin => Asin;
         /// Inverse cosine in radians.
-        try_acos => acos;
+        try_acos => Acos;
         /// Inverse tangent in radians.
-        try_atan => atan;
+        try_atan => Atan;
         /// Polar angle of (x, self) in radians.
-        try_atan2 => atan2(x);
+        try_atan2 => Atan2(x);
     }
 }
 
+#[cfg(feature = "alloc")]
 impl Target for Decimal {
-    const WORK: Context = Context::DEFAULT;
-
-    fn finish(x: Decimal) -> Result<Self, ConversionError> {
-        Ok(x)
+    fn evaluate(op: Function, x: Option<&Self>, y: Option<&Self>) -> Result<Self, ConversionError> {
+        let mut c = Context::DEFAULT;
+        let zero = Decimal::ZERO;
+        let (x, y) = (x.unwrap_or(&zero), y.unwrap_or(&zero));
+        Ok(match op {
+            Function::Pi => c.pi(),
+            Function::E => c.e(),
+            Function::Sqrt => c.sqrt(x),
+            Function::Exp => c.exp(x),
+            Function::Ln => c.ln(x),
+            Function::Log10 => c.log10(x),
+            Function::Pow => c.pow(x, y),
+            Function::Hypot => c.hypot(x, y),
+            Function::Sin => c.sin(x),
+            Function::Cos => c.cos(x),
+            Function::Tan => c.tan(x),
+            Function::Asin => c.asin(x),
+            Function::Acos => c.acos(x),
+            Function::Atan => c.atan(x),
+            Function::Atan2 => c.atan2(x, y),
+        })
+    }
+    fn fused(&self, b: &Self, c: &Self) -> Result<Self, ConversionError> {
+        let mut ctx = Context::DEFAULT;
+        Ok(ctx.fma(self, b, c))
     }
 }
 
 /// Floating operators already select the correct format and rounding.
 macro_rules! floating {
-    ($t:ty, $convert:expr) => {
+    ($t:ty) => {
         impl DecimalMath for $t {
             fn try_from_exact(x: &impl DecimalOperand) -> Result<Self, ConversionError> {
-                ($convert)(x.as_decimal())
+                if let Some(v) = x.bounded() {
+                    return Self::exact(v);
+                }
+                #[cfg(feature = "alloc")]
+                {
+                    Self::try_from(x.as_decimal().as_ref())
+                }
+                #[cfg(not(feature = "alloc"))]
+                {
+                    Err(ConversionError::Range)
+                }
             }
 
             fn try_neg(&self) -> Result<Self, ConversionError> {
@@ -276,57 +328,126 @@ macro_rules! floating {
     };
 }
 
-/// Expands compact inputs without first rounding to the default context.
+/// Interchange operands share the generic API with fixed point, but
+/// regular arithmetic, fused products and roots use their own word format.
 macro_rules! interchange {
-    ($t:ty, $ctx:ident) => {
+    ($t:ty) => {
         impl DecimalOperand for $t {
+            fn bounded(&self) -> Option<Decoded> {
+                Some(self.fields())
+            }
+            #[cfg(feature = "alloc")]
             fn as_decimal(&self) -> Cow<'_, Decimal> {
                 Cow::Owned(self.to_decimal())
             }
         }
 
         impl Target for $t {
-            const WORK: Context = Context::$ctx;
-
-            fn finish(x: Decimal) -> Result<Self, ConversionError> {
-                Self::try_from(&x)
+            fn evaluate(
+                op: Function,
+                x: Option<&Self>,
+                y: Option<&Self>,
+            ) -> Result<Self, ConversionError> {
+                let x = x.copied().unwrap_or_default();
+                if op == Function::Sqrt {
+                    return Ok(x.sqrt());
+                }
+                let y = y.copied().unwrap_or_default();
+                match elementary::evaluate(op, x.fields(), y.fields()) {
+                    Output::Finite(v) => Ok(Self::rounded(v)),
+                    Output::Special(s) => Self::exact(s),
+                }
+            }
+            fn fused(&self, b: &Self, c: &Self) -> Result<Self, ConversionError> {
+                Ok(self.mul_add(*b, *c))
             }
         }
 
-        floating!($t, |x: Cow<'_, Decimal>| Self::try_from(x.as_ref()));
+        floating!($t);
     };
 }
 
-floating!(Decimal, |x: Cow<'_, Decimal>| Ok(x.into_owned()));
-interchange!(Decimal32, DECIMAL32);
-interchange!(Decimal64, DECIMAL64);
-interchange!(Decimal128, DECIMAL128);
+#[cfg(feature = "alloc")]
+impl DecimalMath for Decimal {
+    fn try_from_exact(x: &impl DecimalOperand) -> Result<Self, ConversionError> {
+        Ok(x.as_decimal().into_owned())
+    }
+    fn try_neg(&self) -> Result<Self, ConversionError> {
+        Ok(-self)
+    }
+    fn try_add(&self, rhs: &Self) -> Result<Self, ConversionError> {
+        Ok(self + rhs)
+    }
+    fn try_sub(&self, rhs: &Self) -> Result<Self, ConversionError> {
+        Ok(self - rhs)
+    }
+    fn try_mul(&self, rhs: &Self) -> Result<Self, ConversionError> {
+        Ok(self * rhs)
+    }
+    fn try_div(&self, rhs: &Self) -> Result<Self, ConversionError> {
+        Ok(self / rhs)
+    }
+    fn try_rem(&self, rhs: &Self) -> Result<Self, ConversionError> {
+        Ok(self % rhs)
+    }
+}
+
+interchange!(Decimal32);
+interchange!(Decimal64);
+interchange!(Decimal128);
 
 /// Keep checked arithmetic on the native coefficient paths. In particular,
 /// a fixed product must be rounded directly to the requested scale.
 macro_rules! fixed {
     ($t:ident $(<$scale:ident>)?, $neg:expr $(, $round:expr)?) => {
         impl$(<const $scale: u8>)? DecimalOperand for $t$(<$scale>)? {
+            fn bounded(&self) -> Option<Decoded> {
+                Some(self.fields())
+            }
+
+            #[cfg(feature = "alloc")]
             fn as_decimal(&self) -> Cow<'_, Decimal> {
                 Cow::Owned((*self).into())
             }
         }
 
         impl$(<const $scale: u8>)? Target for $t$(<$scale>)? {
-            // A signed 128-bit coefficient has at most 39 digits. Two
-            // squares and their sum need at most 78 digits. Keep a few
-            // more places for the root and transcendental functions.
-            const WORK: Context = Context { p: 84, ..Context::DEFAULT };
-            const FUSED: Context = Context::UNLIMITED;
+            fn evaluate(
+                op: Function,
+                x: Option<&Self>,
+                y: Option<&Self>,
+            ) -> Result<Self, ConversionError> {
+                let x = x.copied().unwrap_or_default().fields();
+                let y = y.copied().unwrap_or_default().fields();
+                match elementary::evaluate(op, x, y) {
+                    Output::Finite(v) => Self::fit(v, Some(Rounding::HalfEven)),
+                    Output::Special(_) => Err(ConversionError::NonFinite),
+                }
+            }
 
-            fn finish(x: Decimal) -> Result<Self, ConversionError> {
-                Self::round_from(&x, Rounding::HalfEven)
+            fn fused(&self, b: &Self, c: &Self) -> Result<Self, ConversionError> {
+                let product = Value::product(self.fields(), b.fields());
+                let sum = product.sum(c.fields().wide(), false);
+                Self::fit(sum, Some(Rounding::HalfEven))
             }
         }
 
         impl$(<const $scale: u8>)? DecimalMath for $t$(<$scale>)? {
             fn try_from_exact(x: &impl DecimalOperand) -> Result<Self, ConversionError> {
-                Self::try_from(x.as_decimal().as_ref())
+                if let Some(v) = x.bounded() {
+                    if v.kind != Kind::Finite {
+                        return Err(ConversionError::NonFinite);
+                    }
+                    return Self::fit(v.wide(), None);
+                }
+                #[cfg(feature = "alloc")]
+                {
+                    Self::try_from(x.as_decimal().as_ref())
+                }
+                #[cfg(not(feature = "alloc"))]
+                {
+                    Err(ConversionError::Range)
+                }
             }
 
             fn try_neg(&self) -> Result<Self, ConversionError> {

@@ -22,9 +22,13 @@
 
 use core::{cmp::Ordering, fmt, ops, str::FromStr};
 
-use self::encoding::{Decoded, Format};
-use crate::{Context, Decimal, Kind, ParseError, Rounding, Status};
+pub(crate) use self::encoding::Decoded;
+use self::encoding::Format;
+#[cfg(feature = "alloc")]
+use crate::{Context, Decimal};
+use crate::{ConversionError, Kind, ParseError, Rounding, Status, literal};
 
+mod arithmetic;
 mod encoding;
 
 /// Define a BID value and its native operations for one interchange width.
@@ -33,7 +37,7 @@ macro_rules! interchange {
         name = $name:ident,
         storage = $storage:ty,
         exponent_bits = $eb:literal,
-        context = $ctx:ident $(,)?
+        digits = $p:literal, emax = $emax:literal, context = $ctx:ident $(,)?
     ) => {
         #[doc = concat!("An IEEE ", stringify!($name), " value stored as BID.")]
         ///
@@ -42,7 +46,7 @@ macro_rules! interchange {
         /// [`Self::EMAX`] refer to the adjusted exponent.
         ///
         /// Parsing rounds to nearest, ties to even. Use
-        /// [`Self::round_from`] to select a mode or inspect
+        /// `Self::round_from` (with `alloc`) to select a mode or inspect
         /// rounding flags. Use `TryFrom<&Decimal>` to require
         /// an exact numerical conversion.
         #[repr(transparent)]
@@ -56,17 +60,18 @@ macro_rules! interchange {
             const FORMAT: Format = Format {
                 bits: <$storage>::BITS,
                 exponent_bits: $eb,
-                ctx: Context::$ctx,
+                p: $p,
+                emax: $emax,
             };
 
             /// Number of decimal digits retained.
-            pub const DIGITS: usize = Context::$ctx.precision();
+            pub const DIGITS: usize = $p;
 
             /// Minimum adjusted exponent of a normal number.
-            pub const EMIN: i64 = Context::$ctx.exponents().0;
+            pub const EMIN: i64 = 1 - $emax;
 
             /// Maximum adjusted exponent of a finite number.
-            pub const EMAX: i64 = Context::$ctx.exponents().1;
+            pub const EMAX: i64 = $emax;
 
             /// Largest canonical finite coefficient.
             pub const MAX_COEFFICIENT: $storage = (10 as $storage).pow(Self::DIGITS as u32) - 1;
@@ -76,7 +81,7 @@ macro_rules! interchange {
 
             /// Positive zero with quantum one.
             pub const ZERO: Self =
-                Self(((-Context::$ctx.etiny()) as $storage) << (<$storage>::BITS - 1 - $eb));
+                Self(((-Self::FORMAT.etiny()) as $storage) << (<$storage>::BITS - 1 - $eb));
             /// Positive one.
             pub const ONE: Self = Self(Self::ZERO.0 | 1);
 
@@ -122,7 +127,7 @@ macro_rules! interchange {
 
             /// Compares representations using the decimal total order.
             pub fn total_cmp(&self, b: &Self) -> Ordering {
-                self.to_decimal().total_cmp(&b.to_decimal())
+                self.fields().total_cmp(b.fields())
             }
 
             /// Fused multiply-add, rounded once to nearest with ties to even.
@@ -172,13 +177,14 @@ macro_rules! interchange {
                 Self::FORMAT.encode(self.fields(), true) as $storage
             }
 
+            #[cfg(feature = "alloc")]
             /// Lossless conversion to arbitrary precision, canonicalizing redundant encodings.
             pub const fn to_decimal(self) -> Decimal {
                 self.fields().decimal()
             }
 
             /// Decodes a BID word without constructing an allocation-backed value.
-            const fn fields(self) -> Decoded {
+            pub(crate) const fn fields(self) -> Decoded {
                 Self::FORMAT.decode(self.0 as u128, false)
             }
 
@@ -212,6 +218,7 @@ macro_rules! interchange {
                 self.with_sign(other.is_sign_negative())
             }
 
+            #[cfg(feature = "alloc")]
             /// Packs one rounded result and propagates its arithmetic conditions.
             fn pack(x: &Decimal, flags: Status) -> (Self, Status) {
                 // A correctly rounded result has at most 34 digits. Fail closed
@@ -222,6 +229,7 @@ macro_rules! interchange {
                 }
             }
 
+            #[cfg(feature = "alloc")]
             /// Converts a decimal and returns the conditions raised.
             ///
             /// A signaling NaN remains signaling. If the payload is
@@ -240,49 +248,65 @@ macro_rules! interchange {
 
             /// Adds with explicit rounding and flags.
             pub fn add_round(self, b: Self, r: Rounding) -> (Self, Status) {
-                self.eval(b, r, Context::add)
+                Self::result(Self::FORMAT.add(self.fields(), b.fields(), false, r))
             }
 
             /// Subtracts with explicit rounding and flags.
             pub fn sub_round(self, b: Self, r: Rounding) -> (Self, Status) {
-                self.eval(b, r, Context::sub)
+                Self::result(Self::FORMAT.add(self.fields(), b.fields(), true, r))
             }
 
             /// Multiplies with explicit rounding and flags.
             pub fn mul_round(self, b: Self, r: Rounding) -> (Self, Status) {
-                self.eval(b, r, Context::mul)
+                Self::result(Self::FORMAT.product(self.fields(), b.fields(), None, r))
             }
 
             /// Divides with explicit rounding and flags.
             pub fn div_round(self, b: Self, r: Rounding) -> (Self, Status) {
-                self.eval(b, r, Context::div)
+                Self::result(Self::FORMAT.divide(self.fields(), b.fields(), r))
             }
 
-            fn eval(
-                self,
-                b: Self,
-                r: Rounding,
-                op: fn(&mut Context, &Decimal, &Decimal) -> Decimal,
-            ) -> (Self, Status) {
-                let mut c = Context::$ctx.with_rounding(r);
-                let z = op(&mut c, &self.to_decimal(), &b.to_decimal());
-                Self::pack(&z, c.status())
+            /// Encode fields which have already been rounded once.
+            #[inline]
+            const fn result((x, flags): (Decoded, Status)) -> (Self, Status) {
+                (Self(Self::FORMAT.encode(x, false) as $storage), flags)
+            }
+
+            /// Narrow a bounded intermediate directly to the target word.
+            pub(crate) fn rounded(v: crate::bounded::Value) -> Self {
+                Self::result(Self::FORMAT.round(v, Rounding::HalfEven)).0
+            }
+
+            /// Check that a cross-format conversion is numerically exact.
+            pub(crate) fn exact(x: Decoded) -> Result<Self, ConversionError> {
+                if x.kind != Kind::Finite {
+                    if x.coeff >= 10u128.pow($p - 1) {
+                        return Err(ConversionError::Inexact);
+                    }
+                    return Ok(Self::result((x, Status::EMPTY)).0);
+                }
+                let (v, f) = Self::result(Self::FORMAT.round(x.wide(), Rounding::HalfEven));
+                if f.contains(Status::OVERFLOW) {
+                    Err(ConversionError::Range)
+                } else if f.contains(Status::INEXACT) {
+                    Err(ConversionError::Inexact)
+                } else {
+                    Ok(v)
+                }
             }
 
             /// Fused multiply-add with explicit rounding and flags.
             pub fn mul_add_round(self, b: Self, d: Self, r: Rounding) -> (Self, Status) {
-                let mut c = Context::$ctx.with_rounding(r);
-                let z = c.fma(&self.to_decimal(), &b.to_decimal(), &d.to_decimal());
-                Self::pack(&z, c.status())
+                Self::result(Self::FORMAT.product(self.fields(), b.fields(), Some(d.fields()), r))
             }
 
             /// Square root rounded to nearest, ties to even.
             pub fn sqrt(self) -> Self {
-                let mut c = Context::$ctx;
-                Self::pack(&c.sqrt(&self.to_decimal()), c.status()).0
+                Self::result((Self::FORMAT.sqrt(self.fields()), Status::EMPTY)).0
             }
         }
 
+        #[cfg(feature = "alloc")]
         impl TryFrom<&Decimal> for $name {
             type Error = crate::ConversionError;
 
@@ -298,6 +322,7 @@ macro_rules! interchange {
             }
         }
 
+        #[cfg(feature = "alloc")]
         impl From<$name> for Decimal {
             fn from(x: $name) -> Self {
                 x.to_decimal()
@@ -314,29 +339,38 @@ macro_rules! interchange {
             type Err = ParseError;
 
             fn from_str(s: &str) -> Result<Self, ParseError> {
-                let x = s.parse::<Decimal>()?;
-                if x.is_nan() && x.precision() >= Self::FORMAT.ctx.p {
+                let (kind, v) = literal::parse(s)?;
+                if kind == Kind::Finite {
+                    return Ok(Self::rounded(v));
+                }
+                if v.m >= crate::bounded::ten($p - 1) {
                     return Err(ParseError);
                 }
-                Ok(Self::round_from(&x, Rounding::HalfEven).0)
+                let x = Decoded {
+                    kind,
+                    neg: v.neg,
+                    exp: 0,
+                    coeff: v.m.wrapping_to(),
+                };
+                Ok(Self::result((x, Status::EMPTY)).0)
             }
         }
 
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                self.to_decimal().fmt(f)
+                literal::display(self.fields(), f, false)
             }
         }
 
         impl PartialEq for $name {
             fn eq(&self, b: &Self) -> bool {
-                self.to_decimal() == b.to_decimal()
+                self.fields().compare(b.fields()) == Some(Ordering::Equal)
             }
         }
 
         impl PartialOrd for $name {
             fn partial_cmp(&self, b: &Self) -> Option<Ordering> {
-                self.to_decimal().partial_cmp(&b.to_decimal())
+                self.fields().compare(b.fields())
             }
         }
 
@@ -376,7 +410,11 @@ macro_rules! interchange {
             type Output = Self;
 
             fn rem(self, b: Self) -> Self {
-                self.eval(b, Rounding::HalfEven, Context::rem).0
+                Self::result((
+                    Self::FORMAT.remainder(self.fields(), b.fields()),
+                    Status::EMPTY,
+                ))
+                .0
             }
         }
 
@@ -402,19 +440,19 @@ interchange! {
     name = Decimal32,
     storage = u32,
     exponent_bits = 8,
-    context = DECIMAL32,
+    digits = 7, emax = 96, context = DECIMAL32,
 }
 
 interchange! {
     name = Decimal64,
     storage = u64,
     exponent_bits = 10,
-    context = DECIMAL64,
+    digits = 16, emax = 384, context = DECIMAL64,
 }
 
 interchange! {
     name = Decimal128,
     storage = u128,
     exponent_bits = 14,
-    context = DECIMAL128,
+    digits = 34, emax = 6144, context = DECIMAL128,
 }

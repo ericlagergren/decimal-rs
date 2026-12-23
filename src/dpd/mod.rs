@@ -3,10 +3,13 @@
 //! Use [`Dpd`] when the original bits must survive a sign
 //! change. Decoding and re-encoding emits canonical declets.
 
+#[cfg(feature = "alloc")]
 use alloc::borrow::Cow;
 use core::ops;
 
-use crate::{Decimal, Decimal32, Decimal64, Decimal128, DecimalOperand};
+#[cfg(feature = "alloc")]
+use crate::Decimal;
+use crate::{Decimal32, Decimal64, Decimal128, DecimalOperand};
 
 mod encoding;
 
@@ -96,6 +99,10 @@ macro_rules! dpd {
         }
 
         impl DecimalOperand for Dpd<$t> {
+            fn bounded(&self) -> Option<crate::bid::Decoded> {
+                Some(self.decode().fields())
+            }
+            #[cfg(feature = "alloc")]
             fn as_decimal(&self) -> Cow<'_, Decimal> {
                 Cow::Owned(self.decode().to_decimal())
             }

@@ -211,3 +211,41 @@ fn fixed() {
     eprintln!("{n} cases");
     assert!(n > 0);
 }
+
+#[test]
+#[ignore = "requires generated mpmath data for representable inputs"]
+fn fixed_trig() {
+    use decimal::{DecimalMath, d32, d64, d128};
+
+    let mut n = 0;
+    for line in fs::read_to_string(env::var("FIXED_TRIG").unwrap())
+        .unwrap()
+        .lines()
+    {
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        macro_rules! check {
+            ($t:ty) => {{
+                let x = fields[2].parse::<$t>().unwrap();
+                let z = match fields[0] {
+                    "sin" => x.try_sin(),
+                    "cos" => x.try_cos(),
+                    "tan" => x.try_tan(),
+                    "atan" => x.try_atan(),
+                    "asin" => x.try_asin(),
+                    "acos" => x.try_acos(),
+                    _ => panic!(),
+                };
+                assert_eq!(z, Ok(fields[3].parse::<$t>().unwrap()), "{line}");
+            }};
+        }
+        match fields[1] {
+            "7" => check!(d32),
+            "16" => check!(d64),
+            "34" => check!(d128),
+            _ => panic!(),
+        }
+        n += 1;
+    }
+    assert!(n >= 960);
+    eprintln!("{n} fixed-width cases");
+}

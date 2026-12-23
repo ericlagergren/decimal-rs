@@ -1,0 +1,577 @@
+round,version,operation,iterations,nanoseconds
+0,baseline-9405,d32 add,262144,13483191
+0,baseline-9405,d64 add,262144,13885052
+0,baseline-9405,d64 generic add,262144,16213101
+0,baseline-9405,d64 mul,131072,10216246
+0,baseline-9405,d64 div,131072,13079167
+0,baseline-9405,d64 overflow,131072,15310848
+0,baseline-9405,d64 sqrt,65536,8200593
+0,baseline-9405,d64 generic sqrt,65536,9081382
+0,baseline-9405,d64 sin,512,10640672
+0,baseline-9405,d128 add,32768,16385572
+0,baseline-9405,d128 generic add,16384,8809418
+0,baseline-9405,d128 sqrt,8192,12401708
+0,baseline-9405,d128 fma,8192,12765891
+0,baseline-9405,DotNetDecimal add,256,11298401
+0,baseline-9405,Fixed64 add,8388608,9100100
+0,baseline-9405,Fixed96 div,65536,13743527
+0,baseline-9405,Fixed128 mul,65536,14500777
+0,baseline-9405,Fixed128 sqrt,4096,12717778
+0,decimal-rs,d32 add,524288,12377861
+0,decimal-rs,d64 add,524288,12776017
+0,decimal-rs,d64 generic add,524288,13716446
+0,decimal-rs,d64 mul,524288,13109733
+0,decimal-rs,d64 div,131072,8404553
+0,decimal-rs,d64 overflow,262144,16770757
+0,decimal-rs,d64 sqrt,262144,13820544
+0,decimal-rs,d64 generic sqrt,262144,13558606
+0,decimal-rs,d64 sin,512,8442931
+0,decimal-rs,d128 add,32768,12810910
+0,decimal-rs,d128 generic add,32768,12650907
+0,decimal-rs,d128 sqrt,16384,9852453
+0,decimal-rs,d128 fma,8192,10572938
+0,decimal-rs,DotNetDecimal add,32768,14196686
+0,decimal-rs,Fixed64 add,8388608,10967669
+0,decimal-rs,Fixed96 div,131072,12393975
+0,decimal-rs,Fixed128 mul,131072,11833984
+0,decimal-rs,Fixed128 sqrt,8192,9628583
+1,decimal-rs,d32 add,524288,17043822
+1,decimal-rs,d64 add,262144,10214604
+1,decimal-rs,d64 generic add,131072,9100951
+1,decimal-rs,d64 mul,262144,17672353
+1,decimal-rs,d64 div,262144,15999506
+1,decimal-rs,d64 overflow,262144,15029561
+1,decimal-rs,d64 sqrt,262144,14472304
+1,decimal-rs,d64 generic sqrt,262144,15060799
+1,decimal-rs,d64 sin,512,8708404
+1,decimal-rs,d128 add,32768,12097836
+1,decimal-rs,d128 generic add,32768,12644777
+1,decimal-rs,d128 sqrt,16384,10025226
+1,decimal-rs,d128 fma,8192,8461800
+1,decimal-rs,DotNetDecimal add,32768,11859714
+1,decimal-rs,Fixed64 add,8388608,9359523
+1,decimal-rs,Fixed96 div,262144,12814315
+1,decimal-rs,Fixed128 mul,131072,11462420
+1,decimal-rs,Fixed128 sqrt,8192,9566488
+1,baseline-9405,d32 add,262144,15720045
+1,baseline-9405,d64 add,131072,8096675
+1,baseline-9405,d64 generic add,262144,17032035
+1,baseline-9405,d64 mul,262144,18081168
+1,baseline-9405,d64 div,131072,13613379
+1,baseline-9405,d64 overflow,65536,8174753
+1,baseline-9405,d64 sqrt,65536,8660852
+1,baseline-9405,d64 generic sqrt,65536,9069224
+1,baseline-9405,d64 sin,512,10167452
+1,baseline-9405,d128 add,32768,15231948
+1,baseline-9405,d128 generic add,32768,16283387
+1,baseline-9405,d128 sqrt,8192,11955500
+1,baseline-9405,d128 fma,8192,12795927
+1,baseline-9405,DotNetDecimal add,1024,10399354
+1,baseline-9405,Fixed64 add,8388608,8740253
+1,baseline-9405,Fixed96 div,65536,14542000
+1,baseline-9405,Fixed128 mul,65536,15003242
+1,baseline-9405,Fixed128 sqrt,4096,12329657
+2,baseline-9405,d32 add,262144,14727162
+2,baseline-9405,d64 add,131072,8093110
+2,baseline-9405,d64 generic add,262144,18340103
+2,baseline-9405,d64 mul,262144,13057664
+2,baseline-9405,d64 div,131072,13395208
+2,baseline-9405,d64 overflow,131072,16808815
+2,baseline-9405,d64 sqrt,65536,9087581
+2,baseline-9405,d64 generic sqrt,65536,9552457
+2,baseline-9405,d64 sin,512,11082092
+2,baseline-9405,d128 add,32768,14128402
+2,baseline-9405,d128 generic add,32768,14633740
+2,baseline-9405,d128 sqrt,8192,11372453
+2,baseline-9405,d128 fma,4096,8510494
+2,baseline-9405,DotNetDecimal add,1024,11334516
+2,baseline-9405,Fixed64 add,8388608,9489803
+2,baseline-9405,Fixed96 div,65536,18771348
+2,baseline-9405,Fixed128 mul,65536,19043241
+2,baseline-9405,Fixed128 sqrt,4096,13143254
+2,decimal-rs,d32 add,524288,11821316
+2,decimal-rs,d64 add,524288,12344860
+2,decimal-rs,d64 generic add,524288,17364821
+2,decimal-rs,d64 mul,524288,11613630
+2,decimal-rs,d64 div,131072,8071737
+2,decimal-rs,d64 overflow,262144,15844990
+2,decimal-rs,d64 sqrt,262144,14497743
+2,decimal-rs,d64 generic sqrt,131072,8304040
+2,decimal-rs,d64 sin,512,8530514
+2,decimal-rs,d128 add,32768,12985825
+2,decimal-rs,d128 generic add,32768,14820493
+2,decimal-rs,d128 sqrt,16384,9907126
+2,decimal-rs,d128 fma,8192,8689405
+2,decimal-rs,DotNetDecimal add,32768,13550624
+2,decimal-rs,Fixed64 add,8388608,10685809
+2,decimal-rs,Fixed96 div,262144,13682654
+2,decimal-rs,Fixed128 mul,131072,11039577
+2,decimal-rs,Fixed128 sqrt,8192,10864602
+3,decimal-rs,d32 add,524288,21763909
+3,decimal-rs,d64 add,524288,15706871
+3,decimal-rs,d64 generic add,524288,13638227
+3,decimal-rs,d64 mul,524288,12283688
+3,decimal-rs,d64 div,262144,14871390
+3,decimal-rs,d64 overflow,262144,14716425
+3,decimal-rs,d64 sqrt,262144,13453596
+3,decimal-rs,d64 generic sqrt,262144,13639138
+3,decimal-rs,d64 sin,512,8630887
+3,decimal-rs,d128 add,32768,11702175
+3,decimal-rs,d128 generic add,32768,18573928
+3,decimal-rs,d128 sqrt,16384,12984513
+3,decimal-rs,d128 fma,8192,11142424
+3,decimal-rs,DotNetDecimal add,32768,13065537
+3,decimal-rs,Fixed64 add,8388608,8824581
+3,decimal-rs,Fixed96 div,262144,14033457
+3,decimal-rs,Fixed128 mul,131072,11993447
+3,decimal-rs,Fixed128 sqrt,8192,9464624
+3,baseline-9405,d32 add,262144,14317008
+3,baseline-9405,d64 add,262144,14490092
+3,baseline-9405,d64 generic add,262144,14964963
+3,baseline-9405,d64 mul,262144,13183016
+3,baseline-9405,d64 div,131072,13204117
+3,baseline-9405,d64 overflow,131072,14950290
+3,baseline-9405,d64 sqrt,131072,16716080
+3,baseline-9405,d64 generic sqrt,65536,8967392
+3,baseline-9405,d64 sin,512,10780314
+3,baseline-9405,d128 add,32768,15471779
+3,baseline-9405,d128 generic add,16384,8545023
+3,baseline-9405,d128 sqrt,8192,11718052
+3,baseline-9405,d128 fma,8192,14863679
+3,baseline-9405,DotNetDecimal add,1024,10370924
+3,baseline-9405,Fixed64 add,8388608,10497076
+3,baseline-9405,Fixed96 div,65536,14656075
+3,baseline-9405,Fixed128 mul,65536,15600283
+3,baseline-9405,Fixed128 sqrt,4096,13111659
+4,baseline-9405,d32 add,131072,9950839
+4,baseline-9405,d64 add,262144,15716529
+4,baseline-9405,d64 generic add,131072,8690012
+4,baseline-9405,d64 mul,262144,25013369
+4,baseline-9405,d64 div,131072,13276449
+4,baseline-9405,d64 overflow,131072,15657421
+4,baseline-9405,d64 sqrt,65536,8129245
+4,baseline-9405,d64 generic sqrt,65536,9625778
+4,baseline-9405,d64 sin,512,12011866
+4,baseline-9405,d128 add,16384,8511754
+4,baseline-9405,d128 generic add,16384,8977457
+4,baseline-9405,d128 sqrt,8192,12419383
+4,baseline-9405,d128 fma,8192,12881942
+4,baseline-9405,DotNetDecimal add,1024,10827465
+4,baseline-9405,Fixed64 add,8388608,8397370
+4,baseline-9405,Fixed96 div,65536,15146347
+4,baseline-9405,Fixed128 mul,65536,16852346
+4,baseline-9405,Fixed128 sqrt,4096,13402770
+4,decimal-rs,d32 add,262144,9986954
+4,decimal-rs,d64 add,524288,12864075
+4,decimal-rs,d64 generic add,262144,8443159
+4,decimal-rs,d64 mul,524288,13249188
+4,decimal-rs,d64 div,131072,8158228
+4,decimal-rs,d64 overflow,262144,14896499
+4,decimal-rs,d64 sqrt,262144,13255087
+4,decimal-rs,d64 generic sqrt,262144,16291018
+4,decimal-rs,d64 sin,512,9057313
+4,decimal-rs,d128 add,32768,96800011
+4,decimal-rs,d128 generic add,16384,12771334
+4,decimal-rs,d128 sqrt,512,23544628
+4,decimal-rs,d128 fma,2048,22672339
+4,decimal-rs,DotNetDecimal add,2048,48139443
+4,decimal-rs,Fixed64 add,2097152,85066226
+4,decimal-rs,Fixed96 div,262144,12063765
+4,decimal-rs,Fixed128 mul,131072,11006836
+4,decimal-rs,Fixed128 sqrt,8192,10122419
+5,decimal-rs,d32 add,524288,12439623
+5,decimal-rs,d64 add,524288,12233482
+5,decimal-rs,d64 generic add,524288,13282137
+5,decimal-rs,d64 mul,524288,10333728
+5,decimal-rs,d64 div,262144,15007527
+5,decimal-rs,d64 overflow,262144,15753526
+5,decimal-rs,d64 sqrt,131072,10621984
+5,decimal-rs,d64 generic sqrt,131072,8474597
+5,decimal-rs,d64 sin,512,8891067
+5,decimal-rs,d128 add,32768,13311703
+5,decimal-rs,d128 generic add,32768,14874636
+5,decimal-rs,d128 sqrt,16384,11209032
+5,decimal-rs,d128 fma,16384,15236975
+5,decimal-rs,DotNetDecimal add,32768,13330572
+5,decimal-rs,Fixed64 add,8388608,13938219
+5,decimal-rs,Fixed96 div,131072,15938185
+5,decimal-rs,Fixed128 mul,65536,10877401
+5,decimal-rs,Fixed128 sqrt,8192,10843430
+5,baseline-9405,d32 add,262144,14355070
+5,baseline-9405,d64 add,262144,15129150
+5,baseline-9405,d64 generic add,262144,16459002
+5,baseline-9405,d64 mul,262144,14094056
+5,baseline-9405,d64 div,131072,13942146
+5,baseline-9405,d64 overflow,131072,15983884
+5,baseline-9405,d64 sqrt,65536,9476753
+5,baseline-9405,d64 generic sqrt,65536,10282781
+5,baseline-9405,d64 sin,512,15769810
+5,baseline-9405,d128 add,16384,9634190
+5,baseline-9405,d128 generic add,16384,8599936
+5,baseline-9405,d128 sqrt,8192,12632455
+5,baseline-9405,d128 fma,8192,13797337
+5,baseline-9405,DotNetDecimal add,1024,11342163
+5,baseline-9405,Fixed64 add,8388608,8582630
+5,baseline-9405,Fixed96 div,32768,9329639
+5,baseline-9405,Fixed128 mul,65536,14558859
+5,baseline-9405,Fixed128 sqrt,4096,12484090
+6,baseline-9405,d32 add,262144,15210344
+6,baseline-9405,d64 add,262144,18273987
+6,baseline-9405,d64 generic add,131072,8019799
+6,baseline-9405,d64 mul,262144,15007657
+6,baseline-9405,d64 div,131072,13758658
+6,baseline-9405,d64 overflow,131072,14442703
+6,baseline-9405,d64 sqrt,65536,8542549
+6,baseline-9405,d64 generic sqrt,65536,9543824
+6,baseline-9405,d64 sin,512,11142241
+6,baseline-9405,d128 add,32768,16224137
+6,baseline-9405,d128 generic add,16384,8007801
+6,baseline-9405,d128 sqrt,8192,11093597
+6,baseline-9405,d128 fma,8192,12437651
+6,baseline-9405,DotNetDecimal add,1024,10715535
+6,baseline-9405,Fixed64 add,8388608,9009546
+6,baseline-9405,Fixed96 div,32768,8646777
+6,baseline-9405,Fixed128 mul,65536,15330626
+6,baseline-9405,Fixed128 sqrt,4096,13563383
+6,decimal-rs,d32 add,524288,13771587
+6,decimal-rs,d64 add,524288,12948132
+6,decimal-rs,d64 generic add,524288,16110525
+6,decimal-rs,d64 mul,524288,12263067
+6,decimal-rs,d64 div,131072,8238840
+6,decimal-rs,d64 overflow,131072,8572484
+6,decimal-rs,d64 sqrt,262144,13598126
+6,decimal-rs,d64 generic sqrt,262144,15071965
+6,decimal-rs,d64 sin,512,8743162
+6,decimal-rs,d128 add,32768,13369105
+6,decimal-rs,d128 generic add,32768,13006651
+6,decimal-rs,d128 sqrt,16384,9537584
+6,decimal-rs,d128 fma,16384,19724742
+6,decimal-rs,DotNetDecimal add,32768,14262450
+6,decimal-rs,Fixed64 add,8388608,13238712
+6,decimal-rs,Fixed96 div,262144,12551944
+6,decimal-rs,Fixed128 mul,131072,12166600
+6,decimal-rs,Fixed128 sqrt,8192,11627605
+7,decimal-rs,d32 add,524288,11691572
+7,decimal-rs,d64 add,524288,12089243
+7,decimal-rs,d64 generic add,524288,13979032
+7,decimal-rs,d64 mul,524288,10989022
+7,decimal-rs,d64 div,262144,15289265
+7,decimal-rs,d64 overflow,262144,14150094
+7,decimal-rs,d64 sqrt,262144,13113639
+7,decimal-rs,d64 generic sqrt,262144,13446164
+7,decimal-rs,d64 sin,512,8222970
+7,decimal-rs,d128 add,32768,11163768
+7,decimal-rs,d128 generic add,32768,11393177
+7,decimal-rs,d128 sqrt,16384,10047171
+7,decimal-rs,d128 fma,16384,15699497
+7,decimal-rs,DotNetDecimal add,32768,12160562
+7,decimal-rs,Fixed64 add,8388608,9189189
+7,decimal-rs,Fixed96 div,262144,13553267
+7,decimal-rs,Fixed128 mul,131072,11466968
+7,decimal-rs,Fixed128 sqrt,8192,11006308
+7,baseline-9405,d32 add,262144,13995529
+7,baseline-9405,d64 add,262144,14699478
+7,baseline-9405,d64 generic add,262144,15164004
+7,baseline-9405,d64 mul,262144,13207582
+7,baseline-9405,d64 div,131072,13182414
+7,baseline-9405,d64 overflow,131072,15406982
+7,baseline-9405,d64 sqrt,65536,8219715
+7,baseline-9405,d64 generic sqrt,16384,9074984
+7,baseline-9405,d64 sin,512,20135816
+7,baseline-9405,d128 add,16384,22280033
+7,baseline-9405,d128 generic add,16384,9721867
+7,baseline-9405,d128 sqrt,8192,13953855
+7,baseline-9405,d128 fma,8192,11618057
+7,baseline-9405,DotNetDecimal add,1024,10308978
+7,baseline-9405,Fixed64 add,8388608,8534324
+7,baseline-9405,Fixed96 div,65536,13891180
+7,baseline-9405,Fixed128 mul,32768,8783702
+7,baseline-9405,Fixed128 sqrt,4096,11752923
+8,baseline-9405,d32 add,262144,14586546
+8,baseline-9405,d64 add,262144,13737426
+8,baseline-9405,d64 generic add,262144,14678767
+8,baseline-9405,d64 mul,262144,13895828
+8,baseline-9405,d64 div,131072,15410357
+8,baseline-9405,d64 overflow,131072,14298910
+8,baseline-9405,d64 sqrt,65536,8357926
+8,baseline-9405,d64 generic sqrt,65536,9520381
+8,baseline-9405,d64 sin,512,9972448
+8,baseline-9405,d128 add,32768,14932871
+8,baseline-9405,d128 generic add,32768,14469088
+8,baseline-9405,d128 sqrt,8192,12575311
+8,baseline-9405,d128 fma,8192,12896829
+8,baseline-9405,DotNetDecimal add,1024,10401309
+8,baseline-9405,Fixed64 add,8388608,8882192
+8,baseline-9405,Fixed96 div,65536,14667970
+8,baseline-9405,Fixed128 mul,65536,16318658
+8,baseline-9405,Fixed128 sqrt,4096,14946523
+8,decimal-rs,d32 add,524288,11430884
+8,decimal-rs,d64 add,524288,14935818
+8,decimal-rs,d64 generic add,262144,8108767
+8,decimal-rs,d64 mul,524288,10626651
+8,decimal-rs,d64 div,262144,14662922
+8,decimal-rs,d64 overflow,262144,16374933
+8,decimal-rs,d64 sqrt,262144,13290018
+8,decimal-rs,d64 generic sqrt,262144,15874232
+8,decimal-rs,d64 sin,512,8120515
+8,decimal-rs,d128 add,32768,11868367
+8,decimal-rs,d128 generic add,16384,8164943
+8,decimal-rs,d128 sqrt,16384,10718441
+8,decimal-rs,d128 fma,4096,8579572
+8,decimal-rs,DotNetDecimal add,32768,11773613
+8,decimal-rs,Fixed64 add,8388608,10279003
+8,decimal-rs,Fixed96 div,262144,13907404
+8,decimal-rs,Fixed128 mul,131072,11604848
+8,decimal-rs,Fixed128 sqrt,8192,10859204
+9,decimal-rs,d32 add,524288,13016151
+9,decimal-rs,d64 add,524288,14734241
+9,decimal-rs,d64 generic add,262144,8091401
+9,decimal-rs,d64 mul,524288,14074229
+9,decimal-rs,d64 div,131072,8156890
+9,decimal-rs,d64 overflow,131072,43442037
+9,decimal-rs,d64 sqrt,262144,16715881
+9,decimal-rs,d64 generic sqrt,131072,8722449
+9,decimal-rs,d64 sin,512,9961852
+9,decimal-rs,d128 add,32768,11945805
+9,decimal-rs,d128 generic add,32768,11473047
+9,decimal-rs,d128 sqrt,16384,9867849
+9,decimal-rs,d128 fma,16384,15173247
+9,decimal-rs,DotNetDecimal add,32768,13122723
+9,decimal-rs,Fixed64 add,8388608,10795117
+9,decimal-rs,Fixed96 div,262144,13732369
+9,decimal-rs,Fixed128 mul,131072,12317049
+9,decimal-rs,Fixed128 sqrt,8192,10716327
+9,baseline-9405,d32 add,32768,33268594
+9,baseline-9405,d64 add,4096,16304947
+9,baseline-9405,d64 generic add,16384,53434098
+9,baseline-9405,d64 mul,262144,14781743
+9,baseline-9405,d64 div,131072,13304740
+9,baseline-9405,d64 overflow,131072,15832800
+9,baseline-9405,d64 sqrt,65536,8733126
+9,baseline-9405,d64 generic sqrt,65536,10334878
+9,baseline-9405,d64 sin,512,11017595
+9,baseline-9405,d128 add,16384,8166795
+9,baseline-9405,d128 generic add,16384,8413029
+9,baseline-9405,d128 sqrt,8192,11977273
+9,baseline-9405,d128 fma,8192,14616913
+9,baseline-9405,DotNetDecimal add,1024,10446928
+9,baseline-9405,Fixed64 add,8388608,10015203
+9,baseline-9405,Fixed96 div,32768,8043468
+9,baseline-9405,Fixed128 mul,65536,15825999
+9,baseline-9405,Fixed128 sqrt,4096,12548821
+10,baseline-9405,d32 add,131072,14060929
+10,baseline-9405,d64 add,131072,9342250
+10,baseline-9405,d64 generic add,32768,9132462
+10,baseline-9405,d64 mul,131072,12882944
+10,baseline-9405,d64 div,65536,9140464
+10,baseline-9405,d64 overflow,65536,10306685
+10,baseline-9405,d64 sqrt,65536,8384406
+10,baseline-9405,d64 generic sqrt,65536,9782950
+10,baseline-9405,d64 sin,512,10822198
+10,baseline-9405,d128 add,32768,15295544
+10,baseline-9405,d128 generic add,32768,16045764
+10,baseline-9405,d128 sqrt,8192,11310169
+10,baseline-9405,d128 fma,8192,12302938
+10,baseline-9405,DotNetDecimal add,1024,10682146
+10,baseline-9405,Fixed64 add,8388608,8960591
+10,baseline-9405,Fixed96 div,65536,14237536
+10,baseline-9405,Fixed128 mul,65536,15262193
+10,baseline-9405,Fixed128 sqrt,4096,12662964
+10,decimal-rs,d32 add,524288,12587711
+10,decimal-rs,d64 add,524288,12365624
+10,decimal-rs,d64 generic add,524288,14744205
+10,decimal-rs,d64 mul,524288,10562964
+10,decimal-rs,d64 div,262144,15069080
+10,decimal-rs,d64 overflow,131072,8031440
+10,decimal-rs,d64 sqrt,262144,13811129
+10,decimal-rs,d64 generic sqrt,131072,12707727
+10,decimal-rs,d64 sin,512,8805535
+10,decimal-rs,d128 add,32768,11302118
+10,decimal-rs,d128 generic add,32768,12250087
+10,decimal-rs,d128 sqrt,16384,10885806
+10,decimal-rs,d128 fma,16384,16840431
+10,decimal-rs,DotNetDecimal add,32768,12251378
+10,decimal-rs,Fixed64 add,8388608,9464817
+10,decimal-rs,Fixed96 div,262144,13003983
+10,decimal-rs,Fixed128 mul,131072,11517555
+10,decimal-rs,Fixed128 sqrt,8192,11773063
+11,decimal-rs,d32 add,524288,11700593
+11,decimal-rs,d64 add,524288,12324731
+11,decimal-rs,d64 generic add,524288,14068159
+11,decimal-rs,d64 mul,524288,11539688
+11,decimal-rs,d64 div,262144,15194020
+11,decimal-rs,d64 overflow,131072,9170940
+11,decimal-rs,d64 sqrt,262144,14101830
+11,decimal-rs,d64 generic sqrt,262144,19376553
+11,decimal-rs,d64 sin,512,8876663
+11,decimal-rs,d128 add,32768,12192621
+11,decimal-rs,d128 generic add,32768,13103053
+11,decimal-rs,d128 sqrt,16384,15483268
+11,decimal-rs,d128 fma,16384,20598148
+11,decimal-rs,DotNetDecimal add,32768,12521169
+11,decimal-rs,Fixed64 add,8388608,11712220
+11,decimal-rs,Fixed96 div,262144,12314065
+11,decimal-rs,Fixed128 mul,131072,11848107
+11,decimal-rs,Fixed128 sqrt,8192,11314947
+11,baseline-9405,d32 add,262144,13435828
+11,baseline-9405,d64 add,262144,13820583
+11,baseline-9405,d64 generic add,262144,14779751
+11,baseline-9405,d64 mul,262144,13408166
+11,baseline-9405,d64 div,131072,12626588
+11,baseline-9405,d64 overflow,131072,14449960
+11,baseline-9405,d64 sqrt,65536,8006151
+11,baseline-9405,d64 generic sqrt,65536,9206815
+11,baseline-9405,d64 sin,512,10184379
+11,baseline-9405,d128 add,32768,15141080
+11,baseline-9405,d128 generic add,32768,15345969
+11,baseline-9405,d128 sqrt,8192,11368078
+11,baseline-9405,d128 fma,8192,12161863
+11,baseline-9405,DotNetDecimal add,1024,10549655
+11,baseline-9405,Fixed64 add,8388608,9708277
+11,baseline-9405,Fixed96 div,65536,13849698
+11,baseline-9405,Fixed128 mul,65536,14546617
+11,baseline-9405,Fixed128 sqrt,4096,12749686
+12,baseline-9405,d32 add,262144,15097391
+12,baseline-9405,d64 add,262144,14236985
+12,baseline-9405,d64 generic add,131072,8382934
+12,baseline-9405,d64 mul,131072,8376323
+12,baseline-9405,d64 div,131072,15509358
+12,baseline-9405,d64 overflow,65536,9453509
+12,baseline-9405,d64 sqrt,65536,9589777
+12,baseline-9405,d64 generic sqrt,65536,9247116
+12,baseline-9405,d64 sin,512,11761345
+12,baseline-9405,d128 add,32768,15495758
+12,baseline-9405,d128 generic add,16384,8164592
+12,baseline-9405,d128 sqrt,8192,12004652
+12,baseline-9405,d128 fma,8192,12955088
+12,baseline-9405,DotNetDecimal add,1024,18137405
+12,baseline-9405,Fixed64 add,8388608,21716125
+12,baseline-9405,Fixed96 div,32768,8737800
+12,baseline-9405,Fixed128 mul,65536,15265627
+12,baseline-9405,Fixed128 sqrt,4096,12100413
+12,decimal-rs,d32 add,524288,12249259
+12,decimal-rs,d64 add,524288,11437496
+12,decimal-rs,d64 generic add,524288,13799071
+12,decimal-rs,d64 mul,524288,10838268
+12,decimal-rs,d64 div,262144,14559545
+12,decimal-rs,d64 overflow,262144,14504190
+12,decimal-rs,d64 sqrt,262144,13664877
+12,decimal-rs,d64 generic sqrt,262144,13552507
+12,decimal-rs,d64 sin,512,8116998
+12,decimal-rs,d128 add,32768,11212155
+12,decimal-rs,d128 generic add,32768,11137352
+12,decimal-rs,d128 sqrt,16384,9758720
+12,decimal-rs,d128 fma,16384,14928846
+12,decimal-rs,DotNetDecimal add,32768,11984176
+12,decimal-rs,Fixed64 add,8388608,9044656
+12,decimal-rs,Fixed96 div,262144,14125806
+12,decimal-rs,Fixed128 mul,131072,11148788
+12,decimal-rs,Fixed128 sqrt,8192,10280881
+13,decimal-rs,d32 add,524288,11567675
+13,decimal-rs,d64 add,524288,11585442
+13,decimal-rs,d64 generic add,524288,14274763
+13,decimal-rs,d64 mul,524288,11611701
+13,decimal-rs,d64 div,262144,15498660
+13,decimal-rs,d64 overflow,262144,15363605
+13,decimal-rs,d64 sqrt,262144,14174961
+13,decimal-rs,d64 generic sqrt,262144,14584333
+13,decimal-rs,d64 sin,512,8893977
+13,decimal-rs,d128 add,32768,11856213
+13,decimal-rs,d128 generic add,32768,14118516
+13,decimal-rs,d128 sqrt,16384,10239480
+13,decimal-rs,d128 fma,16384,16189298
+13,decimal-rs,DotNetDecimal add,32768,13499306
+13,decimal-rs,Fixed64 add,8388608,10888634
+13,decimal-rs,Fixed96 div,262144,13182055
+13,decimal-rs,Fixed128 mul,131072,11929334
+13,decimal-rs,Fixed128 sqrt,8192,9780302
+13,baseline-9405,d32 add,262144,14679957
+13,baseline-9405,d64 add,262144,15670481
+13,baseline-9405,d64 generic add,131072,10183264
+13,baseline-9405,d64 mul,262144,14117033
+13,baseline-9405,d64 div,131072,13788094
+13,baseline-9405,d64 overflow,131072,15437838
+13,baseline-9405,d64 sqrt,65536,9128013
+13,baseline-9405,d64 generic sqrt,65536,10053787
+13,baseline-9405,d64 sin,512,11562647
+13,baseline-9405,d128 add,32768,15097551
+13,baseline-9405,d128 generic add,32768,15386159
+13,baseline-9405,d128 sqrt,8192,12545938
+13,baseline-9405,d128 fma,8192,13431463
+13,baseline-9405,DotNetDecimal add,1024,10836626
+13,baseline-9405,Fixed64 add,8388608,9588782
+13,baseline-9405,Fixed96 div,65536,14621358
+13,baseline-9405,Fixed128 mul,65536,14562498
+13,baseline-9405,Fixed128 sqrt,4096,12303511
+14,baseline-9405,d32 add,262144,13974317
+14,baseline-9405,d64 add,262144,14800020
+14,baseline-9405,d64 generic add,262144,19396936
+14,baseline-9405,d64 mul,131072,8417584
+14,baseline-9405,d64 div,65536,8264072
+14,baseline-9405,d64 overflow,131072,19218384
+14,baseline-9405,d64 sqrt,65536,8985636
+14,baseline-9405,d64 generic sqrt,65536,9293564
+14,baseline-9405,d64 sin,512,11077360
+14,baseline-9405,d128 add,32768,15453552
+14,baseline-9405,d128 generic add,32768,13981908
+14,baseline-9405,d128 sqrt,8192,11260548
+14,baseline-9405,d128 fma,8192,12389861
+14,baseline-9405,DotNetDecimal add,1024,10301022
+14,baseline-9405,Fixed64 add,8388608,8486449
+14,baseline-9405,Fixed96 div,65536,13721433
+14,baseline-9405,Fixed128 mul,65536,14590933
+14,baseline-9405,Fixed128 sqrt,4096,12371785
+14,decimal-rs,d32 add,524288,11821289
+14,decimal-rs,d64 add,524288,12348479
+14,decimal-rs,d64 generic add,524288,13980186
+14,decimal-rs,d64 mul,524288,13573379
+14,decimal-rs,d64 div,262144,14317057
+14,decimal-rs,d64 overflow,262144,17074962
+14,decimal-rs,d64 sqrt,32768,8191741
+14,decimal-rs,d64 generic sqrt,65536,9534189
+14,decimal-rs,d64 sin,512,10301172
+14,decimal-rs,d128 add,32768,11073614
+14,decimal-rs,d128 generic add,32768,11726716
+14,decimal-rs,d128 sqrt,16384,9192259
+14,decimal-rs,d128 fma,16384,15207298
+14,decimal-rs,DotNetDecimal add,32768,11795441
+14,decimal-rs,Fixed64 add,8388608,9119670
+14,decimal-rs,Fixed96 div,262144,12901759
+14,decimal-rs,Fixed128 mul,131072,11760568
+14,decimal-rs,Fixed128 sqrt,8192,11935512
+15,decimal-rs,d32 add,524288,11690632
+15,decimal-rs,d64 add,524288,12420179
+15,decimal-rs,d64 generic add,524288,14528978
+15,decimal-rs,d64 mul,524288,11244484
+15,decimal-rs,d64 div,262144,17754113
+15,decimal-rs,d64 overflow,262144,16094504
+15,decimal-rs,d64 sqrt,262144,14110954
+15,decimal-rs,d64 generic sqrt,262144,14495768
+15,decimal-rs,d64 sin,512,8242739
+15,decimal-rs,d128 add,32768,11514584
+15,decimal-rs,d128 generic add,32768,12020412
+15,decimal-rs,d128 sqrt,16384,9541880
+15,decimal-rs,d128 fma,8192,8265484
+15,decimal-rs,DotNetDecimal add,32768,12591418
+15,decimal-rs,Fixed64 add,8388608,9471855
+15,decimal-rs,Fixed96 div,262144,12870903
+15,decimal-rs,Fixed128 mul,131072,11565140
+15,decimal-rs,Fixed128 sqrt,8192,9862477
+15,baseline-9405,d32 add,131072,9525816
+15,baseline-9405,d64 add,262144,14134740
+15,baseline-9405,d64 generic add,262144,14948775
+15,baseline-9405,d64 mul,262144,13784840
+15,baseline-9405,d64 div,131072,14141129
+15,baseline-9405,d64 overflow,131072,15533443
+15,baseline-9405,d64 sqrt,65536,9099800
+15,baseline-9405,d64 generic sqrt,65536,11262661
+15,baseline-9405,d64 sin,512,10895824
+15,baseline-9405,d128 add,32768,15826768
+15,baseline-9405,d128 generic add,32768,17498815
+15,baseline-9405,d128 sqrt,8192,11493732
+15,baseline-9405,d128 fma,8192,12618229
+15,baseline-9405,DotNetDecimal add,1024,10665656
+15,baseline-9405,Fixed64 add,8388608,9325472
+15,baseline-9405,Fixed96 div,32768,11229191
+15,baseline-9405,Fixed128 mul,65536,14757856
+15,baseline-9405,Fixed128 sqrt,4096,13512385

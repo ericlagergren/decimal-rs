@@ -1,0 +1,17 @@
+[workspace]
+
+[package]
+name = "noalloc"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+decimal = { path = "../..", default-features = false }
+
+[profile.release]
+panic = "abort"
+
+[features]
+# Run the same operations under a counting allocator on the host.
+count = ["decimal/alloc"]

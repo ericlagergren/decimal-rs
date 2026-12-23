@@ -2,8 +2,16 @@
 
 use core::{cmp::Ordering, fmt, ops, str::FromStr};
 
-use super::{rescale, rounded};
-use crate::{Context, ConversionError, Decimal, Rounding, Small};
+#[cfg(feature = "alloc")]
+use super::rescale;
+use crate::{
+    ConversionError, Kind, Rounding,
+    bid::Decoded,
+    bounded::{Value, Wide, ten},
+    literal,
+};
+#[cfg(feature = "alloc")]
+use crate::{Decimal, Small};
 
 /// A decimal with the four-word layout of `System.Decimal.GetBits`.
 ///
@@ -88,9 +96,40 @@ impl DotNetDecimal {
         self.0[3] >> 31 != 0
     }
 
+    /// Extract the signed magnitude and exponent without allocating.
+    pub(crate) const fn fields(self) -> Decoded {
+        Decoded::finite(
+            self.is_sign_negative(),
+            self.coefficient(),
+            -(self.scale() as i64),
+        )
+    }
+
+    /// Round directly from the exact intermediate. At most two candidate
+    /// scales can fit a 29-digit coefficient near the 96-bit boundary.
+    pub(crate) fn fit(v: Value, r: Option<Rounding>) -> Result<Self, ConversionError> {
+        let mut s = (-v.e).clamp(0, 28) as u8;
+        if !v.m.is_zero() {
+            let adj = v.adjusted();
+            if adj > 28 {
+                return Err(ConversionError::Range);
+            }
+            s = s.min((28 - adj).min(28) as u8);
+        }
+        for scale in (0..=s).rev() {
+            match v.scaled(scale, r) {
+                Ok(m) if m <= Self::MAX_COEFFICIENT => return Self::new(v.neg, m, scale),
+                Err(ConversionError::Inexact) => return Err(ConversionError::Inexact),
+                _ => {}
+            }
+        }
+        Err(ConversionError::Range)
+    }
+
+    #[cfg(feature = "alloc")]
     /// Find the finest fitting scale. Without a rounding mode require exact
     /// conversion.
-    fn fit(x: &Decimal, r: Option<Rounding>) -> Result<Self, ConversionError> {
+    fn from_decimal(x: &Decimal, r: Option<Rounding>) -> Result<Self, ConversionError> {
         if !x.is_finite() {
             return Err(ConversionError::NonFinite);
         }
@@ -108,6 +147,7 @@ impl DotNetDecimal {
         Err(ConversionError::Range)
     }
 
+    #[cfg(feature = "alloc")]
     /// Converts with a single rounding at the finest scale that fits.
     ///
     /// # Errors
@@ -115,7 +155,7 @@ impl DotNetDecimal {
     /// Returns [`ConversionError::NonFinite`] for special values or
     /// [`ConversionError::Range`] if no scale fits.
     pub fn round_from(x: &Decimal, r: Rounding) -> Result<Self, ConversionError> {
-        Self::fit(x, Some(r))
+        Self::from_decimal(x, Some(r))
     }
 
     /// Align the two scales before performing signed addition or subtraction.
@@ -132,13 +172,12 @@ impl DotNetDecimal {
         {
             return Self::new(z < 0, z.unsigned_abs(), s);
         }
-        let mut c = Context::UNLIMITED;
-        let z = if sub {
-            c.sub(&self, &b)
-        } else {
-            c.add(&self, &b)
-        };
-        Self::round_from(&z, Rounding::HalfEven)
+        let mut y = b.fields();
+        y.neg ^= sub;
+        Self::fit(
+            self.fields().wide().sum(y.wide(), false),
+            Some(Rounding::HalfEven),
+        )
     }
 
     /// Checked addition.
@@ -168,16 +207,17 @@ impl DotNetDecimal {
     /// Returns [`ConversionError::Range`] if the rounded product exceeds the
     /// coefficient range.
     pub fn checked_mul(self, b: Self) -> Result<Self, ConversionError> {
-        let m = Small(self.coefficient()).mul(&Small(b.coefficient()));
-        let neg = self.is_sign_negative() ^ b.is_sign_negative();
-        let s = self.scale() + b.scale();
-        if let Small(n) = m
-            && n <= Self::MAX_COEFFICIENT
-            && s <= 28
+        let scale = self.scale() + b.scale();
+        if scale <= 28
+            && let Some(m) = self.coefficient().checked_mul(b.coefficient())
+            && m <= Self::MAX_COEFFICIENT
         {
-            return Self::new(neg, n, s);
+            return Self::new(self.is_sign_negative() ^ b.is_sign_negative(), m, scale);
         }
-        Self::round_from(&Decimal::raw(neg, m, -i64::from(s)), Rounding::HalfEven)
+        Self::fit(
+            Value::product(self.fields(), b.fields()),
+            Some(Rounding::HalfEven),
+        )
     }
 
     /// Checked division. Trailing zeros stop at the preferred scale.
@@ -192,40 +232,22 @@ impl DotNetDecimal {
         }
         let neg = self.is_sign_negative() ^ b.is_sign_negative();
         let preferred = self.scale().saturating_sub(b.scale());
-        let a = Small(self.coefficient());
-        let d = Small(b.coefficient());
-        if let Some((Small(q), places)) = a.terminating(b.coefficient()) {
-            let scale = i32::from(self.scale()) - i32::from(b.scale()) + places as i32;
-            if (0..=28).contains(&scale) && q <= Self::MAX_COEFFICIENT {
-                return Self::new(neg, q, scale as u8);
-            }
+        let a = self.coefficient();
+        let d = b.coefficient();
+        if a == 0 {
+            return Self::new(neg, 0, preferred);
         }
-
-        // An order estimate is at most one digit high. A 96-bit integer
-        // has at most 29 decimal digits, so at most three scales need testing.
-        let order =
-            a.digits() as i32 - d.digits() as i32 + i32::from(b.scale()) - i32::from(self.scale());
-        let start = (29 - order).clamp(0, 28) as u8;
-        for s in (0..=start).rev() {
-            let k = i32::from(s) + i32::from(b.scale()) - i32::from(self.scale());
-            let q = rounded(
-                a.scale(k.max(0) as usize),
-                d.scale((-k).max(0) as usize),
-                neg,
-                Rounding::HalfEven,
-            );
-            if let Ok(mut m) = q
-                && m <= Self::MAX_COEFFICIENT
-            {
-                let mut scale = s;
-                while scale > preferred && m % 10 == 0 {
-                    m /= 10;
-                    scale -= 1;
-                }
-                return Self::new(neg, m, scale);
-            }
+        if self.scale() >= b.scale() && a.is_multiple_of(d) {
+            return Self::new(neg, a / d, preferred);
         }
-        Err(ConversionError::Range)
+        let v = Value::quotient(self.fields(), b.fields(), 30);
+        let q = Self::fit(v, Some(Rounding::HalfEven))?;
+        let (mut m, mut s) = (q.coefficient(), q.scale());
+        while s > preferred && m % 10 == 0 {
+            m /= 10;
+            s -= 1;
+        }
+        Self::new(neg, m, s)
     }
 
     /// Exact remainder.
@@ -237,11 +259,14 @@ impl DotNetDecimal {
         if b.coefficient() == 0 {
             return Err(ConversionError::DivisionByZero);
         }
-        let mut c = Context::UNLIMITED;
-        Self::try_from(&c.rem(&self, &b))
+        let scale = self.scale().max(b.scale());
+        let align = |x: Self| Wide::from(x.coefficient()) * ten((scale - x.scale()) as usize);
+        let m = align(self) % align(b);
+        Self::new(self.is_sign_negative(), m.wrapping_to(), scale)
     }
 }
 
+#[cfg(feature = "alloc")]
 impl From<DotNetDecimal> for Decimal {
     fn from(x: DotNetDecimal) -> Self {
         Self::raw(
@@ -252,11 +277,12 @@ impl From<DotNetDecimal> for Decimal {
     }
 }
 
+#[cfg(feature = "alloc")]
 impl TryFrom<&Decimal> for DotNetDecimal {
     type Error = ConversionError;
 
     fn try_from(x: &Decimal) -> Result<Self, ConversionError> {
-        Self::fit(x, None)
+        Self::from_decimal(x, None)
     }
 }
 
@@ -264,13 +290,17 @@ impl FromStr for DotNetDecimal {
     type Err = ConversionError;
 
     fn from_str(s: &str) -> Result<Self, ConversionError> {
-        Self::try_from(&s.parse::<Decimal>().map_err(|_| ConversionError::Invalid)?)
+        let (kind, v) = literal::parse(s).map_err(|_| ConversionError::Invalid)?;
+        if kind != Kind::Finite {
+            return Err(ConversionError::NonFinite);
+        }
+        Self::fit(v, None)
     }
 }
 
 impl fmt::Display for DotNetDecimal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        Decimal::from(*self).format_fixed(f)
+        literal::display(self.fields(), f, true)
     }
 }
 
@@ -290,9 +320,7 @@ impl PartialOrd for DotNetDecimal {
 
 impl Ord for DotNetDecimal {
     fn cmp(&self, b: &Self) -> Ordering {
-        Decimal::from(*self)
-            .partial_cmp(&Decimal::from(*b))
-            .unwrap_or(Ordering::Equal)
+        self.fields().compare(b.fields()).unwrap_or(Ordering::Equal)
     }
 }
 
