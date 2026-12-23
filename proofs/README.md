@@ -56,6 +56,11 @@ The budget is 29 or 39 decimal digits. A signed binary coefficient can
 still overflow at that scale. The retry bound below concerns capacity,
 leaving the choice of when to retry and the exactness error to be verified.
 
+The [Scaled256 harnesses](../src/fixed/scaled256.rs) check both directions
+between four arbitrary words and the four native byte arrays, preserving
+every signed scale. A compile-time size assertion checks the 36-byte stride
+on each target. The bytes within a word are private to the target.
+
 ### Numeric coefficient storage
 
 The [storage harness](../src/fixed/numeric.rs) takes arbitrary 256-bit
@@ -68,6 +73,15 @@ harness checks the full-width acceptance condition. The
 [regression test](../tests/numeric.rs) checks both endpoints and the
 minimal signed byte count for each of the 76 precisions. These arithmetic
 harnesses cover selected precisions, not every operation at every precision.
+
+[Numeric.lean](Numeric.lean) shows that every in-range rounded magnitude
+through 38 digits fits the signed compact kernel and that remainder stays
+within the dividend's precision. The Kani boundary harness compares the
+compact and wide precision checks on arbitrary i128 results at 1, 9, 18,
+19 and 38 digits and verifies signed and magnitude ordering on accepted inputs.
+For wider division the equal input scales cancel, leaving the output scale
+as the shift in [MixedScale.lean](MixedScale.lean). These arguments assume
+the shared kernels round correctly. Differential tests check their composition.
 
 ### Fixed256 fused addition
 

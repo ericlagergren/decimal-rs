@@ -61,6 +61,28 @@ fn exercise<T: DecimalMath + Display + FromStr + fmt::LowerExp + fmt::UpperExp>(
     let _ = black_box(a.same_quantum(&b));
     let _ = black_box(a.is_integer());
     let sample = [a, b];
+    let _ = black_box(sample.first().map(|x| x.try_polyval(&sample)));
+    let _ = black_box(
+        sample
+            .first()
+            .map(|x| x.try_polyval_with_derivative(&sample)),
+    );
+    let [ref lo, ref hi] = sample;
+    let _ = black_box(T::try_polyroot(
+        &[lo.clone(), lo.try_neg().unwrap_or_else(|_| lo.clone())],
+        lo.clone(),
+        hi.clone(),
+        2,
+    ));
+    let _ = black_box(T::try_integrate(
+        &sample,
+        lo.clone(),
+        decimal::Quadrature::Trapezoid,
+    ));
+    let _ = black_box(lo.try_interpolate(&(lo.clone(), hi.clone()), &(hi.clone(), lo.clone())));
+    let _ = black_box(lo.try_erf());
+    let _ = black_box(lo.try_gamma());
+    let _ = black_box(hi.try_erfc());
     let _ = black_box(T::try_mean(&sample));
     let _ = black_box(T::try_weighted_mean(&sample, &sample));
     let _ = black_box(T::try_norm_l1(&sample));
@@ -82,6 +104,9 @@ fn exercise<T: DecimalMath + Display + FromStr + fmt::LowerExp + fmt::UpperExp>(
     let _ = black_box(a.try_reduce());
     let _ = black_box(a.try_significand());
     let _ = black_box(a.try_to_ratio());
+    let _ = black_box(a.try_continued_fraction().map(|mut terms| terms.next()));
+    let _ = black_box(a.try_convergents().map(|mut pairs| pairs.next()));
+    let _ = black_box(a.try_limit_denominator(100));
     let _ = black_box(a.digits().next_back());
     let _ = black_box(a.digit_at(-1));
     let _ = black_box(a.fits_precision_scale(4, 2));

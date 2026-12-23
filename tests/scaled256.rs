@@ -88,3 +88,28 @@ fn mixed_quantum() -> Result<(), Error> {
     assert_eq!(D::try_from(&decimal::Decimal::from(y))?, y);
     Ok(())
 }
+
+#[test]
+fn dense_storage_preserves_each_word() {
+    const X: D = D::new([1, 2, 3, u64::MAX], i32::MAX);
+    const NEG: Result<D, Error> = X.checked_neg();
+    assert_eq!(size_of::<[D; 3]>(), 108);
+    assert_eq!(NEG.map(D::raw), Ok([u64::MAX, !2, !3, 0]));
+    assert_eq!(NEG.map(D::scale), Ok(i32::MAX));
+    assert_eq!(
+        format!("{X:?}"),
+        format!(
+            "Scaled256 {{ coefficient: {:?}, scale: {} }}",
+            Fixed256::<0>::from_raw(X.raw()),
+            i32::MAX
+        )
+    );
+    for bit in 0..256 {
+        let mut words = [0; 4];
+        words[bit / 64] = 1 << (bit % 64);
+        let x = D::new(words, i32::MIN);
+        assert_eq!(x.raw(), words);
+        assert_eq!(x.scale(), i32::MIN);
+        assert_eq!(x.is_sign_negative(), bit == 255);
+    }
+}
