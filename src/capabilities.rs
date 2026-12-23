@@ -626,6 +626,15 @@ macro_rules! fixed {
                 if x.neg && x.coeff != 0 {
                     return Err(ConversionError::NonFinite);
                 }
+                // Only the const-scale types have a predetermined output quantum.
+                $(
+                    if $s >= 0
+                        && let Some(m) = 10u128.checked_pow($s as u32)
+                            .and_then(|d| x.coeff.checked_mul(d))
+                    {
+                        return Self::rounded_root(m, mode);
+                    }
+                )?
                 Self::fit(x.wide().sqrt(40), Some(mode))
             }
 

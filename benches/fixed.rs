@@ -86,6 +86,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("Fixed32 div", || black_box(x).try_div(&black_box(y)));
     let x = Fixed64::<2>::from_raw(12345);
     measure("Fixed64 add", || black_box(x).try_add(&black_box(x)));
+    measure("Fixed64 cents sqrt", || black_box(x).try_sqrt());
+    let exact = Fixed64::<2>::from_raw(225);
+    measure("Fixed64 exact sqrt", || black_box(exact).try_sqrt());
+    let wide = Fixed128::<18>::from_raw(10i128.pow(18) + 1);
+    measure("Fixed128 compact sqrt", || black_box(wide).try_sqrt());
     let k = Fixed64::<-3>::from_raw(12345);
     measure("Fixed64 negative mul", || {
         black_box(k).try_mul(&black_box(k))

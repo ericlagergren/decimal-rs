@@ -392,7 +392,7 @@ macro_rules! math {
     };
     (ieee_root, $x:ident) => { Ok($x.sqrt()) };
     (context_root, $x:ident) => { math!(context, sqrt, $x) };
-    (fixed_root, $x:ident) => { math!(bounded, sqrt, $x) };
+    (fixed_root, $x:ident) => { crate::DecimalFixed::try_sqrt_round($x, Rounding::HalfEven) };
     (context, $op:ident $(, $arg:ident)*) => {{
         let mut ctx = Context::DEFAULT;
         Ok(ctx.$op($($arg),*))
