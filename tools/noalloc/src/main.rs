@@ -12,8 +12,8 @@ use core::{
 };
 
 use decimal::{
-    DecimalMath, DotNetDecimal, Dpd, Dpd32, Dpd64, Dpd128, Fixed64, Fixed96, Fixed128, d32, d64,
-    d128,
+    DecimalMath, DotNetDecimal, Dpd, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128,
+    d32, d64, d128,
 };
 
 #[cfg(not(feature = "count"))]
@@ -100,6 +100,7 @@ pub extern "C" fn exercise_decimals() {
     exercise::<Dpd32>();
     exercise::<Dpd64>();
     exercise::<Dpd128>();
+    exercise::<Fixed32<4>>();
     exercise::<Fixed64<2>>();
     exercise::<Fixed96<6>>();
     exercise::<Fixed128<18>>();
