@@ -9,6 +9,7 @@ use crate::{
     decompose::formats,
     elementary::{self, Output},
     interchange::Decoded,
+    number::extended_trig,
 };
 
 /// Near an exactly representable anchor, the sign of an omitted term
@@ -74,7 +75,7 @@ impl Limit {
 
 /// Unary operations sharing the fixed-point destination finish.
 macro_rules! unary {
-    ($($name:ident => $kernel:ident, $limit:ident;)+) => {$(
+    ($($name:ident => $kernel:ident $([$extended:expr])?, $limit:ident;)+) => {$(
         #[doc=concat!("Round the computed `",stringify!($kernel),"` approximation at the destination.")]
         /// The mode controls final rounding. This is not a certified interval bound.
         ///
@@ -88,7 +89,7 @@ macro_rules! unary {
                 && let Some(z)=Limit::$limit.near(v){
                 return Self::finish_math(z,mode);
             }
-            Self::finish_math(elementary::$kernel(x.into()),mode)
+            Self::finish_math(elementary::$kernel$(::<{ $extended }>)?(x.into()),mode)
         }
     )+};
 }
@@ -96,15 +97,15 @@ macro_rules! unary {
 /// General powers and arbitrary-base logarithms use the common guarded
 /// backend for all bounded numbers, including both IEEE encodings.
 macro_rules! methods {
-    (@fixed ieee)=>{};
-    (@fixed $kind:ident)=>{
+    (@fixed $t:ident ieee)=>{};
+    (@fixed $t:ident $kind:ident)=>{
         unary!(
             try_exp_round=>exp,Exp; try_exp2_round=>exp2,Exp;
             try_exp_m1_round=>exp_m1,Expm1; try_ln_round=>ln,Other;
             try_ln_1p_round=>ln_1p,Log1p; try_log2_round=>log2,Other;
             try_log10_round=>log10,Other;
-            try_sin_round=>sin,Smaller; try_cos_round=>cos,Cos;
-            try_tan_round=>tan,Larger; try_sin_pi_round=>sin_pi,Other;
+            try_sin_round=>sin[extended_trig!($t)],Smaller; try_cos_round=>cos[extended_trig!($t)],Cos;
+            try_tan_round=>tan[extended_trig!($t)],Larger; try_sin_pi_round=>sin_pi,Other;
             try_cos_pi_round=>cos_pi,Cos; try_asin_round=>asin,Larger;
             try_acos_round=>acos,Other; try_atan_round=>atan,Smaller;
             try_sinh_round=>sinh,Larger; try_cosh_round=>cosh,Cosh;
@@ -123,7 +124,7 @@ macro_rules! methods {
                 && v.adjusted() < -45 {
                 return Ok((self.try_sin_round(mode)?,self.try_cos_round(mode)?));
             }
-            let (s,c)=elementary::sin_cos(self.fields().into());
+            let (s,c)=elementary::sin_cos::<{ extended_trig!($t) }>(self.fields().into());
             Ok((Self::finish_math(s,mode)?,Self::finish_math(c,mode)?))
         }
         /// Round the computed polar angle in radians at the destination.
@@ -137,7 +138,7 @@ macro_rules! methods {
     };
     ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $kind:ident) => {
         impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
-            methods!(@fixed $kind);
+            methods!(@fixed $t $kind);
             /// Round the computed power at the destination.
             /// This is not a certified interval bound.
             ///

@@ -149,3 +149,81 @@ fn odd_width_sign_extension_and_arithmetic() -> Result<(), Error> {
     }
     Ok(())
 }
+
+/// Compare against the original wide kernels, including their error variants.
+fn compare_kernels<const P: i16, const S: i16>()
+where
+    (): decimal::NumericPrecision<P>,
+{
+    use decimal::{DecimalClassify, Rounding};
+    let limit = Numeric::<P, S>::MAX;
+    let mut values = vec![limit, Numeric::MIN, Numeric::ZERO];
+    for i in [
+        1,
+        2,
+        5,
+        8,
+        25,
+        50,
+        100,
+        101,
+        150,
+        199,
+        i128::MAX,
+        10i128.pow(37),
+    ] {
+        for n in [i, -i] {
+            if let Ok(x) = Numeric::from_i128(n) {
+                values.push(x);
+            }
+        }
+    }
+    let narrow = |z: Fixed256<S>| Numeric::<P, S>::from_raw(z.raw());
+    for (i, &a) in values.iter().enumerate() {
+        for (j, &b) in values.iter().enumerate() {
+            let c = values[(i + j) % values.len()];
+            let (x, y, z) = (a.into_fixed(), b.into_fixed(), c.into_fixed());
+            assert_eq!(a.cmp(&b), x.cmp(&y));
+            assert_eq!(a.total_cmp_abs(&b), x.total_cmp_abs(&y));
+            assert_eq!(a.checked_rem(b), x.checked_rem(y).and_then(narrow));
+            for r in [
+                Rounding::Down,
+                Rounding::Up,
+                Rounding::HalfUp,
+                Rounding::HalfDown,
+                HalfEven,
+                Rounding::Ceiling,
+                Rounding::Floor,
+                Rounding::ZeroFiveUp,
+            ] {
+                assert_eq!(a.checked_mul(b, r), x.checked_mul(y, r).and_then(narrow));
+                assert_eq!(
+                    a.checked_mul_add(b, c, r),
+                    x.checked_mul_add(y, z, r).and_then(narrow)
+                );
+                assert_eq!(
+                    a.checked_div(b, r),
+                    x.checked_div(y, r).and_then(narrow),
+                    "{P} {S} {x:?}/{y:?} {r:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn compact_and_wide_kernels() {
+    compare_kernels::<1, 0>();
+    compare_kernels::<9, 2>();
+    compare_kernels::<18, 2>();
+    compare_kernels::<19, -2>();
+    compare_kernels::<38, 2>();
+    compare_kernels::<38, 38>();
+    compare_kernels::<38, { i16::MAX }>();
+    compare_kernels::<38, { i16::MIN }>();
+    compare_kernels::<39, 2>();
+    compare_kernels::<76, 76>();
+    compare_kernels::<76, -76>();
+    compare_kernels::<76, { i16::MAX }>();
+    compare_kernels::<76, { i16::MIN }>();
+}

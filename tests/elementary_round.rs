@@ -85,3 +85,16 @@ fn binary_powers() -> Result<(), ConversionError> {
     }
     Ok(())
 }
+
+/// Runtime scales beyond the short table still use the extended reduction.
+#[cfg(feature = "alloc")]
+#[test]
+fn extended_reduction() -> Result<(), ConversionError> {
+    let x = Scaled128::new(7, -40_000);
+    assert_eq!(x.try_sin_round(HalfEven)?, x.try_sin()?);
+    assert_eq!(x.try_cos_round(HalfEven)?, x.try_cos()?);
+    assert_eq!(x.try_tan_round(HalfEven)?, x.try_tan()?);
+    assert_eq!(x.try_sin_cos_round(HalfEven)?, x.try_sin_cos()?);
+    assert!(x.try_sin_round(Floor)? <= x.try_sin_round(Ceiling)?);
+    Ok(())
+}
