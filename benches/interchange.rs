@@ -86,6 +86,18 @@ macro_rules! width {
                 black_box(x) / black_box(y),
                 black_box(p) / black_box(q)
             );
+            let ten = "10".parse::<$bid>()?;
+            let ten_dpd = "10".parse::<$dpd>()?;
+            compare!(
+                "div_exact",
+                black_box(x) / black_box(ten),
+                black_box(p) / black_box(ten_dpd)
+            );
+            compare!(
+                "div_reciprocal",
+                black_box(<$bid>::ONE) / black_box(x),
+                black_box(<$dpd>::ONE) / black_box(p)
+            );
             compare!(
                 "rem",
                 black_box(x) % black_box(y),
