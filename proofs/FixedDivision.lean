@@ -2,6 +2,8 @@ import Std
 
 namespace Decimal.FixedDivision
 
+set_option exponentiation.threshold 512
+
 -- The guard on each block of at most 19 decimal places accepts exactly
 -- the products that fit in the eight-word numerator.
 theorem expansion (m d : Nat) (hd : 0 < d) :
