@@ -1,114 +1,192 @@
-//! Inherent cube roots and Euclidean lengths for bounded numbers.
-use crate::{
-    Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64,
-    Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Rounding,
-    Scaled96, Scaled128, Scaled256, Status, decompose::formats, reduction::length,
-};
-/// Narrow coefficients need 40 digits, including a guard. A wide
-/// coefficient can occupy 77 places before its guard digit.
-macro_rules! root_methods {
-    (@cube ieee) => {
-        /// Real cube root, rounded once with ties to even.
-        pub const fn cbrt(self)->Self {
-            self.cbrt_round(Rounding::HalfEven).0
-        }
-        /// Real cube root with explicit rounding and IEEE conditions.
-        pub const fn cbrt_round(self,mode:Rounding)->(Self,Status) {
-            if self.is_nan(){return self.sqrt_round(mode);}
-            if self.is_infinite(){return (self,Status::EMPTY);}
-            Self::reduction_round(self.fields().wide().cbrt(Self::ROOT_PRECISION),mode)
-        }
-        /// Real cube root with the generic signature.
-        ///
-        /// # Errors
-        ///
-        /// IEEE diagnostics are returned in `Ok`.
-        pub const fn try_cbrt(&self)->Result<Self,ConversionError>{Ok(self.cbrt())}
-    };
-    (@cube $kind:ident) => {
-        /// Real cube root with explicit rounding.
-        ///
-        /// # Errors
-        ///
-        /// Rejects unrepresentable results.
-        pub const fn try_cbrt_round(&self,mode:Rounding)->Result<Self,ConversionError> {
-            let Some(x)=self.finite_value() else {return Err(ConversionError::NonFinite)};
-            Self::fit(x.cbrt(Self::ROOT_PRECISION),Some(mode))
-        }
-        /// Real cube root rounded once, ties to even.
-        ///
-        /// # Errors
-        ///
-        /// Rejects unrepresentable results.
-        pub const fn try_cbrt(&self)->Result<Self,ConversionError>{
-            self.try_cbrt_round(Rounding::HalfEven)
-        }
-    };
-    (@precision Fixed256) => {77};
-    (@precision Numeric) => {77};
-    (@precision Scaled256) => {77};
-    (@precision Bid256) => {77};
-    (@precision Dpd256) => {77};
-    (@precision $t:ident) => {40};
-    (@impl ieee, $name:ident,$round:ident,$checked:ident,$directed:ident,$($arg:ident),+) => {
-        /// Euclidean length, rounded once to nearest with ties to even.
-        pub const fn $name(self,$($arg:Self),+) -> Self {
-            self.$round($($arg,)+Rounding::HalfEven).0
-        }
-        /// Euclidean length with explicit rounding and IEEE conditions.
-        /// A signaling NaN takes precedence over infinity, then a quiet NaN.
-        pub const fn $round(self,$($arg:Self,)+mode:Rounding) -> (Self,Status) {
-            let mut xs:&[Self]=&[self,$($arg),+];
-            let mut infinite=false;
-            let mut quiet=None;
-            while let [v,rest @ ..]=xs {
-                if v.is_signaling(){return v.sqrt_round(mode);}
-                if v.is_infinite(){infinite=true;}
-                if v.is_nan() && quiet.is_none(){quiet=Some(*v);}
-                xs=rest;
-            }
-            if infinite{return (Self::INFINITY,Status::EMPTY);}
-            if let Some(x)=quiet{return x.sqrt_round(mode);}
-            let v=length(&[self.fields().wide(),$($arg.fields().wide()),+],Self::ROOT_PRECISION);
-            Self::reduction_round(v,mode)
-        }
-        /// Euclidean length with the generic signature.
-        ///
-        /// # Errors
-        ///
-        /// IEEE diagnostics are returned in `Ok`.
-        pub const fn $checked(&self,$($arg:&Self),+) -> Result<Self,ConversionError> {
-            Ok(self.$name($(*$arg),+))
-        }
-    };
-    (@impl $kind:ident,$name:ident,$round:ident,$checked:ident,$directed:ident,$($arg:ident),+) => {
-        /// Euclidean length rounded once, ties to even.
-        ///
-        /// # Errors
-        ///
-        /// Rejects an unrepresentable result.
-        pub const fn $checked(&self,$($arg:&Self),+) -> Result<Self,ConversionError> {
-            self.$directed($($arg,)+Rounding::HalfEven)
-        }
-        /// Euclidean length with explicit rounding.
-        ///
-        /// # Errors
-        ///
-        /// Rejects an unrepresentable result.
-        pub const fn $directed(&self,$($arg:&Self,)+mode:Rounding) -> Result<Self,ConversionError> {
-            let Some(x)=self.finite_value() else {return Err(ConversionError::NonFinite)};
-            $(let Some($arg)=$arg.finite_value() else {return Err(ConversionError::NonFinite)};)+
-            Self::fit(length(&[x,$($arg),+],Self::ROOT_PRECISION),Some(mode))
-        }
-    };
-    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $kind:ident) => {
-        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
-            /// Number of digits to retain before final rounding.
-            const ROOT_PRECISION:i64=root_methods!(@precision $t);
-            root_methods!(@cube $kind);
-            root_methods!(@impl $kind,hypot,hypot_round,try_hypot,try_hypot_round,y);
-            root_methods!(@impl $kind,hypot3,hypot3_round,try_hypot3,try_hypot3_round,y,z);
-        }
-    };
+//! Polynomial bisection with guarded sign tests.
+
+use core::cmp::Ordering;
+
+#[cfg(feature = "alloc")]
+use crate::{Context, Decimal, Status};
+use crate::{ConversionError, DecimalArithmetic, DecimalMean, Interval, IntervalEndpoint};
+
+/// Reason a polynomial root search stopped.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum RootStop {
+    /// An exact zero was established.
+    Exact,
+    /// No strictly interior midpoint was obtained in the current format.
+    Resolution,
+    /// The outward-rounded polynomial enclosure straddled or touched zero.
+    UncertainSign,
+    /// The requested number of midpoint evaluations was reached.
+    Limit,
 }
-formats!(root_methods);
+
+/// A closed bracket containing at least one real root. A nonsingleton
+/// result has opposite polynomial signs at its endpoints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub struct RootBracket<T> {
+    /// Left endpoint.
+    pub lower: T,
+    /// Right endpoint.
+    pub upper: T,
+    /// Number of midpoint evaluations, excluding endpoint checks.
+    pub iterations: u32,
+    /// Why the search stopped.
+    pub stop: RootStop,
+}
+
+/// Find a real root of a polynomial with coefficients in descending order.
+/// Supply a sign change or an exact endpoint root. Bisection need not
+/// detect interior roots of even multiplicity. No uniqueness is implied.
+/// Bounded formats use interval Horner evaluation, and arbitrary precision
+/// uses exact arithmetic subject to expansion limits.
+///
+/// ```
+/// use decimal::{DecimalPolynomialRoot, RootStop, d64};
+/// let c = [d64::ONE, d64::ZERO, "-2".parse()?];
+/// let r = d64::try_polyroot(&c, d64::ONE, "2".parse()?, 64)?;
+/// assert_ne!(r.stop, RootStop::Limit);
+/// assert!(r.lower < r.upper);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub trait DecimalPolynomialRoot: Sized {
+    /// Bisect until an exact root, a numerical limit or the iteration budget.
+    ///
+    /// # Errors
+    ///
+    /// Rejects empty inputs, nonfinite values, reversed or unbracketed
+    /// endpoints, unresolved endpoint signs and arithmetic range errors.
+    fn try_polyroot(
+        c: &[Self],
+        lower: Self,
+        upper: Self,
+        limit: u32,
+    ) -> Result<RootBracket<Self>, ConversionError>;
+}
+
+/// Construct a singleton only after establishing exact equality to zero.
+fn exact<T: Clone>(x: T, iterations: u32) -> RootBracket<T> {
+    RootBracket {
+        lower: x.clone(),
+        upper: x,
+        iterations,
+        stop: RootStop::Exact,
+    }
+}
+
+/// An uncertain sign must never discard either half of the bracket.
+fn bisect<T: DecimalArithmetic>(
+    c: &[T],
+    mut lower: T,
+    mut upper: T,
+    limit: u32,
+    sign: impl Fn(&T) -> Result<Option<Ordering>, ConversionError>,
+    mean: impl Fn(&[T]) -> Result<T, ConversionError>,
+) -> Result<RootBracket<T>, ConversionError> {
+    if c.is_empty() || lower > upper {
+        return Err(ConversionError::Invalid);
+    }
+    if !lower.is_finite() || !upper.is_finite() || c.iter().any(|a| !a.is_finite()) {
+        return Err(ConversionError::NonFinite);
+    }
+    let left = sign(&lower)?;
+    if left == Some(Ordering::Equal) {
+        return Ok(exact(lower, 0));
+    }
+    let right = sign(&upper)?;
+    if right == Some(Ordering::Equal) {
+        return Ok(exact(upper, 0));
+    }
+    if left.is_none() || right.is_none() {
+        return Err(ConversionError::Inexact);
+    }
+    if left == right {
+        return Err(ConversionError::Invalid);
+    }
+    let mut iterations = 0;
+    let stop = loop {
+        if iterations == limit {
+            break RootStop::Limit;
+        }
+        let mid = mean(&[lower.clone(), upper.clone()])?;
+        if mid <= lower || mid >= upper {
+            break RootStop::Resolution;
+        }
+        iterations += 1;
+        match sign(&mid)? {
+            Some(Ordering::Equal) => return Ok(exact(mid, iterations)),
+            None => break RootStop::UncertainSign,
+            side if side == left => lower = mid,
+            _ => upper = mid,
+        }
+    };
+    Ok(RootBracket {
+        lower,
+        upper,
+        iterations,
+        stop,
+    })
+}
+
+impl<T: IntervalEndpoint + DecimalMean> DecimalPolynomialRoot for T {
+    fn try_polyroot(
+        c: &[T],
+        lower: T,
+        upper: T,
+        limit: u32,
+    ) -> Result<RootBracket<T>, ConversionError> {
+        bisect(
+            c,
+            lower,
+            upper,
+            limit,
+            |x| {
+                let x = Interval::singleton(*x)?;
+                let Some((lead, tail)) = c.split_first() else {
+                    return Err(ConversionError::Invalid);
+                };
+                let mut y = Interval::singleton(*lead)?;
+                for a in tail {
+                    y = y.try_mul_add(x, Interval::singleton(*a)?)?;
+                }
+                Ok(if y.contains_zero() {
+                    y.is_singleton().then_some(Ordering::Equal)
+                } else if y.lower().is_sign_negative() {
+                    Some(Ordering::Less)
+                } else {
+                    Some(Ordering::Greater)
+                })
+            },
+            T::try_mean,
+        )
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl DecimalPolynomialRoot for Decimal {
+    fn try_polyroot(
+        c: &[Self],
+        lower: Self,
+        upper: Self,
+        limit: u32,
+    ) -> Result<RootBracket<Self>, ConversionError> {
+        bisect(
+            c,
+            lower,
+            upper,
+            limit,
+            |x| {
+                let mut cx = Context::UNLIMITED;
+                let v = cx.polyval(x, c);
+                if !v.is_finite()
+                    || cx.status().intersects(
+                        Status::INEXACT | Status::OVERFLOW | Status::INSUFFICIENT_STORAGE,
+                    )
+                {
+                    return Err(ConversionError::Range);
+                }
+                Ok(v.partial_cmp(&Self::ZERO))
+            },
+            Self::mean_exact,
+        )
+    }
+}

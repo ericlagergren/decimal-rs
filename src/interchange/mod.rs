@@ -548,11 +548,16 @@ macro_rules! numeric {
                 Self::result(Self::FORMAT.quantize(x, 0, mode))
             }
 
+            // Specialize before erasing the format. Even wide coefficients need at most 210 places.
+            const EXTENDED_TRIG: bool =
+                Self::EMAX + 210 > crate::elementary::constants::TURNS.len() as i64;
+
             /// Compute sine and cosine in radians with one reduction.
             /// Each result carries its own conditions, including
             /// [`Status::INSUFFICIENT_STORAGE`] if rounding was undecidable.
             pub fn sin_cos_round(self, mode: Rounding) -> ((Self, Status), (Self, Status)) {
-                let (s, c) = Self::MATH.sin_cos(self.fields().into(), mode);
+                let (s, c) =
+                    Self::MATH.sin_cos::<{ Self::EXTENDED_TRIG }>(self.fields().into(), mode);
                 (Self::math_result(s), Self::math_result(c))
             }
 

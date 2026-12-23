@@ -459,7 +459,12 @@ impl Format {
                 Exp::Tanh => self.beside(x, false, r),
             };
         }
-        if (e >= 2 && op == Exp::Tanh) || (e >= 3 && op == Exp::MinusOne && x.neg) {
+        if (e >= 2 && op == Exp::Tanh)
+            || (op == Exp::MinusOne
+                && x.neg
+                && x.magnitude(Word::finite(false, 3 * (self.p as u128 + 4), 0))
+                    .is_gt())
+        {
             return self.beside(Word::finite(x.neg, 1, 0), false, r);
         }
         // 2^6000000 already exceeds decimal256, and its reciprocal
@@ -537,7 +542,12 @@ impl Format {
     /// units of error for its fixed argument. Fewer than 64 terms
     /// survive. Bound the final absolute error of either component by
     /// 4096 units in this case. See trig_error for larger coefficients.
-    fn trig(self, x: Word, op: Trig, pi: bool, r: Rounding) -> Answer {
+    fn trig<const EXTENDED: bool, const HALF_TURNS: bool>(
+        self,
+        x: Word,
+        op: Trig,
+        r: Rounding,
+    ) -> Answer {
         if x.kind >= Kind::Quiet {
             return quiet(x);
         }
@@ -552,11 +562,11 @@ impl Format {
             };
         }
         let e = order(x);
-        if e < -(self.p as i64 / 2 + 3) && (!pi || op == Trig::Cos || e < -40) {
+        if e < -(self.p as i64 / 2 + 3) && (!HALF_TURNS || op == Trig::Cos || e < -40) {
             if op == Trig::Cos {
                 return self.beside(Word::finite(false, 1, 0), false, r);
             }
-            if !pi {
+            if !HALF_TURNS {
                 return self.beside(x, op == Trig::Tan, r);
             }
             // sin(πx) / 10^e differs from πx / 10^e by at most
@@ -574,7 +584,7 @@ impl Format {
                 r,
             );
         }
-        let (q, a) = if pi {
+        let (q, a) = if HALF_TURNS {
             if x.exp >= 0 {
                 return if op == Trig::Cos {
                     integer(x.exp == 0 && x.coeff.bit(0), 1)
@@ -601,15 +611,16 @@ impl Format {
             {
                 return (v.into(), Status::INEXACT | Status::ROUNDED);
             }
-            let Some(reduced) = elementary::radians(x.into()) else {
+            let Some(reduced) = elementary::radians::<EXTENDED>(x.into()) else {
                 return UNCERTAIN;
             };
             reduced
         };
         let answer = self.trig_component(x, op, r, q, a);
         #[cfg(feature = "alloc")]
-        if answer.1.contains(Status::INSUFFICIENT_STORAGE)
-            && !pi
+        if EXTENDED
+            && answer.1.contains(Status::INSUFFICIENT_STORAGE)
+            && !HALF_TURNS
             && !elementary::can_reduce(x.into())
             && let Some(pair) = elementary::Input::from(x).large(self.p)
         {
@@ -641,11 +652,11 @@ impl Format {
 
     /// Reuse the reduction, square and power series for both components.
     /// Tiny arguments need the separate one-sided rounding rules above.
-    pub(super) fn sin_cos(self, x: Word, r: Rounding) -> (Answer, Answer) {
+    pub(super) fn sin_cos<const EXTENDED: bool>(self, x: Word, r: Rounding) -> (Answer, Answer) {
         if x.kind != Kind::Finite || x.coeff.is_zero() || order(x) < -(self.p as i64 / 2 + 3) {
             return (
-                self.trig(x, Trig::Sin, false, r),
-                self.trig(x, Trig::Cos, false, r),
+                self.trig::<EXTENDED, false>(x, Trig::Sin, r),
+                self.trig::<EXTENDED, false>(x, Trig::Cos, r),
             );
         }
         if self.p <= 16
@@ -656,7 +667,7 @@ impl Format {
             let flags = Status::INEXACT | Status::ROUNDED;
             return ((s.into(), flags), (c.into(), flags));
         }
-        let Some((q, a)) = elementary::radians(x.into()) else {
+        let Some((q, a)) = elementary::radians::<EXTENDED>(x.into()) else {
             return (UNCERTAIN, UNCERTAIN);
         };
         let (sn, s, cn, c) = elementary::series(x.neg, q, a);
@@ -664,7 +675,8 @@ impl Format {
         let sin = self.decide(sn, Bounds::around(s, err), 0, r);
         let cos = self.decide(cn, Bounds::around(c, err), 0, r);
         #[cfg(feature = "alloc")]
-        if (sin.1 | cos.1).contains(Status::INSUFFICIENT_STORAGE)
+        if EXTENDED
+            && (sin.1 | cos.1).contains(Status::INSUFFICIENT_STORAGE)
             && !elementary::can_reduce(x.into())
             && let Some(pair) = elementary::Input::from(x).large(self.p)
         {
@@ -831,7 +843,7 @@ macro_rules! operations {
     };
     (@forward $group:ident) => {};
     ($(#[$meta:meta])* $group:ident {
-        $($(#[$doc:meta])* $method:ident => $kernel:ident($($arg:expr),*);)*
+        $($(#[$doc:meta])* $method:ident => $kernel:ident$(::<$ext:expr, $half:literal>)?($($arg:expr),*);)*
     }) => {
         $(#[$meta])*
         ///
@@ -854,7 +866,7 @@ macro_rules! operations {
                         /// Returns a quiet NaN with [`Status::INSUFFICIENT_STORAGE`]
                         /// if the working interval straddles a rounding boundary.
                         pub fn $method(self, mode: Rounding) -> (Self, Status) {
-                            Self::math_result(Self::MATH.$kernel(self.fields().into(), $($arg,)* mode))
+                            Self::math_result(Self::MATH.$kernel$(::<$ext, $half>)?(self.fields().into(), $($arg,)* mode))
                         }
                     )*
                 }
@@ -919,15 +931,15 @@ operations! {
     /// Angles are measured in radians except in the half-turn operations.
     DecimalTrigRound {
         /// Sine in radians.
-        sin_round => trig(Trig::Sin, false);
+        sin_round => trig::<{ Self::EXTENDED_TRIG }, false>(Trig::Sin);
         /// Cosine in radians.
-        cos_round => trig(Trig::Cos, false);
+        cos_round => trig::<{ Self::EXTENDED_TRIG }, false>(Trig::Cos);
         /// Tangent in radians.
-        tan_round => trig(Trig::Tan, false);
+        tan_round => trig::<{ Self::EXTENDED_TRIG }, false>(Trig::Tan);
         /// Sine in half turns with exact reduction of multiples of one half.
-        sin_pi_round => trig(Trig::Sin, true);
+        sin_pi_round => trig::<false, true>(Trig::Sin);
         /// Cosine in half turns with exact reduction of multiples of one half.
-        cos_pi_round => trig(Trig::Cos, true);
+        cos_pi_round => trig::<false, true>(Trig::Cos);
         /// Inverse sine in radians.
         asin_round => inverse(Inverse::Asin);
         /// Inverse cosine in radians.
