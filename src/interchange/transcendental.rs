@@ -17,6 +17,7 @@ use crate::{
         small::{self, Even},
         ten,
     },
+    number::radians,
 };
 
 /// One operation's result and conditions, before choosing BID or DPD.
@@ -34,12 +35,9 @@ fn large_answer(pair: &crate::math::Reduced, op: Trig, r: Rounding) -> Answer {
 /// The 160-digit window also admits 35 to 39 digit coefficients.
 /// For these, 2*pi * 2^128 * 10^-32 < 22 million workspace units.
 /// Wider inputs use 210 digits, leaving at least 140 after multiplication.
-fn trig_error(x: Word) -> Int {
-    Int::from(if (113..=128).contains(&x.coeff.bit_len()) {
-        1u32 << 25
-    } else {
-        4096
-    })
+const fn trig_error(x: Word) -> Int {
+    let n = x.coeff.bit_len();
+    word(if n >= 113 && n <= 128 { 1 << 25 } else { 4096 })
 }
 
 /// Exact integer of magnitude at most 6144, or a signed zero.
@@ -307,8 +305,8 @@ impl Format {
     }
 
     /// Round a small angle's sine or tangent, or the reciprocal tangent.
-    fn axis(self, neg: bool, offset: Offset, f: Even, inverse: bool, r: Rounding) -> Answer {
-        let v = Bounds::around(offset.odd(f), offset.error + word(4));
+    const fn axis(self, neg: bool, offset: Offset, f: Even, inverse: bool, r: Rounding) -> Answer {
+        let v = Bounds::around(offset.odd(f), offset.error.wrapping_add(word(4)));
         if inverse {
             self.decide(neg, UNIT.ratio(v), -offset.k, r)
         } else {
@@ -629,11 +627,12 @@ impl Format {
     /// units of error for its fixed argument. Fewer than 64 terms
     /// survive. Bound the final absolute error of either component by
     /// 4096 units in this case. See trig_error for larger coefficients.
-    fn trig<const EXTENDED: bool, const HALF_TURNS: bool>(
+    const fn component<const HALF_TURNS: bool>(
         self,
         x: Word,
         op: Trig,
         r: Rounding,
+        large: Option<Int>,
     ) -> Answer {
         if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
             return quiet(x);
@@ -642,19 +641,19 @@ impl Format {
             return INVALID;
         }
         if x.coeff.const_is_zero() {
-            return if op == Trig::Cos {
+            return if matches!(op, Trig::Cos) {
                 integer(false, 1)
             } else {
                 (x, Status::EMPTY)
             };
         }
         let e = order(x);
-        if e < -(self.p as i64 / 2 + 3) && (!HALF_TURNS || op == Trig::Cos || e < -40) {
-            if op == Trig::Cos {
+        if e < -(self.p as i64 / 2 + 3) && (!HALF_TURNS || matches!(op, Trig::Cos) || e < -40) {
+            if matches!(op, Trig::Cos) {
                 return self.beside(Word::finite(false, 1, 0), false, r);
             }
             if !HALF_TURNS {
-                return self.beside(x, op == Trig::Tan, r);
+                return self.beside(x, matches!(op, Trig::Tan), r);
             }
             // sin(πx) / 10^e differs from πx / 10^e by at most
             // (10π)^3 * 10^(2e) / 6. Preserve the relative correction
@@ -664,7 +663,7 @@ impl Format {
             return self.decide(
                 x.neg,
                 Bounds {
-                    lo: m.lo - delta.hi,
+                    lo: m.lo.wrapping_sub(delta.hi),
                     hi: m.hi,
                 },
                 e,
@@ -677,62 +676,83 @@ impl Format {
                 Trig::Tan => self.small_odd(x, Even::Tan, r),
                 Trig::Cos => {
                     let v = Even::Cos.at(fine_square(x));
-                    self.beside_one(small::one() - v, false, r)
+                    self.beside_one(small::one().wrapping_sub(v), false, r)
                 }
             };
         }
         let (q, a) = if HALF_TURNS {
             if x.exp >= 0 {
-                return if op == Trig::Cos {
-                    integer(x.exp == 0 && x.coeff.bit(0), 1)
+                return if matches!(op, Trig::Cos) {
+                    integer(x.exp == 0 && x.coeff.as_limbs()[0] & 1 != 0, 1)
                 } else {
                     integer(x.neg, 0)
                 };
             }
-            let twice = Bounds::decimal(x, 0).lo << 1usize;
-            let (n, fraction) = twice.div_rem(ONE);
-            let q = n.wrapping_to::<u8>() & 3;
+            let twice = Bounds::decimal(x, 0).lo.wrapping_shl(1);
+            let (n, fraction) = div_rem(twice, ONE);
+            let q = n.as_limbs()[0] as u8 & 3;
             if fraction.const_is_zero() {
-                return if op == Trig::Cos {
-                    integer(q == 2, u128::from(q % 2 == 0))
+                return if matches!(op, Trig::Cos) {
+                    integer(q == 2, (q & 1 == 0) as u128)
                 } else {
-                    integer(x.neg ^ (q == 3), u128::from(q % 2 != 0))
+                    integer(x.neg ^ (q == 3), (q & 1 != 0) as u128)
                 };
             }
-            let distance = fraction.min(ONE - fraction);
-            if distance < ten(112) {
+            let distance = elementary::nearer(fraction, ONE);
+            if lt(distance, ten(112)) {
                 let offset = elementary::turn_offset(distance);
-                return self.near_axis(x, op, r, q, fraction > distance, offset);
+                return self.near_axis(x, op, r, q, lt(distance, fraction), offset);
             }
-            (q, (fraction * PI) / (ONE << 1usize))
+            (q, quotient(product(fraction, PI), ONE.wrapping_shl(1)))
         } else {
             if self.p <= 16
-                && r == Rounding::HalfEven
+                && matches!(r, Rounding::HalfEven)
                 && let Some(small) = x.compact()
                 && let Some(v) = elementary::try_trig(op, small, self.p)
             {
-                return (v.into(), Status::INEXACT | Status::ROUNDED);
+                return (v.math_word(), Status(Status::INEXACT.0 | Status::ROUNDED.0));
             }
-            let Some(reduced) = elementary::radians::<EXTENDED>(x.into()) else {
+            let Some(reduced) = elementary::radians(x.elementary(), large) else {
                 return UNCERTAIN;
             };
             // A coefficient of up to 34 digits stays far enough from an axis.
             if self.p > 34
                 && elementary::near_axis(reduced.1)
-                && let Some(offset) = elementary::axis_offset(x.into())
+                && let Some(offset) = elementary::axis_offset(x.elementary())
             {
-                let far = reduced.1 > ONE;
+                let far = lt(ONE, reduced.1);
                 return self.near_axis(x, op, r, reduced.0, far, offset);
             }
             reduced
         };
-        let answer = self.trig_component(x, op, r, q, a);
-        #[cfg(feature = "alloc")]
-        if EXTENDED
-            && answer.1.contains(Status::INSUFFICIENT_STORAGE)
-            && !HALF_TURNS
-            && !elementary::can_reduce(x.into())
-            && let Some(pair) = elementary::Input::from(x).large(self.p)
+        self.trig_component(x, op, r, q, a)
+    }
+
+    /// Radians within the built-in reciprocal table.
+    const fn trig(self, x: Word, op: Trig, r: Rounding) -> Answer {
+        self.component::<false>(x, op, r, None)
+    }
+
+    /// Half-turns always have a finite decimal reduction.
+    const fn half_turn(self, x: Word, op: Trig, r: Rounding) -> Answer {
+        self.component::<true>(x, op, r, None)
+    }
+
+    /// The packed reciprocal and adaptive fallback serve decimal256 only.
+    #[cfg(feature = "alloc")]
+    fn extended_trig(self, x: Word, op: Trig, r: Rounding) -> Answer {
+        if !matches!(x.kind, Kind::Finite)
+            || x.coeff.const_is_zero()
+            || elementary::can_reduce(x.elementary())
+        {
+            return self.trig(x, op, r);
+        }
+        let Some(m) = crate::math::window::fixed(x.exp) else {
+            return UNCERTAIN;
+        };
+        let answer = self.component::<false>(x, op, r, Some(m));
+        if answer.1.contains(Status::INSUFFICIENT_STORAGE)
+            && let Some(pair) = x.elementary().large(self.p)
         {
             return large_answer(&pair, op, r);
         }
@@ -742,7 +762,15 @@ impl Format {
     /// Evaluate next to a multiple of a quarter turn. The flag selects the
     /// far end of quadrant q. One component is the sine of the offset.
     /// The other differs from one by at most half the squared offset.
-    fn near_axis(self, x: Word, op: Trig, r: Rounding, q: u8, far: bool, offset: Offset) -> Answer {
+    const fn near_axis(
+        self,
+        x: Word,
+        op: Trig,
+        r: Rounding,
+        q: u8,
+        far: bool,
+        offset: Offset,
+    ) -> Answer {
         let sn = x.neg ^ (q >= 2);
         let cn = q == 1 || q == 2;
         // Sine vanishes at the near end of even quadrants.
@@ -752,20 +780,20 @@ impl Format {
             Trig::Sin if sine => self.axis(sn, offset, Even::Sin, false, r),
             Trig::Cos if !sine => self.axis(cn, offset, Even::Sin, false, r),
             _ => {
-                let neg = if op == Trig::Sin { sn } else { cn };
+                let neg = if matches!(op, Trig::Sin) { sn } else { cn };
                 if offset.invisible(self.p) {
                     return self.beside(Word::finite(neg, 1, 0), false, r);
                 }
                 // An irrational square leaves no exact ties to resolve.
                 let v = Even::Cos.at(small::square(offset.a, offset.k));
-                let v = Bounds::around(v, Int::from(2 * small::ERROR));
+                let v = Bounds::around(v, word(2 * small::ERROR));
                 self.decide(neg, v, -small::EXTRA, r)
             }
         }
     }
 
     /// Evaluate one component with the fixed series and its rounding bounds.
-    fn trig_component(self, x: Word, op: Trig, r: Rounding, q: u8, a: Int) -> Answer {
+    const fn trig_component(self, x: Word, op: Trig, r: Rounding, q: u8, a: Int) -> Answer {
         let (sn, s, cn, c) = elementary::series(x.neg, q, a);
         let err = trig_error(x);
         let s = Bounds::around(s, err);
@@ -776,7 +804,7 @@ impl Format {
             Trig::Tan if c.lo.const_is_zero() => UNCERTAIN,
             Trig::Tan => {
                 let mut k = 0;
-                while c.lo < ONE / Int::from(10) {
+                while lt(c.lo, ten(127)) {
                     c = c.shift(1);
                     k += 1;
                 }
@@ -787,42 +815,60 @@ impl Format {
 
     /// Reuse the reduction, square and power series for both components.
     /// Tiny arguments need the separate one-sided rounding rules above.
-    pub(super) fn sin_cos<const EXTENDED: bool>(self, x: Word, r: Rounding) -> (Answer, Answer) {
+    const fn pair(self, x: Word, r: Rounding, large: Option<Int>) -> (Answer, Answer) {
         if !matches!(x.kind, Kind::Finite)
             || x.coeff.const_is_zero()
             || order(x) < -(self.p as i64 / 2 + 3)
         {
             return (
-                self.trig::<EXTENDED, false>(x, Trig::Sin, r),
-                self.trig::<EXTENDED, false>(x, Trig::Cos, r),
+                self.component::<false>(x, Trig::Sin, r, large),
+                self.component::<false>(x, Trig::Cos, r, large),
             );
         }
         if self.p <= 16
-            && r == Rounding::HalfEven
+            && matches!(r, Rounding::HalfEven)
             && let Some(small) = x.compact()
             && let Some((s, c)) = elementary::try_sin_cos(small, self.p)
         {
-            let flags = Status::INEXACT | Status::ROUNDED;
-            return ((s.into(), flags), (c.into(), flags));
+            let flags = Status(Status::INEXACT.0 | Status::ROUNDED.0);
+            return ((s.math_word(), flags), (c.math_word(), flags));
         }
-        let Some((q, a)) = elementary::radians::<EXTENDED>(x.into()) else {
+        let Some((q, a)) = elementary::radians(x.elementary(), large) else {
             return (UNCERTAIN, UNCERTAIN);
         };
         if order(x) < -16 || (self.p > 34 && elementary::near_axis(a)) {
             return (
-                self.trig::<EXTENDED, false>(x, Trig::Sin, r),
-                self.trig::<EXTENDED, false>(x, Trig::Cos, r),
+                self.component::<false>(x, Trig::Sin, r, large),
+                self.component::<false>(x, Trig::Cos, r, large),
             );
         }
         let (sn, s, cn, c) = elementary::series(x.neg, q, a);
         let err = trig_error(x);
         let sin = self.decide(sn, Bounds::around(s, err), 0, r);
         let cos = self.decide(cn, Bounds::around(c, err), 0, r);
-        #[cfg(feature = "alloc")]
-        if EXTENDED
-            && (sin.1 | cos.1).contains(Status::INSUFFICIENT_STORAGE)
-            && !elementary::can_reduce(x.into())
-            && let Some(pair) = elementary::Input::from(x).large(self.p)
+        (sin, cos)
+    }
+
+    /// Shared reduction inside the table.
+    const fn sin_cos(self, x: Word, r: Rounding) -> (Answer, Answer) {
+        self.pair(x, r, None)
+    }
+
+    /// Resolve both components using a single extended window.
+    #[cfg(feature = "alloc")]
+    fn extended_sin_cos(self, x: Word, r: Rounding) -> (Answer, Answer) {
+        if !matches!(x.kind, Kind::Finite)
+            || x.coeff.const_is_zero()
+            || elementary::can_reduce(x.elementary())
+        {
+            return self.sin_cos(x, r);
+        }
+        let Some(m) = crate::math::window::fixed(x.exp) else {
+            return (UNCERTAIN, UNCERTAIN);
+        };
+        let (sin, cos) = self.pair(x, r, Some(m));
+        if (sin.1 | cos.1).contains(Status::INSUFFICIENT_STORAGE)
+            && let Some(pair) = x.elementary().large(self.p)
         {
             return (
                 large_answer(&pair, Trig::Sin, r),
@@ -1024,9 +1070,40 @@ impl Format {
     }
 }
 
+/// Radian methods also expose a shared-reduction pair.
+macro_rules! rounded_radians {
+    ([$($q:ident)?] $trig:ident,$pair:ident) => {
+        /// Sine in radians with directed rounding and flags.
+        pub $($q)? fn sin_round(self,r:Rounding)->(Self,Status){
+            Self::math_result(Self::MATH.$trig(self.fields().math_word(),Trig::Sin,r))
+        }
+        /// Cosine in radians with directed rounding and flags.
+        pub $($q)? fn cos_round(self,r:Rounding)->(Self,Status){
+            Self::math_result(Self::MATH.$trig(self.fields().math_word(),Trig::Cos,r))
+        }
+        /// Tangent in radians with directed rounding and flags.
+        pub $($q)? fn tan_round(self,r:Rounding)->(Self,Status){
+            Self::math_result(Self::MATH.$trig(self.fields().math_word(),Trig::Tan,r))
+        }
+        /// Sine and cosine with individual status flags after one reduction.
+        pub $($q)? fn sin_cos_round(self,r:Rounding)->((Self,Status),(Self,Status)){
+            let (s,c)=Self::MATH.$pair(self.fields().math_word(),r);
+            (Self::math_result(s),Self::math_result(c))
+        }
+    };
+}
+
 /// Declare each group once for generic callers and all interchange word types.
 macro_rules! operations {
+    (@bind DecimalTrigRound,$t:ident)=>{radians!($t,rounded_radians);};
+    (@bind $group:ident,$t:ident)=>{};
     (@extra DecimalTrigRound) => {
+        /// Sine in radians.
+        fn sin_round(self, mode:Rounding)->(Self,Status);
+        /// Cosine in radians.
+        fn cos_round(self, mode:Rounding)->(Self,Status);
+        /// Tangent in radians.
+        fn tan_round(self, mode:Rounding)->(Self,Status);
         /// Polar angle of (x, self), in radians.
         fn atan2_round(self, x: impl crate::DecimalEncoding<Bits = Self::Bits>, mode: Rounding) -> (Self, Status);
         /// Sine and cosine, each with its own status.
@@ -1034,6 +1111,9 @@ macro_rules! operations {
     };
     (@extra $group:ident) => {};
     (@forward DecimalTrigRound) => {
+        fn sin_round(self,mode:Rounding)->(Self,Status){ self.sin_round(mode) }
+        fn cos_round(self,mode:Rounding)->(Self,Status){ self.cos_round(mode) }
+        fn tan_round(self,mode:Rounding)->(Self,Status){ self.tan_round(mode) }
         fn atan2_round(self, x: impl crate::DecimalEncoding<Bits = Self::Bits>, mode: Rounding) -> (Self, Status) {
             self.atan2_round(x, mode)
         }
@@ -1044,7 +1124,7 @@ macro_rules! operations {
     };
     (@forward $group:ident) => {};
     ($(#[$meta:meta])* $group:ident {
-        $($(#[$doc:meta])* [$($qual:ident)?] $method:ident => $kernel:ident$(::<$ext:expr, $half:literal>)?($($arg:expr),*);)*
+        $($(#[$doc:meta])* $method:ident => $kernel:ident($($arg:expr),*);)*
     }) => {
         $(#[$meta])*
         ///
@@ -1061,13 +1141,14 @@ macro_rules! operations {
         macro_rules! implement {
             ($t:ident) => {
                 impl super::$t {
+                    operations!(@bind $group,$t);
                     $(
                         $(#[$doc])*
                         ///
                         /// Returns a quiet NaN with [`Status::INSUFFICIENT_STORAGE`]
                         /// if the working interval straddles a rounding boundary.
-                        pub $($qual)? fn $method(self, mode: Rounding) -> (Self, Status) {
-                            Self::math_result(Self::MATH.$kernel$(::<$ext, $half>)?(self.fields().math_word(), $($arg,)* mode))
+                        pub const fn $method(self, mode: Rounding) -> (Self, Status) {
+                            Self::math_result(Self::MATH.$kernel(self.fields().math_word(), $($arg,)* mode))
                         }
                     )*
                 }
@@ -1111,19 +1192,19 @@ operations! {
     /// ```
     DecimalExpRound {
         /// Natural exponential with directed rounding and flags.
-        [const] exp_round => exp(Exp::Natural);
+        exp_round => exp(Exp::Natural);
         /// Two raised to this power with directed rounding and flags.
-        [const] exp2_round => exp(Exp::Binary);
+        exp2_round => exp(Exp::Binary);
         /// Natural exponential minus one, retaining cancellation near zero.
-        [const] exp_m1_round => exp(Exp::MinusOne);
+        exp_m1_round => exp(Exp::MinusOne);
         /// Natural logarithm with directed rounding and flags.
-        [const] ln_round => log(Log::Natural);
+        ln_round => log(Log::Natural);
         /// Natural logarithm of one plus this number.
-        [const] ln_1p_round => log(Log::PlusOne);
+        ln_1p_round => log(Log::PlusOne);
         /// Base-two logarithm with directed rounding and flags.
-        [const] log2_round => log(Log::Binary);
+        log2_round => log(Log::Binary);
         /// Base-ten logarithm with directed rounding and flags.
-        [const] log10_round => log(Log::Decimal);
+        log10_round => log(Log::Decimal);
     }
 }
 
@@ -1131,22 +1212,16 @@ operations! {
     /// IEEE trigonometric operations with explicit rounding and flags.
     /// Angles are measured in radians except in the half-turn operations.
     DecimalTrigRound {
-        /// Sine in radians.
-        [] sin_round => trig::<{ Self::EXTENDED_TRIG }, false>(Trig::Sin);
-        /// Cosine in radians.
-        [] cos_round => trig::<{ Self::EXTENDED_TRIG }, false>(Trig::Cos);
-        /// Tangent in radians.
-        [] tan_round => trig::<{ Self::EXTENDED_TRIG }, false>(Trig::Tan);
         /// Sine in half turns with exact reduction of multiples of one half.
-        [] sin_pi_round => trig::<false, true>(Trig::Sin);
+        sin_pi_round => half_turn(Trig::Sin);
         /// Cosine in half turns with exact reduction of multiples of one half.
-        [] cos_pi_round => trig::<false, true>(Trig::Cos);
+        cos_pi_round => half_turn(Trig::Cos);
         /// Inverse sine in radians.
-        [const] asin_round => inverse(Inverse::Asin);
+        asin_round => inverse(Inverse::Asin);
         /// Inverse cosine in radians.
-        [const] acos_round => inverse(Inverse::Acos);
+        acos_round => inverse(Inverse::Acos);
         /// Inverse tangent in radians.
-        [const] atan_round => inverse(Inverse::Atan);
+        atan_round => inverse(Inverse::Atan);
     }
 }
 
@@ -1154,16 +1229,16 @@ operations! {
     /// IEEE hyperbolic functions with explicit rounding and flags.
     DecimalHyperbolicRound {
         /// Hyperbolic sine.
-        [const] sinh_round => exp(Exp::Sinh);
+        sinh_round => exp(Exp::Sinh);
         /// Hyperbolic cosine.
-        [const] cosh_round => exp(Exp::Cosh);
+        cosh_round => exp(Exp::Cosh);
         /// Hyperbolic tangent.
-        [const] tanh_round => exp(Exp::Tanh);
+        tanh_round => exp(Exp::Tanh);
         /// Inverse hyperbolic sine.
-        [const] asinh_round => inverse(Inverse::Asinh);
+        asinh_round => inverse(Inverse::Asinh);
         /// Inverse hyperbolic cosine.
-        [const] acosh_round => inverse(Inverse::Acosh);
+        acosh_round => inverse(Inverse::Acosh);
         /// Inverse hyperbolic tangent. Both endpoints signal division by zero.
-        [const] atanh_round => inverse(Inverse::Atanh);
+        atanh_round => inverse(Inverse::Atanh);
     }
 }

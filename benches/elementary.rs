@@ -44,6 +44,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 black_box(y).try_atanh()
             });
             sample(concat!(stringify!($t), " sin"), || black_box(y).try_sin());
+            sample(concat!(stringify!($t), " sin_cos"), || {
+                black_box(x).try_sin_cos()
+            });
+            sample(concat!(stringify!($t), " tan"), || black_box(y).try_tan());
             sample(concat!(stringify!($t), " sin_pi"), || {
                 black_box(y).try_sin_pi()
             });

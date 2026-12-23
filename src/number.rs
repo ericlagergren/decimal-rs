@@ -443,38 +443,34 @@ pub(crate) fn extended(x: &impl DecimalOperand) -> Option<Value> {
     Some(v)
 }
 
-/// Decide at compile time whether radian arguments can exceed the short
-/// reduction table. Fixed and Numeric scales fit i16. Compact64 uses i8 and
-/// DotNetDecimal has nonnegative scale. Only the i32 scales need more.
-macro_rules! extended_trig {
-    (Scaled96) => {
-        true
+/// Only i32 scales and decimal256 can exceed the ordinary reduction
+/// table. Their alloc builds keep the full adaptive runtime reducer.
+macro_rules! radians {
+    (Scaled96, $emit:ident $($args:tt)*) => {radians!(@large $emit $($args)*);};
+    (Scaled128, $emit:ident $($args:tt)*) => {radians!(@large $emit $($args)*);};
+    (Scaled256, $emit:ident $($args:tt)*) => {radians!(@large $emit $($args)*);};
+    (Bid256, $emit:ident $($args:tt)*) => {radians!(@large $emit $($args)*);};
+    (Dpd256, $emit:ident $($args:tt)*) => {radians!(@large $emit $($args)*);};
+    (@large $emit:ident $($args:tt)*) => {
+        #[cfg(feature="alloc")]
+        $emit!([] extended_trig,extended_sin_cos $($args)*);
+        #[cfg(not(feature="alloc"))]
+        $emit!([const] trig,sin_cos $($args)*);
     };
-    (Scaled128) => {
-        true
+    ($t:ident, $emit:ident $($args:tt)*) => {
+        $emit!([const] trig,sin_cos $($args)*);
     };
-    (Scaled256) => {
-        true
-    };
-    ($t:ident) => {{
-        const {
-            assert!(32768 + 210 <= crate::elementary::constants::TURNS.len());
-        }
-        false
-    }};
 }
-pub(crate) use extended_trig;
+pub(crate) use radians;
+const _: () = assert!(32768 + 210 <= elementary::constants::TURNS.len());
 
 /// Resolve the backend and operand count at compile time. In particular,
 /// unary calls never construct or decode a placeholder second operand.
 macro_rules! math {
-    (@trig bounded, $t:ident, sin_cos, $x:ident) => {{
-        let (s, c) = elementary::sin_cos::<{ extended_trig!($t) }>($x.fields().into());
-        Ok((Self::finish_math(s,Rounding::HalfEven)?, Self::finish_math(c,Rounding::HalfEven)?))
-    }};
-    (@trig bounded, $t:ident, $op:ident, $x:ident) => {
-        Self::finish_math(elementary::$op::<{ extended_trig!($t) }>($x.fields().into()),Rounding::HalfEven)
-    };
+    (@trig bounded, $t:ident, sin, $x:ident) => { $x.try_sin() };
+    (@trig bounded, $t:ident, cos, $x:ident) => { $x.try_cos() };
+    (@trig bounded, $t:ident, tan, $x:ident) => { $x.try_tan() };
+    (@trig bounded, $t:ident, sin_cos, $x:ident) => { $x.try_sin_cos() };
     (@trig $backend:ident, $t:ident, $op:ident, $x:ident) => {
         math!($backend, $op, $x)
     };
