@@ -33,6 +33,7 @@ mod fast;
 mod fast_math;
 #[path = "../src/interchange/terms.rs"]
 mod interchange_terms;
+mod newton;
 #[path = "../src/interchange/reciprocal.rs"]
 mod reciprocal;
 mod reciprocal_math;

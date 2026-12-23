@@ -485,7 +485,8 @@ impl Context {
             c.clamp = false;
             let mut z = c.sqrt_with(x, self.rounding);
             if z.is_finite() && !z.is_zero() {
-                let add = (self.p - z.precision()).min((z.exp - self.etiny()) as usize);
+                let room = usize::try_from(z.exp - self.etiny()).unwrap_or(usize::MAX);
+                let add = (self.p - z.precision()).min(room);
                 z.coeff = z.coeff.scale(add);
                 z.exp -= add as i64;
             }

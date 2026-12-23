@@ -3,8 +3,8 @@
 use std::{hint::black_box, time::Instant};
 
 use decimal::{
-    DecimalArithmetic, DecimalRoots, DecimalTrig, DotNetDecimal, Fixed32, Fixed64, Fixed96,
-    Fixed128, Fixed256, Rounding, Scaled96, Scaled128, d32, d64, d128,
+    Compact64, DecimalArithmetic, DecimalRoots, DecimalTrig, DotNetDecimal, Fixed32, Fixed64,
+    Fixed96, Fixed128, Fixed256, Rounding, Scaled96, Scaled128, Scaled256, d32, d64, d128,
 };
 
 fn measure<T: core::fmt::Debug>(name: &str, mut f: impl FnMut() -> T) {
@@ -152,6 +152,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("DotNetDecimal add", || {
         black_box(a).checked_add(black_box(b))
     });
+    // Identical inputs and exact results across all four layouts.
+    macro_rules! compare {
+        ($ty:ty) => {{
+            let a = "123.46".parse::<$ty>()?;
+            let b = "2.00".parse::<$ty>()?;
+            measure(concat!(stringify!($ty), " common add"), || {
+                black_box(a).try_add(&black_box(b))
+            });
+            measure(concat!(stringify!($ty), " common mul"), || {
+                black_box(a).try_mul(&black_box(b))
+            });
+            measure(concat!(stringify!($ty), " common div"), || {
+                black_box(a).try_div(&black_box(b))
+            });
+            measure(concat!(stringify!($ty), " common fma"), || {
+                black_box(a).try_mul_add(&black_box(b), &black_box(a))
+            });
+        }};
+    }
+    compare!(Compact64);
+    compare!(Scaled96);
+    compare!(Fixed64<2>);
+    compare!(d64);
     let a = "123.450".parse::<Scaled96>()?;
     let b = "3.25".parse::<Scaled96>()?;
     measure("Scaled96 add", || black_box(a).try_add(&black_box(b)));
@@ -166,6 +189,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("Scaled128 mul", || black_box(a).try_mul(&black_box(b)));
     measure("Scaled128 div", || black_box(a).try_div(&black_box(b)));
     measure("Scaled128 fma", || {
+        black_box(a).try_mul_add(&black_box(b), &black_box(a))
+    });
+    measure("Scaled128 widening", || {
+        black_box(a).checked_widening_mul(black_box(a))
+    });
+    let a = Scaled256::new(Fixed256::<0>::MAX.raw(), 63);
+    let b = Scaled256::new(Fixed256::<0>::MIN.raw(), 71);
+    measure("Scaled256 add", || {
+        black_box(a).checked_add(black_box(Scaled256::from_i128(-1, 63)))
+    });
+    measure("Scaled256 mul", || black_box(a).try_mul(&black_box(b)));
+    measure("Scaled256 div", || black_box(a).try_div(&black_box(b)));
+    measure("Scaled256 fma", || {
         black_box(a).try_mul_add(&black_box(b), &black_box(a))
     });
     let a =

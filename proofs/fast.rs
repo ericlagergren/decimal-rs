@@ -135,25 +135,39 @@ verus! {
         assert(contract::round_view(f,v).shift == k);
     }
 
-    // An addition carry at Etop discards exactly one digit. Even the
-    // truncated coefficient, shifted back to Etop, cannot fit.
+    // An ordinary sum can have one excess digit at Etop. A compact
+    // fused product entering addition may have many more. In either
+    // case even the truncated coefficient cannot be folded back to Etop.
     pub(super) proof fn top_carry(f:Format,v:Value,r:Rounding,z:(Decoded,Status))
         requires contract::round_input(f,v), !v.tail, v.e == contract::top(f),
-            pow(10,f.p as nat) <= mag(v) < 2*pow(10,f.p as nat),
+            pow(10,f.p as nat) <= mag(v),
         ensures overflow(f,v.neg,r,z) == contract::round_result(f,v,r,z),
     {
         let p = f.p as nat;
         let limit = pow(10,p);
+        let low = pow(10,(p-1) as nat);
         limits();
         vstd::arithmetic::power::lemma_pow1(10);
-        lemma_pow_adds(10,p,1);
+        lemma_pow_adds(10,(p-1) as nat,1);
         if v.m.digits <= p {
             lemma_pow_increases(10,v.m.digits as nat,p);
-        } else if v.m.digits > p+1 {
-            lemma_pow_increases(10,p+1,(v.m.digits-1) as nat);
         }
-        assert(v.m.digits == p+1);
-        assert(contract::round_view(f,v).shift == 1);
-        assert(mag(v)/10*10 >= limit);
+        let k = (v.m.digits-p) as nat;
+        let d = pow(10,k);
+        lemma_pow_positive(10,k);
+        lemma_pow_adds(10,(p-1) as nat,k);
+        contract::round_cut(f,v);
+        assert(contract::round_view(f,v).shift == k);
+        let q = mag(v)/d;
+        lemma_fundamental_div_mod(mag(v),d);
+        assert(q >= low) by(nonlinear_arith)
+            requires d > 0, mag(v) >= low*d, mag(v) == d*q+mag(v)%d, mag(v)%d < d;
+        let view = contract::round_view(f,v);
+        let raw = q + if view.lost && contract::increment(r,v.neg,q,view.half) {1int} else {0int};
+        let coeff = if raw >= limit {limit/10} else {raw};
+        let n = if raw >= limit {k+1} else {k};
+        lemma_pow_increases(10,1,n);
+        assert(coeff*pow(10,n) >= limit) by(nonlinear_arith)
+            requires coeff >= low, 0 < low, low*10 == limit, pow(10,n) >= 10;
     }
 }

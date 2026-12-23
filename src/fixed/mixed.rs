@@ -48,7 +48,7 @@ fn ratio(a: Value, b: Value, out: i16, mode: Rounding) -> Result<Value, Conversi
 }
 
 /// The product of two signed 256-bit magnitudes is at most 2^510.
-fn product(a: Value, b: Value) -> Value {
+pub(super) fn product(a: Value, b: Value) -> Value {
     Value::new(a.neg ^ b.neg, a.m * b.m, a.e + b.e)
 }
 

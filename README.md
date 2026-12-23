@@ -19,6 +19,8 @@ The crate forbids unsafe code.
 | `Fixed256<S>` | 32 bytes | Signed 256-bit coefficient, scale S |
 | `Scaled96` | 16 bytes | Signed 96-bit coefficient, runtime i32 scale |
 | `Scaled128` | i128 + i32 (layout depends on target) | Signed 128-bit coefficient, runtime i32 scale |
+| `Scaled256` | 256 bits + i32 (target-dependent padding) | Signed 256-bit coefficient, runtime i32 scale |
+| `Compact64` | 8 | Signed 56-bit coefficient, runtime i8 scale |
 | `DotNetDecimal` | 16 bytes | Unsigned 96-bit coefficient, separate sign and scale 0 to 28 |
 
 Use `Fixed96<2>` for a twelve-byte integer number of cents. For data exchanged

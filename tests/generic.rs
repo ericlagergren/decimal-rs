@@ -2,13 +2,13 @@
 
 use core::{fmt::Debug, str::FromStr};
 
+use decimal::{
+    Compact64, ConversionError, DecimalArithmetic, DecimalConvert, DecimalExp, DecimalMath,
+    DecimalRoots, DecimalTrig, DotNetDecimal, Dpd, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96,
+    Fixed128, Fixed256, Scaled96, Scaled128, Scaled256, d32, d64, d128,
+};
 #[cfg(feature = "alloc")]
 use decimal::{Context, Decimal, Rounding, Status};
-use decimal::{
-    ConversionError, DecimalArithmetic, DecimalConvert, DecimalExp, DecimalMath, DecimalRoots,
-    DecimalTrig, DotNetDecimal, Dpd, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128,
-    Fixed256, Scaled96, Scaled128, d32, d64, d128,
-};
 
 fn arithmetic<T>()
 where
@@ -60,6 +60,8 @@ fn same_type_math() {
     arithmetic::<Fixed128<18>>();
     arithmetic::<Scaled96>();
     arithmetic::<Scaled128>();
+    arithmetic::<Compact64>();
+    arithmetic::<Scaled256>();
     arithmetic::<DotNetDecimal>();
 }
 

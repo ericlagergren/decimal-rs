@@ -218,6 +218,62 @@ fn main() {
     width!(Bid32, Dpd32, 7, 32);
     width!(Bid64, Dpd64, 16, 64);
     width!(Bid128, Dpd128, 34, 128);
+    fused128();
+}
+
+/// Compare the usual 34-digit inputs at a common quantum, at unit
+/// magnitude and across a carry. Cancellation removes 33 leading digits.
+fn fused128() {
+    for case in ["integer", "unit", "carry", "cancel", "distant", "short"] {
+        let mut rng = Stream(0xf0a128);
+        let mut bid = Vec::with_capacity(N);
+        let mut dpd = Vec::with_capacity(N);
+        let scale = match case {
+            "integer" => 0,
+            "carry" => 34,
+            "distant" => 35,
+            "short" => 2,
+            _ => 33,
+        };
+        for _ in 0..N {
+            let mut input = || {
+                let leading = if case == "short" { 100 } else { 10u128.pow(33) };
+                let random = (u128::from(rng.next()) << 64) | u128::from(rng.next());
+                let n = if case == "carry" {
+                    8 * leading + random % leading
+                } else {
+                    leading + random % (9 * leading)
+                };
+                format!("{n}e-{scale}").parse::<base::Bid128>().unwrap()
+            };
+            let x = input();
+            let (y, z) = if case == "cancel" {
+                ("1.000000000000000000000000000000001".parse().unwrap(), -x)
+            } else {
+                (input(), input())
+            };
+            bid.push((x.to_bits(), y.to_bits(), z.to_bits()));
+            dpd.push((x.to_dpd_bits(), y.to_dpd_bits(), z.to_dpd_bits()));
+        }
+        macro_rules! compare {
+            ($ty:ident, $src:ident) => {
+                pair(
+                    &format!("128,{case},{},fma", stringify!($ty)),
+                    &$src,
+                    |(x, y, z)| {
+                        let word = base::$ty::from_bits;
+                        word(x).mul_add(word(y), word(z)).to_bits()
+                    },
+                    |(x, y, z)| {
+                        let word = trial::$ty::from_bits;
+                        word(x).mul_add(word(y), word(z)).to_bits()
+                    },
+                );
+            };
+        }
+        compare!(Bid128, bid);
+        compare!(Dpd128, dpd);
+    }
 }
 
 #[cfg(test)]

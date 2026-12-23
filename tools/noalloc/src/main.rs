@@ -11,12 +11,12 @@ use core::{
     str::FromStr,
 };
 
+use decimal::{
+    Compact64, DecimalConvert, DecimalMath, DotNetDecimal, Dpd, Dpd32, Dpd64, Dpd128, Fixed32,
+    Fixed64, Fixed96, Fixed128, Fixed256, Scaled96, Scaled128, Scaled256, d32, d64, d128,
+};
 #[cfg(feature = "count")]
 use decimal::{DecimalArithmetic, DecimalRoots};
-use decimal::{
-    DecimalConvert, DecimalMath, DotNetDecimal, Dpd, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64,
-    Fixed96, Fixed128, Fixed256, Scaled96, Scaled128, d32, d64, d128,
-};
 
 #[cfg(not(feature = "count"))]
 #[panic_handler]
@@ -182,6 +182,8 @@ pub extern "C" fn exercise_decimals() {
     exercise::<Fixed128<18>>();
     exercise::<Scaled96>();
     exercise::<Scaled128>();
+    exercise::<Compact64>();
+    exercise::<Scaled256>();
     let mut sum = decimal::ExactSum::<d64>::new();
     let _ = black_box(sum.push(black_box(d64::ONE)));
     let _ = black_box(sum.finish_round(decimal::Rounding::HalfEven));

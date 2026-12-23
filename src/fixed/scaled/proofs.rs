@@ -51,14 +51,31 @@ fn runtime_fields() {
 fn runtime_candidate() {
     let preferred: i64 = kani::any();
     let adjusted: i64 = kani::any();
-    let digits = if kani::any() { 29 } else { 39 };
-    kani::assume(adjusted >= i64::MIN + 39);
-    let ceiling = preferred.max(i64::from(i32::MIN));
+    let compact: bool = kani::any();
+    let digits = if compact {
+        17
+    } else if kani::any() {
+        29
+    } else if kani::any() {
+        39
+    } else {
+        77
+    };
+    kani::assume(adjusted >= i64::MIN + 77);
+    let (min, max) = if compact {
+        (-128, 127)
+    } else {
+        (i32::MIN, i32::MAX)
+    };
+    let ceiling = preferred.max(i64::from(min));
     let valid = |s: i32| {
-        i64::from(s) <= ceiling && i128::from(adjusted) + i128::from(s) < i128::from(digits)
+        s >= min
+            && s <= max
+            && i64::from(s) <= ceiling
+            && i128::from(adjusted) + i128::from(s) < i128::from(digits)
     };
     let other: i32 = kani::any();
-    match candidate(preferred, adjusted, digits) {
+    match candidate(preferred, adjusted, digits, min, max) {
         Ok(s) => {
             assert!(valid(s));
             assert!(!valid(other) || other <= s);
@@ -68,4 +85,27 @@ fn runtime_candidate() {
             assert!(!valid(other));
         }
     }
+}
+
+/// Independently check packing in both directions and the asymmetric boundary.
+#[kani::proof]
+fn compact64_roundtrip() {
+    use super::Compact64;
+    let c: i128 = kani::any();
+    let s: i32 = kani::any();
+    let x = Compact64::new(c, s);
+    assert_eq!(
+        x.is_ok(),
+        (-(1i128 << 55)..(1i128 << 55)).contains(&c) && (-128..128).contains(&s)
+    );
+    if let Ok(x) = x {
+        assert_eq!((x.raw(), x.scale()), (c, s));
+        assert_eq!(x.checked_neg().is_err(), c == -(1i128 << 55));
+    }
+    let bits: u64 = kani::any();
+    let y = Compact64::from_bits(bits);
+    assert_eq!(
+        Compact64::new(y.raw(), y.scale()).map(Compact64::to_bits),
+        Ok(bits)
+    );
 }
