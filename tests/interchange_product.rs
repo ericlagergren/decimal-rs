@@ -83,3 +83,94 @@ fn product_rounding_and_flags() {
     check!(Bid128);
     check!(Dpd128);
 }
+
+/// Exact results retain their sign and quantum even when a coefficient
+/// is zero. Crossing either exponent boundary still needs full rounding.
+#[test]
+fn exact_product_words() {
+    macro_rules! check {
+        ($t:ty) => {{
+            let parse = |s: &str| s.parse::<$t>().unwrap();
+            let hi = <$t>::EMAX + 1 - <$t>::DIGITS as i64;
+            let lo = <$t>::EMIN + 1 - <$t>::DIGITS as i64;
+            for (x, y, expected, flags) in [
+                (
+                    parse("-9.97"),
+                    parse("8.93"),
+                    parse("-89.0321"),
+                    Status::EMPTY,
+                ),
+                (parse("-0.00"), parse("1.0"), parse("-0.000"), Status::EMPTY),
+                (parse("-0.0"), parse("-2.0"), parse("0.00"), Status::EMPTY),
+                (
+                    parse(&format!("3e{hi}")),
+                    parse("2"),
+                    parse(&format!("6e{hi}")),
+                    Status::EMPTY,
+                ),
+                (
+                    parse(&format!("1e{hi}")),
+                    parse("1e1"),
+                    parse(&format!("10e{hi}")),
+                    Status::CLAMPED,
+                ),
+                (
+                    parse(&format!("1e{lo}")),
+                    parse("-3"),
+                    parse(&format!("-3e{lo}")),
+                    Status::SUBNORMAL,
+                ),
+            ] {
+                for mode in [
+                    Rounding::HalfEven,
+                    Rounding::Down,
+                    Rounding::Up,
+                    Rounding::ZeroFiveUp,
+                ] {
+                    let (z, f) = x.mul_round(y, mode);
+                    assert_eq!(
+                        (z.to_bits(), f),
+                        (expected.to_bits(), flags),
+                        "{x} * {y} {mode:?}"
+                    );
+                }
+            }
+        }};
+    }
+    check!(Bid32);
+    check!(Dpd32);
+    check!(Bid64);
+    check!(Dpd64);
+    check!(Bid128);
+    check!(Dpd128);
+}
+
+/// At 2^64 the decimal128 kernel switches between a checked product and
+/// a guaranteed wide product. Check both operand orders and nearby carries.
+#[test]
+fn limb_boundary_products() {
+    macro_rules! check {
+        ($t:ty) => {{
+            let limb = 1u128 << 64;
+            for a in [limb - 1, limb, limb + 1] {
+                let x = a.to_string().parse::<$t>().unwrap();
+                for b in [0, 1, limb - 1, limb, limb + 1, <$t>::MAX_COEFFICIENT] {
+                    let y = b.to_string().parse::<$t>().unwrap();
+                    for (x, y) in [(x, y), (y, x)] {
+                        for mode in [Rounding::HalfEven, Rounding::Floor, Rounding::Ceiling] {
+                            let (z, f) = x.mul_round(y, mode);
+                            let (want, flags) = x.mul_add_round(y, <$t>::ZERO, mode);
+                            assert_eq!(
+                                (z.to_bits(), f),
+                                (want.to_bits(), flags),
+                                "{x} * {y} {mode:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }};
+    }
+    check!(Bid128);
+    check!(Dpd128);
+}

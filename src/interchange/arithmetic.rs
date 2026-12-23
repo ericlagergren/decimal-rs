@@ -106,11 +106,21 @@ impl Format {
         self.round_sum(a, b, floor, r)
     }
 
-    /// Compute an optional fused sum before applying the single rounding.
-    #[inline]
+    /// Inline the exact product guard into each format so the precision,
+    /// exponent bounds and presence of a fused addend are constants.
+    #[inline(always)]
     pub(super) fn product(self, a: Word, b: Word, c: Option<Word>, r: Rounding) -> (Word, Status) {
         if c.is_none() && a.kind == Kind::Finite && b.kind == Kind::Finite {
-            let small = a.coeff.checked_mul(b.coeff);
+            // In decimal32 and decimal64 both coefficients fit in u64.
+            // Conversely, two coefficients at least 2^64 always overflow
+            // u128. Skip the checked multiply in both cases.
+            let small = if self.p <= 16 {
+                Some(a.coeff * b.coeff)
+            } else if a.coeff > u128::from(u64::MAX) && b.coeff > u128::from(u64::MAX) {
+                None
+            } else {
+                a.coeff.checked_mul(b.coeff)
+            };
             let e = a.exp + b.exp;
             let neg = a.neg ^ b.neg;
             if let Some(m) = small
@@ -120,14 +130,27 @@ impl Format {
             {
                 return (Word::finite(neg, m, e), Status::EMPTY);
             }
-            if let Some(z) = self.reduce_product(a, b, small, r) {
-                return z;
-            }
-            if let Some(m) = small {
-                return self.round_exact(neg, m, e, r);
-            }
-            return self.round_product(a, b, None, r);
+            return self.finish_product(a, b, small, r);
         }
+        self.special_or_fused(a, b, c, r)
+    }
+
+    /// Round a finite, non-fused product that exceeded the fast path's
+    /// coefficient or exponent bounds. Keep its wide temporaries out of
+    /// the caller's stack frame.
+    #[inline(never)]
+    fn finish_product(self, a: Word, b: Word, small: Option<u128>, r: Rounding) -> (Word, Status) {
+        if let Some(z) = self.reduce_product(a, b, small, r) {
+            return z;
+        }
+        if let Some(m) = small {
+            return self.round_exact(a.neg ^ b.neg, m, a.exp + b.exp, r);
+        }
+        self.round_product(a, b, None, r)
+    }
+
+    /// Preserve special-value handling and the single rounding of FMA.
+    fn special_or_fused(self, a: Word, b: Word, c: Option<Word>, r: Rounding) -> (Word, Status) {
         let inf = a.kind == Kind::Infinite || b.kind == Kind::Infinite;
         if inf
             && ((a.kind == Kind::Finite && a.coeff == 0)

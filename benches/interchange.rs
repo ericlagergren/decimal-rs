@@ -129,6 +129,15 @@ macro_rules! width {
             paired(&format!("{bits},{case},sin"), bid, dpd);
         }
 
+        // Both inputs have at most three digits. Even decimal32
+        // represents their product exactly with the input quantum sum.
+        let (x, y) = ("-9.97".parse::<$bid>()?, "8.93".parse::<$bid>()?);
+        let (p, q) = ("-9.97".parse::<$dpd>()?, "8.93".parse::<$dpd>()?);
+        let bid = || black_box(x) * black_box(y);
+        let dpd = || black_box(p) * black_box(q);
+        assert_eq!(bid().to_bits(), dpd().to_bid_bits());
+        paired(&format!("{bits},three_digit,mul_exact"), bid, dpd);
+
         // Use all nines to exercise a large leading digit and every
         // declet, including the split at 18 digits in decimal128.
         let all_nines = <$bid>::MAX_COEFFICIENT.to_string();
