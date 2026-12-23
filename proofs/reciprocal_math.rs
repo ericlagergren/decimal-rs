@@ -109,6 +109,30 @@ verus! {
         lemma_u128_shr_is_div(a,k as u128);
     }
 
+    // The common first shift is safe even for the larger divisor.
+    pub(super) proof fn full_shift(lo:u128,hi:u128,k:usize)
+        requires k == 109 || k == 112,
+            500*((hi*double()+lo) / (pow2(k as nat) as int)) < double(),
+        ensures ({
+            let h = (lo >> 109) + (hi << 19);
+            let q = (hi*double()+lo) / (pow2(k as nat) as int);
+            0 <= h < double() && (if k == 112 { h / (pow2(3) as int) } else { h }) == q
+        }),
+    {
+        reveal(vstd::arithmetic::power::pow);
+        assert(pow2(109) == 649037107316853453566312041152512nat) by(compute_only);
+        assert(pow2(112) == 5192296858534827628530496329220096nat) by(compute_only);
+        assert(pow2(3) == 8nat) by(compute_only);
+        let m = hi*double()+lo;
+        let x = pow2(109) as int;
+        vstd::arithmetic::div_mod::lemma_div_pos_is_pos(m,x);
+        if k == 112 {
+            vstd::arithmetic::div_mod::lemma_div_denominator(m,x,8);
+            lemma_fundamental_div_mod(m/x,8);
+        }
+        join(lo,hi,109);
+    }
+
     pub(super) proof fn join(lo:u128,hi:u128,k:usize)
         requires 0 < k < 128,
             (hi*double()+lo) / (pow2(k as nat) as int) < double(),
