@@ -124,11 +124,18 @@ pub extern "C" fn exercise_decimals() {
         };
 
         let s = StrDeserializer::<Error>::new(black_box("-123.4500"));
+        let _ = black_box(decimal::deserialize_exact::<_, d64>(s));
         let _ = black_box(d64::deserialize(s));
         let _ = black_box(Dpd64::deserialize(s));
         let _ = black_box(Fixed96::<4>::deserialize(s));
         let _ = black_box(DotNetDecimal::deserialize(s));
     }
+    let _ = black_box(d64::parse_exact(black_box("123.4500")));
+    let _ = black_box(Dpd128::parse_quantum(black_box("0e-9000")));
+    let _ = black_box(Dpd32::parse_round(
+        black_box("-1.23456789"),
+        decimal::Rounding::Floor,
+    ));
     let x = black_box(d64::ONE);
     let y = black_box(Dpd64::ONE);
     let _ = black_box((x + y, y - x, x * y, y / x, x % y));
@@ -148,6 +155,11 @@ pub extern "C" fn exercise_decimals() {
     exercise::<Fixed64<2>>();
     exercise::<Fixed96<6>>();
     exercise::<Fixed256<60>>();
+    let a = black_box(Fixed256::<4>::from_i128(12300));
+    let b = black_box(Fixed256::<3>::from_i128(1004));
+    let _ = black_box(a.checked_mul_div_to::<3, 4, 2>(b, a, decimal::Rounding::HalfEven));
+    let _ = black_box(a.checked_mul_to::<3, 2>(b, decimal::Rounding::HalfEven));
+    let _ = black_box(a.rescale_exact::<2>());
     exercise::<Fixed128<18>>();
     exercise::<Scaled96>();
     exercise::<Scaled128>();

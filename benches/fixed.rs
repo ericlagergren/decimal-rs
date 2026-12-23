@@ -84,6 +84,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("Fixed256 fma", || {
         black_box(a).try_mul_add(&black_box(b), &black_box(a))
     });
+    let cost = Fixed64::<2>::from_raw(12345);
+    let qty = Fixed64::<2>::from_raw(325);
+    measure("Fixed64 cents fma", || {
+        black_box(cost).try_mul_add(&black_box(qty), &black_box(cost))
+    });
+    let big = Fixed128::<2>::from_raw(i128::MAX);
+    let credit = Fixed128::<2>::from_raw(i128::MIN);
+    measure("Fixed128 cancelling fma", || {
+        black_box(big).try_mul_add(&black_box(Fixed128::from_raw(200)), &black_box(credit))
+    });
+    let large = Fixed128::<38>::from_raw(i128::MIN);
+    let high = Fixed128::<38>::from_raw(i128::MAX);
+    measure("Fixed128 wide fma", || {
+        black_box(large).try_mul_add(&black_box(high), &black_box(high))
+    });
     let x = Fixed32::<2>::from_raw(12345);
     let y = Fixed32::<2>::from_raw(250);
     measure("Fixed32 add", || black_box(x).try_add(&black_box(y)));
@@ -91,12 +106,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("Fixed32 div", || black_box(x).try_div(&black_box(y)));
     let x = Fixed64::<2>::from_raw(12345);
     measure("Fixed64 add", || black_box(x).try_add(&black_box(x)));
+    let price = Fixed64::<4>::from_raw(12300);
+    let units = Fixed64::<3>::from_raw(1004);
+    measure("Fixed64 mixed product", || {
+        black_box(price).checked_mul_to::<3, 2>(black_box(units), Rounding::HalfEven)
+    });
+    measure("Fixed64 mixed quotient", || {
+        black_box(price).checked_div_to::<3, 2>(black_box(units), Rounding::HalfEven)
+    });
+    measure("Fixed64 mixed mul_div", || {
+        black_box(price).checked_mul_div_to::<3, 2, 2>(
+            black_box(units),
+            black_box(x),
+            Rounding::HalfEven,
+        )
+    });
+    measure("Fixed256 mixed mul_div", || {
+        black_box(a).checked_mul_div_to::<60, 60, 18>(
+            black_box(a),
+            black_box(b),
+            Rounding::HalfEven,
+        )
+    });
     let k = Fixed64::<-3>::from_raw(12345);
     measure("Fixed64 negative mul", || {
         black_box(k).try_mul(&black_box(k))
     });
     measure("Fixed64 negative div", || {
         black_box(k).try_div(&black_box(Fixed64::from_raw(2)))
+    });
+    measure("Fixed64 negative div recurring", || {
+        black_box(k).try_div(&black_box(Fixed64::from_raw(7)))
+    });
+    let large = Fixed128::<-1>::from_raw(i128::MIN);
+    measure("Fixed128 negative div large divisor", || {
+        black_box(large).checked_div(black_box(large), Rounding::Floor)
     });
     let x = Fixed96::<24>::from_raw(10i128.pow(24))?;
     measure("Fixed96 div", || black_box(x).try_div(&black_box(x)));

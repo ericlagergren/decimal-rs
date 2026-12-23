@@ -213,3 +213,12 @@ digits and have no universal correct-rounding guarantee. The extended functions 
 guard precision and can signal `INSUFFICIENT_STORAGE` for very large
 precision requests. Special functions such as gamma and erf are outside
 the current API.
+
+## Auditing IEEE input
+
+All six IEEE types and `DecimalInterchange` expose `parse_round(text, mode)`
+with flags, `parse_exact` for an unchanged numerical value, and
+`parse_quantum` for unchanged value and exponent. An exact subnormal is
+accepted by both strict methods. Both allow explicit infinities and NaNs.
+Use `is_finite()` for a finite-only field. With Serde, opt into exact input
+with `#[serde(deserialize_with = "decimal::deserialize_exact")]`.

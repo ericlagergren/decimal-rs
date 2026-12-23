@@ -6,6 +6,17 @@
 //! subtraction check the result at that scale. Multiplication
 //! and division take an explicit [`Rounding`] mode.
 //!
+//! Mixed scales can round directly to a different output scale.
+//!
+//! ```
+//! use decimal::{Fixed64, Rounding};
+//! let price: Fixed64<4> = "1.2300".parse()?;
+//! let units: Fixed64<3> = "1.004".parse()?;
+//! let cents: Fixed64<2> = price.checked_mul_to(units, Rounding::HalfEven)?;
+//! assert_eq!(cents.raw(), 123);
+//! # Ok::<(), decimal::ConversionError>(())
+//! ```
+//!
 //! [`DotNetDecimal`] stores its scale alongside the coefficient.
 //! Its 96 magnitude bits are distinct from the signed 96-bit
 //! representation of [`Fixed96`].
@@ -37,6 +48,7 @@ use crate::{
 use crate::{Decimal, Small};
 
 mod dotnet;
+mod mixed;
 mod scaled;
 mod wide;
 
@@ -94,6 +106,29 @@ fn rescale(x: &Decimal, scale: i32, r: Option<Rounding>) -> Result<u128, Convers
         .ok_or(ConversionError::Inexact)?
         .increment(x.neg, (q % 10) as u8, half);
     q.checked_add(u128::from(inc)).ok_or(ConversionError::Range)
+}
+
+/// Compute (a·b + c·d)/d with a single rounding when an intermediate
+/// overflows i128. Each product has magnitude at most 2^254, so even
+/// their sum fits in U256. Only narrow after allowing cancellation.
+fn wide_fma(a: i128, b: i128, c: i128, d: u128, mode: Rounding) -> Result<i128, ConversionError> {
+    use ruint::aliases::U256;
+
+    let product = U256::from(a.unsigned_abs()) * U256::from(b.unsigned_abs());
+    let add = U256::from(c.unsigned_abs()) * U256::from(d);
+    let neg = (a < 0) ^ (b < 0);
+    let (sum, neg) = if neg == (c < 0) {
+        (product + add, neg)
+    } else if product >= add {
+        (product - add, neg)
+    } else {
+        (add - product, !neg)
+    };
+    let (q, rem) = sum.div_rem(U256::from(d));
+    let q = u128::try_from(q).map_err(|_| ConversionError::Range)?;
+    let m = crate::midpoint::round_parts(q, rem.wrapping_to(), d, neg, mode)
+        .ok_or(ConversionError::Range)?;
+    signed(m, neg)
 }
 
 /// Signed 32-bit integer in units of 10^(-S).
@@ -255,6 +290,11 @@ macro_rules! fixed {
                 Decoded::finite(n < 0, n.unsigned_abs(), -(S as i64))
             }
 
+            /// Expand without rescaling, including the signed minimum.
+            const fn mixed_term(self) -> Value {
+                self.fields().wide()
+            }
+
             /// Narrow a bounded result directly to the destination scale.
             pub(crate) fn fit(v: Value, r: Option<Rounding>) -> Result<Self, ConversionError> {
                 Self::narrow(signed(v.scaled(i32::from(S), r)?, v.neg)?)
@@ -281,6 +321,29 @@ macro_rules! fixed {
                     Some(n) => Self::narrow(n),
                     None => Err(ConversionError::Range),
                 }
+            }
+
+            /// Align both terms at scale 2S and round the final sum once.
+            #[inline]
+            pub(crate) fn scaled_fma(
+                self,
+                b: Self,
+                c: Self,
+                d: i128,
+                mode: Rounding,
+            ) -> Result<Self, ConversionError> {
+                let a = i128::from(self.raw());
+                let b = i128::from(b.raw());
+                let c = i128::from(c.raw());
+                if let Some(sum) = a
+                    .checked_mul(b)
+                    .and_then(|p| p.checked_add(c.checked_mul(d)?))
+                {
+                    let neg = sum < 0;
+                    let m = quick(sum.unsigned_abs(), d as u128, neg, mode)?;
+                    return Self::narrow(signed(m, neg)?);
+                }
+                Self::narrow(wide_fma(a, b, c, d as u128, mode)?)
             }
 
             /// Exact checked addition.
@@ -321,7 +384,16 @@ macro_rules! fixed {
                 let (a, b) = (i128::from(self.raw()), i128::from(rhs.raw()));
                 let neg = (a < 0) ^ (b < 0);
                 if S < 0 {
-                    return Self::fit(Value::product(self.fields(), rhs.fields()), Some(r));
+                    // Restoring a negative scale only appends zeros. Every
+                    // nonzero intermediate must fit the signed result.
+                    if a == 0 || b == 0 {
+                        return Self::narrow(0);
+                    }
+                    let m = 10i128
+                        .checked_pow(u32::from(S.unsigned_abs()))
+                        .and_then(|k| a.checked_mul(b)?.checked_mul(k))
+                        .ok_or(ConversionError::Range)?;
+                    return Self::narrow(m);
                 }
                 // The product has scale 2S. Divide by 10^S to
                 // restore scale S, keeping the full remainder.
@@ -351,8 +423,18 @@ macro_rules! fixed {
                     if a == 0 {
                         return Self::narrow(0);
                     }
-                    // Keep a guard digit even for a full-width quotient.
-                    return Self::fit(Value::quotient(self.fields(), rhs.fields(), 39), Some(r));
+                    // Scale the divisor instead of generating and then
+                    // discarding a full-precision fractional quotient.
+                    let d = 10u128
+                        .checked_pow(u32::from(S.unsigned_abs()))
+                        .and_then(|k| b.unsigned_abs().checked_mul(k));
+                    let m = match d {
+                        Some(d) => quick(a.unsigned_abs(), d, neg, r)?,
+                        // An overflowing divisor is strictly above 2^128
+                        // (it has a factor of five), while |a| <= 2^127.
+                        None => u128::from(r.increment(neg, 0, Ordering::Less)),
+                    };
+                    return Self::narrow(signed(m, neg)?);
                 }
                 // The input scales cancel. Shift the numerator
                 // before dividing so the quotient has scale S.

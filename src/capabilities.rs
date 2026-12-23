@@ -216,6 +216,24 @@ pub trait DecimalInterchange:
         x: &impl DecimalOperand,
         mode: Rounding,
     ) -> Result<(Self, Status), ConversionError>;
+    /// Parse with an explicit rounding mode and observable flags.
+    ///
+    /// # Errors
+    ///
+    /// Rejects malformed input and unsupported exponents or payloads.
+    fn parse_round(s: &str, mode: Rounding) -> Result<(Self, Status), crate::ParseError>;
+    /// Parse an exact numerical value.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid input, overflow and inexact values.
+    fn parse_exact(s: &str) -> Result<Self, ConversionError>;
+    /// Parse while preserving both value and exponent.
+    ///
+    /// # Errors
+    ///
+    /// Also rejects exact adjustments to the exponent.
+    fn parse_quantum(s: &str) -> Result<Self, ConversionError>;
     /// Addition with rounding and flags.
     fn add_round(
         self,
@@ -456,6 +474,16 @@ macro_rules! floating {
                 Self::try_from_with_status(x, mode)
             }
 
+            fn parse_round(s: &str, mode: Rounding) -> Result<(Self, Status), crate::ParseError> {
+                Self::parse_round(s, mode)
+            }
+            fn parse_exact(s: &str) -> Result<Self, ConversionError> {
+                Self::parse_exact(s)
+            }
+            fn parse_quantum(s: &str) -> Result<Self, ConversionError> {
+                Self::parse_quantum(s)
+            }
+
             fn add_round(
                 self,
                 b: impl DecimalEncoding<Bits = Self::Bits>,
@@ -616,6 +644,13 @@ macro_rules! fixed {
                 c: &Self,
                 mode: Rounding,
             ) -> Result<Self, ConversionError> {
+                $(
+                    if $s >= 0
+                        && let Some(d) = 10i128.checked_pow($s as u32)
+                    {
+                        return self.scaled_fma(*b, *c, d, mode);
+                    }
+                )?
                 let v = Value::product(self.fields(), b.fields())
                     .sum(c.fields().wide(), mode == Rounding::Floor);
                 Self::fit(v, Some(mode))
