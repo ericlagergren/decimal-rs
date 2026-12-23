@@ -39,7 +39,7 @@
 use core::{cmp::Ordering, fmt, str::FromStr};
 
 use crate::{
-    ConversionError, Kind, Rounding,
+    ConversionError, Rounding,
     bounded::{Value, Wide, ten},
     interchange::Decoded,
     literal,
@@ -567,11 +567,7 @@ macro_rules! fixed {
             type Err = ConversionError;
 
             fn from_str(s: &str) -> Result<Self, ConversionError> {
-                let (kind, v) = literal::parse(s).map_err(|_| ConversionError::Invalid)?;
-                if kind != Kind::Finite {
-                    return Err(ConversionError::NonFinite);
-                }
-                Self::fit(v, None)
+                Self::parse_exact(s)
             }
         }
 

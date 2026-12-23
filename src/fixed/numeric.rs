@@ -415,7 +415,7 @@ where
 {
     type Err = ConversionError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::checked(s.parse()?)
+        Self::parse_exact(s)
     }
 }
 impl<const P: i16, const S: i16> fmt::Display for Numeric<P, S>

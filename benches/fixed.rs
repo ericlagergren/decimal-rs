@@ -546,6 +546,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .map(|b| black_box(b).len())
         });
     }
+    measure("Fixed64 parse rounded", || {
+        Fixed64::<2>::parse_round(black_box("-1234.567"), Rounding::HalfEven)
+    });
+    let literal = "9".repeat(76);
+    measure("Numeric parse 76 digits", || {
+        Numeric::<76, 0>::parse_exact(black_box(literal.as_str()))
+    });
     let cost = Fixed64::<2>::from_raw(12345);
     let qty = Fixed64::<2>::from_raw(325);
     measure("Fixed64 cents fma", || {

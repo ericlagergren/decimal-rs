@@ -398,21 +398,27 @@ macro_rules! numeric {
             /// # Errors
             ///
             /// Rejects invalid syntax, unsupported exponents and oversized NaN payloads.
-            pub fn parse_round(s: &str, mode: Rounding) -> Result<(Self, Status), ParseError> {
-                let (kind, v) = literal::parse(s)?;
-                if kind == Kind::Finite {
+            pub const fn parse_round(
+                s: &str,
+                mode: Rounding,
+            ) -> Result<(Self, Status), ParseError> {
+                let Ok((kind, v)) = literal::parse(s) else {
+                    return Err(ParseError);
+                };
+                if matches!(kind, Kind::Finite) {
                     return Ok(Self::result(Self::FORMAT.round(v, mode)));
                 }
-                if v.m >= crate::bounded::ten($p - 1) {
+                if !crate::bounded::greater(crate::bounded::POWERS[$p - 1], v.m) {
                     return Err(ParseError);
                 }
-                let x = $fields {
+                let [a, b, c, d, ..] = v.m.into_limbs();
+                let x = Fields {
                     kind,
                     neg: v.neg,
                     exp: 0,
-                    coeff: v.m.wrapping_to(),
+                    coeff: Bits256::from_limbs([a, b, c, d]),
                 };
-                Ok(Self::result((x, Status::EMPTY)))
+                Ok((Self::encode($fields::diagnostic(x)), Status::EMPTY))
             }
 
             /// Parse without changing the value. The exponent may change
@@ -421,9 +427,10 @@ macro_rules! numeric {
             /// # Errors
             ///
             /// Rejects invalid input, overflow and any numerical rounding.
-            pub fn parse_exact(s: &str) -> Result<Self, ConversionError> {
-                let result = Self::parse_round(s, Rounding::HalfEven)
-                    .map_err(|_| ConversionError::Invalid)?;
+            pub const fn parse_exact(s: &str) -> Result<Self, ConversionError> {
+                let Ok(result) = Self::parse_round(s, Rounding::HalfEven) else {
+                    return Err(ConversionError::Invalid);
+                };
                 Self::exact_result(result, false)
             }
 
@@ -433,9 +440,10 @@ macro_rules! numeric {
             /// # Errors
             ///
             /// Also rejects exact clamping and discarded trailing zeros.
-            pub fn parse_quantum(s: &str) -> Result<Self, ConversionError> {
-                let result = Self::parse_round(s, Rounding::HalfEven)
-                    .map_err(|_| ConversionError::Invalid)?;
+            pub const fn parse_quantum(s: &str) -> Result<Self, ConversionError> {
+                let Ok(result) = Self::parse_round(s, Rounding::HalfEven) else {
+                    return Err(ConversionError::Invalid);
+                };
                 Self::exact_result(result, true)
             }
 

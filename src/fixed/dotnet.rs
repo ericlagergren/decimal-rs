@@ -5,7 +5,7 @@ use core::{cmp::Ordering, fmt, ops, str::FromStr};
 #[cfg(feature = "alloc")]
 use super::rescale;
 use crate::{
-    ConversionError, Kind, Rounding,
+    ConversionError, Rounding,
     bounded::{Value, Wide, ten},
     interchange::Decoded,
     literal,
@@ -382,11 +382,7 @@ impl FromStr for DotNetDecimal {
     type Err = ConversionError;
 
     fn from_str(s: &str) -> Result<Self, ConversionError> {
-        let (kind, v) = literal::parse(s).map_err(|_| ConversionError::Invalid)?;
-        if kind != Kind::Finite {
-            return Err(ConversionError::NonFinite);
-        }
-        Self::fit(v, None)
+        Self::parse_exact(s)
     }
 }
 
