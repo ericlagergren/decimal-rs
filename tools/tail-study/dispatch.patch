@@ -1,0 +1,329 @@
+diff --git a/src/elementary.rs b/src/elementary.rs
+index 41d9e01..c78a7cd 100644
+--- a/src/elementary.rs
++++ b/src/elementary.rs
+@@ -8,7 +8,7 @@ mod gaussian;
+ mod stirling;
+ pub(crate) use compact::{try_sin_cos, try_trig};
+ pub(crate) use gamma::gamma;
+-pub(crate) use gaussian::{erf, erfc};
++pub(crate) use gaussian::{const_erf, const_erfc, erf, erfc};
+ 
+ /// Precomputed range reduction constants.
+ pub(crate) mod constants;
+diff --git a/src/elementary/arith.rs b/src/elementary/arith.rs
+index 2042930..d3395cc 100644
+--- a/src/elementary/arith.rs
++++ b/src/elementary/arith.rs
+@@ -98,16 +98,18 @@ pub(crate) const fn by_word(x: Int, d: u64) -> Int {
+ }
+ 
+ /// The Gaussian tail uses a 14-limb numerator and a seven-limb
+-/// divisor on every iteration. Keep one implementation of Knuth D.
++/// divisor on every iteration. Its quotient is at most 32 * 10^128,
++/// so even the largest step needs only seven quotient words.
+ pub(super) const fn tail_quotient(x: Int, y: Int) -> Int {
+     debug_assert!(x.bit_len().div_ceil(64) == 14 && y.bit_len().div_ceil(64) == 7);
+-    divide_words(x, y, 14, 7).0
++    debug_assert!(x.bit_len() < y.bit_len() + 7 * 64);
++    divide_words::<true>(x, y, 14, 7).0
+ }
+ 
+ /// Determine the active widths for unconstrained operands.
+ #[inline(always)]
+ const fn divide(x: Int, y: Int) -> (Int, Int) {
+-    divide_words(x, y, x.bit_len().div_ceil(64), y.bit_len().div_ceil(64))
++    divide_words::<false>(x, y, x.bit_len().div_ceil(64), y.bit_len().div_ceil(64))
+ }
+ 
+ /// Let the optimizer specialize the divisor width and elide unused remainders.
+@@ -116,7 +118,7 @@ const fn divide(x: Int, y: Int) -> (Int, Int) {
+     clippy::indexing_slicing,
+     reason = "n <= m <= 16, n >= 2 in the long path and j+n <= m in the 17-limb dividend"
+ )]
+-const fn divide_words(x: Int, y: Int, m: usize, n: usize) -> (Int, Int) {
++const fn divide_words<const TAIL: bool>(x: Int, y: Int, m: usize, n: usize) -> (Int, Int) {
+     assert!(n != 0);
+     if m < n {
+         return (Int::ZERO, x);
+@@ -150,7 +152,9 @@ const fn divide_words(x: Int, y: Int, m: usize, n: usize) -> (Int, Int) {
+     }
+     u[m] = high;
+     let d = v[n - 1] as u128;
+-    let mut j = m - n + 1;
++    // Normalization preserves the quotient. For the tail the leading
++    // remainder is already below the divisor, so skip the zero digit.
++    let mut j = if TAIL { 7 } else { m - n + 1 };
+     while j != 0 {
+         j -= 1;
+         let top = ((u[j + n] as u128) << 64) | u[j + n - 1] as u128;
+diff --git a/src/elementary/gaussian.rs b/src/elementary/gaussian.rs
+index 1bb2ad9..7810db1 100644
+--- a/src/elementary/gaussian.rs
++++ b/src/elementary/gaussian.rs
+@@ -1,18 +1,14 @@
+ //! Gaussian error functions. Preserve the exponential separately in the tail.
++use core::ops::ControlFlow::{self, Break, Continue};
++
+ use super::{
+     Input, Int, Kind, ONE, Output, PI,
+     arith::{by_word, extend, lt, product, quotient, word},
+     div, exp_parts, extreme, integer, isqrt, mul, quiet, result, scaled, ten,
+ };
+ 
+-/// Twice the integral of exp(-t²) from zero to x, divided by sqrt(pi).
+-pub(crate) const fn erf(x: Input) -> Output {
+-    gaussian(x, false)
+-}
+-/// Complementary error function without subtracting rounded values.
+-pub(crate) const fn erfc(x: Input) -> Output {
+-    gaussian(x, true)
+-}
++/// Fixed-point square root of pi at the shared workspace scale.
++const ROOT_PI: Int = isqrt(product(PI, ONE));
+ 
+ /// Maclaurin series for erf(x)/x on |x| < 8. Split signs because the
+ /// workspace is unsigned. The absolute sum is below exp(64), leaving
+@@ -36,30 +32,98 @@ const fn center(square: Int, root_pi: Int) -> Int {
+     div(pos.wrapping_sub(neg).wrapping_shl(1), root_pi)
+ }
+ 
+-/// Laplace's continued fraction has denominator
+-/// x + (1/2)/(x + 1/(x + (3/2)/(x + ...))). For x >= 8 successive
+-/// relative widths contract by at most k/(128+k) at level k.
+-/// The 512-level product is 1 / binomial(640,128).
+-const fn tail(x: Int, square: Int, root_pi: Int) -> (Int, i64) {
+-    let mut d = x;
+-    const UNIT2: Int = product(ONE, ONE);
+-    let mut k = if lt(x, ONE.wrapping_shl(6)) { 512 } else { 80 };
+-    // 1 <= k <= 512, 8 <= x < 10^5 and x <= d <= x + 32.
+-    // Thus k*10^256 has 14 limbs and twice the scaled d has seven.
+-    let mut numerator = product(UNIT2, word(k));
+-    while k > 0 {
+-        d = x.wrapping_add(super::arith::tail_quotient(numerator, d.wrapping_shl(1)));
+-        numerator = numerator.wrapping_sub(UNIT2);
+-        k -= 1;
++/// Maximum depth used by the reference recurrence.
++const fn full_depth(x: Int) -> u64 {
++    if lt(x, ONE.wrapping_shl(6)) { 512 } else { 80 }
++}
++
++/// Stable Rust cannot call a function pointer in a const fn. Share the
++/// continued fraction and specialize just the division of positive integers.
++macro_rules! fraction {
++    ($a:ident, $levels:expr, $divide:path) => {{
++        let mut d = $a;
++        const UNIT2: Int = product(ONE, ONE);
++        let mut k = $levels;
++        let mut numerator = product(UNIT2, word(k));
++        while k > 0 {
++            d = $a.wrapping_add($divide(numerator, d.wrapping_shl(1)));
++            numerator = numerator.wrapping_sub(UNIT2);
++            k -= 1;
++        }
++        d
++    }};
++}
++
++/// Laplace's denominator is x + (1/2)/(x + 1/(x + ...)).
++/// For x >= 8 the product of relative contraction bounds through
++/// 512 levels is 1 / binomial(640,128).
++const fn const_denominator(a: Int) -> Int {
++    fraction!(a, full_depth(a), super::arith::tail_quotient)
++}
++
++/// The quotient fits in seven limbs. The divisor is at least 16 * ONE.
++fn fraction(a: Int, levels: u64) -> Int {
++    fraction!(a, levels, runtime_quotient)
++}
++
++/// Select the tail divider independently from general workspace division.
++#[inline]
++fn runtime_quotient(x: Int, y: Int) -> Int {
++    if cfg!(target_arch = "aarch64") {
++        // k <= 512, so the largest numerator is 512 * 10^256 (< 2^896).
++        // Both operands therefore fit in exactly 14 words of storage.
++        type Dividend = ruint::Uint<896, 14>;
++        Int::from(Dividend::from(x).wrapping_div(Dividend::from(y)))
++    } else {
++        super::arith::tail_quotient(x, y)
+     }
+-    let (m, e) = exp_parts(square);
+-    (div(ONE, mul(m, mul(root_pi, d))), -e)
++}
++
++/// Evaluate the continued fraction with the selected runtime divider.
++fn runtime_denominator(a: Int) -> Int {
++    fraction(a, full_depth(a))
++}
++
++/// Runtime and const evaluation share reduction and reconstruction.
++fn gaussian(x: Input, complement: bool) -> Output {
++    match prepare(x, complement) {
++        Break(v) => v,
++        Continue((a, square)) => finish(x.neg, complement, square, runtime_denominator(a)),
++    }
++}
++
++/// Evaluate with the portable const divider.
++const fn const_gaussian(x: Input, complement: bool) -> Output {
++    match prepare(x, complement) {
++        Break(v) => v,
++        Continue((a, square)) => finish(x.neg, complement, square, const_denominator(a)),
++    }
++}
++
++/// Twice the integral of exp(-t²) from zero to x, divided by sqrt(pi).
++pub(crate) fn erf(x: Input) -> Output {
++    gaussian(x, false)
++}
++
++/// Complementary error function without subtracting rounded values.
++pub(crate) fn erfc(x: Input) -> Output {
++    gaussian(x, true)
++}
++
++/// Same recurrence using the const integer divider.
++pub(crate) const fn const_erf(x: Input) -> Output {
++    const_gaussian(x, false)
++}
++
++/// Same recurrence using the const integer divider.
++pub(crate) const fn const_erfc(x: Input) -> Output {
++    const_gaussian(x, true)
+ }
+ 
+ /// Reduce to a positive argument, preserving signed zero and NaN payloads.
+-const fn gaussian(x: Input, complement: bool) -> Output {
++const fn prepare(x: Input, complement: bool) -> ControlFlow<Output, (Int, Int)> {
+     if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
+-        return quiet(x);
++        return Break(quiet(x));
+     }
+     let direct_tail = complement && !x.neg;
+     let limit = if complement {
+@@ -68,30 +132,29 @@ const fn gaussian(x: Input, complement: bool) -> Output {
+         integer(x.neg, 1)
+     };
+     if matches!(x.kind, Kind::Infinite) {
+-        return limit;
++        return Break(limit);
+     }
+     if x.coeff.const_is_zero() {
+-        return if complement {
++        return Break(if complement {
+             integer(false, 1)
+         } else {
+             integer(x.neg, 0)
+-        };
++        });
+     }
+     let adj = x.wide().adjusted();
+     if !direct_tail && adj >= 2 {
+-        return limit;
++        return Break(limit);
+     }
+     if adj >= 5 {
+-        return extreme(false, true);
++        return Break(extreme(false, true));
+     }
+-    const ROOT_PI: Int = isqrt(product(PI, ONE));
+     let a = scaled(extend(x.coeff), x.exp);
+     let z = mul(a, a);
+     if lt(a, ONE.wrapping_shl(3)) {
+         let factor = center(z, ROOT_PI);
+         if complement {
+             let y = mul(a, factor);
+-            return result(
++            return Break(result(
+                 false,
+                 if x.neg {
+                     ONE.wrapping_add(y)
+@@ -99,18 +162,25 @@ const fn gaussian(x: Input, complement: bool) -> Output {
+                     ONE.wrapping_sub(y)
+                 },
+                 0,
+-            );
++            ));
+         }
+         // The fixed-point x may be zero for tiny inputs. Normalize the
+         // exact operand before multiplying by the regular factor.
+         let mantissa = scaled(extend(x.coeff), x.exp - adj);
+-        return result(x.neg, mul(mantissa, factor), adj);
++        return Break(result(x.neg, mul(mantissa, factor), adj));
+     }
+     if !direct_tail && !lt(a, product(ONE, word(18))) {
+-        return limit;
++        return Break(limit);
+     }
+-    let (m, e) = tail(a, z, ROOT_PI);
+-    if direct_tail {
++    Continue((a, z))
++}
++
++/// Apply the common exponential factor and restore the sign.
++const fn finish(neg: bool, complement: bool, square: Int, d: Int) -> Output {
++    let (m, e) = exp_parts(square);
++    let m = div(ONE, mul(m, mul(ROOT_PI, d)));
++    let e = -e;
++    if complement && !neg {
+         return result(false, m, e);
+     }
+     let y = if -e > 128 {
+@@ -121,6 +191,6 @@ const fn gaussian(x: Input, complement: bool) -> Output {
+     if complement {
+         result(false, ONE.wrapping_add(ONE).wrapping_sub(y), 0)
+     } else {
+-        result(x.neg, ONE.wrapping_sub(y), 0)
++        result(neg, ONE.wrapping_sub(y), 0)
+     }
+ }
+diff --git a/src/inherent.rs b/src/inherent.rs
+index 14e26a7..f4670f7 100644
+--- a/src/inherent.rs
++++ b/src/inherent.rs
+@@ -89,17 +89,28 @@ macro_rules! concrete {
+ 
+ /// Special functions use the common guarded approximation on bounded types.
+ macro_rules! special {
+-    ($($name:ident => $kernel:ident;)+)=>{$(
++    ($($name:ident => $kernel:ident, $const_name:ident => $const_kernel:ident;)+)=>{$(
++        #[doc=concat!("See [`crate::DecimalSpecial::",stringify!($name),"`]. For constant evaluation use [`Self::",stringify!($const_name),"`].")]
++        ///
++        /// # Errors
++        ///
++        /// Rejects nonfinite and out-of-range fixed-point results.
++        pub fn $name(&self)->Result<Self,ConversionError>{
++            Self::finish_math(elementary::$kernel(self.fields().elementary()),Rounding::HalfEven)
++        }
++        special!(@constant $const_name => $const_kernel, $name);
++    )+};
++    (@constant $entry:ident => $kernel:ident, $name:ident)=>{
+         #[doc=concat!("See [`crate::DecimalSpecial::",stringify!($name),"`].")]
+         /// The result uses guard digits without a correct-rounding guarantee.
+         ///
+         /// # Errors
+         ///
+         /// Rejects nonfinite and out-of-range fixed-point results.
+-        pub const fn $name(&self)->Result<Self,ConversionError>{
++        pub const fn $entry(&self)->Result<Self,ConversionError>{
+             Self::finish_math(elementary::$kernel(self.fields().elementary()),Rounding::HalfEven)
+         }
+-    )+};
++    };
+ }
+ 
+ /// Inherent entry points for bounded and arbitrary precision.
+@@ -112,7 +123,11 @@ macro_rules! elementary_methods {
+         elementary_methods!(@other);
+     };
+     (bounded $t:ident $kind:ident) => {
+-        special!(try_erf=>erf;try_erfc=>erfc;try_gamma=>gamma;);
++        special!(
++            try_erf => erf, const_try_erf => const_erf;
++            try_erfc => erfc, const_try_erfc => const_erfc;
++        );
++        special!(@constant try_gamma => gamma, try_gamma);
+         powers!(try_pow(exponent:&Self)=>try_pow_round; try_powi(exponent:i32)=>try_powi_round; try_log(base:&Self)=>try_log_round;);
+         checked!($kind;
+             try_exp => exp_round, try_exp_round;

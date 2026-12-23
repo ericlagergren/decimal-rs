@@ -1,0 +1,46 @@
+diff --git a/src/elementary/gaussian.rs b/src/elementary/gaussian.rs
+index 7810db1..6a1d3af 100644
+--- a/src/elementary/gaussian.rs
++++ b/src/elementary/gaussian.rs
+@@ -79,8 +79,40 @@ fn runtime_quotient(x: Int, y: Int) -> Int {
+     }
+ }
+ 
+-/// Evaluate the continued fraction with the selected runtime divider.
++/// A shorter adjacent pair can certify the full continued fraction.
++/// These are trial depths only. Every mismatch uses the original depth.
++fn trial_depth(a: Int) -> Option<u64> {
++    const TEN: Int = product(ONE, word(10));
++    const TWELVE: Int = product(ONE, word(12));
++    const TWENTY_FOUR: Int = product(ONE, word(24));
++    if lt(a, TEN) {
++        None
++    } else if lt(a, TWELVE) {
++        Some(224)
++    } else if lt(a, ONE.wrapping_shl(4)) {
++        Some(176)
++    } else if lt(a, TWENTY_FOUR) {
++        Some(136)
++    } else if lt(a, ONE.wrapping_shl(5)) {
++        Some(96)
++    } else if lt(a, ONE.wrapping_shl(6)) {
++        Some(80)
++    } else {
++        None
++    }
++}
++
++/// Each update is nonincreasing in d, even after integer division.
++/// At level k the full denominator is between a and a + floor(k U² / 2a).
++/// Applying the same remaining steps puts the final result between the
++/// depth k-1 and k results, regardless of the parity of k.
+ fn runtime_denominator(a: Int) -> Int {
++    if let Some(k) = trial_depth(a) {
++        let left = fraction(a, k - 1);
++        if left == fraction(a, k) {
++            return left;
++        }
++    }
+     fraction(a, full_depth(a))
+ }
+ 

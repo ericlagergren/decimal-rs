@@ -8,50 +8,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-ARITH = Path('src/elementary/arith.rs')
-GAUSS = Path('src/elementary/gaussian.rs')
-INHERENT = Path('src/inherent.rs')
 N = 20
-
-
-def change(src, start, end, text):
-    i = src.index(start)
-    return src[:i] + text + src[src.index(end, i):]
-
-
-def variant(name):
-    a,g,h = ((ROOT/f).read_text() for f in (ARITH,GAUSS,INHERENT))
-    if name in ('ruint', 'compact'):
-        # These release examples do not use const call sites. Relax the
-        # signature in the temporary copy only to time non-const division.
-        for fn in ('erf(', 'erfc(', 'tail(', 'gaussian('):
-            g = g.replace('const fn '+fn, 'fn '+fn)
-        h = change(h,'macro_rules! special {','/// Inherent entry points',
-                   h[h.index('macro_rules! special {'):h.index('/// Inherent entry points')].replace('pub const fn','pub fn'))
-        a = a.replace('const fn tail_quotient','fn tail_quotient')
-        a = a.replace('    divide_words(x, y, 14, 7).0', '''    x.wrapping_div(y)''' if name=='ruint' else '''    type U896 = ruint::Uint<896, 14>;
-    Int::from(U896::from(x).wrapping_div(U896::from(y)))''')
-    if name in ('skip','recip','biased'):
-        a=a.replace('divide_words(x, y, 14, 7)', 'divide_words::<true>(x, y, 14, 7)').replace(
-            'divide_words(x, y, x.bit_len()', 'divide_words::<false>(x, y, x.bit_len()').replace(
-            'const fn divide_words(', 'const fn divide_words<const TAIL: bool>(').replace(
-            'let mut j = m - n + 1;', 'let mut j = if TAIL { 7 } else { m - n + 1 };')
-    if name in ('recip','biased'):
-        a=a.replace('    let mut j = if TAIL', '''    let inv = if TAIL { (u128::MAX / d) as u64 } else { 0 };
-    let mut j = if TAIL''').replace('''        } else {
-            top / d''', '''        } else if TAIL {
-            let high = top >> 64;
-            let low = top as u64 as u128;
-            let q = high + ((high * inv as u128 + low) >> 64);
-            let rem = top - q*d;
-            q + (rem >= d) as u128 + (rem >= 2*d) as u128
-        } else {
-            top / d''')
-        if name == 'biased':
-            a=a.replace('high * inv as u128 + low','high * (inv as u128 + 1) + low').replace(
-                'let rem = top - q*d;\n            q + (rem >= d) as u128 + (rem >= 2*d) as u128',
-                'let p = q*d;\n            q + (top >= p + d) as u128 - (top < p) as u128')
-    return a,g,h
 
 
 def capture(path):
@@ -59,13 +16,13 @@ def capture(path):
 
 
 def main(tmp):
-    variants=['base','skip','recip','biased','ruint','compact']
+    variants=['base','dispatch','adaptive']
     work = tmp / 'work'
     shutil.copytree(ROOT, work, ignore=shutil.ignore_patterns('.git','target'))
     shutil.copyfile(HERE/'calls.rs',work/'examples/gaussian_time.rs')
     for name in variants:
-        for f,src in zip((ARITH,GAUSS,INHERENT),variant(name)):
-            (work/f).write_text(src)
+        if name != 'base':
+            subprocess.run(['git','apply',str(HERE/(name+'.patch'))],cwd=work,check=True)
         subprocess.run(['cargo','build','--release','--locked','--no-default-features','--example','gaussian_time'], cwd=work, check=True)
         shutil.copy2(work/'target/release/examples/gaussian_time',tmp/name)
         print('built',name, (tmp/name).stat().st_size, flush=True)
@@ -97,6 +54,9 @@ def main(tmp):
             x=float(s)
             if 8<=abs(x)<(100000 if op=='try_erfc' and x>0 else 18):
                 results[k]=stats.median(ratios)
+        for key, predicate in [('shortened',lambda s: 10<=abs(s)<64), ('full',lambda s: abs(s)<10 or abs(s)>=64)]:
+            cases=[r for k,r in results.items() if predicate(float(k.split('/')[-1]))]
+            print('summary',name,key,len(cases),round(stats.geometric_mean(cases),4))
         print('summary',name,len(results),round(stats.geometric_mean(results.values()),4),
               round(min(results.values()),4),round(max(results.values()),4))
 
