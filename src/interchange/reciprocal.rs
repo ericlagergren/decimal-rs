@@ -17,7 +17,7 @@ use vstd::{
 };
 
 #[cfg(verus_keep_ghost)]
-use crate::{newton, reciprocal_math as math};
+use crate::{newton, reciprocal_math as math, short_division as short};
 
 /// Precomputed parameters for division by a decimal power.
 #[derive(Clone, Copy)]
@@ -364,3 +364,51 @@ const _: () = {
         k += 1;
     }
 };
+
+/// Scale both operands to 34 digits. Cancel the divisor's extra
+/// places from the remainder, and offset the two shifts in k.
+#[inline]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "padding uses at most 33 places and the compact shift at most 36"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(z =>
+    requires short::operand(a,da), short::operand(b,db), short::table(powers),
+    ensures 33+db <= z.2+da <= 34+db, z.2 <= 67, newton::input(z.0 as int), z.1 < b,
+        a as int*vstd::arithmetic::power::pow(10,z.2 as nat) == z.0 as int*b+z.1,
+))]
+pub(super) const fn scaled_division(
+    a: u128,
+    b: u128,
+    da: usize,
+    db: usize,
+    powers: &[u128; 39],
+) -> (u128, u128, usize) {
+    // With a short divisor, even the extra digit fits in u128.
+    if db <= 4 {
+        let k = 33 + db - da;
+        let p = powers[k];
+        #[cfg(verus_keep_ghost)]
+        proof! { short::small(a as int,b as int,da as nat,db as nat,p as int); }
+        let m = a * p;
+        let extra = m < b * 1_000_000_000_000_000_000_000_000_000_000_000;
+        let n = if extra { m * 10 } else { m };
+        #[cfg(verus_keep_ghost)]
+        proof! { short::compact(a as int,b as int,k as nat,m as int,extra); }
+        return (n / b, n % b, k + extra as usize);
+    }
+    let x = powers[34 - da];
+    let y = powers[34 - db];
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        short::pad(a as int,da as nat,x as int);
+        short::pad(b as int,db as nat,y as int);
+    }
+    let (q, r, shift) = full_division(a * x, b * y);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        short::cancel(a as int,b as int,da as nat,db as nat,x as int,y as int,
+                      shift as nat,q as int,r as int);
+    }
+    (q, r / y, shift + db - da)
+}

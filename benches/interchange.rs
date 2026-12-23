@@ -96,6 +96,17 @@ macro_rules! width {
                 black_box(x) / black_box(y),
                 black_box(p) / black_box(q)
             );
+            if bits == 128 && case == "full" {
+                // Last four-digit divisor and first normalized divisor.
+                for (label, divisor) in [("div_4_digits", "9999"), ("div_5_digits", "10000")] {
+                    let a = divisor.parse::<$bid>()?;
+                    let b = divisor.parse::<$dpd>()?;
+                    let bid = || black_box(x) / black_box(a);
+                    let dpd = || black_box(p) / black_box(b);
+                    assert_eq!(bid().to_bid_bits(), dpd().to_bid_bits());
+                    paired(&format!("{bits},{case},{label}"), bid, dpd);
+                }
+            }
             let ten = "10".parse::<$bid>()?;
             let ten_dpd = "10".parse::<$dpd>()?;
             compare!(
