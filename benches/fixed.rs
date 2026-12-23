@@ -73,6 +73,16 @@ fn scaled_division() {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     scaled_division();
     let x = "123.45".parse::<d64>()?;
+    measure("d64 quantum", || black_box(x).quantum());
+    measure("d64 spacing", || black_box(d64::ONE).spacing_down());
+    measure("d64 next up 1", || black_box(x).next_up_by(1));
+    measure("d64 next up 10^12", || {
+        black_box(x).next_up_by(1_000_000_000_000)
+    });
+    measure("Fixed64 ulp", || black_box(Fixed64::<2>::MIN).ulp());
+    measure("Scaled256 full distance", || {
+        black_box(Scaled256::MIN).ulp_distance(&black_box(Scaled256::MAX))
+    });
     measure("d64 split", || black_box(x).split());
     measure("d64 significand", || black_box(x).significand());
     measure("Fixed256 split", || black_box(Fixed256::<52>::MIN).split());

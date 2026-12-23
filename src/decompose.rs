@@ -239,6 +239,7 @@ macro_rules! bounded {
     (@out $kind:ident, $v:ident) => { Self::fit($v,None) };
 }
 formats!(bounded);
+pub(crate) use formats;
 
 #[cfg(feature = "alloc")]
 forward!(Decimal, (BigInt, BigUint));
