@@ -5,8 +5,9 @@
 //! [`Dpd32`], [`Dpd64`], [`Dpd96`], [`Dpd128`], [`Dpd256`],
 //! [`Fixed32`], [`Fixed64`], [`Fixed96`], [`Fixed128`], [`Fixed256`], [`Numeric`],
 //! [`Scaled96`], [`Scaled128`], [`Compact64`], [`Scaled256`] and [`DotNetDecimal`]. Use [`Dpd`] to preserve raw densely packed encodings.
-//! Enable `alloc` for arbitrary precision, contexts and adaptive decimal256
-//! storage in [`ExactSum`] and [`ExactDot`]. With `alloc`, radian functions on
+//! Enable `alloc` for arbitrary precision, contexts and adaptive storage in
+//! [`ExactSum`] and [`ExactDot`] for decimal96, decimal128 and decimal256.
+//! With `alloc`, radian functions on
 //! decimal256 and runtime-scaled formats can use heap storage for arguments
 //! beyond the built-in reduction table. Enable `std` separately
 //! for standard library support. Enable `serde` for string serialization

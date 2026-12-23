@@ -9,7 +9,7 @@ The default build uses `core` and fixed-size integer storage. The two opt-ins
 |---|---|
 | None | All twenty-one fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
 | `std` | Same numeric types with standard library support |
-| `alloc` | Adds `Decimal`, `Context`, arbitrary-precision conversions and series, and adaptive decimal256 exact reductions. Works with `no_std` |
+| `alloc` | Adds `Decimal`, `Context`, arbitrary-precision conversions and series, and adaptive decimal96, decimal128 and decimal256 exact reductions. Works with `no_std` |
 | `alloc, std` | Also enables standard library support in the arbitrary-precision integer dependencies |
 | `alloc, serde` | String serialization for all twenty-two numeric types |
 | `serde` without `alloc` | String serialization for all twenty-one fixed-width numeric types |
@@ -404,8 +404,8 @@ byte-order methods for wire data. The stored quantum ranges from −1572932
 through 1572795. Use `alloc` to enable [radian reduction](#large-radian-arguments)
 across the entire exponent range.
 
-For `ExactSum` and `ExactDot` on either decimal256 encoding, the
-`alloc` feature selects a 24-bin inline buffer. The first nonzero input
+For `ExactSum` and `ExactDot` on both encodings of decimal96, decimal128
+and decimal256, `alloc` selects a 24-bin inline buffer. The first nonzero input
 positions that buffer anywhere in the exponent range. A wider span
 grows the buffer on the heap. Empty inputs, zeros and repeated terms
 at one exponent need no allocation. Cloning a heap-backed accumulator
@@ -416,7 +416,10 @@ Without `alloc`, decimal256 keeps the full capacity inline. Allow space
 for 174,768 eight-byte bins for sums (1.33 MiB) or 349,535 for dot
 products (2.67 MiB), plus metadata and any compiler-generated copies.
 Those bin counts also bound the length of each heap buffer with `alloc`.
-Scalar arithmetic and all smaller reduction layouts remain inline.
+The corresponding sum and dot limits for decimal96 are 175 and 347 bins.
+For decimal128 they are 686 and 1,371 bins. During growth, the old and
+new buffers can coexist. Scalar arithmetic and all other streaming
+reduction layouts remain inline.
 
 ## Closed intervals
 

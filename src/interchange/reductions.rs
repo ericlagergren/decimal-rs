@@ -8,10 +8,10 @@ use self::sealed::{Bins, Layout};
 #[cfg(feature = "alloc")]
 mod window;
 #[cfg(feature = "alloc")]
-use self::window::Window as Decimal256Bins;
+use self::window::Window as AdaptiveBins;
 #[cfg(not(feature = "alloc"))]
 /// Allocator-free builds retain full inline capacity.
-type Decimal256Bins<const N: usize> = [i64; N];
+type AdaptiveBins<const N: usize> = [i64; N];
 use crate::{
     Bid32, Bid64, Bid96, Bid128, Bid256, ConversionError, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256,
     Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Rounding, Status,
@@ -268,7 +268,8 @@ accumulator!(
     /// The empty IEEE sum is +0. Cancellation gives -0 under Floor.
     /// A sum of only negative zeros preserves that sign in every mode.
     ///
-    /// With `alloc`, decimal256 keeps nearby exponents inline and grows a
+    /// With `alloc`, decimal96 and decimal128 use the same storage policy
+    /// as decimal256. It keeps nearby exponents inline and grows a
     /// heap buffer for wider spans. Without `alloc`, it stores 174,768
     /// signed 64-bit bins inline (1.33 MiB before temporaries and copies).
     ///
@@ -285,7 +286,8 @@ accumulator!(
 );
 accumulator!(
     /// Exact sum of finite products. Neither products nor partial sums
-    /// are rounded. With `alloc`, decimal256 grows from a small inline buffer
+    /// are rounded. With `alloc`, decimal96 and decimal128 use the same
+    /// adaptive storage as decimal256, which grows from a small inline buffer
     /// onto the heap as the exponent span increases. Without `alloc`, it uses
     /// 349,535 inline bins (2.67 MiB before temporaries and copies).
     /// Other formats always use inline storage.
@@ -381,12 +383,12 @@ ieee!(Bid32, 13, 24);
 ieee!(Dpd32, 13, 24);
 ieee!(Bid64, 45, 89);
 ieee!(Dpd64, 45, 89);
-ieee!(Bid96, 175, 347);
-ieee!(Bid128, 686, 1371);
-ieee!(Bid256, 174768, 349535, Decimal256Bins);
-ieee!(Dpd96, 175, 347);
-ieee!(Dpd128, 686, 1371);
-ieee!(Dpd256, 174768, 349535, Decimal256Bins);
+ieee!(Bid96, 175, 347, AdaptiveBins);
+ieee!(Bid128, 686, 1371, AdaptiveBins);
+ieee!(Bid256, 174768, 349535, AdaptiveBins);
+ieee!(Dpd96, 175, 347, AdaptiveBins);
+ieee!(Dpd128, 686, 1371, AdaptiveBins);
+ieee!(Dpd256, 174768, 349535, AdaptiveBins);
 
 /// Fixed-point products always share the exponent -2S.
 macro_rules! fixed {
