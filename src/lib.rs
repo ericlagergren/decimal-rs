@@ -86,7 +86,8 @@ pub use convert::Parts;
 pub use dpd::{Dpd, Dpd32, Dpd64, Dpd128};
 pub use errors::{ConversionError, ParseError};
 pub use fixed::{
-    DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Scaled96, Scaled128,
+    DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, PostgresNumeric, Scaled96,
+    Scaled128,
 };
 pub use interchange_context::InterchangeContext;
 pub use midpoint::Rounding;
