@@ -459,7 +459,12 @@ impl Format {
                 Exp::Tanh => self.beside(x, false, r),
             };
         }
-        if (e >= 2 && op == Exp::Tanh) || (e >= 3 && op == Exp::MinusOne && x.neg) {
+        if (e >= 2 && op == Exp::Tanh)
+            || (op == Exp::MinusOne
+                && x.neg
+                && x.magnitude(Word::finite(false, 3 * (self.p as u128 + 4), 0))
+                    .is_gt())
+        {
             return self.beside(Word::finite(x.neg, 1, 0), false, r);
         }
         // 2^6000000 already exceeds decimal256, and its reciprocal

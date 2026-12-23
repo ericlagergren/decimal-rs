@@ -890,7 +890,7 @@ pub(crate) fn ln_1p(x: Input) -> Output {
     if x.coeff.is_zero() || x.wide().adjusted() < -45 {
         return Output::Finite(x.wide());
     }
-    if x.wide().adjusted() > 41 {
+    if x.wide().adjusted() > if x.precision == 77 { 80 } else { 41 } {
         return ln(x);
     }
     let a = scaled(Int::from(x.coeff), x.exp);
