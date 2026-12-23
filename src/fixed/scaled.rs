@@ -7,7 +7,7 @@ use core::{
     str::FromStr,
 };
 
-use super::{Fixed96, at_scale, signed};
+use super::{Fixed96, signed};
 #[cfg(feature = "alloc")]
 use crate::Decimal;
 use crate::{
@@ -134,7 +134,7 @@ macro_rules! scaled {
 
             /// Narrow directly from the original value, avoiding double rounding.
             fn at(v: Value, scale: i32, r: Option<Rounding>) -> Result<Self, ConversionError> {
-                Self::$construct(signed(at_scale(v, scale, r)?, v.neg)?, scale)
+                Self::$construct(signed(v.scaled(scale, r)?, v.neg)?, scale)
             }
 
             /// Reduce scale only as far as required by the signed range.

@@ -126,7 +126,7 @@ impl DotNetDecimal {
             s = s.min((28 - adj).min(28) as u8);
         }
         for scale in (0..=s).rev() {
-            match v.scaled(scale, r) {
+            match v.scaled(i32::from(scale), r) {
                 Ok(m) if m <= Self::MAX_COEFFICIENT => return Self::new(v.neg, m, scale),
                 Err(ConversionError::Inexact) => return Err(ConversionError::Inexact),
                 _ => {}
