@@ -54,7 +54,7 @@ pub(super) fn product(a: Value, b: Value) -> Value {
 
 impl<const S: i16> Fixed256<S> {
     /// Fixed256 already exposes a full-width operand.
-    fn mixed_term(self) -> Value {
+    const fn mixed_term(self) -> Value {
         self.fields()
     }
 }
@@ -68,7 +68,7 @@ macro_rules! mixed {
             /// # Errors
             ///
             /// Returns a range error if the rounded coefficient cannot fit.
-            pub fn checked_rescale<const OUT: i16>(
+            pub const fn checked_rescale<const OUT: i16>(
                 self,
                 mode: Rounding,
             ) -> Result<$ty<OUT>, ConversionError> {
@@ -80,7 +80,7 @@ macro_rules! mixed {
             /// # Errors
             ///
             /// Rejects inexact conversions and overflow.
-            pub fn rescale_exact<const OUT: i16>(self) -> Result<$ty<OUT>, ConversionError> {
+            pub const fn rescale_exact<const OUT: i16>(self) -> Result<$ty<OUT>, ConversionError> {
                 $ty::fit(self.mixed_term(), None)
             }
 

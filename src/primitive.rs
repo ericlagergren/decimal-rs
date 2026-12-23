@@ -10,7 +10,7 @@ use crate::{
 
 impl crate::bounded::Value {
     /// Narrow a wide signed magnitude only after removing the scale.
-    fn integer_magnitude(self) -> Result<u128, ConversionError> {
+    const fn integer_magnitude(self) -> Result<u128, ConversionError> {
         self.scaled(0, None)
     }
 }
@@ -18,8 +18,8 @@ impl crate::bounded::Value {
 impl Decoded {
     /// Reject fractions before narrowing to a primitive integer. A
     /// magnitude of 2^127 is allowed when the signed result is negative.
-    fn integer_magnitude(self) -> Result<u128, ConversionError> {
-        if self.kind != Kind::Finite {
+    const fn integer_magnitude(self) -> Result<u128, ConversionError> {
+        if !matches!(self.kind, Kind::Finite) {
             return Err(ConversionError::NonFinite);
         }
         self.wide().scaled(0, None)
@@ -74,7 +74,7 @@ macro_rules! primitives {
     ($ty:ident $(<$s:ident>)?, $family:ident) => {
         impl$(<const $s: i16>)? $ty$(<$s>)? {
             /// Convert a signed magnitude at exponent zero without rounding.
-            fn from_integer(n: Decoded) -> Result<Self, ConversionError> {
+            const fn from_integer(n: Decoded) -> Result<Self, ConversionError> {
                 primitives!(@convert $family, n)
             }
         }

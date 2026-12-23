@@ -90,7 +90,7 @@ impl Wide {
 }
 
 #[verus_spec(z => ensures z == m.digits)]
-fn digits(m: Wide) -> i64 {
+const fn digits(m: Wide) -> i64 {
     m.digits
 }
 

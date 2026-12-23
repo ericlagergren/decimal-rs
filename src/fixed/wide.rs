@@ -8,7 +8,7 @@ use ruint::aliases::U256;
 use crate::{BigUint, Decimal};
 use crate::{
     ConversionError, Kind, Rounding,
-    bounded::{Value, Wide, ten},
+    bounded::{Value, Wide, digits, greater, last_digit, scale_256},
     literal,
 };
 
@@ -68,53 +68,60 @@ impl<const S: i16> Fixed256<S> {
     }
 
     /// Exact input to the shared decimal kernels.
-    pub(crate) fn fields(self) -> Value {
+    pub(crate) const fn fields(self) -> Value {
+        let [a, b, c, d] = self.magnitude().into_limbs();
         Value::new(
             self.is_sign_negative(),
-            Wide::from(self.magnitude()),
-            -i64::from(S),
+            Wide::from_limbs([a, b, c, d, 0, 0, 0, 0]),
+            -(S as i64),
         )
     }
 
     /// Accept the negative endpoint but reject its positive counterpart.
-    fn narrow(m: Wide, neg: bool) -> Result<Self, ConversionError> {
-        let limit = Wide::ONE << 255usize;
-        if m > limit || (m == limit && !neg) {
+    const fn narrow(m: Wide, neg: bool) -> Result<Self, ConversionError> {
+        let [a, b, c, d, e, f, g, h] = m.into_limbs();
+        if e | f | g | h != 0 || (d >= 1 << 63 && !(neg && d == 1 << 63 && a | b | c == 0)) {
             return Err(ConversionError::Range);
         }
-        let word = U256::from(m);
+        let word = U256::from_limbs([a, b, c, d]);
         Ok(Self(if neg { word.wrapping_neg() } else { word }))
     }
 
     /// Shift and round once. For FMA, add the integral term before deciding
     /// which way to round. A borrow complements the fractional remainder.
-    fn finish(v: Value, add: Self, mode: Option<Rounding>) -> Result<Self, ConversionError> {
-        Self::finish_at(v, add, mode, i32::from(S))
+    const fn finish(v: Value, add: Self, mode: Option<Rounding>) -> Result<Self, ConversionError> {
+        Self::finish_at(v, add, mode, S as i32)
     }
 
     /// Shared final rounding for both signed 256-bit layouts.
-    pub(super) fn finish_at(
+    pub(super) const fn finish_at(
         v: Value,
         add: Self,
         mode: Option<Rounding>,
         scale: i32,
     ) -> Result<Self, ConversionError> {
-        let k = v.e + i64::from(scale);
+        let k = v.e + scale as i64;
         let (mut q, lost, half) = v.cut(-k);
-        if k > 0 && !q.is_zero() {
-            // Even a cancelling addend cannot remove an entire 78th digit.
-            if k > 77 {
+        if k > 0 && q.bit_len() != 0 {
+            // Two 256-bit magnitudes cannot cancel a 79-digit term.
+            if k > 77 || digits(q) + k > 78 {
                 return Err(ConversionError::Range);
             }
-            q = q
-                .checked_mul(ten(k as usize))
-                .ok_or(ConversionError::Range)?;
+            q = scale_256(q, k as u32);
         }
-        let (neg, mut q, half) = Self::combine(q, v.neg, add.fields(), lost, half)?;
+        let (neg, mut q, half) = match Self::combine(q, v.neg, add.fields(), lost, half) {
+            Ok(parts) => parts,
+            Err(e) => return Err(e),
+        };
         if lost {
-            let r = mode.ok_or(ConversionError::Inexact)?;
-            if r.increment(neg, (q % Wide::from(10)).wrapping_to(), half) {
-                q = q.checked_add(Wide::ONE).ok_or(ConversionError::Range)?;
+            let Some(r) = mode else {
+                return Err(ConversionError::Inexact);
+            };
+            if r.increment(neg, last_digit(q), half) {
+                let Some(next) = q.checked_add(Wide::ONE) else {
+                    return Err(ConversionError::Range);
+                };
+                q = next;
             }
         }
         Self::narrow(q, neg)
@@ -123,7 +130,7 @@ impl<const S: i16> Fixed256<S> {
     /// Add an exact integer to a signed magnitude with a fractional tail.
     /// A nonzero tail survives addition, possibly complemented by a borrow.
     #[inline]
-    fn combine(
+    const fn combine(
         mut q: Wide,
         mut neg: bool,
         b: Value,
@@ -131,20 +138,26 @@ impl<const S: i16> Fixed256<S> {
         mut half: Ordering,
     ) -> Result<(bool, Wide, Ordering), ConversionError> {
         if neg == b.neg {
-            q = q.checked_add(b.m).ok_or(ConversionError::Range)?;
-        } else if q >= b.m {
-            q -= b.m;
+            let Some(sum) = q.checked_add(b.m) else {
+                return Err(ConversionError::Range);
+            };
+            q = sum;
+        } else if !greater(b.m, q) {
+            q = q.wrapping_sub(b.m);
         } else {
             neg = b.neg;
-            q = b.m - q - Wide::from(lost);
+            q = b.m.wrapping_sub(q);
+            if lost {
+                q = q.wrapping_sub(Wide::ONE);
+            }
             half = half.reverse();
         }
         Ok((neg, q, half))
     }
 
     /// Round to the destination quantum with no addend.
-    pub(crate) fn fit(v: Value, mode: Option<Rounding>) -> Result<Self, ConversionError> {
-        Self::finish(v, Self::default(), mode)
+    pub(crate) const fn fit(v: Value, mode: Option<Rounding>) -> Result<Self, ConversionError> {
+        Self::finish(v, Self::ZERO, mode)
     }
 
     /// Negate the coefficient.

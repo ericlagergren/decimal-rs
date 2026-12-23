@@ -282,3 +282,25 @@ with flags, `parse_exact` for an unchanged numerical value, and
 accepted by both strict methods. Both allow explicit infinities and NaNs.
 Use `is_finite()` for a finite-only field. With Serde, opt into exact input
 with `#[serde(deserialize_with = "decimal::deserialize_exact")]`.
+
+## Constant evaluation of fused operations
+
+The concrete IEEE types have same-encoding `const_mul_add_mul`,
+`const_mul_sub_mul`, their `_round` variants with flags, and
+`const_cmp_products`. For mixed BID and DPD arguments, use the regular
+methods. Both paths enter the same unpacked arithmetic kernels.
+
+All fixed and runtime scales and DotNetDecimal have const
+`checked_mul_add_mul` and `checked_mul_sub_mul` with an explicit rounding
+mode, plus `const_cmp_products`. The generic traits remain runtime APIs.
+
+```rust
+use decimal::{ConversionError, Fixed64, Rounding};
+type Cents = Fixed64<2>;
+const X: Cents = Cents::from_raw(5);
+const Y: Cents = Cents::from_raw(10);
+const CENT: Result<Cents, ConversionError> =
+    X.checked_mul_add_mul(Y, X, Y, Rounding::HalfEven);
+assert_eq!(CENT?.raw(), 1);
+# Ok::<(), ConversionError>(())
+```

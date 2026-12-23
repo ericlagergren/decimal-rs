@@ -625,7 +625,7 @@ macro_rules! interchange {
 
         impl $t {
             /// Round a bounded result or preserve the diagnostic payload.
-            fn finish_math(z: Output) -> Result<Self, ConversionError> {
+            const fn finish_math(z: Output) -> Result<Self, ConversionError> {
                 match z {
                     Output::Range => Err(ConversionError::Range),
                     Output::Finite(v) => Ok(Self::rounded(v)),
@@ -741,7 +741,7 @@ macro_rules! fixed {
     (@impl $t:ident $(<$scale:ident>)?, $neg:expr $(, $round:expr)?) => {
         impl$(<const $scale: i16>)? $t$(<$scale>)? {
             /// Apply the destination scale once and reject special values.
-            fn finish_math(z: Output) -> Result<Self, ConversionError> {
+            const fn finish_math(z: Output) -> Result<Self, ConversionError> {
                 match z {
                     Output::Range => Err(ConversionError::Range),
                     Output::Finite(v) => Self::fit(v, Some(Rounding::HalfEven)),

@@ -138,7 +138,7 @@ use vstd::arithmetic::power::pow;
         high(z.0,0) == m/(d as int) && z.1 == m%(d as int) && z.1 < d
     }),
 ))]
-fn scaled_div(a: u128, d: u128, k: u32) -> ([u64; 8], u128) {
+const fn scaled_div(a: u128, d: u128, k: u32) -> ([u64; 8], u128) {
     if k <= 38 {
         let scale = crate::midpoint::power_of_ten(k);
         if let Some(m) = a.checked_mul(scale) {
@@ -216,7 +216,7 @@ impl Value {
         requires d > 0, k <= 77,
         ensures math::target(a as int,d as int,k as nat,neg,mode,z),
     ))]
-    pub(crate) fn quotient_at(
+    pub(crate) const fn quotient_at(
         a: u128,
         d: u128,
         k: u32,

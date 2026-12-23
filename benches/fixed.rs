@@ -95,6 +95,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("d64 full fma", || {
         black_box(u).mul_add(black_box(v), black_box(u))
     });
+    measure("d64 concrete product sum", || {
+        black_box(u).const_mul_add_mul(black_box(v), black_box(x), black_box(y))
+    });
+    let full = Scaled256::new(Fixed256::<0>::MAX.raw(), 76);
+    let small = Scaled256::from_i128(1, 300);
+    measure("Scaled256 wide product alignment", || {
+        black_box(full).checked_mul_sub_mul(
+            black_box(full),
+            black_box(small),
+            black_box(small),
+            Rounding::HalfEven,
+        )
+    });
     measure("d64 fused product sum", || {
         black_box(u).mul_add_mul(black_box(v), black_box(x), black_box(y))
     });
