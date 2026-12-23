@@ -321,7 +321,16 @@ macro_rules! fixed {
                 let (a, b) = (i128::from(self.raw()), i128::from(rhs.raw()));
                 let neg = (a < 0) ^ (b < 0);
                 if S < 0 {
-                    return Self::fit(Value::product(self.fields(), rhs.fields()), Some(r));
+                    // Restoring a negative scale only appends zeros. Every
+                    // nonzero intermediate must fit the signed result.
+                    if a == 0 || b == 0 {
+                        return Self::narrow(0);
+                    }
+                    let m = 10i128
+                        .checked_pow(u32::from(S.unsigned_abs()))
+                        .and_then(|k| a.checked_mul(b)?.checked_mul(k))
+                        .ok_or(ConversionError::Range)?;
+                    return Self::narrow(m);
                 }
                 // The product has scale 2S. Divide by 10^S to
                 // restore scale S, keeping the full remainder.
@@ -351,8 +360,18 @@ macro_rules! fixed {
                     if a == 0 {
                         return Self::narrow(0);
                     }
-                    // Keep a guard digit even for a full-width quotient.
-                    return Self::fit(Value::quotient(self.fields(), rhs.fields(), 39), Some(r));
+                    // Scale the divisor instead of generating and then
+                    // discarding a full-precision fractional quotient.
+                    let d = 10u128
+                        .checked_pow(u32::from(S.unsigned_abs()))
+                        .and_then(|k| b.unsigned_abs().checked_mul(k));
+                    let m = match d {
+                        Some(d) => quick(a.unsigned_abs(), d, neg, r)?,
+                        // An overflowing divisor is strictly above 2^128
+                        // (it has a factor of five), while |a| <= 2^127.
+                        None => u128::from(r.increment(neg, 0, Ordering::Less)),
+                    };
+                    return Self::narrow(signed(m, neg)?);
                 }
                 // The input scales cancel. Shift the numerator
                 // before dividing so the quotient has scale S.

@@ -93,6 +93,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("Fixed64 negative div", || {
         black_box(k).try_div(&black_box(Fixed64::from_raw(2)))
     });
+    measure("Fixed64 negative div recurring", || {
+        black_box(k).try_div(&black_box(Fixed64::from_raw(7)))
+    });
+    let large = Fixed128::<-1>::from_raw(i128::MIN);
+    measure("Fixed128 negative div large divisor", || {
+        black_box(large).checked_div(black_box(large), Rounding::Floor)
+    });
     let x = Fixed96::<24>::from_raw(10i128.pow(24))?;
     measure("Fixed96 div", || black_box(x).try_div(&black_box(x)));
     let x = Fixed128::<38>::from_raw(10i128.pow(38));
