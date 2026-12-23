@@ -23,22 +23,53 @@ pub(crate) struct Value {
     pub(crate) tail: bool,
 }
 
-/// Power of ten for a bounded intermediate. The largest fitting exponent is 154.
+/// All powers of ten that fit in eight limbs. A single table is shared
+/// by digit counting and the arithmetic that needs an explicit divisor.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "the compiler evaluates every table write and checks the carry"
+)]
+pub(crate) static POWERS: [Wide; 155] = {
+    let mut powers = [Wide::ONE; 155];
+    let mut i = 1;
+    while i < powers.len() {
+        let mut limbs = powers[i - 1].into_limbs();
+        let mut carry = 0;
+        let mut j = 0;
+        while j < limbs.len() {
+            let product = limbs[j] as u128 * 10 + carry;
+            limbs[j] = product as u64;
+            carry = product >> 64;
+            j += 1;
+        }
+        assert!(carry == 0);
+        powers[i] = Wide::from_limbs(limbs);
+        i += 1;
+    }
+    powers
+};
+
+/// Power of ten for a bounded intermediate. Keep wrapping behavior
+/// outside the representable range.
+#[inline]
 pub(crate) fn ten(n: usize) -> Wide {
-    if n <= 38 {
-        Wide::from(10u128.pow(n as u32))
-    } else {
-        Wide::from(10).pow(Wide::from(n))
+    match POWERS.get(n) {
+        Some(&v) => v,
+        None => Wide::from(10).pow(Wide::from(n)),
     }
 }
 
 /// Decimal length including a single digit for zero.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "a top bit at most 511 gives n + 1 <= 154"
+)]
 pub(crate) fn digits(m: Wide) -> i64 {
     if m.bit_len() <= 128 {
         return i64::from(m.wrapping_to::<u128>().max(1).ilog10()) + 1;
     }
     let n = ((m.bit_len() - 1) * 1233) >> 12;
-    n as i64 + 1 + i64::from(m >= ten(n + 1))
+    n as i64 + 1 + i64::from(m >= POWERS[n + 1])
 }
 
 /// Integer square root by monotone Newton iteration from above.

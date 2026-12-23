@@ -10,6 +10,8 @@ mathematical models.
 | Checker | Scope | Claim |
 | --- | --- | --- |
 | Kani 0.69.0 | [BID words](../src/proofs/interchange.rs) | Every 32-, 64- and 128-bit pattern matches a separate field specification. Checks sign, class, quantum, coefficient, NaN kind and payload, predicates, canonical bits, preservation of decoded fields and idempotence. |
+| Kani | [U512 inputs and outputs](../src/proofs/wide.rs) | For all eight-limb inputs, the zero tests, compact-path predicate, low word, checked narrowing and re-expansion agree with the little-endian representation. The production digit count gives the defining decimal interval, with one digit for zero. |
+| Rust const evaluation (Kani build) | [Powers of ten](../src/proofs/wide.rs) | Check the unit entry and divide each of the other 154 entries by ten, high limb first. Each has zero remainder and recovers its predecessor. |
 | Kani | [Cut boundaries](../src/proofs.rs) | For every U512, sticky bit and i64 shift, the shortcut passes through nonpositive shifts, delegates exactly 1 through 154 and returns zero with the correct lost-digit flag above that range. |
 | Kani | [Fixed and compact arithmetic](../src/proofs.rs) | Checked add and subtract including overflow for every raw pair at scale 2 at each signed width. Signed magnitude conversion, Fixed96 range and round trip, every four-word DotNetDecimal representation, eight rounding decisions and the alloc module's digit count for every u128. |
 | Verus 0.2026.12.20.7c69201 | [Rounding](../src/midpoint.rs) | For every u128 numerator and positive divisor, either sign and every mode, rounded division matches the unbounded integer rule. Separate quotient and remainder inputs require a proper remainder. Increment overflow returns None. |
@@ -23,9 +25,9 @@ The BID specification uses literal field widths and biases, independently of
 cancel in a round trip. These checks cover BID encoding through canonicalization.
 Whole-word DPD packing and cross-declet composition remain open.
 
-Kani runs 12 harnesses with alloc and 11 without it. Only
+Kani runs 14 harnesses with alloc and 13 without it. Only
 `compact_digits` needs alloc. The bounds are three for the narrow arithmetic
-loops, nine for BID (including integer powers) and 65 for the bytewise
+loops, nine for BID (including integer powers), ten for the eight-limb digit comparisons and 65 for the bytewise
 comparison of 64-byte coefficients. Unwinding assertions stay enabled. Other
 fixed scales are separate instantiations outside the scale-2 harnesses.
 
@@ -64,8 +66,9 @@ It has no status register. The destination performs signed narrowing separately.
 **Proof boundary.** The harness substitutes a symbolic summary for the U512
 input and its digit count, zero test and cut operations. The `round_cut` and
 `scale_cut` lemmas construct admissible summaries using integer division.
-The proof assumes that the production U512 operations deliver those fields.
-It does not verify the underlying multi-limb arithmetic, guard-digit generation
+Kani separately checks the digit and representation fields. The interior
+quotient, lost bit and midpoint comparison still depend on wide division.
+These checks do not verify that division, guard-digit generation
 at every call site, or flag propagation in surrounding operations.
 [Transition tests](../src/interchange/tests.rs) exercise the real cuts and
 compare raw words and masks with the arbitrary-precision context for both
@@ -97,8 +100,7 @@ Callers that round such a tail must retain at least one explicit guard digit.
 
 ## Remaining work in dependency order
 
-1. Connect the wide division and power operations to quotient and remainder
-   contracts. The current proofs trust the U512 implementation and its callers.
+1. Connect wide division to the quotient and remainder contracts.
    Establish guard-digit and alignment preconditions for every producer of a tail.
 2. Connect fixed-scale conversion to signed narrowing at every width. Check
    the choice of scale and retry logic in DotNetDecimal.
