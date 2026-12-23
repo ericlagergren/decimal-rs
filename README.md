@@ -300,6 +300,14 @@ bracket a sign change or include an exact root. An inconclusive interval
 sign leaves the last valid bracket intact. Use `RootStop::Exact` to
 distinguish a proved zero from a narrow bracket.
 
+## Integrating samples
+
+Use `T::try_integrate(&samples, step, Quadrature::Simpson)` for an odd
+number of equally spaced samples, or `Quadrature::Trapezoid` for any
+count of at least two. A negative step reverses orientation. Only the
+weighted sum times the step divided by the rule divisor is rounded.
+Quadrature error depends on the function and grid.
+
 ## Semantics
 
 - Parsing a `Decimal` preserves trailing zeros, signed zeros and NaN diagnostics.

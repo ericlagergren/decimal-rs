@@ -1,7 +1,7 @@
 //! Small, dependency-free timings for reusable mathematical operations.
 use std::{hint::black_box, time::Instant};
 
-use decimal::{DecimalPolynomial, DecimalPolynomialRoot, d64};
+use decimal::{DecimalPolynomial, DecimalPolynomialRoot, Quadrature, d64};
 
 fn run<T>(name: &str, mut f: impl FnMut() -> T) {
     let mut samples = [0u128; 9];
@@ -38,6 +38,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let two = "2".parse()?;
     run("d64 quadratic root, 12 bisections", || {
         d64::try_polyroot(black_box(&quadratic), d64::ONE, two, 12)
+    });
+    run("d64 Simpson, 9 samples", || {
+        d64::integrate(black_box(&coefficients), x, Quadrature::Simpson)
     });
     Ok(())
 }
