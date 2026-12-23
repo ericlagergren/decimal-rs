@@ -145,16 +145,28 @@ fn exact_product_words() {
     check!(Dpd128);
 }
 
-/// At 2^64 the decimal128 kernel switches between a checked product and
-/// a guaranteed wide product. Check both operand orders and nearby carries.
+/// Check both operand orders around the u64 limb boundary and around
+/// 10^17 squared, where two u64 factors first need decimal128 rounding
+/// when both are equal.
 #[test]
 fn limb_boundary_products() {
     macro_rules! check {
         ($t:ty) => {{
             let limb = 1u128 << 64;
-            for a in [limb - 1, limb, limb + 1] {
+            let root = 10u128.pow(17);
+            for a in [root - 1, root, root + 1, limb - 1, limb, limb + 1] {
                 let x = a.to_string().parse::<$t>().unwrap();
-                for b in [0, 1, limb - 1, limb, limb + 1, <$t>::MAX_COEFFICIENT] {
+                for b in [
+                    0,
+                    1,
+                    root - 1,
+                    root,
+                    root + 1,
+                    limb - 1,
+                    limb,
+                    limb + 1,
+                    <$t>::MAX_COEFFICIENT,
+                ] {
                     let y = b.to_string().parse::<$t>().unwrap();
                     for (x, y) in [(x, y), (y, x)] {
                         for mode in [Rounding::HalfEven, Rounding::Floor, Rounding::Ceiling] {
