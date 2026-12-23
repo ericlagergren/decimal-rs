@@ -1,5 +1,6 @@
 //! Unsigned decimal coefficients and exact integer operations.
 
+use alloc::borrow::Cow;
 use core::cmp::Ordering;
 
 use num_bigint::{BigInt, BigUint};
@@ -197,6 +198,15 @@ impl Coeff {
         }
     }
 
+    /// Borrow large magnitudes for read-only integer operations. Compact
+    /// coefficients need an owned integer only on the BigUint fallback.
+    pub fn as_big(&self) -> Cow<'_, BigUint> {
+        match self {
+            Small(n) => Cow::Owned((*n).into()),
+            Large(n) => Cow::Borrowed(n),
+        }
+    }
+
     /// Return the decimal length, counting zero as one digit.
     #[inline]
     pub fn digits(&self) -> usize {
@@ -258,7 +268,7 @@ impl Coeff {
         if let (Small(x), Small(y)) = (self, b) {
             return Small(x - y);
         }
-        (self.big() - b.big()).into()
+        (self.big() - b.as_big().as_ref()).into()
     }
 
     /// Multiply exactly, preserving the compact representation of zero.
@@ -363,6 +373,9 @@ impl Coeff {
                 }
             }
         }
+        if n == 0 {
+            return self.div_rem(b);
+        }
         self.scale(n).div_rem(b)
     }
 
@@ -400,7 +413,7 @@ impl Coeff {
         if let (Small(x), Small(y)) = (self, b) {
             return (Small(x / y), Small(x % y));
         }
-        let (q, r) = self.big().div_rem(&b.big());
+        let (q, r) = self.as_big().div_rem(&b.as_big());
         (q.into(), r.into())
     }
 
@@ -424,7 +437,7 @@ impl Coeff {
             }
             _ => {
                 let d = ten(n as usize);
-                let (q, r) = self.big().div_rem(&d);
+                let (q, r) = self.as_big().div_rem(&d);
                 (q.into(), r != BigUint::ZERO, (r << 1usize).cmp(&d))
             }
         };

@@ -107,11 +107,11 @@ impl Fields {
     /// Largest canonical coefficient.
     pub(super) const MAX: U = maximum(9);
     /// Create a small finite integer with a specified quantum.
-    pub(super) const fn finite(neg: bool, n: u128, exp: i64) -> Self {
+    pub(crate) const fn finite(neg: bool, n: u128, exp: i64) -> Self {
         Self::new(neg, U::from_limbs([n as u64, (n >> 64) as u64, 0, 0]), exp)
     }
     /// Construct an already bounded finite number.
-    pub(super) const fn new(neg: bool, coeff: U, exp: i64) -> Self {
+    pub(crate) const fn new(neg: bool, coeff: U, exp: i64) -> Self {
         Self {
             neg,
             kind: Kind::Finite,
@@ -233,13 +233,21 @@ impl Fields {
         )
     }
     /// Return inline fields only if every digit fits.
-    pub(crate) fn compact(self) -> Option<Decoded> {
-        (self.coeff.bit_len() <= 128).then(|| Decoded {
+    pub(crate) const fn compact(self) -> Option<Decoded> {
+        let [a, b, c, d] = self.coeff.into_limbs();
+        if c | d != 0 {
+            return None;
+        }
+        Some(Decoded {
             neg: self.neg,
             kind: self.kind,
             exp: self.exp,
-            coeff: self.coeff.wrapping_to(),
+            coeff: a as u128 | ((b as u128) << 64),
         })
+    }
+    /// Already in the workspace representation.
+    pub(super) const fn math_word(self) -> Self {
+        self
     }
     /// Number of digits of the significand or payload.
     pub(crate) const fn precision(self) -> usize {
@@ -250,25 +258,20 @@ impl Fields {
         matches!(self.kind, Kind::Finite) && (self.exp >= 0 || !self.wide().cut(-self.exp).1)
     }
     /// Reject nonfinite and fractional operands during primitive conversion.
-    pub(crate) fn integer_magnitude(self) -> Result<u128, ConversionError> {
-        if self.kind != Kind::Finite {
+    pub(crate) const fn integer_magnitude(self) -> Result<u128, ConversionError> {
+        if !matches!(self.kind, Kind::Finite) {
             return Err(ConversionError::NonFinite);
         }
         self.wide().scaled(0, None)
     }
     /// Align only when the leading positions agree.
-    pub(super) fn magnitude(self, b: Self) -> Ordering {
-        if self.kind == Kind::Infinite || b.kind == Kind::Infinite {
-            return (self.kind == Kind::Infinite).cmp(&(b.kind == Kind::Infinite));
+    pub(super) const fn magnitude(self, b: Self) -> Ordering {
+        match (self.kind, b.kind) {
+            (Kind::Infinite, Kind::Infinite) => Ordering::Equal,
+            (Kind::Infinite, _) => Ordering::Greater,
+            (_, Kind::Infinite) => Ordering::Less,
+            _ => crate::order::magnitude(self.wide(), b.wide()),
         }
-        if self.coeff.is_zero() || b.coeff.is_zero() || self.exp == b.exp {
-            return self.coeff.cmp(&b.coeff);
-        }
-        let (x, y) = (self.wide(), b.wide());
-        x.adjusted().cmp(&y.adjusted()).then_with(|| {
-            let e = x.e.min(y.e);
-            (x.m * ten((x.e - e) as usize)).cmp(&(y.m * ten((y.e - e) as usize)))
-        })
     }
     /// Orders all representations, including signed zeros and NaN diagnostics.
     pub(crate) const fn total_cmp(self, b: Self) -> Ordering {
@@ -296,11 +299,15 @@ impl Fields {
 }
 impl From<Decoded> for Fields {
     fn from(x: Decoded) -> Self {
-        Self {
-            neg: x.neg,
-            kind: x.kind,
-            exp: x.exp,
-            coeff: U::from(x.coeff),
+        x.math_word()
+    }
+}
+impl Decoded {
+    /// Widen a compact operand without re-encoding it.
+    pub(super) const fn math_word(self) -> Fields {
+        Fields {
+            kind: self.kind,
+            ..Fields::finite(self.neg, self.coeff, self.exp)
         }
     }
 }

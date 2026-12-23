@@ -355,6 +355,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("d64 sequential sum 8", || {
         black_box(data).into_iter().sum::<d64>()
     });
+    let mut mean = decimal::ExactSum::<d128>::new();
+    for term in [d128::MAX, d128::ONE, d128::MIN] {
+        mean.push(term)?;
+    }
+    measure("d128 streaming mean cancellation", || {
+        black_box(&mean).mean_round(Rounding::HalfEven)
+    });
     measure("d64 exact sum 8", || {
         let mut acc = decimal::ExactSum::<d64>::new();
         for t in black_box(data) {

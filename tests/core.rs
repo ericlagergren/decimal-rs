@@ -7,6 +7,39 @@ fn d(s: &str) -> Decimal {
 }
 
 #[test]
+fn borrowed_large_coefficients() {
+    let mut c = Context::new(180).unwrap();
+    let digits = "1234567890".repeat(10);
+    let x = d(&format!("-{digits}.1200"));
+    assert_eq!(x.to_string(), format!("-{digits}.1200"));
+    assert_eq!(format!("{x:.2}"), format!("-{digits}.12"));
+    assert_eq!(format!("{x:.4E}"), "-1.2346E99");
+    assert_eq!(x.digits().count(), 104);
+    let parts = x.decompose().unwrap();
+    assert_eq!(BigUint::from_bytes_be(&parts.coefficient), x.coefficient());
+    assert!(parts.negative);
+    assert_eq!(parts.exponent, -4);
+    let base = "1".repeat(70);
+    let even = d(&format!("{base}0"));
+    assert!(even.is_even());
+    assert!(d(&base).is_odd());
+    // Exercise both alignment directions and the equal-exponent case.
+    for (a, b) in [
+        (format!("{base}9"), base.clone()),
+        (format!("{base}9.0"), base.clone()),
+        (format!("{base}9"), format!("{base}.0")),
+    ] {
+        let (q, r) = c.div_rem(&d(&a), &d(&b));
+        assert_eq!((q, r), (Decimal::from(10), Decimal::from(9)));
+    }
+    let y = d(&format!("{base}0"));
+    let dividend = d(&format!("{base}9"));
+    assert_eq!(c.rem_near(&dividend, &y), Decimal::from(9));
+    assert_eq!(c.rem_near(&d(&base), &d(&format!("{base}.1"))), d("-0.1"));
+    assert_eq!(x.to_string(), format!("-{digits}.1200"));
+}
+
+#[test]
 fn literal_and_display() {
     for s in [
         "0",
@@ -431,7 +464,10 @@ fn simplified_dialect() {
     assert!(c.clear_status().contains(Status::LOST_DIGITS));
     assert_eq!(c.parse_simplified("-0E+6").to_string(), "0");
     assert!(c.parse_simplified("NaN").is_nan());
-    assert_eq!(c.clear_status(), Status::CONVERSION_SYNTAX);
+    assert_eq!(
+        c.clear_status(),
+        Status::CONVERSION_SYNTAX | Status::INVALID_OPERATION
+    );
 }
 
 #[test]

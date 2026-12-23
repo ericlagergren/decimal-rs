@@ -9,8 +9,8 @@
 //! [`ExactSum`] and [`ExactDot`] for decimal96, decimal128 and decimal256.
 //! With `alloc`, radian functions on
 //! decimal256 and runtime-scaled formats can use heap storage for arguments
-//! beyond the built-in reduction table. Enable `std` separately
-//! for standard library support. Enable `serde` for string serialization
+//! beyond the built-in reduction table. Enable `std` for the standard library
+//! and all `alloc` functionality. Enable `serde` for string serialization
 //! of all numeric types. Enable `num-traits` for numeric identities, bounds
 //! and fused multiply-add where supported.
 //!
@@ -37,6 +37,7 @@ mod elementary_round;
 mod errors;
 mod fraction;
 mod fused;
+mod gda;
 mod inherent;
 mod inspect;
 mod integer;
