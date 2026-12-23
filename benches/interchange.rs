@@ -140,6 +140,17 @@ macro_rules! width {
         assert_eq!(dpd(), x.to_bits());
         paired(&format!("{bits},nines,pack"), bid, dpd);
 
+        // Force noncanonical declets through the numeric decoder.
+        // The BID column is the reverse conversion on the same value.
+        let tail = (1 << (10 * (<$dpd>::DIGITS / 3))) - 1;
+        let aliases = <$dpd>::from_bits(<$dpd>::ZERO.to_bits() | tail);
+        let b = <$bid>::from_dpd_bits(aliases.to_bits());
+        let bid = || black_box(b).to_dpd_bits();
+        let dpd = || black_box(aliases).to_bid_bits();
+        assert_eq!(bid(), aliases.canonical().to_bits());
+        assert_eq!(dpd(), b.to_bits());
+        paired(&format!("{bits},aliases,transcode"), bid, dpd);
+
         // DPD 0x3ff and 0x0ff both represent 999. Repair only the first.
         for (case, tail) in [("canonical", 0x0ff), ("redundant", 0x3ff)] {
             let d = <$dpd>::from_bits(<$dpd>::ZERO.to_bits() | tail);

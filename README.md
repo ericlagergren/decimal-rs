@@ -42,6 +42,12 @@ plus bounds for each fixed-width format.
 Cargo combines features across dependencies. Check `cargo tree -e features`
 if another dependency enables `alloc` in an embedded build.
 
+For workloads that frequently decode DPD64 or DPD128, the optional
+`large-dpd-tables` feature replaces part of the multiply chain with two
+additional lookup tables totaling 8 KiB. It works without `alloc` or `std`.
+Compare `cargo bench --bench interchange` with the same command plus
+`--features large-dpd-tables` on the target machine.
+
 See the [operation matrix](SUPPORT.md) for the methods, traits, formats
 and rounding behavior of each type.
 

@@ -120,10 +120,54 @@ const fn pack(mut m: u64, bits: u32) -> (u64, u64) {
     (m, word)
 }
 
+/// Preserve all 24 redundant declets by deriving both tables from DECODE.
+#[cfg(feature = "large-dpd-tables")]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "all indices are checked at compile time"
+)]
+const fn weighted(scale: u32) -> [u32; 1024] {
+    let mut table = [0; 1024];
+    let mut i = 0;
+    while i < table.len() {
+        table[i] = DECODE[i] as u32 * scale;
+        i += 1;
+    }
+    table
+}
+
+/// Decode a six- or nine-digit group using independent lookups. A full
+/// group is at most 999_999_999, so the sum fits in u32.
+#[cfg(feature = "large-dpd-tables")]
+#[inline(always)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "masked ten-bit indices into 1024-entry tables"
+)]
+const fn group(word: u64, three: bool) -> u64 {
+    const THOUSANDS: [u32; 1024] = weighted(1_000);
+    const MILLIONS: [u32; 1024] = weighted(1_000_000);
+    let a = DECODE[(word & 1023) as usize] as u32;
+    let b = THOUSANDS[((word >> 10) & 1023) as usize];
+    let c = if three {
+        MILLIONS[((word >> 20) & 1023) as usize]
+    } else {
+        0
+    };
+    (a + b + c) as u64
+}
+
 /// Accumulate at most six declets. Masking ignores adjacent fields and
 /// the table accepts all 24 redundant declet patterns.
 #[inline(always)]
 const fn unpack(mut m: u64, word: u64, mut bits: u32) -> u64 {
+    #[cfg(feature = "large-dpd-tables")]
+    if bits > 20 {
+        // Five declets follow a leading digit. For the six-declet low
+        // group of decimal128 the initial value m is always zero.
+        let hi = group(word >> 30, bits == 60);
+        return m * 1_000_000_000_000_000 + hi * 1_000_000_000 + group(word, true);
+    }
     while bits != 0 {
         bits -= 10;
         #[expect(
