@@ -188,7 +188,20 @@ fn compact_and_overflowing_products() {
             for e in [0, etop] {
                 let x = format!("{a}e{e}").parse::<$t>().unwrap();
                 let zero = format!("0e{e}").parse::<$t>().unwrap();
-                for b in [2, 15, 101, 1001, 10001, last, last + 1] {
+                for b in [
+                    2,
+                    10,
+                    11,
+                    15,
+                    100,
+                    101,
+                    1000,
+                    1001,
+                    10000,
+                    10001,
+                    last,
+                    last + 1,
+                ] {
                     let y = b.to_string().parse::<$t>().unwrap();
                     for (x, y) in [(x, y), (-x, y), (y, x), (y, -x)] {
                         for mode in [
