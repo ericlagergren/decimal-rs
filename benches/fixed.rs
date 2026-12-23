@@ -52,6 +52,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let x = Fixed64::<2>::from_raw(12345);
     measure("Fixed64 add", || black_box(x).try_add(&black_box(x)));
+    let k = Fixed64::<-3>::from_raw(12345);
+    measure("Fixed64 negative mul", || {
+        black_box(k).try_mul(&black_box(k))
+    });
+    measure("Fixed64 negative div", || {
+        black_box(k).try_div(&black_box(Fixed64::from_raw(2)))
+    });
     let x = Fixed96::<24>::from_raw(10i128.pow(24))?;
     measure("Fixed96 div", || black_box(x).try_div(&black_box(x)));
     let x = Fixed128::<38>::from_raw(10i128.pow(38));
