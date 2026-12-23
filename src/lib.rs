@@ -123,7 +123,7 @@ pub use number::{
     DecimalArithmetic, DecimalConvert, DecimalExp, DecimalHyperbolic, DecimalMath, DecimalOperand,
     DecimalRoots, DecimalTrig,
 };
-pub use reduction::{DecimalMean, DecimalWeightedMean};
+pub use reduction::{DecimalMean, DecimalNorm, DecimalWeightedMean};
 #[cfg(feature = "alloc")]
 pub use series::{Factors, Term};
 #[cfg(feature = "alloc")]
@@ -141,10 +141,11 @@ pub mod prelude {
         DecimalClassify, DecimalConvert, DecimalDecompose, DecimalDivRem, DecimalEncoding,
         DecimalExp, DecimalExpRound, DecimalFixed, DecimalFloat, DecimalFused, DecimalHyperbolic,
         DecimalHyperbolicRound, DecimalInspect, DecimalInterchange, DecimalMath, DecimalMean,
-        DecimalOperand, DecimalRoots, DecimalRound, DecimalSpacing, DecimalTrig, DecimalTrigRound,
-        DecimalWeightedMean, Digits, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32,
-        Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Interval, IntervalEndpoint,
-        Numeric, Rounding, Scaled96, Scaled128, Scaled256, Status, Ulps, d32, d64, d96, d128, d256,
+        DecimalNorm, DecimalOperand, DecimalRoots, DecimalRound, DecimalSpacing, DecimalTrig,
+        DecimalTrigRound, DecimalWeightedMean, Digits, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128,
+        Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Interval,
+        IntervalEndpoint, Numeric, Rounding, Scaled96, Scaled128, Scaled256, Status, Ulps, d32,
+        d64, d96, d128, d256,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};

@@ -111,6 +111,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let z = decimal::Interval::new(Fixed64::<2>::from_raw(-125), Fixed64::from_raw(150))?;
     measure("interval Fixed64 square", || black_box(z).try_square());
     let x = "123.45".parse::<d64>()?;
+    measure("d64 l1", || d64::norm_l1(black_box(&[x; 16])));
+    measure("d64 l2", || d64::norm_l2(black_box(&[x, d64::ONE])));
+    measure("d64 inf", || d64::norm_inf(black_box(&[x; 16])));
+    measure("Fixed256 rms", || {
+        Fixed256::<2>::rms(black_box(&[Fixed256::MAX, Fixed256::ZERO]))
+    });
+    measure("Scaled128 squares", || {
+        Scaled128::sum_squares(black_box(&[Scaled128::new(1234, 2); 4]))
+    });
     measure("d64 weighted mean", || {
         d64::weighted_mean(black_box(&[x, d64::ONE]), black_box(&[x, x]))
     });

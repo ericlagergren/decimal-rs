@@ -39,6 +39,17 @@ pub(crate) const fn scale_256(m: Wide, n: u32) -> Wide {
     Wide::from_limbs(accumulate::scale(m.into_limbs(), n))
 }
 
+/// Multiply a guarded root or its trial divisor by a small decimal digit.
+pub(crate) const fn mul_digit(m: Wide, digit: u64) -> Wide {
+    Wide::from_limbs(accumulate::combine(
+        m.into_limbs(),
+        digit,
+        [0; 8],
+        false,
+        false,
+    ))
+}
+
 /// Divide a wide magnitude by one nonzero limb and retain the remainder.
 pub(crate) const fn div_small(m: Wide, d: u64) -> (Wide, u64) {
     let (q, r) = limbs::divide(m.into_limbs(), d);

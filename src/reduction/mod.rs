@@ -167,3 +167,6 @@ impl InterchangeContext {
 
 mod weighted;
 pub use weighted::DecimalWeightedMean;
+
+mod norms;
+pub use norms::DecimalNorm;
