@@ -239,6 +239,117 @@ impl Format {
     }
 }
 
+impl Format {
+    /// A full-width addend dominates when its exponent is at least
+    /// 35 places higher. Split the product at the addend's quantum.
+    /// Keep one extra decimal place for the sticky bit so an exact
+    /// midpoint remains distinguishable from either neighbor.
+    fn dominant_addend(
+        self,
+        x: U256,
+        neg: bool,
+        c: Word,
+        gap: i64,
+        mode: Rounding,
+    ) -> Option<(Word, Status)> {
+        const LIMIT: u128 = 10u128.pow(34);
+        if c.coeff < LIMIT / 10 {
+            return None;
+        }
+        let (hi, rem, d) = if gap > 68 {
+            // The nonzero product contributes less than a tenth of a unit.
+            (0, 1, 10)
+        } else {
+            let (q, r) = split_wide(x, 34);
+            let scale = power((gap - 34) as usize).divisor;
+            (q / scale, 10 * (q % scale) + u128::from(r != 0), 10 * scale)
+        };
+        // hi < 10^33. Borrow a unit for a nonzero negative fraction.
+        let (m, rem) = if neg == c.neg {
+            (c.coeff + hi, rem)
+        } else if rem == 0 {
+            (c.coeff - hi, 0)
+        } else {
+            (c.coeff - hi - 1, d - rem)
+        };
+        if !(LIMIT / 10..LIMIT).contains(&m) {
+            // A change of decade needs a different rounding quantum.
+            return None;
+        }
+        self.round_reduced(c.neg, c.exp, m, rem, d, mode)
+    }
+
+    /// Fuse finite decimal128 terms when the product exceeds u128.
+    /// With 0 <= gap <= 34, each term is below 10^68 and their sum
+    /// fits in 227 bits. No digit is discarded before cancellation.
+    pub(super) fn fused128(
+        self,
+        a: Word,
+        b: Word,
+        c: Word,
+        mode: Rounding,
+    ) -> Option<(Word, Status)> {
+        let e = a.exp + b.exp;
+        let gap = c.exp - e;
+        let x = widening_mul(a.coeff, b.coeff);
+        let neg = a.neg ^ b.neg;
+        if gap > 34 {
+            return self.dominant_addend(x, neg, c, gap, mode);
+        }
+        let (y, tail) = if gap < 0 {
+            // The product exceeds u128 and the addend contributes
+            // less than 10^33 units. The product determines the sign
+            // and at least one whole digit must still be dropped.
+            let d = power((-gap).min(34) as usize).divisor;
+            let tail = !c.coeff.is_multiple_of(d);
+            let borrow = neg != c.neg && tail;
+            (U256::from(c.coeff / d + u128::from(borrow)), tail)
+        } else {
+            (widening_mul(c.coeff, power(gap as usize).divisor), false)
+        };
+        let (m, neg) = if neg == c.neg {
+            (x + y, neg)
+        } else if x == y {
+            return Some(self.round_exact(mode == Rounding::Floor, 0, e, mode));
+        } else if x > y {
+            (x - y, neg)
+        } else {
+            (y - x, c.neg)
+        };
+
+        const LIMIT: u128 = 10u128.pow(34);
+        if m < U256::from(LIMIT) {
+            return Some(self.round_exact(neg, m.wrapping_to(), e, mode));
+        }
+        let carry = widening_mul(LIMIT, LIMIT);
+        if m >= carry {
+            // A 69th digit needs a 35-place cut. Subtract the leading
+            // 10^68 to stay in split_wide's domain. Fold the final
+            // digit into the remainder before the only rounding.
+            let (q, r) = split_wide(m - carry, 34);
+            return self.round_reduced(
+                neg,
+                e + 35,
+                LIMIT / 10 + q / 10,
+                (q % 10) * LIMIT + r,
+                10 * LIMIT,
+                mode,
+            );
+        }
+        let k = product_cut(m);
+        let (q, rem) = split_wide(m, k);
+        let d = power(k).divisor;
+        // A positive fraction below one unit changes the decision
+        // only at an exact division or an exact tie.
+        let rem = if tail && (rem == 0 || rem == d / 2) {
+            rem + 1
+        } else {
+            rem
+        };
+        self.round_reduced(neg, e + k as i64, q, rem, d, mode)
+    }
+}
+
 /// Exponent gaps through 38 can fit in a single u128.
 #[inline]
 pub(super) const fn align_power(k: usize) -> u128 {
