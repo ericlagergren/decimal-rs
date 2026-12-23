@@ -208,6 +208,16 @@ pub extern "C" fn exercise_decimals() {
     let _ = black_box(a.checked_mul_to::<3, 2>(b, decimal::Rounding::HalfEven));
     let _ = black_box(a.rescale_exact::<2>());
     exercise::<Fixed128<18>>();
+    {
+        let mut buf = [0u8; 32];
+        let x = Numeric::<76, 2>::MIN;
+        if let Ok(codec) = decimal::ArrowDecimal::new(32, 76, 2, decimal::ByteOrder::Little)
+            && codec.write(black_box(&x), &mut buf).is_ok()
+        {
+            let original = buf;
+            let _ = black_box(codec.read(black_box(&original)));
+        }
+    }
     exercise::<Scaled96>();
     exercise::<Scaled128>();
     exercise::<Compact64>();

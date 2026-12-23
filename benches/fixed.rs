@@ -253,6 +253,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Rounding::HalfEven,
         )
     });
+    {
+        let mut buf = [0u8; 32];
+        let x = Numeric::<76, 2>::MIN;
+        let codec = decimal::ArrowDecimal::new(32, 76, 2, decimal::ByteOrder::Little)?;
+        codec.write(black_box(&x), &mut buf)?;
+        let original = buf;
+        measure("Arrow Decimal256 write", || {
+            codec
+                .write(black_box(&x), &mut buf)
+                .map(|()| black_box(buf))
+        });
+        measure("Arrow Decimal256 read", || codec.read(black_box(&original)));
+    }
     compare!(Compact64);
     compare!(Scaled96);
     compare!(Fixed64<2>);

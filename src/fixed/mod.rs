@@ -47,6 +47,8 @@ use crate::{
 #[cfg(feature = "alloc")]
 use crate::{Decimal, Small};
 
+mod arrow;
+pub use arrow::{ArrowDecimal, ByteOrder};
 mod dotnet;
 mod mixed;
 mod numeric;

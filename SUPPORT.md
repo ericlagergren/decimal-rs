@@ -332,3 +332,11 @@ with flags, `parse_exact` for an unchanged numerical value, and
 accepted by both strict methods. Both allow explicit infinities and NaNs.
 Use `is_finite()` for a finite-only field. With Serde, opt into exact input
 with `#[serde(deserialize_with = "decimal::deserialize_exact")]`.
+
+### Arrow decimal scalars
+
+`ArrowDecimal::new(width, precision, scale, order)` uses widths in bytes.
+The precision limits for 4, 8, 16 and 32 bytes are 9, 18, 38 and 76 digits.
+Use `write` for exact conversion to a caller-owned slice and `read` to
+recover a `Scaled256`. Both byte orders and negative scales are supported.
+Supply the schema metadata and handle nulls outside the scalar codec.
