@@ -221,7 +221,7 @@ macro_rules! interchange {
 
             /// Pack fields that already fit this format.
             #[inline]
-            const fn encode(x: Decoded) -> Self {
+            pub(crate) const fn encode(x: Decoded) -> Self {
                 Self(Self::FORMAT.encode(x, $dpd) as $storage)
             }
 

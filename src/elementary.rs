@@ -1,5 +1,9 @@
 //! Elementary functions on bounded decimal operands.
 
+/// Smaller interchange formats can decide most roundings with two native words.
+mod compact;
+pub(crate) use compact::{try_sin_cos, try_trig};
+
 /// Precomputed range reduction constants.
 mod constants;
 
@@ -88,7 +92,7 @@ impl Input {
 
 /// Which component of the simultaneous sine and cosine series to return.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Trig {
+pub(crate) enum Trig {
     /// Sine.
     Sin,
     /// Cosine.
