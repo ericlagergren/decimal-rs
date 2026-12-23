@@ -79,6 +79,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("Fixed256 fma", || {
         black_box(a).try_mul_add(&black_box(b), &black_box(a))
     });
+    let cost = Fixed64::<2>::from_raw(12345);
+    let qty = Fixed64::<2>::from_raw(325);
+    measure("Fixed64 cents fma", || {
+        black_box(cost).try_mul_add(&black_box(qty), &black_box(cost))
+    });
+    let big = Fixed128::<2>::from_raw(i128::MAX);
+    let credit = Fixed128::<2>::from_raw(i128::MIN);
+    measure("Fixed128 cancelling fma", || {
+        black_box(big).try_mul_add(&black_box(Fixed128::from_raw(200)), &black_box(credit))
+    });
+    let large = Fixed128::<38>::from_raw(i128::MIN);
+    let high = Fixed128::<38>::from_raw(i128::MAX);
+    measure("Fixed128 wide fma", || {
+        black_box(large).try_mul_add(&black_box(high), &black_box(high))
+    });
     let x = Fixed32::<2>::from_raw(12345);
     let y = Fixed32::<2>::from_raw(250);
     measure("Fixed32 add", || black_box(x).try_add(&black_box(y)));
