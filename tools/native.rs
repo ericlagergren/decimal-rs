@@ -147,3 +147,35 @@ fn main() {
     width!(Bid64, Dpd64, 16, 64);
     width!(Bid128, Dpd128, 34, 128);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{N, Stream};
+
+    /// The short benchmark must hit the exact path even on decimal32.
+    #[test]
+    fn short_inputs_multiply_without_rounding() {
+        let mut rng = Stream(0x2f23000000001 + 32);
+        for _ in 0..N {
+            let x = rng.value(7, "short").parse::<trial::Bid32>().unwrap();
+            let y = rng.value(7, "short").parse::<trial::Bid32>().unwrap();
+            assert_eq!(
+                x.mul_round(y, trial::Rounding::HalfEven).1,
+                trial::Status::EMPTY
+            );
+        }
+    }
+
+    /// Full coefficients have exactly p decimal digits at quantum zero.
+    #[test]
+    fn full_inputs_keep_their_width() {
+        for p in [7, 16, 34] {
+            let mut rng = Stream(1);
+            for _ in 0..N {
+                let s = rng.value(p, "full");
+                let n = s.strip_suffix("e0").unwrap().parse::<u128>().unwrap();
+                assert_eq!(n.ilog10() + 1, p);
+            }
+        }
+    }
+}

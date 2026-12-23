@@ -1,6 +1,18 @@
 name: Interchange benchmarks
 on:
   workflow_dispatch:
+    inputs:
+      baseline:
+        description: Baseline commit
+        required: true
+      candidate:
+        description: Candidate commit
+        default: HEAD
+        required: true
+      weighted:
+        description: Enable large-dpd-tables on the candidate
+        type: boolean
+        default: false
   pull_request:
     paths: [".github/workflows/native.yml", "tools/native.rs", "tools/compare-native.sh"]
 permissions:
@@ -24,6 +36,13 @@ jobs:
           if [ "$(uname)" = Darwin ]; then sysctl -n machdep.cpu.brand_string; else lscpu; fi
           rustc -Vv
       - name: Measure interchange operations
+        env:
+          BASELINE: ${{ inputs.baseline || github.event.pull_request.base.sha }}
+          CANDIDATE: ${{ inputs.candidate || github.sha }}
+          WEIGHTED: ${{ inputs.weighted }}
         run: |
-          bash tools/compare-native.sh 1867f1b177e872133295c601baa99e5ca320faf6 e330d8b9e816d2b38454f71f768947daf06777ef
-          bash tools/compare-native.sh 5ae1eeba6f31f8b00967287b431ac4ee961b4f23 d2ad47838504265978f75b4c9bac319111d633b5:tables 30f9adf959117e978861b7c5009990c5c2f5b05a
+          if [[ "$WEIGHTED" = true ]]; then
+            bash tools/compare-native.sh "$BASELINE" "$CANDIDATE" --tables
+          else
+            bash tools/compare-native.sh "$BASELINE" "$CANDIDATE"
+          fi
