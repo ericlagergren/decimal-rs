@@ -85,18 +85,27 @@ impl Format {
     }
 
     /// Compute an optional fused sum before applying the single rounding.
+    #[inline]
     pub(super) fn product(self, a: Word, b: Word, c: Option<Word>, r: Rounding) -> (Word, Status) {
-        if c.is_none()
-            && a.kind == Kind::Finite
-            && b.kind == Kind::Finite
-            && let Some(m) = a.coeff.checked_mul(b.coeff)
-        {
+        if c.is_none() && a.kind == Kind::Finite && b.kind == Kind::Finite {
+            let small = a.coeff.checked_mul(b.coeff);
             let e = a.exp + b.exp;
             let neg = a.neg ^ b.neg;
-            if e >= 1 - self.emax && e <= self.etop() && m < 10u128.pow(self.p as u32) {
+            if let Some(m) = small
+                && e >= 1 - self.emax
+                && e <= self.etop()
+                && m < 10u128.pow(self.p as u32)
+            {
                 return (Word::finite(neg, m, e), Status::EMPTY);
             }
-            return self.round(Value::new(neg, Wide::from(m), e), r);
+            if let Some(z) = self.reduce_product(a, b, small, r) {
+                return z;
+            }
+            let v = match small {
+                Some(m) => Value::new(neg, Wide::from(m), e),
+                None => Value::product(a, b),
+            };
+            return self.round(v, r);
         }
         let inf = a.kind == Kind::Infinite || b.kind == Kind::Infinite;
         if inf

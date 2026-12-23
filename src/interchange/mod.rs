@@ -11,6 +11,7 @@ use crate::{Context, Decimal};
 use crate::{ConversionError, Kind, ParseError, Rounding, Status, literal};
 
 mod arithmetic;
+mod coefficient;
 mod encoding;
 mod rounding;
 
