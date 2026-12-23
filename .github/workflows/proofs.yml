@@ -2,11 +2,16 @@ name: Proofs
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     paths: ['src/**', 'proofs/**', 'Cargo.*', 'tools/prove.sh', '.github/workflows/proofs.yml']
   pull_request:
     paths: ['src/**', 'proofs/**', 'Cargo.*', 'tools/prove.sh', '.github/workflows/proofs.yml']
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # On main, let the running commit finish. Only the newest waiting one runs next.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   CARGO_BUILD_WARNINGS: deny
   RUSTFLAGS: "-D warnings"
@@ -38,6 +43,7 @@ jobs:
           echo "$PWD/kani-0.69.0/bin" >> "$GITHUB_PATH"
           echo "$PWD/verus-x86-linux" >> "$GITHUB_PATH"
           echo "$PWD/lean-4.19.0-linux/bin" >> "$GITHUB_PATH"
-      - run: tools/prove.sh
+      # Pull requests run Kani with alloc only. Other runs also check without it.
+      - run: tools/prove.sh ${{ github.event_name == 'pull_request' && '--alloc-only' || '' }}
         env:
           RUSTUP_TOOLCHAIN: 1.100.1
