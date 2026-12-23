@@ -380,7 +380,7 @@ impl Context {
     }
 
     /// Compute the integer quotient and optionally its signed remainder.
-    fn quot_rem(
+    pub(crate) fn quot_rem(
         &mut self,
         x: &Decimal,
         y: &Decimal,

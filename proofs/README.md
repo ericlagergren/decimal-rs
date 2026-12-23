@@ -310,3 +310,11 @@ also checks the base-2^64 product recurrence, nine-limb capacity and the
 four-digit reduction bound. It does not establish the correspondence of
 the limb loops to the model. The wide differential test compares both
 signs of the second product and all modes to unbounded arithmetic.
+
+### Checked quotient and remainder
+
+[IntegerDivision.lean](IntegerDivision.lean) proves a single shifted
+subtraction step, reconstruction of quotient parity from the residue
+modulo twice the divisor, the signed residual adjustment and magnitude
+bounds. These are integer model lemmas. Loop induction for the production
+code, modular exponentiation and output narrowing remain unverified.

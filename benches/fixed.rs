@@ -126,6 +126,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("d128 short fma", || {
         black_box(price).mul_add(black_box(rate), black_box(price))
     });
+    measure("d64 div_rem", || black_box(x).checked_div_rem(black_box(y)));
+    let amount = Fixed64::<2>::from_raw(-12345);
+    let step = Fixed64::<2>::from_raw(250);
+    measure("Fixed64 div_rem_euclid", || {
+        black_box(amount).checked_div_rem_euclid(black_box(step))
+    });
+    let divisor = Fixed256::<0>::from_i128(97);
+    measure("Fixed256 div_rem", || {
+        black_box(Fixed256::<0>::MAX).checked_div_rem(black_box(divisor))
+    });
+    let remote = Scaled128::new(7, i32::MAX);
+    measure("Scaled128 extreme rem_near", || {
+        black_box(Scaled128::new(1, i32::MIN)).checked_rem_near(black_box(remote))
+    });
     measure("d64 div", || black_box(x) / black_box(y));
     let data = [x, y, -x, -y, x, y, -x, -y];
     measure("d64 sequential sum 8", || {

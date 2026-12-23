@@ -61,6 +61,7 @@ representation. `try_powi` takes an `i32` and `try_sin_cos` returns a pair.
 | `DecimalClassify` | `is_sign_negative`, `is_finite`, `is_infinite`, `is_nan`, `is_signaling`, `is_zero`, `is_integer`, `exponent`, `precision`, `adjusted`, `same_quantum`, `total_cmp`, `total_cmp_abs` |
 | `DecimalArithmetic` | `try_abs`, `try_neg`, `try_copy_sign`, `try_add`, `try_sub`, `try_mul`, `try_div`, `try_rem`, `try_mul_add` |
 | `DecimalRound` | `try_quantize`, `try_scaleb`, `try_round_to_int`, `try_floor`, `try_ceil`, `try_trunc` |
+| `DecimalDivRem` | `try_div_rem`, `try_div_int`, `try_div_floor`, `try_div_ceil`, `try_div_euclid`, `try_rem_euclid`, `try_div_rem_euclid`, `try_rem_near`, `try_is_multiple_of` |
 | `DecimalFused` | `cmp_products`, `try_mul_add_mul`, `try_mul_sub_mul` and both arithmetic methods with a `_round` suffix |
 | `DecimalRoots` | `try_sqrt`, `try_cbrt`, `try_hypot`, `try_hypot3` |
 | `DecimalExp` | `try_e`, `try_pow`, `try_powi`, `try_exp`, `try_exp2`, `try_exp_m1`, `try_ln`, `try_ln_1p`, `try_log2`, `try_log10`, `try_log` |
@@ -304,3 +305,25 @@ const CENT: Result<Cents, ConversionError> =
 assert_eq!(CENT?.raw(), 1);
 # Ok::<(), ConversionError>(())
 ```
+
+## Checked integer division
+
+Use the `checked_` prefix for concrete types. All bounded methods are
+`const fn`. Generic code uses the corresponding `try_` methods.
+The checked API accepts only finite operands and a nonzero divisor.
+It preserves the exact identity `a = q*b + r` when returning a pair.
+The existing floating operators and context methods retain their own
+special-value and status behavior.
+
+The quotient is an integer in the operand type. IEEE and runtime-scale
+quotients must fit at scale zero. A const-scale quotient must fit at its
+declared scale, so a negative scale may reject small integers. Request
+the remainder alone to avoid requiring a representable quotient.
+Euclidean remainders must be exact, even for negative dividends tiny
+compared with the divisor. If necessary, the operation reports an error.
+
+| Operation on −10 and 6 | Quotient | Remainder |
+|---|---:|---:|
+| Truncating pair | −1 | −4 |
+| Euclidean pair | −2 | 2 |
+| Nearest remainder, ties to even | −2 | 2 |
