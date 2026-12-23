@@ -211,7 +211,9 @@ impl Context {
                 sum.push(&term)?;
             }
         }
-        ratio(self, sum.finish(self.rounding), Decimal::from(divisor))
+        let divisor = Decimal::from(divisor);
+        let sum = self.dividend(sum, &divisor);
+        ratio(self, sum, divisor)
     }
 }
 

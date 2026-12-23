@@ -423,6 +423,13 @@ decNumber math restrictions. Large precisions can exhaust memory. Transcendental
 use a separate integer workspace capped at 100,000 decimal places including
 guard digits and argument reduction. Exceeding that workspace raises
 `INSUFFICIENT_STORAGE`. Set narrower application limits for untrusted inputs.
+
+The work of a rounded operation follows its precision and the digits supplied,
+not the distance between exponents. An exact result has to hold every digit in
+between. The operator `+` turns `1e9999990 + 1` into ten million digits, so
+bound the exponents of untrusted operands or use a `Context`. A weighted mean
+still expands the exact sum of its weights.
+
 The guard-digit algorithms for exponentials, logarithms, powers and trig have
 no general proof of correct rounding. Supply a term limit for continued fractions
 whose convergence is uncertain.
