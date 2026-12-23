@@ -103,6 +103,11 @@ where
     (): NumericPrecision<P>,
 {
     fn cmp(&self, other: &Self) -> Ordering {
+        // Both magnitudes are below 10^18 < 2^63. Avoid comparing
+        // redundant sign words on targets with 64-bit registers.
+        if P <= 18 {
+            return (self.compact() as i64).cmp(&(other.compact() as i64));
+        }
         if P <= 38 {
             return self.compact().cmp(&other.compact());
         }
@@ -510,6 +515,7 @@ fn numeric_kernel_boundary() {
     }
     check!(1);
     check!(9);
+    check!(18);
     check!(19);
     check!(38);
 }

@@ -77,8 +77,8 @@ harnesses cover selected precisions, not every operation at every precision.
 [Numeric.lean](Numeric.lean) shows that every in-range rounded magnitude
 through 38 digits fits the signed compact kernel and that remainder stays
 within the dividend's precision. The Kani boundary harness compares the
-compact and wide precision checks on arbitrary i128 results at 1, 9, 19
-and 38 digits and verifies signed and magnitude ordering on accepted inputs.
+compact and wide precision checks on arbitrary i128 results at 1, 9, 18,
+19 and 38 digits and verifies signed and magnitude ordering on accepted inputs.
 For wider division the equal input scales cancel, leaving the output scale
 as the shift in [MixedScale.lean](MixedScale.lean). These arguments assume
 the shared kernels round correctly. Differential tests check their composition.

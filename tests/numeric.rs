@@ -215,6 +215,7 @@ where
 fn compact_and_wide_kernels() {
     compare_kernels::<1, 0>();
     compare_kernels::<9, 2>();
+    compare_kernels::<18, 2>();
     compare_kernels::<19, -2>();
     compare_kernels::<38, 2>();
     compare_kernels::<38, 38>();
