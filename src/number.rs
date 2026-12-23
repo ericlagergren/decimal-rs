@@ -7,7 +7,7 @@ use alloc::borrow::Cow;
 use crate::{Context, Decimal};
 use crate::{
     ConversionError, Decimal32, Decimal64, Decimal128, DotNetDecimal, Dpd32, Dpd64, Dpd128,
-    Fixed32, Fixed64, Fixed96, Fixed128, Kind, Rounding, Scaled96,
+    Fixed32, Fixed64, Fixed96, Fixed128, Kind, Rounding, Scaled96, Scaled128,
     bounded::Value,
     elementary::{self, Output},
     interchange::Decoded,
@@ -499,4 +499,5 @@ fixed!(Fixed64<S>, Self::checked_neg, Rounding::HalfEven);
 fixed!(Fixed96<S>, Self::checked_neg, Rounding::HalfEven);
 fixed!(Fixed128<S>, Self::checked_neg, Rounding::HalfEven);
 fixed!(Scaled96, Self::checked_neg, Rounding::HalfEven);
+fixed!(Scaled128, Self::checked_neg, Rounding::HalfEven);
 fixed!(DotNetDecimal, |v: Self| Ok(-v));

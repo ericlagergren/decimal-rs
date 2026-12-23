@@ -98,7 +98,7 @@ fn quotient(a: Decoded, b: Decoded) -> Result<Value, ConversionError> {
 
 /// Arithmetic and conversions shared by the runtime coefficient widths.
 macro_rules! scaled {
-    ($name:ident, $digits:literal) => {
+    ($name:ident, $digits:literal, $construct:ident) => {
         impl $name {
             /// Signed number of decimal places.
             pub const fn scale(self) -> i32 {
@@ -118,13 +118,13 @@ macro_rules! scaled {
 
             /// Narrow directly from the original value, avoiding double rounding.
             fn at(v: Value, scale: i32, r: Option<Rounding>) -> Result<Self, ConversionError> {
-                Self::new(signed(at_scale(v, scale, r)?, v.neg)?, scale)
+                Self::$construct(signed(at_scale(v, scale, r)?, v.neg)?, scale)
             }
 
             /// Reduce scale only as far as required by the signed range.
             pub(crate) fn fit(v: Value, r: Option<Rounding>) -> Result<Self, ConversionError> {
                 if v.exact_zero() {
-                    return Self::new(
+                    return Self::$construct(
                         0,
                         (-v.e).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
                     );
@@ -161,7 +161,7 @@ macro_rules! scaled {
             /// Rejects the most negative coefficient.
             pub const fn checked_neg(self) -> Result<Self, ConversionError> {
                 match self.coefficient().checked_neg() {
-                    Some(c) => Self::new(c, self.scale),
+                    Some(c) => Self::$construct(c, self.scale),
                     None => Err(ConversionError::Range),
                 }
             }
@@ -252,13 +252,13 @@ macro_rules! scaled {
                     return Err(ConversionError::NonFinite);
                 }
                 if x.is_zero() {
-                    return Self::new(
+                    return Self::$construct(
                         0,
                         x.scale().clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
                     );
                 }
                 let s = candidate(x.scale(), x.adjusted(), $digits)?;
-                let at = |s| Self::new(signed(super::rescale(x, s, r)?, x.neg)?, s);
+                let at = |s| Self::$construct(signed(super::rescale(x, s, r)?, x.neg)?, s);
                 match at(s) {
                     Err(ConversionError::Range) if s > i32::MIN => at(s - 1),
                     result => result,
@@ -340,4 +340,34 @@ macro_rules! scaled {
     };
 }
 
-scaled!(Scaled96, 29);
+scaled!(Scaled96, 29, new);
+
+/// A signed 128-bit coefficient and a signed 32-bit decimal scale.
+///
+/// Arithmetic follows [`Scaled96`]. Every `i128` is a valid coefficient.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Scaled128 {
+    /// Signed integer before applying the decimal scale.
+    coefficient: i128,
+    /// Decimal places, including negative scales.
+    scale: i32,
+}
+
+impl Scaled128 {
+    /// Construct `coefficient × 10^(-scale)` exactly.
+    pub const fn new(coefficient: i128, scale: i32) -> Self {
+        Self { coefficient, scale }
+    }
+
+    /// Return the signed coefficient without rescaling.
+    pub const fn coefficient(self) -> i128 {
+        self.coefficient
+    }
+
+    /// The full signed word needs no additional range check.
+    const fn narrow(coefficient: i128, scale: i32) -> Result<Self, ConversionError> {
+        Ok(Self::new(coefficient, scale))
+    }
+}
+
+scaled!(Scaled128, 39, narrow);

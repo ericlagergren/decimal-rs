@@ -6,7 +6,7 @@ use core::{fmt::Debug, str::FromStr};
 use decimal::{Context, Decimal, Rounding, Status};
 use decimal::{
     ConversionError, DecimalMath, DotNetDecimal, Dpd, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64,
-    Fixed96, Fixed128, Scaled96, d32, d64, d128,
+    Fixed96, Fixed128, Scaled96, Scaled128, d32, d64, d128,
 };
 
 fn arithmetic<T>()
@@ -57,6 +57,7 @@ fn same_type_math() {
     arithmetic::<Fixed96<8>>();
     arithmetic::<Fixed128<18>>();
     arithmetic::<Scaled96>();
+    arithmetic::<Scaled128>();
     arithmetic::<DotNetDecimal>();
 }
 

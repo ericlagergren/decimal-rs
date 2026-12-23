@@ -41,7 +41,7 @@ mod scaled;
 
 #[doc(inline)]
 pub use dotnet::DotNetDecimal;
-pub use scaled::Scaled96;
+pub use scaled::{Scaled96, Scaled128};
 
 /// The magnitude of i128::MIN cannot be cast to a positive
 /// i128. Recognize it before checking the positive range.

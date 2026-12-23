@@ -7,7 +7,7 @@ The default build uses `core` and fixed-size integer storage. The two opt-ins
 
 | Features | Available API |
 |---|---|
-| None | All twelve fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
+| None | All thirteen fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
 | `std` | Same numeric types with standard library support |
 | `alloc` | Adds `Decimal`, `Context`, arbitrary-precision conversions and series, still usable with `no_std` |
 | `alloc, std` | Also enables standard library support in the arbitrary-precision integer dependencies |
@@ -30,12 +30,13 @@ default dependency independently of other workspace packages.
 | `Fixed96<S>` | Signed 96-bit coefficient × 10⁻ˢ | Same as Fixed64 | `Eq`, `Ord`, `Hash` |
 | `Fixed128<S>` | Signed 128-bit coefficient × 10⁻ˢ | Same as Fixed64 | `Eq`, `Ord`, `Hash` |
 | `Scaled96` | Signed 96-bit coefficient, runtime i32 scale | Checked methods, generic math | Numeric `Eq`, `Ord`, `Hash` |
+| `Scaled128` | Signed 128-bit coefficient, runtime i32 scale | Checked methods, generic math | Numeric `Eq`, `Ord`, `Hash` |
 | `DotNetDecimal` | 96-bit magnitude, separate sign, scale 0…28 in four words | Checked methods, unary `-`, generic math | Numeric `Eq` and `Ord`, no `Hash` |
 | `Decimal` (alloc) | Inline `u128` or `BigUint`, signed exponent | Operators, generic math, configurable `Context` | Partial, `total_cmp`, `total_cmp_abs` |
 
-All thirteen implement `Clone`, `Debug`, `Default`, `PartialEq`, `PartialOrd`,
+All fourteen implement `Clone`, `Debug`, `Default`, `PartialEq`, `PartialOrd`,
 `FromStr`, `Display`, [`DecimalOperand` and `DecimalMath`](src/number.rs).
-The twelve fixed-width numeric types are also `Copy`. Only `Decimal` implements
+The thirteen fixed-width numeric types are also `Copy`. Only `Decimal` implements
 `LowerExp` and `UpperExp`.
 
 ## Shared arithmetic
@@ -99,7 +100,7 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   `checked_neg`, `checked_add`, `checked_sub`, `checked_mul`, `checked_div`
   and `checked_rem`. Multiply and divide take a rounding mode. Their
   generic counterparts use nearest even. Parsing requires an exact fit.
-- [Scaled96](src/fixed/scaled.rs) stores a signed runtime scale. Addition and
+- [Scaled96](src/fixed/scaled.rs) and `Scaled128` store a signed runtime scale. Addition and
   subtraction are exact and preserve the finer scale when possible.
   Use `checked_mul_exact`, `checked_div_exact` or `rescale_exact` to forbid
   rounding. `checked_mul` and `checked_div` require a mode and preserve the
@@ -159,7 +160,7 @@ exact `From<f32>` and `From<f64>`, `to_f64` with an exactness indicator,
 `compose` and `decompose` with `Parts`, `to_engineering_string`, `from_json`
 and `postgres_text`. The JSON reader is independent of Serde.
 
-All twelve fixed-width numeric types support `From<T> for Decimal`,
+All thirteen fixed-width numeric types support `From<T> for Decimal`,
 `TryFrom<&Decimal>` and `round_from` with a rounding mode. BID and DPD types
 also provide `to_decimal` and return flags from `round_from`.
 
