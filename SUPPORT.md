@@ -282,3 +282,11 @@ The precision limits for 4, 8, 16 and 32 bytes are 9, 18, 38 and 76 digits.
 Use `write` for exact conversion to a caller-owned slice and `read` to
 recover a `Scaled256`. Both byte orders and negative scales are supported.
 Supply the schema metadata and handle nulls outside the scalar codec.
+
+### Parquet DECIMAL scalars
+
+`ParquetDecimal` handles PLAIN INT32 and INT64 payloads, fixed-length
+byte arrays and minimally encoded variable-length byte arrays. Supply
+the payload without a length prefix or page metadata. Precision is
+limited to 76 digits and physical width to 32 bytes. Scale must be
+between zero and precision. All conversions are exact.
