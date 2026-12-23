@@ -11,13 +11,13 @@ use core::{
     str::FromStr,
 };
 
+#[cfg(feature = "count")]
+use decimal::DecimalArithmetic;
 use decimal::{
     Compact64, DecimalConvert, DecimalMath, DotNetDecimal, Dpd, Dpd32, Dpd64, Dpd96, Dpd128,
     Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96, Scaled128, Scaled256, d32,
     d64, d96, d128,
 };
-#[cfg(feature = "count")]
-use decimal::{DecimalArithmetic, DecimalRoots};
 
 #[cfg(not(feature = "count"))]
 #[panic_handler]
@@ -61,6 +61,28 @@ fn exercise<T: DecimalMath + Display + FromStr + fmt::LowerExp + fmt::UpperExp>(
     let _ = black_box(a.same_quantum(&b));
     let _ = black_box(a.is_integer());
     let sample = [a, b];
+    let _ = black_box(sample.first().map(|x| x.try_polyval(&sample)));
+    let _ = black_box(
+        sample
+            .first()
+            .map(|x| x.try_polyval_with_derivative(&sample)),
+    );
+    let [ref lo, ref hi] = sample;
+    let _ = black_box(T::try_polyroot(
+        &[lo.clone(), lo.try_neg().unwrap_or_else(|_| lo.clone())],
+        lo.clone(),
+        hi.clone(),
+        2,
+    ));
+    let _ = black_box(T::try_integrate(
+        &sample,
+        lo.clone(),
+        decimal::Quadrature::Trapezoid,
+    ));
+    let _ = black_box(lo.try_interpolate(&(lo.clone(), hi.clone()), &(hi.clone(), lo.clone())));
+    let _ = black_box(lo.try_erf());
+    let _ = black_box(lo.try_gamma());
+    let _ = black_box(hi.try_erfc());
     let _ = black_box(T::try_mean(&sample));
     let _ = black_box(T::try_weighted_mean(&sample, &sample));
     let _ = black_box(T::try_norm_l1(&sample));
@@ -82,6 +104,9 @@ fn exercise<T: DecimalMath + Display + FromStr + fmt::LowerExp + fmt::UpperExp>(
     let _ = black_box(a.try_reduce());
     let _ = black_box(a.try_significand());
     let _ = black_box(a.try_to_ratio());
+    let _ = black_box(a.try_continued_fraction().map(|mut terms| terms.next()));
+    let _ = black_box(a.try_convergents().map(|mut pairs| pairs.next()));
+    let _ = black_box(a.try_limit_denominator(100));
     let _ = black_box(a.digits().next_back());
     let _ = black_box(a.digit_at(-1));
     let _ = black_box(a.fits_precision_scale(4, 2));
@@ -333,6 +358,10 @@ fn main() {
     let x = black_box(Fixed128::<38>::from_raw(10i128.pow(38)));
     let _ = black_box(x.try_mul(&x));
     let _ = black_box(x.try_sqrt());
+    let _ = black_box(x.try_sin_cos_round(decimal::Rounding::Floor));
+    let _ = black_box(x.try_exp_round(decimal::Rounding::Ceiling));
+    let _ = black_box(x.try_hypot3(&x, &x));
+    let _ = black_box(x.try_cbrt());
     let max = DotNetDecimal::new(false, DotNetDecimal::MAX_COEFFICIENT, 0).unwrap();
     let min = DotNetDecimal::new(false, 1, 28).unwrap();
     let _ = black_box(black_box(max).checked_add(black_box(min)));
