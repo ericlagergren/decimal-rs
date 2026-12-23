@@ -116,3 +116,29 @@ fn compare_with_long_division() {
         }
     }
 }
+
+#[test]
+fn exact_at_smallest_exponent() {
+    let e = Context::UNLIMITED.etiny();
+    let ten: Decimal = "1E+1".parse().unwrap();
+    let plain: Decimal = "10".parse().unwrap();
+    let hundred = Decimal::from_parts(false, 1u8.into(), 2).unwrap();
+    for neg in [false, true] {
+        let x = Decimal::from_parts(neg, 100u8.into(), e).unwrap();
+        // At Etiny both forms must give the same exact value. Above it,
+        // their different ideal exponents give different representations.
+        for (d, coeff) in [(&plain, 10u8), (&ten, 10u8), (&hundred, 1u8)] {
+            let q = x.checked_div_exact(d).unwrap();
+            assert_eq!(q.exponent(), e);
+            assert_eq!(q, Decimal::from_parts(neg, coeff.into(), e).unwrap());
+        }
+        let above = Decimal::from_parts(neg, 100u8.into(), e + 1).unwrap();
+        assert_eq!(above.checked_div_exact(&plain).unwrap().exponent(), e + 1);
+        assert_eq!(above.checked_div_exact(&ten).unwrap().exponent(), e);
+        let y = Decimal::from_parts(neg, 110u8.into(), e).unwrap();
+        assert_eq!(
+            y.checked_div_exact(&hundred),
+            Err(ExactDivisionError::Limit)
+        );
+    }
+}

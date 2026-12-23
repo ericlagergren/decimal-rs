@@ -13,6 +13,8 @@ impl Decimal {
     /// Returns the exact finite quotient within the limits of [`Context::UNLIMITED`].
     ///
     /// The preferred exponent is the difference of the operand exponents.
+    /// At the lower exponent bound, trailing zeros may be removed to
+    /// represent the same value exactly.
     /// An exact zero keeps the quotient sign and may have its exponent clamped.
     /// Use [`Context::div`] when a rounded result is acceptable.
     ///
@@ -37,7 +39,18 @@ impl Decimal {
             return Err(ExactDivisionError::DivisionByZero);
         }
         let mut ctx = Context::UNLIMITED;
-        let q = ctx.finite_div(self, rhs)?;
+        let (mut q, sticky) = ctx.finite_div(self, rhs)?;
+        // A preferred exponent below Etiny can still represent an exact
+        // result. Remove only the zeros needed to reach the lower bound.
+        if q.exp < ctx.etiny() && !q.is_zero() {
+            let cut =
+                usize::try_from(ctx.etiny() - q.exp).map_err(|_| ExactDivisionError::Limit)?;
+            if cut >= q.precision() || q.coeff.strip(cut) != cut {
+                return Err(ExactDivisionError::Limit);
+            }
+            q.exp = ctx.etiny();
+        }
+        let q = ctx.finish(q, sticky);
         // Only a precision or exponent limit can turn a successfully
         // constructed exact coefficient into a nonfinite result in finish.
         if q.is_finite() {
@@ -278,27 +291,27 @@ impl Context {
             return Decimal::INFINITY.with_sign(neg);
         }
         match self.finite_div(x, y) {
-            Ok(q) => q,
+            Ok((q, sticky)) => self.finish(q, sticky),
             Err(ExactDivisionError::Limit) => self.limit(),
             Err(_) => self.invalid(),
         }
     }
 
-    /// Divide finite operands with a nonzero divisor. Preserve the reason
+    /// Return the unrounded finite quotient and sticky bit. Preserve the reason
     /// exact coefficient construction failed until the caller can choose
     /// between a typed error and a context condition.
-    fn finite_div(&mut self, x: &Decimal, y: &Decimal) -> Result<Decimal, ExactDivisionError> {
+    fn finite_div(&self, x: &Decimal, y: &Decimal) -> Result<(Decimal, bool), ExactDivisionError> {
         let neg = x.neg ^ y.neg;
         let exp = x.exp - y.exp;
         if x.is_zero() {
-            return Ok(self.finish(Decimal::raw(neg, Small(0), exp), false));
+            return Ok((Decimal::raw(neg, Small(0), exp), false));
         }
         if y.coeff == Small(1) {
-            return Ok(self.finish(Decimal::raw(neg, x.coeff.clone(), exp), false));
+            return Ok((Decimal::raw(neg, x.coeff.clone(), exp), false));
         }
         if let Small(d) = y.coeff {
             if let Some((q, places)) = x.coeff.terminating(d) {
-                return Ok(self.finish(Decimal::raw(neg, q, exp - i64::from(places)), false));
+                return Ok((Decimal::raw(neg, q, exp - i64::from(places)), false));
             }
         } else if let (crate::Coeff::Large(a), crate::Coeff::Large(b)) = (&x.coeff, &y.coeff) {
             // For high precision, try a single unscaled division before
@@ -306,7 +319,7 @@ impl Context {
             if self.p >= 128 && a >= b {
                 let (q, r) = a.div_rem(b);
                 if r == BigUint::ZERO {
-                    return Ok(self.finish(Decimal::raw(neg, q.into(), exp), false));
+                    return Ok((Decimal::raw(neg, q.into(), exp), false));
                 }
             }
         }
@@ -333,7 +346,7 @@ impl Context {
             }
             a <<= k - twos;
             a *= BigUint::from(5u8).pow((k - fives) as u32);
-            return Ok(self.finish(Decimal::raw(neg, a.into(), exp - k as i64), false));
+            return Ok((Decimal::raw(neg, a.into(), exp - k as i64), false));
         }
 
         // Scale for at least one guard digit. An exact division may shed
@@ -348,7 +361,7 @@ impl Context {
         if r == Small(0) && shift > 0 {
             e += q.strip(shift as usize) as i64;
         }
-        Ok(self.finish(Decimal::raw(neg, q, e), r != Small(0)))
+        Ok((Decimal::raw(neg, q, e), r != Small(0)))
     }
 
     /// Truncating quotient with exponent zero.
