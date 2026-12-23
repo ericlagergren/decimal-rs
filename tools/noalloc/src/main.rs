@@ -168,6 +168,14 @@ pub extern "C" fn exercise_decimals() {
     exercise::<Dpd128>();
     exercise::<decimal::Bid256>();
     exercise::<decimal::Dpd256>();
+    if let Ok(x) = decimal::Interval::new(black_box(d64::ONE), black_box(d64::MAX)) {
+        let _ = black_box(x.try_div(x));
+        let _ = black_box(x.try_mul_add(x, x));
+    }
+    if let Ok(x) = decimal::Interval::singleton(black_box(Fixed64::<2>::from_raw(123))) {
+        let _ = black_box(x.try_square());
+        let _ = black_box(x.try_sqrt());
+    }
     {
         use decimal::PostgresNumeric;
         let mut buf = [0; 48];
