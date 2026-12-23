@@ -2,8 +2,11 @@
 
 /// Smaller interchange formats can decide most roundings with two native words.
 mod compact;
+mod gamma;
 mod gaussian;
+mod stirling;
 pub(crate) use compact::{try_sin_cos, try_trig};
+pub(crate) use gamma::gamma;
 pub(crate) use gaussian::{erf, erfc};
 
 /// Precomputed range reduction constants.

@@ -50,5 +50,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let tail = "10".parse::<d64>()?;
     run("d64 erf(1)", || black_box(d64::ONE).try_erf());
     run("d64 erfc(10)", || black_box(tail).try_erfc());
+    run("d64 gamma", || black_box(x).try_gamma());
     Ok(())
 }

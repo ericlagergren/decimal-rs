@@ -412,6 +412,8 @@ pub trait DecimalSpecial: Sized {
         try_erf;
         /// Complementary error function, including small positive tails.
         try_erfc;
+        /// Real gamma. Negative integer poles are invalid.
+        try_gamma;
     }
 }
 
@@ -572,6 +574,7 @@ macro_rules! math {
             math!(@methods $backend;
                 try_erf => erf;
                 try_erfc => erfc;
+                try_gamma => gamma;
             );
         }
 
