@@ -12,6 +12,7 @@ use crate::{ConversionError, Kind, ParseError, Rounding, Status, literal};
 
 mod arithmetic;
 mod encoding;
+mod rounding;
 
 /// Define the numeric API once for both coefficient encodings.
 macro_rules! interchange {
@@ -466,3 +467,6 @@ macro_rules! pair {
 pair!(Decimal32, Dpd32, u32, 8, 7, 96, DECIMAL32);
 pair!(Decimal64, Dpd64, u64, 10, 16, 384, DECIMAL64);
 pair!(Decimal128, Dpd128, u128, 14, 34, 6144, DECIMAL128);
+
+#[cfg(test)]
+mod tests;

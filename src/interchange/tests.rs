@@ -1,0 +1,105 @@
+//! Cross the U512 and word boundaries used in the symbolic proofs.
+
+use super::{Decimal32, Rounding, Status};
+use crate::bounded::{Value, Wide};
+
+/// Tininess is tested before a carry. Exact subnormals and zeros have
+/// distinct masks, as do overflow and lossless exponent clamping.
+#[test]
+fn flags_at_transitions() {
+    let tiny = Status::SUBNORMAL;
+    let rounded = Status::ROUNDED;
+    let inexact = rounded | Status::INEXACT;
+    let underflow = tiny | inexact | Status::UNDERFLOW;
+    let clamped = Status::CLAMPED;
+    for (m, e, expected) in [
+        (0u64, -102, clamped),
+        (0, -101, Status::EMPTY),
+        (1, -101, tiny),
+        (10, -102, tiny | rounded),
+        (5, -102, underflow | clamped),
+        (9_999_995, -102, underflow),
+        (10_000_000, 0, rounded),
+        (1, 91, clamped),
+        (99_999_995, 89, inexact | Status::OVERFLOW),
+    ] {
+        let x = Value::new(true, Wide::from(m), e);
+        let (z, flags) = Decimal32::FORMAT.round(x, Rounding::HalfEven);
+        assert_eq!(flags, expected, "{m}e{e}");
+        assert!(z.neg);
+    }
+}
+
+/// Compare both the exact output word and the complete status set with
+/// the arbitrary-precision context. Represent a positive tail as 0.1 of
+/// one input unit, only when a guard digit will be discarded.
+#[cfg(feature = "alloc")]
+#[test]
+fn round_with_real_cuts() -> Result<(), crate::ConversionError> {
+    use super::{Decimal64, Decimal128, Dpd32, Dpd64, Dpd128};
+    use crate::{BigUint, Decimal, bounded::ten};
+
+    macro_rules! check {
+        ($bid:ty, $dpd:ty) => {{
+            let f = <$bid>::FORMAT;
+            let lo = f.etiny();
+            let hi = f.etop();
+            let one = Wide::ONE;
+            let five = Wide::from(5);
+            let limit = ten(f.p);
+            let cases = [
+                (Wide::ZERO, lo - 1),
+                (Wide::ZERO, hi + 1),
+                (five, lo - 1),
+                (limit - five, lo - 1),
+                (limit * ten(1) - five, hi - 1),
+                (limit * ten(1) - five, hi),
+                (limit, lo - 2),
+                (ten(f.p - 1) - one, hi + 1),
+                (ten(f.p - 1), hi + 1),
+                (one, hi + f.p as i64),
+                (ten(153) * five, lo - 154),
+                (ten(154), lo - 154),
+                (Wide::MAX, lo - 155),
+                (Wide::MAX, hi),
+            ];
+            for (m, e) in cases {
+                for neg in [false, true] {
+                    for tail in [false, true] {
+                        if tail && (m.is_zero() || (e >= lo && m < limit)) {
+                            continue;
+                        }
+                        let v = Value { neg, m, e, tail };
+                        let mut coeff = BigUint::from_bytes_le(&m.to_le_bytes::<64>());
+                        if tail {
+                            coeff = coeff * 10u8 + 1u8;
+                        }
+                        let exact = Decimal::from_parts(neg, coeff, e - i64::from(tail))?;
+                        for mode in [
+                            Rounding::HalfEven,
+                            Rounding::HalfUp,
+                            Rounding::HalfDown,
+                            Rounding::Down,
+                            Rounding::Up,
+                            Rounding::Floor,
+                            Rounding::Ceiling,
+                            Rounding::ZeroFiveUp,
+                        ] {
+                            let got = f.round(v, mode);
+                            let (bid, status) = <$bid>::round_from(&exact, mode);
+                            let (dpd, other) = <$dpd>::round_from(&exact, mode);
+                            assert_eq!(got.1, status, "{exact} {mode:?}");
+                            assert_eq!(got.1, other);
+                            assert_eq!(<$bid>::result(got).0.to_bits(), bid.to_bits());
+                            assert_eq!(<$dpd>::result(got).0.to_bits(), dpd.to_bits());
+                        }
+                    }
+                }
+            }
+        }};
+    }
+    check!(Decimal32, Dpd32);
+    check!(Decimal64, Dpd64);
+    check!(Decimal128, Dpd128);
+    Ok(())
+}

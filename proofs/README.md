@@ -1,25 +1,110 @@
 # What is proved
 
 Run `tools/prove.sh` from the crate root. The [workflow](../.github/workflows/proofs.yml)
-pins the Linux x86-64 binaries and Rust toolchains used for these checks.
-No verifier is required to build the crate.
+pins the Linux x86-64 binaries and Rust toolchains. Building the library needs
+no verifier. The checks below make separate claims about production code and
+mathematical models.
 
-| Checker | Code under test | Contract and boundary |
+## Production Rust
+
+| Checker | Scope | Claim |
 | --- | --- | --- |
-| Kani 0.69.0 | [Eight harnesses](../src/proofs.rs) calling production Rust | Checked add and subtract including overflow for every raw operand pair at scale 2 for each signed width. Signed magnitude conversion, Fixed96 range and round trip, all four-word DotNetDecimal representations, the eight rounding decisions, and the digit count for every u128 coefficient. |
-| Verus 0.2026.12.20.7c69201 | [Production rounding module](../src/midpoint.rs) | For all unsigned 128-bit numerators and positive divisors, either sign and any mode, the result agrees with the unbounded integer quotient and remainder rule. Given separate parts, the remainder must be less than the divisor. Increment overflow must produce None. |
-| Lean 4.19.0 | [Four mathematical lemmas](Rounding.lean) | Nearest-even distance and parity, the sticky bit rule for an even divisor, monotonicity in the residual, and an interval rule at a common quantum. |
+| Kani 0.69.0 | [BID words](../src/proofs/interchange.rs) | Every 32-, 64- and 128-bit pattern matches a separate field specification. Checks sign, class, quantum, coefficient, NaN kind and payload, predicates, canonical bits, preservation of decoded fields and idempotence. |
+| Kani | [Cut boundaries](../src/proofs.rs) | For every U512, sticky bit and i64 shift, the shortcut passes through nonpositive shifts, delegates exactly 1 through 154 and returns zero with the correct lost-digit flag above that range. |
+| Kani | [Fixed and compact arithmetic](../src/proofs.rs) | Checked add and subtract including overflow for every raw pair at scale 2 at each signed width. Signed magnitude conversion, Fixed96 range and round trip, every four-word DotNetDecimal representation, eight rounding decisions and the alloc module's digit count for every u128. |
+| Verus 0.2026.12.20.7c69201 | [Rounding](../src/midpoint.rs) | For every u128 numerator and positive divisor, either sign and every mode, rounded division matches the unbounded integer rule. Separate quotient and remainder inputs require a proper remainder. Increment overflow returns None. |
+| Verus | [Discarded digits](../src/midpoint.rs) | For any u128 and positive even divisor, `cut_compact` returns the floor quotient, inexactness and midpoint relation with a sticky bit. Both widths use the verified `with_tail` rule given a correct remainder comparison. |
+| Verus | [Format::round](../src/interchange/rounding.rs) | For decimal32, decimal64 and decimal128 in both encodings, checks the selected quantum, carry, signed zero, clamping, directed overflow and complete status mask under the cut contract below. |
+| Verus | [Value::scaled](../src/bounded/scaled.rs) | Checks the unsigned result and exact Range/Inexact error selection, including overflow on multiplication and rounding under the same cut contract. |
+| Rust const evaluation | [DPD declets](declets.rs) | All 1,000 encodings and 1,024 decodings agree with a separate decoder driven by selector bits. Checks canonicalization of all 24 redundant encodings. |
 
-Kani uses symbolic bit vectors. The two loops over add and subtract use an
-unwind bound of three including the exit check. Scale is a const generic, so
-other instantiations are outside these harnesses. Verus checks the Rust source
-directly with specifications enabled. As a negative control, changing the
-midpoint comparison from `<` to `<=` in a temporary copy failed verification.
+The BID specification uses literal field widths and biases, independently of
+`Format`. Comparing against an expected raw word detects errors that could
+cancel in a round trip. These checks cover BID encoding through canonicalization.
+Whole-word DPD packing and cross-declet composition remain open.
 
-The Lean model is handwritten. No Rust extraction or equivalence proof connects
-it to the implementation. The interval rule assumes valid lower and upper bounds.
-It cannot certify an approximation obtained by taking extra guard digits. A
-correct-rounding proof for transcendental functions would also need bounds on
-argument reduction, series tails and intermediate errors, plus a way to refine
-ambiguous intervals. General big integer arithmetic, decimal scaling, the IEEE
-codecs, status propagation and those analytic bounds remain outside the proofs.
+Kani runs 12 harnesses with alloc and 11 without it. Only
+`compact_digits` needs alloc. The bounds are three for the narrow arithmetic
+loops, nine for BID (including integer powers) and 65 for the bytewise
+comparison of 64-byte coefficients. Unwinding assertions stay enabled. Other
+fixed scales are separate instantiations outside the scale-2 harnesses.
+
+## Rounding and conversion contracts
+
+The [Verus harness](rounding.rs) compiles the production methods, rounding
+modes, format limits, flag constants and error variants. The proof checks the
+requested shift against a separate specification. A shift of zero cannot
+resolve an implicit fraction, so an input with a sticky tail must have an
+explicit guard digit. Exact zeros take a separate path.
+
+For nonzero interchange inputs, the model admits 1 through 155 coefficient
+digits and exponents from `i64::MIN + 40` through `i64::MAX - 155` to leave room
+for adjusted exponent arithmetic. This covers the interchange exponent ranges.
+The proof derives a bound on the quotient from the decimal interval for the
+input coefficient. It verifies the signed output fields and **all 16 bits**
+of the returned mask using independent bit positions. In particular, the
+eight unrelated conditions and the two reserved bits stay clear.
+
+| Condition | When raised |
+| --- | --- |
+| Clamped | Exact zero outside the quantum range, nonzero rounded to zero, or an exponent folded down without overflow |
+| Rounded | Digits discarded, including zeros, or overflow |
+| Inexact | A nonzero fraction discarded, or overflow |
+| Subnormal | Nonzero magnitude tiny before rounding, even if the result rounds up to normal |
+| Underflow | Tiny before rounding and inexact |
+| Overflow | Rounded magnitude outside the finite range, including carry past the largest finite coefficient |
+
+For fixed scales, the contract covers every i64 exponent and u8 scale, both
+signs, all modes and exact conversion. An oversized quotient takes precedence
+over inexactness. If the quotient fits, exact conversion rejects a nonzero
+remainder with `Inexact`. Rounded conversion checks for overflow again on the
+increment. `Value::scaled` returns an unsigned magnitude or a conversion error.
+It has no status register. The destination performs signed narrowing separately.
+
+**Proof boundary.** The harness substitutes a symbolic summary for the U512
+input and its digit count, zero test and cut operations. The `round_cut` and
+`scale_cut` lemmas construct admissible summaries using integer division.
+The proof assumes that the production U512 operations deliver those fields.
+It does not verify the underlying multi-limb arithmetic, guard-digit generation
+at every call site, or flag propagation in surrounding operations.
+[Transition tests](../src/interchange/tests.rs) exercise the real cuts and
+compare raw words and masks with the arbitrary-precision context for both
+signs and all modes. The [scale tests](../src/bounded/scaled.rs) exercise
+the real conversion at u128 capacity and extreme exponents.
+
+## Mathematical models
+
+Lean 4.19.0 checks handwritten models. There is no Rust extraction or
+machine-checked equivalence between these files and the implementation.
+
+* [Bounded.lean](Bounded.lean) proves the decimal digit estimate and correction
+  over all 512 possible leading-bit positions. It shows that the quotient,
+  exactness and midpoint relation for an even divisor depend on the discarded
+  fraction only through whether it is zero. It proves the power-of-ten cutoff,
+  the fixed division overflow threshold, a guard digit and capacity bound for
+  scaled division through precision 84, and the subtraction borrow rule given
+  the aligned operand bounds.
+* [Rounding.lean](Rounding.lean) proves nearest-even distance and parity, the
+  sticky rule for an even divisor, monotonicity in the residual and an interval
+  rule at a common quantum.
+
+The distinction matters at shift 154. A U512 can hold 10^154, so a coefficient
+of 5 × 10^153 is an exact tie there. Only at shift 155 is every coefficient
+strictly below half. [Regression tests](../src/bounded.rs) exercise that boundary
+and compare selected inputs at every shift from 1 through 154 to exact fractions.
+A nonpositive shift with a sticky bit has no meaningful midpoint comparison.
+Callers that round such a tail must retain at least one explicit guard digit.
+
+## Remaining work in dependency order
+
+1. Connect the wide division and power operations to quotient and remainder
+   contracts. The current proofs trust the U512 implementation and its callers.
+   Establish guard-digit and alignment preconditions for every producer of a tail.
+2. Connect fixed-scale conversion to signed narrowing at every width. Check
+   the choice of scale and retry logic in DotNetDecimal.
+3. Compose the finite arithmetic paths, including fast paths and fused operations,
+   with exceptional-value and whole-word encoding contracts. Extend the same
+   approach to arbitrary precision and context handling.
+4. For elementary functions, bound argument reduction, series tails and
+   intermediate errors. The interval rule requires valid bounds and a way to
+   refine ambiguous cases. Extra guard digits alone give no such guarantee.
