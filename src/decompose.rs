@@ -133,8 +133,8 @@ const fn ratio(v: Value) -> Result<(Fixed256<0>, Fixed256<0>), ConversionError> 
 
 /// Forward the fallible API for generic callers.
 macro_rules! forward {
-    ($t:ident $(<$($s:ident),+>)?, $ratio:ty) => {
-        impl$(<$(const $s:i16),+>)? DecimalDecompose for $t$(<$($s),+>)? {
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $ratio:ty) => {
+        impl$(<$(const $s:i16),+>)? DecimalDecompose for $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             type Ratio = $ratio;
             fn try_split(&self) -> Result<(Self,Self),ConversionError> { self.split() }
             fn try_fract(&self) -> Result<Self,ConversionError> { self.fract() }
@@ -163,7 +163,7 @@ macro_rules! formats {
         $apply!(Fixed96<S>, fixed);
         $apply!(Fixed128<S>, fixed);
         $apply!(Fixed256<S>, fixed);
-        $apply!(Numeric<P,S>, fixed);
+        $apply!(Numeric<P,S> where P, fixed);
         $apply!(Compact64, scaled);
         $apply!(Scaled96, scaled);
         $apply!(Scaled128, scaled);
@@ -174,8 +174,8 @@ macro_rules! formats {
 
 /// Share the finite conversion and the storage bounds across both components.
 macro_rules! bounded {
-    ($t:ident $(<$($s:ident),+>)?, $kind:ident) => {
-        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? {
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $kind:ident) => {
+        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             /// Largest supported storage exponent.
             pub(crate) const TOP_EXP: i64 = bounded!(@top $kind $(, $($s),+)?);
             /// Require an exact finite result without context rounding.
@@ -235,7 +235,7 @@ macro_rules! bounded {
                 ratio(v)
             }
         }
-        forward!($t$(<$($s),+>)?, (Fixed256<0>,Fixed256<0>));
+        forward!($t$(<$($s),+>)? $(where $prec)?, (Fixed256<0>,Fixed256<0>));
     };
     (@top fixed,$p:ident,$s:ident) => { -($s as i64) };
     (@top fixed,$s:ident) => { -($s as i64) };

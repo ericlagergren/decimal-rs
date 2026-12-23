@@ -49,7 +49,7 @@ coverage, with no sampling claim about real applications.
 
 The runner reads all 144 files, applies per-file directives, tests string
 representations or requested interchange words, and checks conditions. The
-two detailed division errors also include the Go aggregate InvalidOperation
+two detailed division errors also include the aggregate InvalidOperation
 bit. Restricted math limits are enabled for the test run. All 65,127 extended
 vectors ran without skips. This includes 141 absent-operand vectors checked
 at the `Context::require_operand` adapter boundary. Normal Rust references
