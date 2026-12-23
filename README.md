@@ -31,7 +31,7 @@ The crate forbids unsafe code.
 | `Fixed128<S>` | 16 bytes | Signed 128-bit coefficient, scale S |
 | `Fixed256<S>` | 32 bytes | Signed 256-bit coefficient, scale S |
 | `Scaled96` | 16 bytes | Signed 96-bit coefficient, runtime i32 scale |
-| `Scaled128` | i128 + i32 (layout depends on target) | Signed 128-bit coefficient, runtime i32 scale |
+| `Scaled128` | 20 bytes | Signed 128-bit coefficient, runtime i32 scale |
 | `Scaled256` | 256 bits + i32 (target-dependent padding) | Signed 256-bit coefficient, runtime i32 scale |
 | `Numeric<P, S>` | 32 | Precision 1–76, signed compile-time scale |
 | `Compact64` | 8 | Signed 56-bit coefficient, runtime i8 scale |

@@ -45,6 +45,10 @@ comparisons, and 33 or 65 for bytewise comparisons of 32- or 64-byte
 coefficients. Unwinding assertions stay enabled. Other
 fixed scales are separate instantiations outside the scale-2 harnesses.
 
+The Scaled128 storage harness checks reconstruction from arbitrary native
+coefficient bytes and an independent scale, including the inverse of the
+constructor. A compile-time assertion checks the 20-byte array stride.
+
 The runtime candidate proof quantifies over every preferred i64 scale, an
 arbitrary competing i32 scale and every adjusted exponent at least
 `i64::MIN + 39`. This leaves headroom for subtraction in the digit budget.
