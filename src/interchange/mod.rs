@@ -17,6 +17,8 @@ mod coefficient;
 mod encoding;
 mod fast;
 mod reciprocal;
+mod reductions;
+pub use reductions::{Accumulate, ExactDot, ExactSum};
 mod rounding;
 mod terms;
 

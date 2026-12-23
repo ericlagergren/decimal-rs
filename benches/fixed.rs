@@ -101,6 +101,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         black_box(price).mul_add(black_box(rate), black_box(price))
     });
     measure("d64 div", || black_box(x) / black_box(y));
+    let data = [x, y, -x, -y, x, y, -x, -y];
+    measure("d64 sequential sum 8", || {
+        black_box(data).into_iter().sum::<d64>()
+    });
+    measure("d64 exact sum 8", || {
+        let mut acc = decimal::ExactSum::<d64>::new();
+        for t in black_box(data) {
+            acc.push(t)?;
+        }
+        Ok::<_, decimal::ConversionError>(acc.finish_round(Rounding::HalfEven))
+    });
+    measure("d64 exact dot 8", || {
+        let mut acc = decimal::ExactDot::<d64>::new();
+        for t in black_box(data) {
+            acc.add_product(t, t)?;
+        }
+        Ok::<_, decimal::ConversionError>(acc.finish_round(Rounding::HalfEven))
+    });
+    measure("Fixed64 exact dot 8", || {
+        let mut acc = decimal::ExactDot::<Fixed64<2>>::new();
+        for n in black_box([100, 20, 50, 10, -40, 70, 80, 90]) {
+            let v = Fixed64::from_raw(n);
+            acc.add_product(v, v)?;
+        }
+        acc.finish_round::<2>(Rounding::HalfEven)
+    });
     measure("d64 overflow", || {
         black_box(m).add_round(black_box(m), Rounding::Down)
     });

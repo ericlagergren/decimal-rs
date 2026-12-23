@@ -102,6 +102,9 @@ pub use series::{Factors, Term};
 pub use simplified::Simplified;
 pub use status::Status;
 
+#[doc(inline)]
+pub use crate::interchange::{Accumulate, ExactDot, ExactSum};
+
 /// Commonly used decimal types and context settings.
 pub mod prelude {
     pub use crate::{
