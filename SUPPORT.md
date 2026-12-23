@@ -172,7 +172,9 @@ Enable `alloc` to use this section. `Decimal` parses exactly. The operators
 use `Context::UNLIMITED`. Division and elementary functions use
 `Context::DEFAULT` with 16 significant digits. For
 a different result precision or observable flags use a mutable context.
-Only `Context` carries sticky status and a trap mask.
+For allocation-free sticky status and deferred traps on the six native
+IEEE types, use `InterchangeContext`. Its `scope` method also reports
+conditions raised again while the parent already holds those flags.
 
 | Area | API |
 |---|---|

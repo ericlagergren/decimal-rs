@@ -24,14 +24,82 @@ fn measure<T: core::fmt::Debug>(name: &str, mut f: impl FnMut() -> T) {
     }
 }
 
+/// Sample full-width and equal coefficients without timing input generation.
+/// Keep the equal inputs in separate black boxes so their equality is not
+/// known to the optimizer. Report the operation count and total nanoseconds.
+fn scaled_division() {
+    let mut seed = 244353u128;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 1) as i128
+    };
+    let mut pairs = Vec::with_capacity(4096);
+    for _ in 0..4096 {
+        pairs.push((Scaled128::new(next(), 0), Scaled128::new(next() | 1, 0)));
+    }
+    for (kind, equal) in [("wide", false), ("equal", true)] {
+        for automatic in [false, true] {
+            let op = if automatic {
+                "checked_div"
+            } else {
+                "checked_div_to(12)"
+            };
+            for sample in 0..16 {
+                let start = Instant::now();
+                for _ in 0..12 {
+                    for &(a, b) in black_box(&pairs) {
+                        let x = black_box(a);
+                        let y = black_box(if equal { a } else { b });
+                        let result = if automatic {
+                            x.checked_div(y, Rounding::HalfEven)
+                        } else {
+                            x.checked_div_to(y, 12, Rounding::HalfEven)
+                        };
+                        let _ = black_box(result);
+                    }
+                }
+                let ns = start.elapsed().as_nanos();
+                println!(
+                    "Scaled128 {kind} {op}\t{}\t{ns}\tsample {sample}",
+                    12 * pairs.len()
+                );
+            }
+        }
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    scaled_division();
     let x = "123.45".parse::<d64>()?;
     let y = "2.50".parse::<d64>()?;
     let m = "9.999999999999999e384".parse::<d64>()?;
     measure("d32 add", || black_box(d32::ONE) + black_box(d32::ONE));
     measure("d64 add", || black_box(x) + black_box(y));
     measure("d64 generic add", || black_box(x).try_add(&black_box(y)));
+    let mut cx = decimal::InterchangeContext::default();
+    measure("d64 context add", || {
+        let z = cx.add(black_box(x), black_box(y));
+        (z, cx.clear_status())
+    });
+    measure("d64 scoped div", || {
+        cx.scope(|cx| cx.div(black_box(x), black_box(y)))
+    });
     measure("d64 mul", || black_box(x) * black_box(y));
+    measure("d64 short fma", || {
+        black_box(x).mul_add(black_box(y), black_box(x))
+    });
+    let u = "9.876543210987654".parse::<d64>()?;
+    let v = "1.234567890123456".parse::<d64>()?;
+    measure("d64 full fma", || {
+        black_box(u).mul_add(black_box(v), black_box(u))
+    });
+    let price = "123.45".parse::<d128>()?;
+    let rate = "2.50".parse::<d128>()?;
+    measure("d128 short fma", || {
+        black_box(price).mul_add(black_box(rate), black_box(price))
+    });
     measure("d64 div", || black_box(x) / black_box(y));
     measure("d64 overflow", || {
         black_box(m).add_round(black_box(m), Rounding::Down)

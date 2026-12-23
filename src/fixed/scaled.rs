@@ -240,7 +240,18 @@ macro_rules! scaled {
                 scale: i32,
                 mode: Rounding,
             ) -> Result<Self, ConversionError> {
-                Self::at(quotient(self.fields(), rhs.fields())?, scale, Some(mode))
+                let a = self.fields();
+                let b = rhs.fields();
+                if b.coeff == 0 {
+                    return Err(ConversionError::DivisionByZero);
+                }
+                let k = a.exp - b.exp + i64::from(scale);
+                if (0..=77).contains(&k) {
+                    let neg = a.neg ^ b.neg;
+                    let n = Value::quotient_at(a.coeff, b.coeff, k as u32, neg, mode)?;
+                    return Self::$construct(signed(n, neg)?, scale);
+                }
+                Self::at(quotient(a, b)?, scale, Some(mode))
             }
 
             /// Divide without rounding.

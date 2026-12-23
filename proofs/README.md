@@ -154,6 +154,15 @@ two-limb divisor, the high-limb estimate is corrected until the residual
 is in range. The verified residual includes the wrapping subtraction
 when its left operand needs 129 bits.
 
+For a requested scale, the runtime-scale types compute the shift as the
+output scale plus the divisor scale minus the dividend scale. For shifts
+0 through 77, `Value::quotient_at` divides at that quantum. Verus checks
+the numerator bound, exact quotient and remainder, and rounding against
+the rational midpoint for all modes, including unsigned overflow. The
+caller computes the shift and performs signed narrowing separately.
+Other shifts use the guarded quotient. Equal nonzero coefficients can
+return a unit at the preferred exponent under the same quotient contract.
+
 The sticky bit is exactly the nonzero-remainder predicate. An exact
 quotient sheds trailing zeros only up to the preferred exponent. The
 proof checks its value after stripping and the stopping condition.

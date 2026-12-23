@@ -45,6 +45,9 @@ fn exercise<T: DecimalMath + Display + FromStr + fmt::LowerExp + fmt::UpperExp>(
     ) else {
         panic!("unexpected literal rejection");
     };
+    let mut cx = decimal::InterchangeContext::default();
+    let _ = black_box(cx.scope(|child| child.div(black_box(d64::ONE), black_box(d64::ZERO))));
+    let _ = black_box(cx.check());
     let _ = write!(Sink, "{a} {b:.3} {a:e} {b:.4E}");
     let _ = black_box(a.try_sin_cos());
     let _ = black_box(a.try_hypot3(&b, &a));

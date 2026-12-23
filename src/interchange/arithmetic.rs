@@ -99,14 +99,17 @@ impl Format {
     /// exponent bounds and presence of a fused addend are constants.
     #[inline(always)]
     pub(super) fn product(self, a: Word, b: Word, c: Option<Word>, r: Rounding) -> (Word, Status) {
-        if c.is_none() && a.kind == Kind::Finite && b.kind == Kind::Finite {
+        if a.kind == Kind::Finite && b.kind == Kind::Finite {
             // The smaller formats fit two u64 factors by construction.
             // On x86-64 a single widening multiply also pays off for
             // short decimal128. On Neoverse the extra guard costs more
             // than it saves. Two nonzero high limbs always overflow u128.
             let small = if self.p <= 16 {
                 Some(a.coeff * b.coeff)
-            } else if cfg!(target_arch = "x86_64") && (a.coeff | b.coeff) <= u128::from(u64::MAX) {
+            } else if cfg!(target_arch = "x86_64")
+                && c.is_none()
+                && (a.coeff | b.coeff) <= u128::from(u64::MAX)
+            {
                 Some(u128::from(a.coeff as u64) * u128::from(b.coeff as u64))
             } else if a.coeff > u128::from(u64::MAX) && b.coeff > u128::from(u64::MAX) {
                 None
@@ -115,6 +118,21 @@ impl Format {
             };
             let e = a.exp + b.exp;
             let neg = a.neg ^ b.neg;
+            if let Some(addend) = c {
+                // Addition accepts a full u128 coefficient. Keep all
+                // product digits, even beyond p, until after cancellation.
+                // Its direct result path requires in-range exponents.
+                if let Some(m) = small
+                    && e >= self.etiny()
+                    && e <= self.etop()
+                {
+                    return self.add(Word::finite(neg, m, e), addend, false, r);
+                }
+                if addend.kind == Kind::Finite {
+                    return self.round_product(a, b, c, r);
+                }
+                return self.special_or_fused(a, b, c, r);
+            }
             // Keep the exact path inline. Once the width is known, pass only
             // the operands needed for that reduction across the call boundary.
             let Some(m) = small else {

@@ -104,6 +104,13 @@ flags! {
 }
 
 impl Status {
+    /// Check just the conditions selected by a deferred trap mask.
+    #[cfg(not(verus_keep_ghost))]
+    pub(crate) const fn check_traps(self, traps: Self) -> Result<(), Self> {
+        let flags = Self(self.0 & traps.0);
+        if flags.is_empty() { Ok(()) } else { Err(flags) }
+    }
+
     /// No conditions.
     pub const EMPTY: Self = Self(0);
 
