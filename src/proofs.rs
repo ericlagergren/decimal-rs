@@ -157,16 +157,15 @@ fn signed_magnitudes() {
     }
 }
 
-#[cfg(feature = "alloc")]
 /// Compare the bit-length estimate to the exact decimal intervals.
 #[kani::proof]
 fn compact_digits() {
     let x: u128 = kani::any();
-    let digits = crate::coeff::compact_digits(x);
+    let digits = crate::bounded::compact::compact_digits(x);
     assert!((1..=39).contains(&digits));
     // These are the defining inequalities for the base-ten digit count.
-    assert!(digits == 1 || x >= crate::coeff::POW10[digits - 1]);
-    assert!(digits == 39 || x < crate::coeff::POW10[digits]);
+    assert!(digits == 1 || x >= crate::bounded::compact::POW10[digits - 1]);
+    assert!(digits == 39 || x < crate::bounded::compact::POW10[digits]);
 }
 
 mod interchange;

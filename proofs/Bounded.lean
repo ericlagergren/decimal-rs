@@ -26,6 +26,50 @@ theorem digits (m i : Nat) (hi : i < 512) (lo : 2 ^ i ≤ m) (up : m < 2 ^ (i+1)
   · exact ⟨by assumption, Nat.lt_of_lt_of_le up b, c⟩
   · exact ⟨Nat.le_trans a lo, Nat.lt_of_not_ge (by assumption), c⟩
 
+-- Number of discarded digits in the decimal128 product shortcut.
+-- The wide product and power-table certificates supply exact thresholds.
+def productCut (m i : Nat) :=
+  if 10^33 * 10^33 ≤ m then
+    33 + if 10^34 * 10^33 ≤ m then 1 else 0
+  else
+    let k := estimate i - 33
+    k + if 10^34 * 10^k ≤ m then 1 else 0
+
+theorem product_cut (m i : Nat) (hi : i < 256) (lo : 2^i ≤ m) (up : m < 2^(i+1))
+    (min : 10^34 ≤ m) (max : m < 10^68) :
+    let k := productCut m i
+    1 ≤ k ∧ k ≤ 34 ∧ 10^(33+k) ≤ m ∧ m < 10^(34+k) := by
+  dsimp only [productCut]
+  split
+  · split <;> omega
+  · rename_i short
+    have ⟨a,b,_⟩ := buckets ⟨i, by omega⟩
+    dsimp only at a b
+    have low : 33 ≤ estimate i := by
+      apply Nat.le_of_not_gt
+      intro h
+      have : 10^(estimate i + 2) ≤ 10^34 := Nat.pow_le_pow_right (by decide) (show estimate i + 2 ≤ 34 by omega)
+      omega
+    have high : estimate i < 66 := by
+      apply Nat.lt_of_not_ge
+      intro h
+      have : 10^66 ≤ 10^(estimate i) := Nat.pow_le_pow_right (by decide) h
+      omega
+    rw [← Nat.pow_add, show 34 + (estimate i - 33) = estimate i + 1 by omega]
+    split
+    · rw [show 33 + (estimate i - 33 + 1) = estimate i + 1 by omega,
+          show 34 + (estimate i - 33 + 1) = estimate i + 2 by omega]
+      omega
+    · rw [show 33 + (estimate i - 33 + 0) = estimate i by omega,
+          show 34 + (estimate i - 33 + 0) = estimate i + 1 by omega]
+      rename_i below
+      have : estimate i ≠ 33 := by
+        intro h
+        apply below
+        rw [h]
+        exact min
+      omega
+
 -- Case n > 154. Including an arbitrary positive sub-unit tail cannot
 -- reach half a unit at the new quantum, even with all 512 bits set.
 theorem beyond_capacity (m n t b : Nat) (hm : m < 2 ^ 512)
