@@ -250,9 +250,13 @@ Guard digits do not guarantee correct rounding for transcendental functions.
 `Dpd<T>` compares raw bits. Use `.numeric()` for arithmetic in DPD.
 
 Concrete bounded types support `try_pow`, `try_powi` and `try_log` in constant
-expressions, including their directed variants. Fixed-point types also support
+expressions, including their directed variants. All bounded types also support
 `try_exp`, `try_exp2`, `try_exp_m1`, `try_ln`, `try_ln_1p`, `try_log2` and
-`try_log10` with either nearest-even or explicit rounding. Trait calls and
+`try_log10`, the six hyperbolic functions, and inverse trig. IEEE methods
+such as `exp_round` and `asin_round` keep their interval checks and status
+flags. The two-argument `atan2` and `try_atan2` accept the same type in
+constant expressions. Mixed-encoding `atan2_round` uses a runtime trait.
+Trait calls and
 arbitrary-precision operations run at runtime.
 
 ```rust
