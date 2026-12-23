@@ -72,6 +72,36 @@ def cases():
                     else:
                         raise ValueError((label, op, s, z))
 
+    # Full-width runtime scales next to one, zero and half-integers, where
+    # an absolute error in the workspace would lose leading digits.
+    ops["compound"] = lambda x: mp.power(x, 10**60)
+    with mp.workdps(500), d.localcontext(prec=180):
+        distances = [d.Decimal(f"{m}e{e}") for m in ("1", "7.3", "0.1234567890123456789")
+                     for e in (-10, -20, -30, -38, -44, -50, -60, -70, -76)]
+        samples = [s * x for x in distances for s in (1, -1)]
+        for center in ("0.5", "1", "2", "1e42"):
+            samples += [d.Decimal(center) + s * x for x in distances for s in (1, -1)]
+        for x in samples:
+            if len(x.as_tuple().digits) > 76:
+                continue
+            m = mp.mpf(str(x))
+            for op, fn in ops.items():
+                if not defined(op, m) or m == 1:
+                    continue
+                if op == "compound" and not abs(m - 1) < mp.mpf("1e-57"):
+                    continue
+                if op in ("exp2", "exp_m1", "sinh", "cosh", "tanh") and m > 100:
+                    continue
+                z = d.Decimal(mp.nstr(fn(m), 170))
+                for places in range(77 - z.adjusted(), 75 - z.adjusted() - 1, -1):
+                    want = z.quantize(d.Decimal(1).scaleb(-places))
+                    n = abs(want).scaleb(places)
+                    if n < 2**255:
+                        print(op, "scaled256", x, want)
+                        break
+                else:
+                    raise ValueError((op, x, z))
+
 
 if __name__ == "__main__":
     cases()
