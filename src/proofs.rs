@@ -165,3 +165,5 @@ fn compact_digits() {
     assert!(digits == 1 || x >= crate::coeff::POW10[digits - 1]);
     assert!(digits == 39 || x < crate::coeff::POW10[digits]);
 }
+
+mod interchange;
