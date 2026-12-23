@@ -6,7 +6,7 @@ use alloc::borrow::Cow;
 use crate::{
     Bid32, Bid64, Bid128, ConversionError, DecimalClassify, DecimalRound, DotNetDecimal, Dpd32,
     Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Kind, Rounding, Scaled96,
-    Scaled128,
+    Scaled128, Scaled256,
     bounded::Value,
     elementary::{self, Output},
     interchange::Decoded,
@@ -58,7 +58,7 @@ pub trait SealedOperand {}
 pub trait DecimalOperand: SealedOperand {
     /// Full-width finite coefficient when the compact representation is too small.
     #[doc(hidden)]
-    fn extended(&self) -> Option<([u64; 4], i16)> {
+    fn extended(&self) -> Option<([u64; 4], i32)> {
         None
     }
 
@@ -690,10 +690,20 @@ interchange!(Dpd64);
 interchange!(Dpd128);
 
 impl<const S: i16> SealedOperand for Fixed256<S> {}
+impl SealedOperand for Scaled256 {}
+impl DecimalOperand for Scaled256 {
+    fn extended(&self) -> Option<([u64; 4], i32)> {
+        Some((self.raw(), self.scale()))
+    }
+    #[cfg(feature = "alloc")]
+    fn as_decimal(&self) -> Cow<'_, Decimal> {
+        Cow::Owned((*self).into())
+    }
+}
 
 impl<const S: i16> DecimalOperand for Fixed256<S> {
-    fn extended(&self) -> Option<([u64; 4], i16)> {
-        Some((self.raw(), S))
+    fn extended(&self) -> Option<([u64; 4], i32)> {
+        Some((self.raw(), i32::from(S)))
     }
 
     #[cfg(feature = "alloc")]
@@ -710,6 +720,7 @@ macro_rules! fixed {
         fixed!(@impl $t$(<$scale>)?, $neg $(, $round)?);
     };
     (@operand Fixed256<S>) => {};
+    (@operand Scaled256) => {};
     (@operand $t:ident $(<$scale:ident>)?) => {
         impl$(<const $scale: i16>)? SealedOperand for $t$(<$scale>)? {}
 
@@ -816,4 +827,5 @@ fixed!(Fixed256<S>, Self::checked_neg, Rounding::HalfEven);
 fixed!(Fixed128<S>, Self::checked_neg, Rounding::HalfEven);
 fixed!(Scaled96, Self::checked_neg, Rounding::HalfEven);
 fixed!(Scaled128, Self::checked_neg, Rounding::HalfEven);
+fixed!(Scaled256, Self::checked_neg, Rounding::HalfEven);
 fixed!(DotNetDecimal, |v: Self| Ok(-v));

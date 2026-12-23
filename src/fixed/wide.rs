@@ -89,7 +89,17 @@ impl<const S: i16> Fixed256<S> {
     /// Shift and round once. For FMA, add the integral term before deciding
     /// which way to round. A borrow complements the fractional remainder.
     fn finish(v: Value, add: Self, mode: Option<Rounding>) -> Result<Self, ConversionError> {
-        let k = v.e + i64::from(S);
+        Self::finish_at(v, add, mode, i32::from(S))
+    }
+
+    /// Shared final rounding for both signed 256-bit layouts.
+    pub(super) fn finish_at(
+        v: Value,
+        add: Self,
+        mode: Option<Rounding>,
+        scale: i32,
+    ) -> Result<Self, ConversionError> {
+        let k = v.e + i64::from(scale);
         let (mut q, lost, half) = v.cut(-k);
         if k > 0 && !q.is_zero() {
             // Even a cancelling addend cannot remove an entire 78th digit.
@@ -245,22 +255,32 @@ impl<const S: i16> Fixed256<S> {
     #[cfg(feature = "alloc")]
     /// Reduce an arbitrary coefficient before moving it to bounded storage.
     fn convert(x: &Decimal, mode: Option<Rounding>) -> Result<Self, ConversionError> {
+        Self::convert_at(x, mode, i32::from(S))
+    }
+
+    #[cfg(feature = "alloc")]
+    /// Discard low digits only after the destination scale has been chosen.
+    pub(super) fn convert_at(
+        x: &Decimal,
+        mode: Option<Rounding>,
+        scale: i32,
+    ) -> Result<Self, ConversionError> {
         if !x.is_finite() {
             return Err(ConversionError::NonFinite);
         }
         if x.is_zero() {
             return Ok(Self::default());
         }
-        if x.adjusted() + i64::from(S) > 76 {
+        if x.adjusted() + i64::from(scale) > 76 {
             return Err(ConversionError::Range);
         }
         // Leave one explicit guard digit for the shared rounding decision.
-        let cut = (x.scale() - i64::from(S) - 1).max(0);
+        let cut = (x.scale() - i64::from(scale) - 1).max(0);
         let (c, tail, _) = x.coeff.discard(cut, false);
         let m = Wide::try_from_le_slice(&c.big().to_bytes_le()).ok_or(ConversionError::Range)?;
         let mut v = Value::new(x.neg, m, x.exp + cut);
         v.tail = tail;
-        Self::fit(v, mode)
+        Self::finish_at(v, Self::ZERO, mode, scale)
     }
 
     #[cfg(feature = "alloc")]
