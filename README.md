@@ -1,10 +1,21 @@
 # decimal
 
-A standalone Rust port of [ericlagergren/decimal at df487615](https://github.com/ericlagergren/decimal/tree/df48761585dd48483bb0b93da7df27f2c4372c8a).
+Decimal arithmetic for Rust, with checked fixed point, decimal floating point
+and optional arbitrary precision. Choose a type for storage and a rounding
+policy for calculations. The [API guide](SUPPORT.md) compares the formats.
 Rust 2024, minimum Rust 1.88. The default build uses only `core`.
 The crate forbids unsafe code.
 
 ## Choose a representation
+
+- For a known unit such as cents, use `Fixed64<2>`. Use `Numeric<19, 2>`
+  when the result must also fit a 19-digit column.
+- For a scale supplied with each value, use `Scaled96`, `Scaled128` or
+  `Scaled256`. Use `Compact64` for an eight-byte value with a smaller range.
+- For a fixed number of significant digits, use `d64` or `d128`.
+  The 96- and 256-bit formats extend the standard interchange widths.
+- For a precision chosen at runtime, enable `alloc` and use `Decimal` with
+  `Context`. Plain `Decimal` division rounds to 16 significant digits.
 
 | Type | Storage | Arithmetic |
 | --- | --- | --- |
@@ -249,7 +260,7 @@ Guard digits do not guarantee correct rounding for transcendental functions.
 - `Context::UNLIMITED` requests exact basic arithmetic within resource limits.
   A nonterminating quotient produces NaN and raises `INVALID_OPERATION`.
   Use a finite context for transcendental functions.
-- `Context::DECIMAL32`, `DECIMAL64`, `DECIMAL96` and `DECIMAL128` apply interchange
+- `Context::DECIMAL32`, `DECIMAL64`, `DECIMAL96`, `DECIMAL128` and `DECIMAL256` apply interchange
   clamping. Use `with_clamp(false)` for wider quantum bounds. Flags accumulate
   until `clear_status()`. Set the trap mask and call `check()?` at the desired
   boundary. There is no process-global environment.
@@ -271,25 +282,29 @@ Guard digits do not guarantee correct rounding for transcendental functions.
   `Decimal::from_json` reads a raw JSON number, quoted decimal or null exactly.
   The `std` feature enables standard-library support in integer dependencies.
 
-## Porting from Go
+## Rounding once
 
-| Go | Rust |
-| --- | --- |
-| `Big`, `New`, `SetString` | `Decimal`, `Decimal::new`, `FromStr` |
-| `Context.Add(z, x, y)` | `cx.add(&x, &y)` returns an owned value |
-| `Quo`, `QuoInt`, `QuoRem` | `div`, `div_int`, `div_rem` |
-| `Round`, `Quantize`, `Reduce` | `round`, `quantize` with a scale, `reduce` |
-| `Log`, `Log10`, `Pow`, `Sqrt` | `ln`, `log10`, `pow`, `sqrt` |
-| `Pi`, `E`, trig and inverse trig | `pi`, `e`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot` |
-| Wallis and Lentz generators | `IntoIterator<Item = Term>` |
-| Binary splitting | `binary_split` and bounded `binary_split_dynamic` with a closure returning `Factors` |
-| `Int`, `Rat`, `SetRat` | `to_bigint`, `to_ratio`, `Context::from_ratio` |
-| SQL decimal parts | `compose`, `decompose`, `postgres_text` |
+A sum of rounded products can lose a cent even when the final result fits.
+For two products, use `checked_mul_add_mul`. For a stream of products,
+use [`ExactDot`](SUPPORT.md#streaming-accumulation).
 
-Rust ownership replaces output parameters and alias handling. The Go-specific
-panic mode, `fmt.Scanner` interface, mutable raw internals, `math/big.Float`
-adapter and database driver interfaces are outside the port. The PostgreSQL
-helper returns validated text. Database I/O stays with the caller.
+```rust
+use decimal::{ConversionError, ExactDot, Fixed64, Rounding};
+
+type Cents = Fixed64<2>;
+let x = Cents::from_raw(5);
+let y = Cents::from_raw(10);
+let mode = Rounding::HalfEven;
+assert_eq!(x.checked_mul(y, mode)?, Cents::ZERO);
+let mut dot = ExactDot::<Cents>::new();
+dot.add_product(x, y)?;
+dot.add_product(x, y)?;
+assert_eq!(dot.finish_round::<2>(mode)?.raw(), 1);
+# Ok::<(), ConversionError>(())
+```
+
+For a slice, `mean`, `weighted_mean` and the [norms](SUPPORT.md#finite-slice-reductions)
+round only the final result. All numeric types provide these operations.
 
 ## Limits
 

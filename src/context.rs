@@ -72,7 +72,7 @@ impl Default for Context {
 }
 
 impl Context {
-    /// Go's zero context, with 16 significant digits and wide exponent limits.
+    /// Half-even rounding to 16 significant digits, wide exponent limits and no traps.
     pub const DEFAULT: Self = Self {
         p: 16,
         emin: -MAX_EXPONENT,
@@ -176,7 +176,7 @@ impl Context {
     }
 
     /// Requests the restricted mathematical-function range used by decNumber.
-    /// This is optional because the Go library permits wider exponents.
+    /// By default, [`Self::new`] allows wider exponents.
     pub const fn with_math_limits(mut self, restricted: bool) -> Self {
         self.restricted = restricted;
         self
