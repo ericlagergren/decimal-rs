@@ -400,95 +400,91 @@ impl Format256 {
 impl Format256 {
     /// Align exact operands in the shared guarded sum.
     #[inline]
-    pub(super) fn add(self, a: Fields, mut b: Fields, sub: bool, r: Rounding) -> (Fields, Status) {
-        if a.kind != Kind::Finite || b.kind != Kind::Finite {
-            if let Some(z) = nan(&[a, b]) {
-                return z;
-            }
-            b.neg ^= sub;
-            return if a.kind == b.kind && a.neg != b.neg {
-                INVALID
-            } else if a.kind == Kind::Infinite {
-                (a, Status::EMPTY)
-            } else {
-                (b, Status::EMPTY)
-            };
-        }
-        b.neg ^= sub;
-        let floor = r == Rounding::Floor;
-        self.round(a.wide().sum(b.wide(), floor), r)
+    pub(super) const fn add(
+        self,
+        a: Fields,
+        b: Fields,
+        sub: bool,
+        r: Rounding,
+    ) -> (Fields, Status) {
+        self.const_sum(a, b, sub, r)
     }
-    /// Keep all 140 product digits until after cancellation.
-    pub(super) fn product(
+    /// Use the same full-width product in both evaluation modes.
+    pub(super) const fn product(
         self,
         a: Fields,
         b: Fields,
         c: Option<Fields>,
         r: Rounding,
     ) -> (Fields, Status) {
-        let inf = a.kind == Kind::Infinite || b.kind == Kind::Infinite;
-        if inf
-            && ((a.kind == Kind::Finite && a.coeff.is_zero())
-                || (b.kind == Kind::Finite && b.coeff.is_zero()))
-        {
-            return INVALID;
-        }
-        if let Some(z) = nan(&[a, b, c.unwrap_or(a)]) {
-            return z;
-        }
-        if inf {
-            let neg = a.neg ^ b.neg;
-            if c.is_some_and(|c| c.kind == Kind::Infinite && c.neg != neg) {
-                return INVALID;
-            }
-            return (Fields::special(neg, Kind::Infinite), Status::EMPTY);
-        }
-        if let Some(c) = c
-            && c.kind == Kind::Infinite
-        {
-            return (c, Status::EMPTY);
-        }
+        self.const_product(a, b, c, r)
+    }
+    /// Keep all 140 digits before cancellation.
+    const fn round_product(
+        self,
+        a: Fields,
+        b: Fields,
+        c: Option<Fields>,
+        r: Rounding,
+    ) -> (Fields, Status) {
         let p = a.product(b);
         self.round(
             if let Some(z) = c {
-                crate::fixed::fused_sum(p, z.wide(), r == Rounding::Floor)
+                crate::fixed::fused_sum(p, z.wide(), matches!(r, Rounding::Floor))
             } else {
                 p
             },
             r,
         )
     }
-    /// Divide with the preferred exponent of an exact quotient.
-    #[inline]
-    pub(super) fn divide(self, a: Fields, b: Fields, r: Rounding) -> (Fields, Status) {
-        if (a.kind != Kind::Finite || b.kind != Kind::Finite)
-            && let Some(z) = nan(&[a, b])
-        {
-            return z;
+    /// Handle exceptional operands before selecting the divider.
+    const fn division_special(self, a: Fields, b: Fields, r: Rounding) -> Option<(Fields, Status)> {
+        if let Some(z) = nan(&[a, b]) {
+            return Some(z);
         }
         let neg = a.neg ^ b.neg;
-        if a.kind == Kind::Infinite {
-            if b.kind == Kind::Infinite {
-                return INVALID;
-            }
-            return (Fields::special(neg, Kind::Infinite), Status::EMPTY);
+        if matches!(a.kind, Kind::Infinite) {
+            return Some(if matches!(b.kind, Kind::Infinite) {
+                INVALID
+            } else {
+                (Fields::special(neg, Kind::Infinite), Status::EMPTY)
+            });
         }
-        if b.kind == Kind::Infinite {
-            return (Fields::finite(neg, 0, self.etiny()), Status::CLAMPED);
+        if matches!(b.kind, Kind::Infinite) {
+            return Some((Fields::finite(neg, 0, self.etiny()), Status::CLAMPED));
         }
-        if b.coeff.is_zero() {
-            if a.coeff.is_zero() {
-                return (INVALID.0, INVALID.1 | Status::DIVISION_UNDEFINED);
-            }
-            return (
-                Fields::special(neg, Kind::Infinite),
-                Status::DIVISION_BY_ZERO,
-            );
+        if b.coeff.bit_len() == 0 {
+            return Some(if a.coeff.bit_len() == 0 {
+                (
+                    INVALID.0,
+                    Status(INVALID.1.0 | Status::DIVISION_UNDEFINED.0),
+                )
+            } else {
+                (
+                    Fields::special(neg, Kind::Infinite),
+                    Status::DIVISION_BY_ZERO,
+                )
+            });
         }
-        if a.coeff.is_zero() {
-            return self.round(Value::new(neg, Wide::ZERO, a.exp - b.exp), r);
+        if a.coeff.bit_len() == 0 {
+            return Some(self.round(Value::new(neg, Wide::ZERO, a.exp - b.exp), r));
+        }
+        None
+    }
+    /// Preserve the optimized divider for runtime operands.
+    #[inline]
+    pub(super) fn divide(self, a: Fields, b: Fields, r: Rounding) -> (Fields, Status) {
+        if let Some(z) = self.division_special(a, b, r) {
+            return z;
         }
         self.round(Value::long_quotient(a.wide(), b.wide(), 70), r)
+    }
+    /// Keep only a bounded remainder in constant expressions.
+    pub(super) const fn const_divide(self, a: Fields, b: Fields, r: Rounding) -> (Fields, Status) {
+        if let Some(z) = self.division_special(a, b, r) {
+            return z;
+        }
+        self.round(Value::guarded_quotient(a.wide(), b.wide(), 70), r)
     }
     /// Reject quotients exceeding precision before aligning the dividend.
     pub(super) fn remainder(self, a: Fields, b: Fields, r: Rounding) -> (Fields, Status) {

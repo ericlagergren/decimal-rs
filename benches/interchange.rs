@@ -214,6 +214,30 @@ macro_rules! width {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("bits,case,operation,round,bid_iterations,bid_ns,dpd_iterations,dpd_ns");
+    let a = "123.45".parse::<Bid128>()?;
+    let b = "6.79".parse::<Bid128>()?;
+    let x = "123.45".parse::<Dpd128>()?;
+    let y = "6.79".parse::<Dpd128>()?;
+    paired(
+        "128,const,div",
+        || black_box(a).const_div(black_box(b)),
+        || black_box(x).const_div(black_box(y)),
+    );
+    paired(
+        "128,runtime,div",
+        || black_box(a) / black_box(b),
+        || black_box(x) / black_box(y),
+    );
+    paired(
+        "128,const,fma",
+        || black_box(a).const_mul_add(black_box(b), black_box(a)),
+        || black_box(x).const_mul_add(black_box(y), black_box(x)),
+    );
+    paired(
+        "128,runtime,fma",
+        || black_box(a).mul_add(black_box(b), black_box(a)),
+        || black_box(x).mul_add(black_box(y), black_box(x)),
+    );
     for (case, value) in [
         ("near_half_pi", "1.570796326794897"),
         ("near_pi", "3.141592653589793"),

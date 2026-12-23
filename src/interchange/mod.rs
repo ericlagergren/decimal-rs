@@ -205,6 +205,70 @@ macro_rules! numeric {
                 }
             }
 
+            /// Same-encoding `add_round` with ties to even in constant expressions.
+            pub const fn const_add(self, b: Self) -> Self {
+                self.const_add_round(b, Rounding::HalfEven).0
+            }
+            /// Same-encoding `add_round` with explicit rounding and flags.
+            pub const fn const_add_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.const_sum(self.fields(), b.fields(), false, mode))
+            }
+
+            /// Same-encoding `sub_round` with ties to even in constant expressions.
+            pub const fn const_sub(self, b: Self) -> Self {
+                self.const_sub_round(b, Rounding::HalfEven).0
+            }
+            /// Same-encoding `sub_round` with explicit rounding and flags.
+            pub const fn const_sub_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.const_sum(self.fields(), b.fields(), true, mode))
+            }
+
+            /// Same-encoding `mul_round` with ties to even in constant expressions.
+            pub const fn const_mul(self, b: Self) -> Self {
+                self.const_mul_round(b, Rounding::HalfEven).0
+            }
+            /// Same-encoding `mul_round` with explicit rounding and flags.
+            pub const fn const_mul_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.const_product(self.fields(), b.fields(), None, mode))
+            }
+
+            /// Same-encoding `mul_add_round` with ties to even in constant expressions.
+            pub const fn const_mul_add(self, b: Self, c: Self) -> Self {
+                self.const_mul_add_round(b, c, Rounding::HalfEven).0
+            }
+            /// Same-encoding `mul_add_round` with explicit rounding and flags.
+            pub const fn const_mul_add_round(
+                self,
+                b: Self,
+                c: Self,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.const_product(
+                    self.fields(),
+                    b.fields(),
+                    Some(c.fields()),
+                    mode,
+                ))
+            }
+
+            /// Same-encoding `div_round` with ties to even in constant expressions.
+            pub const fn const_div(self, b: Self) -> Self {
+                self.const_div_round(b, Rounding::HalfEven).0
+            }
+            /// Same-encoding `div_round` with explicit rounding and flags.
+            pub const fn const_div_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.const_divide(self.fields(), b.fields(), mode))
+            }
+
+            /// Same-encoding `rem_round` with ties to even in constant expressions.
+            pub const fn const_rem(self, b: Self) -> Self {
+                self.const_rem_round(b, Rounding::HalfEven).0
+            }
+            /// Same-encoding `rem_round` with explicit rounding and flags.
+            pub const fn const_rem_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.const_remainder(self.fields(), b.fields(), $p, mode))
+            }
+
             /// Adds with explicit rounding and flags.
             pub fn add_round(
                 self,
