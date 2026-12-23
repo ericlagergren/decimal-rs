@@ -166,6 +166,10 @@ harness = false
 name = "interchange"
 harness = false
 
+[[bench]]
+name = "mixed"
+harness = false
+
 [[test]]
 name = "bounded"
 required-features = ["alloc"]

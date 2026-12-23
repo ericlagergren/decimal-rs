@@ -22,8 +22,14 @@ lint --workspace --all-features --all-targets
 # The comparison package enables alloc through feature unification.
 # Build the library separately to check each combination on its own.
 for features in "" alloc std serde alloc,std alloc,serde std,serde alloc,std,serde; do
-  lint -p decimal --all-targets --no-default-features --features "$features"
-  lint -p decimal --all-targets --no-default-features --features "${features:+$features,}num-traits"
+  for tables in "" large-dpd-tables; do
+    flags="$features"
+    if [[ -n "$tables" ]]; then
+      flags="${flags:+$flags,}$tables"
+    fi
+    lint -p decimal --all-targets --no-default-features --features "$flags"
+    lint -p decimal --all-targets --no-default-features --features "${flags:+$flags,}num-traits"
+  done
 done
 
 client=(--manifest-path tools/noalloc/Cargo.toml --release)

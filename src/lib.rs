@@ -73,7 +73,7 @@ pub use Bid128 as d128;
 #[doc(inline)]
 pub use bid::{Bid32, Bid64, Bid128};
 pub use capabilities::{
-    DecimalClassify, DecimalFixed, DecimalFloat, DecimalInterchange, DecimalRound,
+    DecimalClassify, DecimalEncoding, DecimalFixed, DecimalFloat, DecimalInterchange, DecimalRound,
 };
 #[cfg(feature = "alloc")]
 use coeff::Coeff::{self, Small};
@@ -104,10 +104,10 @@ pub use status::Status;
 pub mod prelude {
     pub use crate::{
         Bid32, Bid64, Bid128, ConversionError, DecimalArithmetic, DecimalClassify, DecimalConvert,
-        DecimalExp, DecimalFixed, DecimalFloat, DecimalHyperbolic, DecimalInterchange, DecimalMath,
-        DecimalOperand, DecimalRoots, DecimalRound, DecimalTrig, DotNetDecimal, Dpd32, Dpd64,
-        Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Rounding, Scaled96, Scaled128,
-        Status, d32, d64, d128,
+        DecimalEncoding, DecimalExp, DecimalFixed, DecimalFloat, DecimalHyperbolic,
+        DecimalInterchange, DecimalMath, DecimalOperand, DecimalRoots, DecimalRound, DecimalTrig,
+        DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
+        Rounding, Scaled96, Scaled128, Status, d32, d64, d128,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};

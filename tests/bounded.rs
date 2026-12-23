@@ -25,7 +25,7 @@ fn interchange() {
         Rounding::ZeroFiveUp,
     ];
     macro_rules! check {
-        ($t:ty, $ctx:ident) => {{
+        ($t:ty, $other:ty, $ctx:ident) => {{
             for mode in modes {
                 for x in [<$t>::MAX, <$t>::MIN] {
                     let mut ctx = Context::$ctx.with_rounding(mode);
@@ -61,6 +61,15 @@ fn interchange() {
                 compare!(a.mul_add_round(b, c, mode), ctx.fma(&a, &b, &c));
                 compare!(a.sqrt_round(mode), ctx.sqrt_round(&a, mode));
                 compare!(a.rem_round(b, mode), ctx.rem(&a, &b));
+                // Interpret the same raw bits in the other encoding. Generating
+                // the operand by transcoding b would miss redundant words.
+                let y = <$other>::from_bits(b.to_bits());
+                compare!(a.add_round(y, mode), ctx.add(&a, &y));
+                compare!(a.sub_round(y, mode), ctx.sub(&a, &y));
+                compare!(a.mul_round(y, mode), ctx.mul(&a, &y));
+                compare!(a.div_round(y, mode), ctx.div(&a, &y));
+                compare!(a.rem_round(y, mode), ctx.rem(&a, &y));
+                compare!(a.mul_add_round(y, c, mode), ctx.fma(&a, &y, &c));
                 let x = a.to_decimal();
                 let power = ((i / 8) % 201) as i32 - 100;
                 compare!(
@@ -99,12 +108,12 @@ fn interchange() {
             }
         }};
     }
-    check!(d32, DECIMAL32);
-    check!(d64, DECIMAL64);
-    check!(d128, DECIMAL128);
-    check!(Dpd32, DECIMAL32);
-    check!(Dpd64, DECIMAL64);
-    check!(Dpd128, DECIMAL128);
+    check!(d32, Dpd32, DECIMAL32);
+    check!(d64, Dpd64, DECIMAL64);
+    check!(d128, Dpd128, DECIMAL128);
+    check!(Dpd32, d32, DECIMAL32);
+    check!(Dpd64, d64, DECIMAL64);
+    check!(Dpd128, d128, DECIMAL128);
 }
 
 #[test]

@@ -125,8 +125,8 @@ overhead and can fluctuate with host load.
 | Decimal add, 16-digit context | 37.39 |
 | Decimal multiply, 16-digit context | 21.88 |
 | Decimal divide, 16-digit context | 86.86 |
-| Decimal64 divide | 140.59 |
-| Decimal128 divide | 169.83 |
+| Bid64 divide | 140.59 |
+| Bid128 divide | 169.83 |
 | Fixed64<2> checked add | 1.18 |
 | Fixed64<2> checked divide | 6.45 |
 | Fixed96<2> checked divide | 7.39 |

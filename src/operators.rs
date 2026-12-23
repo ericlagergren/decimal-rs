@@ -7,7 +7,7 @@ use core::{
     ops,
 };
 
-use crate::{Bid32, Bid64, Bid128, Dpd32, Dpd64, Dpd128};
+use crate::{Bid32, Bid64, Bid128, Dpd32, Dpd64, Dpd128, Rounding};
 #[cfg(feature = "alloc")]
 use crate::{Context, Decimal};
 
@@ -34,44 +34,52 @@ macro_rules! op {
             }
         }
 
-        op!(@forward Decimal, $trait, $name, $assign, $method);
+        op!(@forward Decimal, Decimal, $trait, $name, $assign, $method);
     };
-    ($ty:ident, $trait:ident, $name:ident, $assign:ident, $method:ident) => {
-        impl ops::$trait for &$ty {
+    ($ty:ident, $rhs:ident, $trait:ident, $name:ident, $assign:ident, $method:ident, $round:ident) => {
+        impl ops::$trait<$rhs> for $ty {
+            type Output = Self;
+
+            fn $name(self, rhs: $rhs) -> Self {
+                self.$round(rhs, Rounding::HalfEven).0
+            }
+        }
+
+        impl ops::$trait<&$rhs> for &$ty {
             type Output = $ty;
 
-            fn $name(self, rhs: Self) -> $ty {
+            fn $name(self, rhs: &$rhs) -> $ty {
                 ops::$trait::$name(*self, *rhs)
             }
         }
 
-        op!(@forward $ty, $trait, $name, $assign, $method);
+        op!(@forward $ty, $rhs, $trait, $name, $assign, $method);
     };
-    (@forward $ty:ident, $trait:ident, $name:ident, $assign:ident, $method:ident) => {
-        impl ops::$trait<&$ty> for $ty {
+    (@forward $ty:ident, $rhs:ident, $trait:ident, $name:ident, $assign:ident, $method:ident) => {
+        impl ops::$trait<&$rhs> for $ty {
             type Output = Self;
 
-            fn $name(self, rhs: &Self) -> Self {
+            fn $name(self, rhs: &$rhs) -> Self {
                 ops::$trait::$name(&self, rhs)
             }
         }
 
-        impl ops::$trait<$ty> for &$ty {
+        impl ops::$trait<$rhs> for &$ty {
             type Output = $ty;
 
-            fn $name(self, rhs: $ty) -> $ty {
+            fn $name(self, rhs: $rhs) -> $ty {
                 ops::$trait::$name(self, &rhs)
             }
         }
 
-        impl ops::$assign<&$ty> for $ty {
-            fn $method(&mut self, rhs: &Self) {
+        impl ops::$assign<&$rhs> for $ty {
+            fn $method(&mut self, rhs: &$rhs) {
                 *self = ops::$trait::$name(&*self, rhs)
             }
         }
 
-        impl ops::$assign for $ty {
-            fn $method(&mut self, rhs: Self) {
+        impl ops::$assign<$rhs> for $ty {
+            fn $method(&mut self, rhs: $rhs) {
                 self.$method(&rhs)
             }
         }
@@ -81,12 +89,8 @@ macro_rules! op {
 /// Reduce left to right. Starting with the first operand preserves
 /// its quantum and avoids rounding a single arbitrary-precision input.
 macro_rules! arithmetic {
-    ($ty:ident) => {
-        op!($ty, Add, add, AddAssign, add_assign);
-        op!($ty, Sub, sub, SubAssign, sub_assign);
-        op!($ty, Mul, mul, MulAssign, mul_assign);
-        op!($ty, Div, div, DivAssign, div_assign);
-        op!($ty, Rem, rem, RemAssign, rem_assign);
+    ($ty:ident $(, $rhs:ident)?) => {
+        arithmetic!(@ops $ty $(, $rhs)?);
 
         impl Sum for $ty {
             fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
@@ -118,13 +122,31 @@ macro_rules! arithmetic {
             }
         }
     };
+    (@ops Decimal) => {
+        op!(Decimal, Add, add, AddAssign, add_assign);
+        op!(Decimal, Sub, sub, SubAssign, sub_assign);
+        op!(Decimal, Mul, mul, MulAssign, mul_assign);
+        op!(Decimal, Div, div, DivAssign, div_assign);
+        op!(Decimal, Rem, rem, RemAssign, rem_assign);
+    };
+    (@ops $ty:ident, $other:ident) => {
+        arithmetic!(@pair $ty, $ty);
+        arithmetic!(@pair $ty, $other);
+    };
+    (@pair $ty:ident, $rhs:ident) => {
+        op!($ty, $rhs, Add, add, AddAssign, add_assign, add_round);
+        op!($ty, $rhs, Sub, sub, SubAssign, sub_assign, sub_round);
+        op!($ty, $rhs, Mul, mul, MulAssign, mul_assign, mul_round);
+        op!($ty, $rhs, Div, div, DivAssign, div_assign, div_round);
+        op!($ty, $rhs, Rem, rem, RemAssign, rem_assign, rem_round);
+    };
 }
 
 #[cfg(feature = "alloc")]
 arithmetic!(Decimal);
-arithmetic!(Bid32);
-arithmetic!(Bid64);
-arithmetic!(Bid128);
-arithmetic!(Dpd32);
-arithmetic!(Dpd64);
-arithmetic!(Dpd128);
+arithmetic!(Bid32, Dpd32);
+arithmetic!(Bid64, Dpd64);
+arithmetic!(Bid128, Dpd128);
+arithmetic!(Dpd32, Bid32);
+arithmetic!(Dpd64, Bid64);
+arithmetic!(Dpd128, Bid128);

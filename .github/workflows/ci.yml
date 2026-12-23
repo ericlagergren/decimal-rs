@@ -11,13 +11,19 @@ jobs:
     strategy:
       matrix:
         rust: ["1.88.0", stable]
+        tables: ["", "large-dpd-tables"]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: rustup default "${{ matrix.rust }}"
       - name: Test every feature combination
+        env:
+          TABLES: ${{ matrix.tables }}
         run: |
           for features in "" alloc std serde alloc,std alloc,serde std,serde alloc,std,serde; do
+            if [[ -n "$TABLES" ]]; then
+              features="${features:+$features,}$TABLES"
+            fi
             cargo test --locked --features "$features"
             cargo test --locked --features "${features:+$features,}num-traits"
           done
@@ -39,9 +45,9 @@ jobs:
         run: |
           for optional in alloc std; do
             if [[ "$optional" == alloc ]]; then
-              others=std,serde,num-traits
+              others=std,serde,num-traits,large-dpd-tables
             else
-              others=alloc,serde,num-traits
+              others=alloc,serde,num-traits,large-dpd-tables
             fi
             active=$(cargo tree --locked -p decimal --features "$others" --depth 0 --format '{f}')
             if [[ ",$active," == *",$optional,"* ]]; then
@@ -55,6 +61,7 @@ jobs:
         run: |
           cargo build --manifest-path tools/noalloc/Cargo.toml --locked --release --target wasm32-unknown-unknown
           cargo build --manifest-path tools/noalloc/Cargo.toml --locked --release --features serde --target wasm32-unknown-unknown
+          cargo build --manifest-path tools/noalloc/Cargo.toml --locked --release --features serde,decimal/large-dpd-tables --target wasm32-unknown-unknown
           cargo +"$(cat rust-nightly.txt)" fmt --manifest-path tools/noalloc/Cargo.toml --check
       - name: Check fixed-width allocation counts with arbitrary precision enabled
         run: cargo run --locked --release --manifest-path tools/noalloc/Cargo.toml --features count

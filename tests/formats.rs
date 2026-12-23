@@ -171,7 +171,7 @@ fn decimal_rounding() {
         Bid32::try_from(&Decimal::from(12345678)),
         Err(ConversionError::Inexact)
     );
-    assert_eq!(max.mul_add("2".parse().unwrap(), -max), max);
+    assert_eq!(max.mul_add("2".parse::<Bid32>().unwrap(), -max), max);
     assert_eq!(Bid32::ONE / Bid32::ZERO, Bid32::INFINITY);
     assert_eq!(Bid128::ONE.sqrt(), Bid128::ONE);
 }
