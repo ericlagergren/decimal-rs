@@ -1,6 +1,6 @@
 //! NUMERIC precision applies at every destination boundary.
 use decimal::{
-    ConversionError as Error, DecimalConvert, DecimalRound, ExactDot, ExactSum, Fixed256, Numeric,
+    ConversionError as Error, DecimalConvert, ExactDot, ExactSum, Fixed256, Numeric,
     PostgresNumeric, Rounding::HalfEven, Scaled96,
 };
 type Money = Numeric<5, 2>;
