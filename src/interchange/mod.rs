@@ -15,6 +15,7 @@ mod coefficient;
 mod encoding;
 mod reciprocal;
 mod rounding;
+mod terms;
 
 /// Define the numeric API once for both coefficient encodings.
 macro_rules! interchange {
@@ -81,6 +82,26 @@ macro_rules! interchange {
 
             /// Signaling NaN.
             pub const SNAN: Self = Self(63 << (<$storage>::BITS - 7));
+
+            /// Largest positive finite number.
+            pub const MAX: Self = Self::encode(Decoded::finite(
+                false,
+                Self::MAX_COEFFICIENT as u128,
+                Self::FORMAT.etop(),
+            ));
+
+            /// Most negative finite number.
+            pub const MIN: Self = Self::MAX.with_sign(true);
+
+            /// Smallest positive normal number.
+            pub const MIN_POSITIVE: Self = Self::encode(Decoded::finite(
+                false,
+                10u128.pow($p - 1),
+                Self::FORMAT.etiny(),
+            ));
+
+            /// Distance from one to the next larger number.
+            pub const EPSILON: Self = Self::encode(Decoded::finite(false, 1, 1 - $p));
 
             /// Smallest positive subnormal.
             pub const MIN_POSITIVE_SUBNORMAL: Self = Self(1);
@@ -335,8 +356,60 @@ macro_rules! interchange {
             }
 
             /// Square root rounded to nearest, ties to even.
+            #[inline]
             pub fn sqrt(self) -> Self {
-                Self::result((Self::FORMAT.sqrt(self.fields()), Status::EMPTY)).0
+                self.sqrt_round(Rounding::HalfEven).0
+            }
+
+            /// Square root in the requested rounding direction, with conditions.
+            #[inline]
+            pub fn sqrt_round(self, mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.sqrt(self.fields(), mode))
+            }
+
+            /// Truncating remainder, including invalid quotient diagnostics.
+            pub fn rem_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.remainder(self.fields(), b.fields(), mode))
+            }
+
+            /// Multiply by a power of ten and round once to the word format.
+            pub fn scaleb_round(self, power: i32, mode: Rounding) -> (Self, Status) {
+                let x = self.fields();
+                if x.kind != Kind::Finite {
+                    return self.round_to_int(mode);
+                }
+                let mut v = x.wide();
+                v.e += i64::from(power);
+                Self::result(Self::FORMAT.round(v, mode))
+            }
+
+            /// Round to the requested number of fractional places.
+            pub fn quantize_round(self, scale: i64, mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.quantize(self.fields(), scale, mode))
+            }
+
+            /// Round to an integer, preserving positive exponents and infinities.
+            pub fn round_to_int(self, mode: Rounding) -> (Self, Status) {
+                let x = self.fields();
+                if x.kind == Kind::Infinite || (x.kind == Kind::Finite && x.exp >= 0) {
+                    return (Self::encode(x), Status::EMPTY);
+                }
+                Self::result(Self::FORMAT.quantize(x, 0, mode))
+            }
+
+            /// Adjacent number toward positive infinity.
+            pub fn next_up(self) -> Self {
+                Self::encode(Self::FORMAT.next(self.fields(), false))
+            }
+
+            /// Adjacent number toward negative infinity.
+            pub fn next_down(self) -> Self {
+                Self::encode(Self::FORMAT.next(self.fields(), true))
+            }
+
+            /// Adjacent number toward the target.
+            pub fn next_toward(self, target: Self) -> Self {
+                Self::encode(Self::FORMAT.toward(self.fields(), target.fields()))
             }
         }
 
@@ -444,11 +517,7 @@ macro_rules! interchange {
             type Output = Self;
 
             fn rem(self, b: Self) -> Self {
-                Self::result((
-                    Self::FORMAT.remainder(self.fields(), b.fields()),
-                    Status::EMPTY,
-                ))
-                .0
+                self.rem_round(b, Rounding::HalfEven).0
             }
         }
 
@@ -501,9 +570,9 @@ macro_rules! pair {
     };
 }
 
-pair!(Decimal32, Dpd32, u32, 8, 7, 96, DECIMAL32);
-pair!(Decimal64, Dpd64, u64, 10, 16, 384, DECIMAL64);
-pair!(Decimal128, Dpd128, u128, 14, 34, 6144, DECIMAL128);
+pair!(Bid32, Dpd32, u32, 8, 7, 96, DECIMAL32);
+pair!(Bid64, Dpd64, u64, 10, 16, 384, DECIMAL64);
+pair!(Bid128, Dpd128, u128, 14, 34, 6144, DECIMAL128);
 
 #[cfg(test)]
 mod tests;

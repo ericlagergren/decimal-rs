@@ -40,6 +40,7 @@ directly, set `DEC_TEST_DIR` to its extracted directory and omit `PINNED_DEC_TES
 | mpmath, fixed-width trigonometry | 1,154 per encoding | Both encodings matched |
 | Python Fraction | 80,000 | All checked fixed results and overflows agreed |
 | mpmath | 1,520 | All rounded trigonometric values matched |
+| mpmath, extended functions | 17,186 | All fifteen numeric types matched the applicable reference |
 
 The Go and second Python rows share inputs. Counts are deterministic regression
 coverage, with no sampling claim about real applications.
@@ -63,6 +64,21 @@ and [encoding overview](https://speleotrove.com/decimal/dbover.html). Passing th
 vectors does not establish full IEEE 754 or GDA conformance.
 
 ### Independent comparisons
+
+[Extended math](tools/extended.py) uses seed 7219 and checks 15 functions
+at 7, 16, 34 and 80 digits. Each precision uses boundary inputs and 64
+generated signed coefficients. The generator skips arguments outside the
+finite real domain and evaluates with mpmath at twice the requested
+precision plus 160 digits. Python decimal rounds the reference to nearest
+with ties to even. Each vector is checked against the context and, for the
+three interchange precisions, both BID and DPD. The count includes those
+separate comparisons. The eight fixed-point formats contribute another
+7,174 of the 17,186 comparisons. These use 64 generated inputs and nine
+boundary inputs per format. The reference uses 200 working digits and
+quantizes directly to 3, 6, 12, 24 or 70 places for the fixed scales. For
+`DotNetDecimal` it selects the largest scale up to 28 whose rounded
+coefficient fits 96 bits. For the two runtime-scale formats it checks
+the signed coefficient limits after rounding at each candidate scale. These tests check numerical results only.
 
 `tools/oracle.py` and `tools/oracle.go` use seed 1739. Arithmetic covers
 addition, subtraction, multiplication, division and fused multiply-add. Inputs

@@ -11,9 +11,11 @@ use core::{
     str::FromStr,
 };
 
+#[cfg(feature = "count")]
+use decimal::{DecimalArithmetic, DecimalRoots};
 use decimal::{
-    DecimalMath, DotNetDecimal, Dpd, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128,
-    Fixed256, Scaled96, Scaled128, d32, d64, d128,
+    DecimalConvert, DecimalMath, DotNetDecimal, Dpd, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64,
+    Fixed96, Fixed128, Fixed256, Scaled96, Scaled128, d32, d64, d128,
 };
 
 #[cfg(not(feature = "count"))]
@@ -36,14 +38,24 @@ impl Write for Sink {
 }
 
 /// Instantiate every generic operation for one numeric type.
-fn exercise<T: DecimalMath + Display + FromStr>() {
+fn exercise<T: DecimalMath + Display + FromStr + fmt::LowerExp + fmt::UpperExp>() {
     let (Ok(a), Ok(b)) = (
         black_box("0.5").parse::<T>(),
         black_box("1.25").parse::<T>(),
     ) else {
         panic!("unexpected literal rejection");
     };
-    let _ = write!(Sink, "{a} {b:.3}");
+    let _ = write!(Sink, "{a} {b:.3} {a:e} {b:.4E}");
+    let _ = black_box(a.try_sin_cos());
+    let _ = black_box(a.try_hypot3(&b, &a));
+    let _ = black_box(a.try_powi(-3));
+    let _ = black_box(a.try_copy_sign(&b));
+    let _ = black_box(a.try_scaleb(-2, decimal::Rounding::Down));
+    let _ = black_box(a.try_quantize(1, decimal::Rounding::Floor));
+    let _ = black_box(a.try_round_to_int(decimal::Rounding::HalfEven));
+    let _ = black_box(a.total_cmp_abs(&b));
+    let _ = black_box(a.same_quantum(&b));
+    let _ = black_box(a.is_integer());
     let _ = black_box(a.partial_cmp(&b));
     let _ = black_box(T::try_from_exact(&a));
     let _ = black_box(T::try_pi());
@@ -56,6 +68,7 @@ fn exercise<T: DecimalMath + Display + FromStr>() {
         T::try_div,
         T::try_rem,
         T::try_pow,
+        T::try_log,
         T::try_atan2,
         T::try_hypot,
     ] {
@@ -64,11 +77,27 @@ fn exercise<T: DecimalMath + Display + FromStr>() {
     for op in [
         T::try_abs,
         T::try_neg,
+        T::try_floor,
+        T::try_ceil,
+        T::try_trunc,
+        T::try_cbrt,
+        T::try_exp2,
+        T::try_exp_m1,
+        T::try_ln_1p,
+        T::try_log2,
+        T::try_sinh,
+        T::try_cosh,
+        T::try_tanh,
+        T::try_asinh,
+        T::try_acosh,
+        T::try_atanh,
         T::try_sqrt,
         T::try_exp,
         T::try_ln,
         T::try_log10,
         T::try_sin,
+        T::try_sin_pi,
+        T::try_cos_pi,
         T::try_cos,
         T::try_tan,
         T::try_asin,
@@ -93,7 +122,15 @@ pub extern "C" fn exercise_decimals() {
         let s = StrDeserializer::<Error>::new(black_box("-123.4500"));
         let _ = black_box(d64::deserialize(s));
         let _ = black_box(Dpd64::deserialize(s));
+        let _ = black_box(Fixed96::<4>::deserialize(s));
+        let _ = black_box(DotNetDecimal::deserialize(s));
     }
+    let x = black_box(d64::ONE);
+    let _ = black_box(x.next_up().next_down().next_toward(d64::ZERO));
+    let _ = black_box(x.sqrt_round(decimal::Rounding::Down));
+    let _ = black_box(x.rem_round(x, decimal::Rounding::Ceiling));
+    let _ = black_box(u128::try_from(x));
+    let _ = black_box(Dpd128::try_from(black_box(i128::MIN)));
     exercise::<d32>();
     exercise::<d64>();
     exercise::<d128>();

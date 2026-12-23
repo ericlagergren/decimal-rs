@@ -1,7 +1,7 @@
 //! A raw-word specification independent of Format and the codec's masks.
 //! Literal field positions and quantum limits keep changes to Format visible.
 
-use crate::{Decimal32, Decimal64, Decimal128, Kind};
+use crate::{Bid32, Bid64, Bid128, Kind};
 
 /// Check the numerical fields, special classifications and exact canonical
 /// word. A round trip alone could miss reciprocal encoder/decoder bugs.
@@ -79,6 +79,6 @@ macro_rules! bid {
     };
 }
 
-bid!(bid32, Decimal32, u32, 23, 7, -101, 90);
-bid!(bid64, Decimal64, u64, 53, 16, -398, 369);
-bid!(bid128, Decimal128, u128, 113, 34, -6176, 6111);
+bid!(bid32, Bid32, u32, 23, 7, -101, 90);
+bid!(bid64, Bid64, u64, 53, 16, -398, 369);
+bid!(bid128, Bid128, u128, 113, 34, -6176, 6111);

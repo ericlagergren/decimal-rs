@@ -4,13 +4,19 @@ use core::{fmt, marker::PhantomData, str::FromStr};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
-use crate::{Bid32, Bid64, Bid128, Dpd32, Dpd64, Dpd128, ParseError};
+use crate::{
+    Bid32, Bid64, Bid128, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128,
+    Fixed256, Scaled96, Scaled128,
+};
 
 /// Parse directly from the deserializer's buffer, even without an allocator.
 #[derive(Debug)]
 struct DecimalVisitor<T>(PhantomData<T>);
 
-impl<'de, T: FromStr<Err = ParseError>> de::Visitor<'de> for DecimalVisitor<T> {
+impl<'de, T: FromStr> de::Visitor<'de> for DecimalVisitor<T>
+where
+    T::Err: fmt::Display,
+{
     type Value = T;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -22,16 +28,16 @@ impl<'de, T: FromStr<Err = ParseError>> de::Visitor<'de> for DecimalVisitor<T> {
     }
 }
 
-/// Use the same text representation for every floating-point format.
+/// Use the same text representation for every numeric format.
 macro_rules! decimal_string {
-    ($ty:ty) => {
-        impl Serialize for $ty {
-            fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+    ($ty:ident $(<$s:ident>)?) => {
+        impl$(<const $s: i16>)? Serialize for $ty$(<$s>)? {
+            fn serialize<T: Serializer>(&self, s: T) -> Result<T::Ok, T::Error> {
                 s.collect_str(self)
             }
         }
 
-        impl<'de> Deserialize<'de> for $ty {
+        impl<'de $(, const $s: i16)?> Deserialize<'de> for $ty$(<$s>)? {
             fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
                 d.deserialize_str(DecimalVisitor(PhantomData))
             }
@@ -45,5 +51,15 @@ decimal_string!(Bid128);
 decimal_string!(Dpd32);
 decimal_string!(Dpd64);
 decimal_string!(Dpd128);
+decimal_string!(Fixed32<S>);
+decimal_string!(Scaled96);
+decimal_string!(Scaled128);
+decimal_string!(Fixed64<S>);
+decimal_string!(Fixed96<S>);
+decimal_string!(Fixed128<S>);
+decimal_string!(Fixed256<S>);
+decimal_string!(DotNetDecimal);
 #[cfg(feature = "alloc")]
-decimal_string!(crate::Decimal);
+use crate::Decimal;
+#[cfg(feature = "alloc")]
+decimal_string!(Decimal);

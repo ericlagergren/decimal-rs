@@ -36,7 +36,9 @@ decimal = { git = "https://github.com/ericlagergren/decimal-rs" }
 
 The features are independent. Add `features = ["alloc"]` to use the examples
 that mention `Decimal` or `Context`. Use `serde` for string serialization
-of floating-point values. Enable `std` to use the standard library.
+of any numeric type. Enable `std` to use the standard library. The optional
+`num-traits` feature supplies floating identities and fused multiply-add,
+plus bounds for each fixed-width format.
 Cargo combines features across dependencies. Check `cargo tree -e features`
 if another dependency enables `alloc` in an embedded build.
 
@@ -44,18 +46,13 @@ See the [operation matrix](SUPPORT.md) for the methods, traits, formats
 and rounding behavior of each type.
 
 The [BID](src/bid/mod.rs) and [DPD](src/dpd/mod.rs) types share the same
-numeric API and arithmetic kernels. `Decimal64`, `d64` and `Bid64` name the
+numeric API and arithmetic kernels. `d64` and `Bid64` name the
 same type, and likewise at 32 and 128 bits. Choose the encoding used by
 your data, or compare the [paired benchmarks](comparison/interchange.md).
 
 ## Try it
 
-The crate is available as a Git dependency.
-
-```toml
-[dependencies]
-decimal = { git = "https://github.com/ericlagergren/decimal-rs" }
-```
+The first example uses the `alloc` feature. The next two use the default build.
 
 ```rust
 use decimal::{Context, Decimal, Rounding, Status};
@@ -83,28 +80,52 @@ assert_eq!(half.to_string(), "21.60");
 ```
 
 ```rust
-use decimal::{Decimal64, DotNetDecimal};
+use decimal::{Bid64, DotNetDecimal};
 
-let x = "-7.50".parse::<Decimal64>()?;
+let x = "-7.50".parse::<Bid64>()?;
 assert_eq!(x.to_dpd_bits(), 0xa230_0000_0000_03d0);
-assert_eq!(Decimal64::from_bits(x.to_bits()), x);
+assert_eq!(Bid64::from_bits(x.to_bits()), x);
 let y: DotNetDecimal = "-12.340".parse()?;
 assert_eq!(y.to_bits(), [12340, 0, 0, 0x8003_0000]);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+## Runnable examples
+
+From the repository root, use the name in the first column with `cargo run --example`.
+
+| Example | Features | What it demonstrates |
+| --- | --- | --- |
+| [`split_bill`](examples/split_bill.rs) | default | Split $10 three ways and refund each person exactly what they paid. |
+| [`loan`](examples/loan.rs) | default | Round interest each month and reduce the final payment to clear the balance. |
+| [`vwap`](examples/vwap.rs) | default | Compute a volume-weighted average price from fractional fills, rounding once for the report. |
+| [`dotnet`](examples/dotnet.rs) | default | Import `System.Decimal` words into fixed cents, accepting −12.340 and rejecting −12.345. |
+| [`calibration`](examples/calibration.rs) | default | Decode a DPD sensor reading and use BID fused multiply-add to recover a signal lost to intermediate rounding. |
+| [`toolpath`](examples/toolpath.rs) | default | Measure a 3D move with the same generic function for `Fixed64<4>` and `Bid64`. |
+| [`amount`](examples/amount.rs) | `alloc` | Calculate tax on the subtotal with `Decimal` and store the total in cents. |
+| [`json_import`](examples/json_import.rs) | `alloc` | Prepare nullable JSON values for PostgreSQL `NUMERIC(20, 2)` and trap inexact conversions. |
+| [`rotation`](examples/rotation.rs) | `alloc` | Generate sine and cosine to 50 decimal places for a 15-degree rotation. |
+
+```sh
+cargo run --example split_bill
+cargo run --features alloc --example json_import
+cargo test --features alloc --examples
+```
+
 ## Generic arithmetic
 
-Use `DecimalMath` for an algorithm whose result has the same representation
-as its inputs. Its `try_*` methods cover the five binary arithmetic operators,
-negation, fused multiply-add, square root, powers, exp, ln, log10, trigonometry,
-hypot, π and e. An IEEE result can be NaN or infinity. A fixed-point result
-can instead fail with a `ConversionError`.
+Choose a bound for the operations the algorithm needs. For example,
+`DecimalArithmetic` covers addition through fused multiply-add,
+`DecimalRoots` covers square roots, cube roots and norms, and `DecimalTrig`
+covers trigonometry. The umbrella bound `T: DecimalMath` still includes
+all common operations. To call a method on a concrete type, import the
+trait that defines it. See the [trait reference](SUPPORT.md#shared-arithmetic)
+for the full list.
 
 ```rust
-use decimal::{Context, ConversionError, Decimal, DecimalMath, Fixed64, d64};
+use decimal::{Context, ConversionError, Decimal, DecimalArithmetic, Fixed64, d64};
 
-fn squared<T: DecimalMath>(x: &T) -> Result<T, ConversionError> {
+fn squared<T: DecimalArithmetic>(x: &T) -> Result<T, ConversionError> {
     x.try_mul(x)
 }
 
@@ -118,7 +139,7 @@ assert_eq!(ctx.add(&a, &b), Decimal::new(375, 2));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-Use `T::try_from_exact(&x)` to change representations without numerical rounding.
+Import `DecimalConvert` and use `T::try_from_exact(&x)` to change representations without numerical rounding.
 For mixed operands, `Context` accepts `DecimalOperand` for add, sub, mul, div,
 rem, fma and the mathematical functions. Inputs expand exactly. A borrowed
 `Decimal` keeps its existing coefficient. Results are `Decimal` at the
@@ -140,9 +161,10 @@ Guard digits do not guarantee correct rounding for transcendental functions.
 
 - Parsing a `Decimal` preserves trailing zeros, signed zeros and NaN diagnostics.
   `Decimal::new(123, 2)` is 1.23. Its exponent is −2.
-- Operators on `Decimal` use 16 significant digits and nearest-even rounding,
-  matching the Go zero context. To choose precision, inspect flags or set exponent
-  limits, call methods on a mutable `Context`. Construction remains exact.
+- `Decimal` addition, subtraction, multiplication, remainder and fused
+  multiply-add use exact arithmetic within resource limits. Division and
+  generic elementary functions retain the 16-digit default. Use a mutable
+  `Context` for explicit precision, flags and exponent limits.
 - `Context::UNLIMITED` requests exact basic arithmetic within resource limits.
   A nonterminating quotient produces NaN and raises `INVALID_OPERATION`.
   Use a finite context for transcendental functions.
@@ -164,8 +186,7 @@ Guard digits do not guarantee correct rounding for transcendental functions.
   [Decimal.GetBits](https://learn.microsoft.com/dotnet/api/System.Decimal.GetBits).
 - `From<f64>` preserves the exact binary value. Parse `"0.1"` to express
   one tenth. `to_f64()` returns a binary64 and an exactness bit.
-- The optional `serde` feature reads and writes IEEE values and, with
-  `alloc`, `Decimal` as strings.
+- The optional `serde` feature reads and writes decimal values as strings.
   `Decimal::from_json` reads a raw JSON number, quoted decimal or null exactly.
   The `std` feature enables standard-library support in integer dependencies.
 
@@ -234,7 +255,8 @@ cargo bench --features alloc --bench decimal
 cargo doc --no-deps --all-features --open
 ```
 
-See the [fixed-width benchmarks and allocation checks](comparison/fixed.md).
+See the [before and after measurements](comparison/traits.md) and
+[fixed-width allocation checks](comparison/fixed.md).
 The [verification guide](VERIFICATION.md) covers external vectors, reference
 comparisons and [benchmarks](comparison/README.md). The [proof guide](proofs/README.md) describes
 the Kani, Verus and Lean checks and their limits. License is BSD-3-Clause. See [LICENSE](LICENSE).

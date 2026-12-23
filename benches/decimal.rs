@@ -7,7 +7,7 @@
 use std::{hint::black_box, time::Instant};
 
 use decimal::{
-    Context, Decimal, Decimal64, Decimal128, DotNetDecimal, Fixed64, Fixed96, Fixed128, Rounding,
+    Bid64, Bid128, Context, Decimal, DotNetDecimal, Fixed64, Fixed96, Fixed128, Rounding,
 };
 
 fn bench<T>(name: &str, mut f: impl FnMut() -> T) {
@@ -69,8 +69,8 @@ fn main() {
             });
         };
     }
-    ieee!(Decimal64);
-    ieee!(Decimal128);
+    ieee!(Bid64);
+    ieee!(Bid128);
     macro_rules! fixed {
         ($t:ty) => {
             let a = "123.45".parse::<$t>().unwrap();

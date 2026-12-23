@@ -1,5 +1,8 @@
 //! Negative and extreme fixed scales.
-use decimal::{ConversionError, DecimalMath, Fixed64, Fixed96, Fixed128, Rounding};
+use decimal::{
+    ConversionError, DecimalArithmetic, DecimalConvert, DecimalExp, DecimalTrig, Fixed64, Fixed96,
+    Fixed128, Rounding,
+};
 
 #[test]
 fn thousands() -> Result<(), ConversionError> {

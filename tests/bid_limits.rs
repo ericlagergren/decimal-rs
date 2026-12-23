@@ -14,7 +14,7 @@ fn finite_coefficient_limit_preserves_sign_and_quantum() {
                 for exp in [0, 1, $max_e as $word] {
                     let zero = s | (exp << $w);
                     for m in [max, max + 1, max + 2, implicit] {
-                        // Decimal128 crosses the limit before the steering field.
+                        // Bid128 crosses the limit before the steering field.
                         let raw = if m >= implicit {
                             s | steering | (exp << ($w - 2)) | (m - implicit)
                         } else {

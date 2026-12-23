@@ -7,6 +7,7 @@ use crate::{
     BigInt, Context, Decimal, DecimalOperand, MAX_EXPONENT, Rounding, Small, Status, coeff::ten,
 };
 
+mod extended;
 mod trig;
 
 impl Context {

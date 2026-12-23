@@ -17,8 +17,10 @@ Use `numeric()` on a raw [`Dpd`] word to keep the bits for arithmetic.
 
 # Precision
 
-Parsing a [`Decimal`] preserves all the digits. Arithmetic
-operators use [`Context::DEFAULT`] (16 significant digits).
+Parsing a [`Decimal`] preserves all the digits. Addition, subtraction,
+multiplication, remainder and fused multiply-add use [`Context::UNLIMITED`].
+Division and generic elementary functions use [`Context::DEFAULT`]
+(16 significant digits).
 For other precisions or rounding modes, call the methods on
 a context directly.
 
@@ -42,7 +44,7 @@ final value fits in a word. Enabling this feature leaves fixed-width
 arithmetic on its bounded implementation.
 
 - `std` enables standard library support in the enabled integer dependencies.
-- `serde` serializes IEEE values and [`Decimal`] as strings, preserving signed
+- `serde` serializes all numeric types as strings, preserving signed
   zero, the exponent and diagnostic digits.
 
 # Rounding guarantees

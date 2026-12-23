@@ -1,8 +1,8 @@
 //! The two encodings must agree on the value, quantum and diagnostics.
 
 use decimal::{
-    Bid32, Bid64, Bid128, ConversionError, DecimalMath, Dpd, Dpd32, Dpd64, Dpd128, Fixed64,
-    Rounding, Status,
+    Bid32, Bid64, Bid128, ConversionError, DecimalConvert, DecimalRoots, DecimalTrig, Dpd, Dpd32,
+    Dpd64, Dpd128, Fixed64, Rounding, Status,
 };
 
 #[test]

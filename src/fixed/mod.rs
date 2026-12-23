@@ -127,6 +127,13 @@ const _: () = {
 };
 
 impl<const S: i16> Fixed32<S> {
+    /// Smallest number at this scale.
+    pub const MIN: Self = Self(i32::MIN);
+    /// Largest number at this scale.
+    pub const MAX: Self = Self(i32::MAX);
+    /// Zero with the specified scale.
+    pub const ZERO: Self = Self(0);
+
     /// Constructs from a scaled integer, without rounding.
     pub const fn from_raw(x: i32) -> Self {
         Self(x)
@@ -148,6 +155,13 @@ impl<const S: i16> Fixed32<S> {
 }
 
 impl<const S: i16> Fixed64<S> {
+    /// Smallest number at this scale.
+    pub const MIN: Self = Self(i64::MIN);
+    /// Largest number at this scale.
+    pub const MAX: Self = Self(i64::MAX);
+    /// Zero with the specified scale.
+    pub const ZERO: Self = Self(0);
+
     /// Constructs from a scaled integer, without rounding.
     pub const fn from_raw(x: i64) -> Self {
         Self(x)
@@ -169,6 +183,13 @@ impl<const S: i16> Fixed64<S> {
 }
 
 impl<const S: i16> Fixed96<S> {
+    /// Smallest number at this scale.
+    pub const MIN: Self = Self([0, 0, 1 << 31]);
+    /// Largest number at this scale.
+    pub const MAX: Self = Self([u32::MAX, u32::MAX, i32::MAX as u32]);
+    /// Zero with the specified scale.
+    pub const ZERO: Self = Self([0; 3]);
+
     /// Constructs from a scaled integer, checking the signed 96-bit range.
     ///
     /// # Errors
@@ -198,6 +219,13 @@ impl<const S: i16> Fixed96<S> {
 }
 
 impl<const S: i16> Fixed128<S> {
+    /// Smallest number at this scale.
+    pub const MIN: Self = Self(i128::MIN);
+    /// Largest number at this scale.
+    pub const MAX: Self = Self(i128::MAX);
+    /// Zero with the specified scale.
+    pub const ZERO: Self = Self(0);
+
     /// Constructs from a scaled integer, without rounding.
     pub const fn from_raw(x: i128) -> Self {
         Self(x)

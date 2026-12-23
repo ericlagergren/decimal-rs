@@ -2,7 +2,7 @@
 
 use std::{hint::black_box, time::Instant};
 
-use decimal::{Bid32, Bid64, Bid128, DecimalMath, Dpd32, Dpd64, Dpd128};
+use decimal::{Bid32, Bid64, Bid128, DecimalRoots, DecimalTrig, Dpd32, Dpd64, Dpd128};
 
 /// Double the batch size until timing overhead is small. Return the
 /// iterations and elapsed nanoseconds of the last batch only.

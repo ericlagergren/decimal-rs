@@ -38,6 +38,15 @@ use crate::{Decimal, Small};
 pub struct DotNetDecimal([u32; 4]);
 
 impl DotNetDecimal {
+    /// Smallest finite value.
+    pub const MIN: Self = Self([u32::MAX, u32::MAX, u32::MAX, 1 << 31]);
+    /// Largest finite value.
+    pub const MAX: Self = Self([u32::MAX, u32::MAX, u32::MAX, 0]);
+    /// Positive zero at scale zero.
+    pub const ZERO: Self = Self([0; 4]);
+    /// One at scale zero.
+    pub const ONE: Self = Self([1, 0, 0, 0]);
+
     /// Maximum magnitude of the unscaled integer.
     pub const MAX_COEFFICIENT: u128 = (1 << 96) - 1;
 
@@ -207,6 +216,15 @@ impl DotNetDecimal {
     /// Returns [`ConversionError::Range`] if the rounded product exceeds the
     /// coefficient range.
     pub fn checked_mul(self, b: Self) -> Result<Self, ConversionError> {
+        self.checked_mul_round(b, Rounding::HalfEven)
+    }
+
+    /// Compute the product with explicit rounding.
+    ///
+    /// # Errors
+    ///
+    /// Rejects overflow.
+    pub fn checked_mul_round(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
         let scale = self.scale() + b.scale();
         if scale <= 28
             && let Some(m) = self.coefficient().checked_mul(b.coefficient())
@@ -214,10 +232,7 @@ impl DotNetDecimal {
         {
             return Self::new(self.is_sign_negative() ^ b.is_sign_negative(), m, scale);
         }
-        Self::fit(
-            Value::product(self.fields(), b.fields()),
-            Some(Rounding::HalfEven),
-        )
+        Self::fit(Value::product(self.fields(), b.fields()), Some(mode))
     }
 
     /// Checked division. Trailing zeros stop at the preferred scale.
@@ -227,6 +242,15 @@ impl DotNetDecimal {
     /// Rejects a zero divisor with [`ConversionError::DivisionByZero`] and an
     /// oversized quotient with [`ConversionError::Range`].
     pub fn checked_div(self, b: Self) -> Result<Self, ConversionError> {
+        self.checked_div_round(b, Rounding::HalfEven)
+    }
+
+    /// Compute the quotient with explicit rounding.
+    ///
+    /// # Errors
+    ///
+    /// Rejects overflow and zero divisors.
+    pub fn checked_div_round(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
         if b.coefficient() == 0 {
             return Err(ConversionError::DivisionByZero);
         }
@@ -241,7 +265,7 @@ impl DotNetDecimal {
             return Self::new(neg, a / d, preferred);
         }
         let v = Value::quotient(self.fields(), b.fields(), 30);
-        let q = Self::fit(v, Some(Rounding::HalfEven))?;
+        let q = Self::fit(v, Some(mode))?;
         let (mut m, mut s) = (q.coefficient(), q.scale());
         while s > preferred && m % 10 == 0 {
             m /= 10;
@@ -338,5 +362,18 @@ impl ops::Neg for &DotNetDecimal {
 
     fn neg(self) -> DotNetDecimal {
         -*self
+    }
+}
+
+impl core::hash::Hash for DotNetDecimal {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        // Numerical equality ignores both zero signs and redundant scale.
+        let mut m = self.coefficient();
+        let mut scale = self.scale();
+        while scale != 0 && m.is_multiple_of(10) {
+            m /= 10;
+            scale -= 1;
+        }
+        (self.is_sign_negative() && m != 0, m, scale).hash(state);
     }
 }

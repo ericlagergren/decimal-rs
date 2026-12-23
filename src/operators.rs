@@ -7,18 +7,22 @@ use core::{
     ops,
 };
 
+use crate::{Bid32, Bid64, Bid128, Dpd32, Dpd64, Dpd128};
 #[cfg(feature = "alloc")]
 use crate::{Context, Decimal};
-use crate::{Decimal32, Decimal64, Decimal128, Dpd32, Dpd64, Dpd128};
 
 /// Supplies mixed ownership, assignments and the remaining ownership form.
 macro_rules! op {
+    // Division needs a finite precision for repeating quotients.
+    (@context div) => { Context::DEFAULT };
+    (@context $name:ident) => { Context::UNLIMITED };
     (Decimal, $trait:ident, $name:ident, $assign:ident, $method:ident) => {
         impl ops::$trait for &Decimal {
             type Output = Decimal;
 
             fn $name(self, rhs: Self) -> Decimal {
-                Context::default().$name(self, rhs)
+                let mut ctx = op!(@context $name);
+                ctx.$name(self, rhs)
             }
         }
 
@@ -118,9 +122,9 @@ macro_rules! arithmetic {
 
 #[cfg(feature = "alloc")]
 arithmetic!(Decimal);
-arithmetic!(Decimal32);
-arithmetic!(Decimal64);
-arithmetic!(Decimal128);
+arithmetic!(Bid32);
+arithmetic!(Bid64);
+arithmetic!(Bid128);
 arithmetic!(Dpd32);
 arithmetic!(Dpd64);
 arithmetic!(Dpd128);

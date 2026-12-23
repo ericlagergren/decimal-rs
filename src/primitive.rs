@@ -1,0 +1,230 @@
+//! Exact integer conversions and formatting for bounded numbers.
+
+use core::fmt;
+
+use crate::{
+    Bid32, Bid64, Bid128, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64,
+    Fixed96, Fixed128, Fixed256, Kind, Scaled96, Scaled128, interchange::Decoded, literal,
+};
+
+impl crate::bounded::Value {
+    /// Narrow a wide signed magnitude only after removing the scale.
+    fn integer_magnitude(self) -> Result<u128, ConversionError> {
+        self.scaled(0, None)
+    }
+}
+
+impl Decoded {
+    /// Reject fractions before narrowing to a primitive integer. A
+    /// magnitude of 2^127 is allowed when the signed result is negative.
+    fn integer_magnitude(self) -> Result<u128, ConversionError> {
+        if self.kind != Kind::Finite {
+            return Err(ConversionError::NonFinite);
+        }
+        self.wide().scaled(0, None)
+    }
+}
+
+/// Signed and unsigned inputs use different magnitude extraction so
+/// both u128::MAX and i128::MIN can be transported exactly.
+macro_rules! integer {
+    ($ty:ident $(<$s:ident>)?, $int:ty, $sign:ident) => {
+        impl$(<const $s: i16>)? TryFrom<$int> for $ty$(<$s>)? {
+            type Error = ConversionError;
+
+            fn try_from(n: $int) -> Result<Self, Self::Error> {
+                Self::from_integer(integer!(@input $sign, n))
+            }
+        }
+
+        impl$(<const $s: i16>)? TryFrom<$ty$(<$s>)?> for $int {
+            type Error = ConversionError;
+
+            fn try_from(x: $ty$(<$s>)?) -> Result<Self, Self::Error> {
+                let v = x.fields();
+                let m = v.integer_magnitude()?;
+                integer!(@output $sign, v, m)
+            }
+        }
+
+        impl$(<const $s: i16>)? TryFrom<&$ty$(<$s>)?> for $int {
+            type Error = ConversionError;
+
+            fn try_from(x: &$ty$(<$s>)?) -> Result<Self, Self::Error> {
+                Self::try_from(*x)
+            }
+        }
+    };
+    (@input signed, $n:ident) => { Decoded::finite($n < 0, $n.unsigned_abs() as u128, 0) };
+    (@input unsigned, $n:ident) => { Decoded::finite(false, $n as u128, 0) };
+    (@output signed, $v:ident, $m:ident) => {
+        Self::try_from(crate::fixed::signed($m, $v.neg)?).map_err(|_| ConversionError::Range)
+    };
+    (@output unsigned, $v:ident, $m:ident) => {{
+        if $v.neg && $m != 0 {
+            return Err(ConversionError::Range);
+        }
+        Self::try_from($m).map_err(|_| ConversionError::Range)
+    }};
+}
+
+/// Instantiate the conversions at all Rust integer widths.
+macro_rules! primitives {
+    ($ty:ident $(<$s:ident>)?, $family:ident) => {
+        impl$(<const $s: i16>)? $ty$(<$s>)? {
+            /// Convert a signed magnitude at exponent zero without rounding.
+            fn from_integer(n: Decoded) -> Result<Self, ConversionError> {
+                primitives!(@convert $family, n)
+            }
+        }
+
+        integer!($ty$(<$s>)?, i8, signed);
+        integer!($ty$(<$s>)?, i16, signed);
+        integer!($ty$(<$s>)?, i32, signed);
+        integer!($ty$(<$s>)?, i64, signed);
+        integer!($ty$(<$s>)?, i128, signed);
+        integer!($ty$(<$s>)?, isize, signed);
+        integer!($ty$(<$s>)?, u8, unsigned);
+        integer!($ty$(<$s>)?, u16, unsigned);
+        integer!($ty$(<$s>)?, u32, unsigned);
+        integer!($ty$(<$s>)?, u64, unsigned);
+        integer!($ty$(<$s>)?, u128, unsigned);
+        integer!($ty$(<$s>)?, usize, unsigned);
+
+        impl$(<const $s: i16>)? fmt::LowerExp for $ty$(<$s>)? {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                primitives!(@scientific $ty, self.fields(), f, 'e')
+            }
+        }
+
+        impl$(<const $s: i16>)? fmt::UpperExp for $ty$(<$s>)? {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                primitives!(@scientific $ty, self.fields(), f, 'E')
+            }
+        }
+    };
+    (@scientific Fixed256, $v:expr, $f:ident, $e:literal) => {
+        literal::scientific_finite($v, $f, $e)
+    };
+    (@scientific $ty:ident, $v:expr, $f:ident, $e:literal) => {
+        literal::scientific($v, $f, $e)
+    };
+    (@convert ieee, $n:ident) => { Self::exact($n) };
+    (@convert fixed, $n:ident) => { Self::fit($n.wide(), None) };
+}
+
+primitives!(Bid32, ieee);
+primitives!(Bid64, ieee);
+primitives!(Bid128, ieee);
+primitives!(Dpd32, ieee);
+primitives!(Dpd64, ieee);
+primitives!(Dpd128, ieee);
+primitives!(Fixed32<S>, fixed);
+primitives!(Scaled96, fixed);
+primitives!(Scaled128, fixed);
+primitives!(Fixed64<S>, fixed);
+primitives!(Fixed96<S>, fixed);
+primitives!(Fixed128<S>, fixed);
+primitives!(Fixed256<S>, fixed);
+primitives!(DotNetDecimal, fixed);
+
+/// num-traits identities require infallible Add and Mul. Fixed-point
+/// scale can preclude even representing one, so expose bounds there.
+#[cfg(feature = "num-traits")]
+mod traits {
+    use num_traits::{Bounded, MulAdd, One, Zero};
+
+    use super::{
+        Bid32, Bid64, Bid128, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96,
+        Fixed128, Fixed256, Scaled96, Scaled128,
+    };
+    #[cfg(feature = "alloc")]
+    use crate::Decimal;
+
+    /// Supply identities for generic floating-point algorithms.
+    macro_rules! floating {
+        ($t:ty) => {
+            impl Zero for $t {
+                fn zero() -> Self {
+                    Self::ZERO
+                }
+
+                fn is_zero(&self) -> bool {
+                    crate::DecimalClassify::is_zero(self)
+                }
+            }
+
+            impl One for $t {
+                fn one() -> Self {
+                    Self::ONE
+                }
+            }
+        };
+    }
+
+    /// Word formats also have finite bounds.
+    macro_rules! ieee {
+        ($t:ty) => {
+            floating!($t);
+            impl MulAdd for $t {
+                type Output = Self;
+                fn mul_add(self, b: Self, c: Self) -> Self {
+                    self.mul_add(b, c)
+                }
+            }
+
+            impl Bounded for $t {
+                fn min_value() -> Self {
+                    Self::MIN
+                }
+
+                fn max_value() -> Self {
+                    Self::MAX
+                }
+            }
+        };
+    }
+
+    ieee!(Bid32);
+    ieee!(Bid64);
+    ieee!(Bid128);
+    ieee!(Dpd32);
+    ieee!(Dpd64);
+    ieee!(Dpd128);
+
+    #[cfg(feature = "alloc")]
+    floating!(Decimal);
+
+    #[cfg(feature = "alloc")]
+    impl MulAdd for Decimal {
+        type Output = Self;
+        fn mul_add(self, b: Self, c: Self) -> Self {
+            let mut ctx = crate::Context::UNLIMITED;
+            ctx.fma(&self, &b, &c)
+        }
+    }
+
+    /// All finite formats have a largest positive and negative value.
+    macro_rules! bounds {
+        ($t:ident $(<$s:ident>)?) => {
+            impl$(<const $s: i16>)? Bounded for $t$(<$s>)? {
+                fn min_value() -> Self {
+                    Self::MIN
+                }
+
+                fn max_value() -> Self {
+                    Self::MAX
+                }
+            }
+        };
+    }
+
+    bounds!(Fixed32<S>);
+    bounds!(Fixed64<S>);
+    bounds!(Fixed96<S>);
+    bounds!(Fixed128<S>);
+    bounds!(Fixed256<S>);
+    bounds!(Scaled96);
+    bounds!(Scaled128);
+    bounds!(DotNetDecimal);
+}

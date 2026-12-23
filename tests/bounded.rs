@@ -1,6 +1,8 @@
 //! Cross-check the bounded kernels against the arbitrary precision path.
 
-use decimal::{Context, DecimalMath, Dpd32, Dpd64, Dpd128, Rounding, d32, d64, d128};
+use decimal::{
+    Context, DecimalExp, DecimalRoots, DecimalTrig, Dpd32, Dpd64, Dpd128, Rounding, d32, d64, d128,
+};
 
 /// Generate reproducible raw encodings, including noncanonical coefficients.
 fn word(seed: &mut u128) -> u128 {
@@ -24,6 +26,15 @@ fn interchange() {
     ];
     macro_rules! check {
         ($t:ty, $ctx:ident) => {{
+            for mode in modes {
+                for x in [<$t>::MAX, <$t>::MIN] {
+                    let mut ctx = Context::$ctx.with_rounding(mode);
+                    let z = ctx.add(&x, &x);
+                    let bits = <$t>::round_from(&z, mode).0.to_bits();
+                    let (sum, flags) = x.add_round(x, mode);
+                    assert_eq!((sum.to_bits(), flags), (bits, ctx.status()));
+                }
+            }
             let mut seed = 7219;
             let mut next = || <$t>::from_bits(word(&mut seed) as _);
             for i in 0..if cfg!(debug_assertions) { 512 } else { 32768 } {
@@ -48,7 +59,29 @@ fn interchange() {
                 compare!(a.mul_round(b, mode), ctx.mul(&a, &b));
                 compare!(a.div_round(b, mode), ctx.div(&a, &b));
                 compare!(a.mul_add_round(b, c, mode), ctx.fma(&a, &b, &c));
+                compare!(a.sqrt_round(mode), ctx.sqrt_round(&a, mode));
+                compare!(a.rem_round(b, mode), ctx.rem(&a, &b));
+                let x = a.to_decimal();
+                let power = ((i / 8) % 201) as i32 - 100;
+                compare!(
+                    a.scaleb_round(power, mode),
+                    ctx.scaleb(&x, &decimal::Decimal::from(power))
+                );
+                let scale = x.scale() + ((i / 8) % 81) as i64 - 40;
+                compare!(a.quantize_round(scale, mode), ctx.quantize(&x, scale));
+                compare!(a.round_to_int(mode), ctx.round_to_int(&x));
                 let mut ctx = Context::$ctx;
+                for (z, want) in [
+                    (a.next_up(), ctx.next_plus(&x)),
+                    (a.next_down(), ctx.next_minus(&x)),
+                    (a.next_toward(b), ctx.next_toward(&x, &b.to_decimal())),
+                ] {
+                    assert_eq!(
+                        z.to_bits(),
+                        <$t>::round_from(&want, mode).0.to_bits(),
+                        "neighbor {a} -> {z} vs {want}"
+                    );
+                }
                 let root = ctx.sqrt(&a);
                 assert_eq!(
                     a.sqrt().to_bits(),

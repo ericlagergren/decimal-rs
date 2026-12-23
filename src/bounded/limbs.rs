@@ -82,7 +82,7 @@ const fn divide(a: [u64; 8], d: u64) -> ([u64; 8], u64) {
     requires 1 <= n <= 154,
     ensures limb_math::cut(high(a, 0), tail, n as nat, high(z.0, 0), z.1, z.2),
 ))]
-fn cut_wide(a: [u64; 8], n: u32, tail: bool) -> ([u64; 8], bool, Ordering) {
+const fn cut_wide(a: [u64; 8], n: u32, tail: bool) -> ([u64; 8], bool, Ordering) {
     let mut m = a;
     let mut left = n;
     let mut sticky = tail;
@@ -95,7 +95,7 @@ fn cut_wide(a: [u64; 8], n: u32, tail: bool) -> ([u64; 8], bool, Ordering) {
         decreases left,
     ))]
     loop {
-        let k = left.min(19);
+        let k = if left < 19 { left } else { 19 };
         #[cfg(verus_keep_ghost)]
         proof! { limb_math::divisor(k as nat); }
         let d = midpoint::power_of_ten(k) as u64;
@@ -146,7 +146,7 @@ pub(super) const fn narrow(a: [u64; 8]) -> Option<u128> {
 /// Expand a compact quotient into the low two limbs.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_spec(a => ensures high(a, 0) == q))]
-const fn expand(q: u128) -> [u64; 8] {
+pub(super) const fn expand(q: u128) -> [u64; 8] {
     let base = RADIX;
     let a = [(q % base) as u64, (q / base) as u64, 0, 0, 0, 0, 0, 0];
     #[cfg(verus_keep_ghost)]
@@ -165,7 +165,7 @@ const fn expand(q: u128) -> [u64; 8] {
         n >= 0 ==> limb_math::cut(high(a, 0), tail, n as nat, high(z.0, 0), z.1, z.2),
         n <= 0 ==> z == (a, tail, Ordering::Less),
 ))]
-pub(super) fn cut(a: [u64; 8], n: i64, tail: bool) -> ([u64; 8], bool, Ordering) {
+pub(super) const fn cut(a: [u64; 8], n: i64, tail: bool) -> ([u64; 8], bool, Ordering) {
     #[cfg(verus_keep_ghost)]
     proof! { limb_math::bounds(a); }
     if n <= 0 {

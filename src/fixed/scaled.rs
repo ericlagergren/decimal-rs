@@ -41,6 +41,22 @@ pub struct Scaled96 {
 const _: () = assert!(size_of::<Scaled96>() == 16);
 
 impl Scaled96 {
+    /// Most negative representable value.
+    pub const MIN: Self = Self {
+        coefficient: Fixed96::MIN,
+        scale: i32::MIN,
+    };
+    /// Largest representable value.
+    pub const MAX: Self = Self {
+        coefficient: Fixed96::MAX,
+        scale: i32::MIN,
+    };
+    /// Zero at scale zero.
+    pub const ZERO: Self = Self {
+        coefficient: Fixed96::ZERO,
+        scale: 0,
+    };
+
     /// Constructs a value with the specified scale.
     ///
     /// # Errors
@@ -354,6 +370,22 @@ pub struct Scaled128 {
 }
 
 impl Scaled128 {
+    /// Most negative representable value.
+    pub const MIN: Self = Self {
+        coefficient: i128::MIN,
+        scale: i32::MIN,
+    };
+    /// Largest representable value.
+    pub const MAX: Self = Self {
+        coefficient: i128::MAX,
+        scale: i32::MIN,
+    };
+    /// Zero at scale zero.
+    pub const ZERO: Self = Self {
+        coefficient: 0,
+        scale: 0,
+    };
+
     /// Construct `coefficient × 10^(-scale)` exactly.
     pub const fn new(coefficient: i128, scale: i32) -> Self {
         Self { coefficient, scale }

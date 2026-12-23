@@ -1,5 +1,5 @@
 //! Signed 32-bit coefficient boundaries and tie handling.
-use decimal::{ConversionError, DecimalMath, Fixed32, Fixed128, Rounding};
+use decimal::{ConversionError, DecimalConvert, Fixed32, Fixed128, Rounding};
 
 #[test]
 fn limits() -> Result<(), ConversionError> {

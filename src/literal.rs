@@ -147,10 +147,58 @@ pub(crate) fn finite(x: Value, f: &mut fmt::Formatter<'_>, fixed: bool) -> fmt::
     }
     let pos = if m.is_zero() { 1 } else { adjusted + 1 };
     let fraction = precision.unwrap_or((-e).max(0) as usize);
+    write_digits(f, x.neg, d, pos, fraction, "")
+}
+
+/// Render exponential notation with one leading digit. Rounding can
+/// change the exponent when all retained digits are nines.
+pub(crate) fn scientific(x: Decoded, f: &mut fmt::Formatter<'_>, marker: char) -> fmt::Result {
+    if x.kind != Kind::Finite {
+        return display(x, f, false);
+    }
+    scientific_finite(x.wide(), f, marker)
+}
+
+/// Place the decimal point after the leading digit, even for full-width
+/// fixed coefficients. A rounding carry can advance the exponent.
+pub(crate) fn scientific_finite(x: Value, f: &mut fmt::Formatter<'_>, marker: char) -> fmt::Result {
+    let mut m = x.m;
+    let n = crate::bounded::digits(m) as usize - 1;
+    let mut e = if m.is_zero() { 0 } else { x.e + n as i64 };
+    let p = f.precision().unwrap_or(n);
+    if p < n {
+        let (q, lost, half) = x.cut((n - p) as i64);
+        m = q;
+        if lost && Rounding::HalfEven.increment(x.neg, (m % Wide::from(10)).wrapping_to(), half) {
+            m += Wide::ONE;
+        }
+        if crate::bounded::digits(m) as usize > p + 1 {
+            m /= Wide::from(10);
+            e += 1;
+        }
+    }
+    let mut d = Buffer::default();
+    write!(d, "{m}")?;
+    let mut suffix = Buffer::default();
+    write!(suffix, "{marker}{e}")?;
+    write_digits(f, x.neg, d.text()?, 1, p, suffix.text()?)
+}
+
+/// Stream padding and zero runs, including precisions larger than the
+/// stack buffer. Width includes the exponent and the optional sign.
+fn write_digits(
+    f: &mut fmt::Formatter<'_>,
+    neg: bool,
+    d: &str,
+    pos: i64,
+    fraction: usize,
+    suffix: &str,
+) -> fmt::Result {
     let width = pos.max(1) as usize
+        + suffix.len()
         + fraction
         + usize::from(fraction > 0)
-        + usize::from(x.neg || f.sign_plus());
+        + usize::from(neg || f.sign_plus());
     let pad = f.width().unwrap_or(0).saturating_sub(width);
     let left = if f.sign_aware_zero_pad() {
         0
@@ -162,7 +210,7 @@ pub(crate) fn finite(x: Value, f: &mut fmt::Formatter<'_>, fixed: bool) -> fmt::
         }
     };
     repeat(f, f.fill(), left)?;
-    if x.neg {
+    if neg {
         f.write_char('-')?;
     } else if f.sign_plus() {
         f.write_char('+')?;
@@ -186,6 +234,7 @@ pub(crate) fn finite(x: Value, f: &mut fmt::Formatter<'_>, fixed: bool) -> fmt::
         f.write_str(rest)?;
         repeat(f, '0', fraction.saturating_sub(zeros + rest.len()))?;
     }
+    f.write_str(suffix)?;
     if !f.sign_aware_zero_pad() {
         repeat(f, f.fill(), pad - left)?;
     }

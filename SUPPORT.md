@@ -11,8 +11,9 @@ The default build uses `core` and fixed-size integer storage. The two opt-ins
 | `std` | Same numeric types with standard library support |
 | `alloc` | Adds `Decimal`, `Context`, arbitrary-precision conversions and series, still usable with `no_std` |
 | `alloc, std` | Also enables standard library support in the arbitrary-precision integer dependencies |
-| `alloc, serde` | String serialization for all six IEEE types and `Decimal` |
-| `serde` without `alloc` | String serialization for all six IEEE types, independent of `std` |
+| `alloc, serde` | String serialization for all fifteen numeric types |
+| `serde` without `alloc` | String serialization for all fourteen fixed-width numeric types |
+| `num-traits` | `Bounded` on fixed-width types. `Zero`, `One` and `MulAdd` on floating types |
 
 Cargo unifies features across dependents. The benchmark comparison package
 requests `alloc`. Use the [standalone client](tools/noalloc) to check the
@@ -22,9 +23,9 @@ default dependency independently of other workspace packages.
 
 | Type | Representation | Arithmetic entry points | Ordering and hashing |
 |---|---|---|---|
-| `Bid32` (`Decimal32`, `d32`), `Dpd32` | BID or DPD, 7 digits, normal adjusted exponent −95…96 | Operators, explicit rounding, generic math | Partial, `total_cmp` |
-| `Bid64` (`Decimal64`, `d64`), `Dpd64` | BID or DPD, 16 digits, −383…384 | Same as d32 | Partial, `total_cmp` |
-| `Bid128` (`Decimal128`, `d128`), `Dpd128` | BID or DPD, 34 digits, −6143…6144 | Same as d32 | Partial, `total_cmp` |
+| `Bid32` (`d32`), `Dpd32` | BID or DPD, 7 digits, normal adjusted exponent −95…96 | Operators, explicit rounding, generic math | Partial, `total_cmp` |
+| `Bid64` (`d64`), `Dpd64` | BID or DPD, 16 digits, −383…384 | Same as d32 | Partial, `total_cmp` |
+| `Bid128` (`d128`), `Dpd128` | BID or DPD, 34 digits, −6143…6144 | Same as d32 | Partial, `total_cmp` |
 | `Fixed32<S>` | Signed 32-bit coefficient × 10⁻ˢ | Checked methods, generic math | `Eq`, `Ord`, `Hash` |
 | `Fixed64<S>` | Signed 64-bit coefficient × 10⁻ˢ | Checked methods, generic math | `Eq`, `Ord`, `Hash` |
 | `Fixed96<S>` | Signed 96-bit coefficient × 10⁻ˢ | Same as Fixed64 | `Eq`, `Ord`, `Hash` |
@@ -32,30 +33,47 @@ default dependency independently of other workspace packages.
 | `Fixed256<S>` | Signed 256-bit coefficient × 10⁻ˢ | Same as Fixed64 | `Eq`, `Ord`, `Hash` |
 | `Scaled96` | Signed 96-bit coefficient, runtime i32 scale | Checked methods, generic math | Numeric `Eq`, `Ord`, `Hash` |
 | `Scaled128` | Signed 128-bit coefficient, runtime i32 scale | Checked methods, generic math | Numeric `Eq`, `Ord`, `Hash` |
-| `DotNetDecimal` | 96-bit magnitude, separate sign, scale 0…28 in four words | Checked methods, unary `-`, generic math | Numeric `Eq` and `Ord`, no `Hash` |
+| `DotNetDecimal` | 96-bit magnitude, separate sign, scale 0…28 in four words | Checked methods, unary `-`, generic math | Numeric `Eq`, `Ord`, `Hash` |
 | `Decimal` (alloc) | Inline `u128` or `BigUint`, signed exponent | Operators, generic math, configurable `Context` | Partial, `total_cmp`, `total_cmp_abs` |
 
 All fifteen implement `Clone`, `Debug`, `Default`, `PartialEq`, `PartialOrd`,
 `FromStr`, `Display`, [`DecimalOperand` and `DecimalMath`](src/number.rs).
-The fourteen fixed-width numeric types are also `Copy`. Only `Decimal` implements
-`LowerExp` and `UpperExp`.
+The fourteen fixed-width numeric types are also `Copy`. All fifteen implement
+`LowerExp` and `UpperExp`. All fixed-width numbers support exact
+`TryFrom` conversions to and from every primitive integer width.
+These conversions reject fractions, nonfinite values and range errors.
 
 ## Shared arithmetic
 
-All 24 methods below return `Result<Self, ConversionError>`. Import
-`decimal::DecimalMath` to use them. Except for conversion, numeric arguments
-have the same type as the destination, including the compile-time scale.
+Each row names the trait to import for a concrete method. A generic
+`T: DecimalMath` includes all eight groups. Algorithms can also ask for
+one group or a combination like `DecimalArithmetic + DecimalRoots`.
+Every `try_*` returns a `Result` with `ConversionError`. Arithmetic takes
+same-type operands, including the scale parameter, and returns the same
+representation. `try_powi` takes an `i32` and `try_sin_cos` returns a pair.
 
-| Group | Methods |
+| Trait | Methods |
 |---|---|
-| Exact conversion | `try_from_exact` |
-| Sign | `try_abs`, `try_neg` |
-| Basic arithmetic | `try_add`, `try_sub`, `try_mul`, `try_div`, `try_rem` |
-| Fused arithmetic | `try_mul_add` |
-| Constants | `try_pi`, `try_e` |
-| Roots, powers and norm | `try_sqrt`, `try_pow`, `try_hypot` |
-| Exponential and logs | `try_exp`, `try_ln`, `try_log10` |
-| Trigonometry, radians | `try_sin`, `try_cos`, `try_tan`, `try_asin`, `try_acos`, `try_atan`, `try_atan2` |
+| `DecimalConvert` | `try_from_exact` from any `DecimalOperand` |
+| `DecimalClassify` | `is_sign_negative`, `is_finite`, `is_infinite`, `is_nan`, `is_signaling`, `is_zero`, `is_integer`, `exponent`, `precision`, `adjusted`, `same_quantum`, `total_cmp`, `total_cmp_abs` |
+| `DecimalArithmetic` | `try_abs`, `try_neg`, `try_copy_sign`, `try_add`, `try_sub`, `try_mul`, `try_div`, `try_rem`, `try_mul_add` |
+| `DecimalRound` | `try_quantize`, `try_scaleb`, `try_round_to_int`, `try_floor`, `try_ceil`, `try_trunc` |
+| `DecimalRoots` | `try_sqrt`, `try_cbrt`, `try_hypot`, `try_hypot3` |
+| `DecimalExp` | `try_e`, `try_pow`, `try_powi`, `try_exp`, `try_exp2`, `try_exp_m1`, `try_ln`, `try_ln_1p`, `try_log2`, `try_log10`, `try_log` |
+| `DecimalTrig` | `try_pi`, `try_sin`, `try_cos`, `try_sin_cos`, `try_tan`, `try_asin`, `try_acos`, `try_atan`, `try_atan2` in radians. `try_sin_pi` and `try_cos_pi` in half-turns |
+| `DecimalHyperbolic` | `try_sinh`, `try_cosh`, `try_tanh`, `try_asinh`, `try_acosh`, `try_atanh` |
+
+The [format-specific traits](src/capabilities.rs) expose operations
+whose semantics depend on the representation.
+
+- `DecimalFloat` adds `next_up`, `next_down` and `next_toward`. For
+  `Decimal` these use `Context::DEFAULT`. Choose `Context::next_plus`,
+  `next_minus` or `next_toward` to specify a precision.
+- `DecimalInterchange` adds a native `Bits` type, `from_bits`, `to_bits`,
+  `DIGITS`, `EMIN`, `EMAX` and the flag-returning IEEE operations below.
+- `DecimalFixed` adds `scale`, `try_mul_round`, `try_div_round`,
+  `try_mul_add_round` and `try_sqrt_round`. All eight fixed-point types
+  expose a signed scale as an `i32` through the trait and keep checked arithmetic because finite coefficients can overflow.
 
 Floating-point arithmetic can return `Ok(NaN)` or `Ok(Infinity)`. Fixed-point
 destinations reject nonfinite results and overflow. Checked division and
@@ -66,9 +84,9 @@ For example, this computes a norm in cents and converts it to decimal64
 without an allocator.
 
 ```rust
-use decimal::{ConversionError, DecimalMath, Fixed64, d64};
+use decimal::{ConversionError, DecimalConvert, DecimalRoots, Fixed64, d64};
 
-fn norm<T: DecimalMath>(x: &T, y: &T) -> Result<T, ConversionError> {
+fn norm<T: DecimalRoots>(x: &T, y: &T) -> Result<T, ConversionError> {
     x.try_hypot(y)
 }
 
@@ -88,16 +106,15 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   quiet and signaling NaNs, `abs`, `copy_sign`, `with_sign`, `is_sign_negative`,
   `is_finite`, `is_infinite`, `is_zero`, `is_nan` and `is_signaling`.
 - [BID and DPD](src/interchange/mod.rs) operators use the format precision and nearest-even
-  rounding. Inherent `sqrt` and `mul_add` return the same type. Only
-  `add_round`, `sub_round`, `mul_round`, `div_round` and `mul_add_round`
-  expose a rounding mode and return `(Self, Status)` for arithmetic.
-  There is no corresponding flag-returning API for square root, remainder
-  or transcendentals. Parsing rounds to nearest even. Raw access includes
-  `from_bits`, `to_bits`, big- and little-endian bytes,
-  `from_bid_bits`, `to_bid_bits`, `from_dpd_bits`,
-  `to_dpd_bits`, `canonical` and `is_canonical`.
-- [Signed fixed point](src/fixed/mod.rs) uses `S: i16` (negative scales represent multiples of ten) and, `SCALE`, `from_raw`
-  and `raw`. Fixed96 checks that the supplied `i128` fits. All three have
+  rounding. Inherent `sqrt` and `mul_add` return the same type.
+  `add_round`, `sub_round`, `mul_round`, `div_round`, `mul_add_round`,
+  `rem_round`, `sqrt_round`, `scaleb_round`, `quantize_round` and `round_to_int` return
+  `(Self, Status)`. Transcendentals have no per-operation flag interface.
+  Parsing rounds to nearest even. Raw access includes `from_bits`, `to_bits`,
+  big- and little-endian bytes, `from_bid_bits`, `to_bid_bits`,
+  `from_dpd_bits`, `to_dpd_bits`, `canonical` and `is_canonical`.
+- [Signed fixed point](src/fixed/mod.rs) uses `S: i16`, `SCALE`, `from_raw`
+  and `raw`. Negative scales represent multiples of powers of ten. Fixed96 checks that the supplied `i128` fits. All five have
   `checked_neg`, `checked_add`, `checked_sub`, `checked_mul`, `checked_div`
   and `checked_rem`. Multiply and divide take a rounding mode. Their
   generic counterparts use nearest even. Parsing requires an exact fit.
@@ -116,7 +133,8 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
 - [DotNetDecimal](src/fixed/dotnet.rs) exposes `new`, `from_bits`, `to_bits`,
   `coefficient`, `scale` and `is_sign_negative`. It supports signed zero and
   the five checked binary methods. It rounds to nearest even when needed
-  and accepts exact literals. The layout follows `System.Decimal.GetBits`.
+  and accepts exact literals. `checked_mul_round` and `checked_div_round`
+  allow explicit rounding. The layout follows `System.Decimal.GetBits`.
 - Fixed-point types have no binary arithmetic operators, compound
   assignments, `Sum` or `Product`. They return errors through checked methods.
 - [Dpd](src/dpd/mod.rs) wraps a `u32`, `u64` or `u128` word. It implements
@@ -135,8 +153,10 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
 
 ## Arbitrary precision and Context
 
-Enable `alloc` to use this section. `Decimal` parses exactly. Operators and
-generic arithmetic use `Context::DEFAULT` with 16 significant digits. For
+Enable `alloc` to use this section. `Decimal` parses exactly. The operators
+`+`, `-`, `*`, `%` and their generic equivalents, including fused multiply-add,
+use `Context::UNLIMITED`. Division and elementary functions use
+`Context::DEFAULT` with 16 significant digits. For
 a different result precision or observable flags use a mutable context.
 Only `Context` carries sticky status and a trap mask.
 
@@ -144,7 +164,7 @@ Only `Context` carries sticky status and a trap mask.
 |---|---|
 | Configuration | `DEFAULT`, `UNLIMITED`, `DECIMAL32`, `DECIMAL64`, `DECIMAL128`, `new`, `new_gda`, `with_exponents`, `with_math_limits`, `with_rounding`, `with_clamp`, `precision`, `exponents`, `etiny`, `rounding`, `traps` |
 | Conditions and input | `raise`, `status`, `clear_status`, `check`, `class`, `require_operand`, `parse`, `from_ratio` |
-| Mixed decimal operands | `add`, `sub`, `mul`, `div`, `rem`, `fma` and the math functions and constants above without the `try_` prefix |
+| Mixed decimal operands | `add`, `sub`, `mul`, `div`, `rem`, `fma` and the math functions and constants above without the `try_` prefix. `try_log` maps to `log_base`. `sqrt_round` accepts a rounding mode |
 | Decimal operands | `plus`, `minus`, `abs`, `div_int`, `div_rem`, `rem_near` |
 | Rounding and scale | `round`, `quantize`, `quantize_like`, `rescale`, `reduce`, `round_to_int`, `integral_value`, `floor`, `ceil` |
 | Comparison and neighbors | `compare`, `compare_signal`, `min`, `max`, `min_mag`, `max_mag`, `next_plus`, `next_minus`, `next_toward` |
@@ -175,5 +195,7 @@ The [GDA suite](VERIFICATION.md) exercises the context and adapters.
 Those vector counts do not establish conformance for each native kernel.
 The [fixed-width checks](comparison/fixed.md) cover encoding, arithmetic,
 allocation and sampled math results. Transcendental functions use guard
-digits and have no universal correct-rounding guarantee. Hyperbolic
-functions, `cbrt`, `expm1` and `ln_1p` have no dedicated API.
+digits and have no universal correct-rounding guarantee. The extended functions use
+guard precision and can signal `INSUFFICIENT_STORAGE` for very large
+precision requests. Special functions such as gamma and erf are outside
+the current API.

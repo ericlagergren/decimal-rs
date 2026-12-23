@@ -67,7 +67,11 @@ The [Verus harness](rounding.rs) compiles the production methods, rounding
 modes, format limits, flag constants and error variants. The proof checks the
 requested shift against a separate specification. A shift of zero cannot
 resolve an implicit fraction, so an input with a sticky tail must have an
-explicit guard digit. Exact zeros take a separate path.
+explicit guard digit unless overflow is already certain. For fixed scales,
+when the sum of exponent and scale is nonnegative, the proof also accepts
+a sticky coefficient larger than `u128::MAX`, or a nonzero coefficient
+when the sum exceeds 38. The integer part alone then forces `Range`.
+Exact zeros take a separate path.
 
 For nonzero interchange inputs, the model admits 1 through 155 coefficient
 digits and exponents from `i64::MIN + 40` through `i64::MAX - 155` to leave room
@@ -91,8 +95,8 @@ signs, all modes and exact conversion. The specification forms the sum
 of the exponent and scale in mathematical integers. The code checks both
 bounds before addition, including extreme inputs whose sum would overflow
 i64 in either direction. This covers the sign-extended i16 fixed scales,
-the i32 runtime scales and the 0 through 28 scale of DotNetDecimal. An oversized quotient takes precedence
-over inexactness. If the quotient fits, exact conversion rejects a nonzero
+the i32 runtime scales and the 0 through 28 scale of DotNetDecimal.
+An oversized quotient takes precedence over inexactness. If the quotient fits, exact conversion rejects a nonzero
 remainder with `Inexact`. Rounded conversion checks for overflow again on the
 increment. `Value::scaled` returns an unsigned magnitude or a conversion error.
 It has no status register. The destination performs signed narrowing separately.
@@ -119,11 +123,31 @@ uses the full mathematical exponent, even when the requested shift exceeds 2^63.
 It proves that capping the shift at 155 preserves all three cut fields and
 that early range rejection agrees with the unbounded product.
 
+### Exact terms and alignment
+
+[Multiply-add and subtraction](../src/bounded/accumulate.rs) use a single
+base-2^64 loop. [Its invariant](accumulate.rs) relates the processed low
+limbs and the outgoing carry to the mathematical value, including the
+initial borrow for opposite signs. The proof bounds every intermediate
+and rules out a lost final carry for each use.
+
+[Term production](../src/bounded/terms.rs) covers u128 coefficients and
+input exponents within ±2,500,000,000, including all interchange fields
+and signed i32 scales. Products have at most 78 digits. For sums of two
+exact terms of up to 78 digits, [the proof](terms.rs) checks the alignment
+quantum, signs including exact cancellation, and which fractional part is
+discarded. At most one operand loses a fraction. In that case the other has
+81 explicit digits and the result retains at least 80 even after a borrow.
+The production [rounding calls](../src/interchange/terms.rs) discharge
+the input contract for exact compact results, sums and differences after
+sign selection, products and fused multiply-adds.
+
 **Proof boundary.** Verus models the U512 limb accessors, zero test and
 input digit count. Kani checks those operations against the actual Rust
 implementation. The agreement of the two checkers' representations is
 reviewed manually. The proofs do not cover general ruint arithmetic, the
-production of guard digits and tails by callers, or subsequent flag propagation.
+optimized paths that bypass `Format::round`, Fixed256's separate full-width
+FMA, exceptional-value dispatch, or subsequent flag propagation.
 
 [Transition tests](../src/interchange/tests.rs) exercise the real cuts and
 compare raw words and masks with the arbitrary-precision context for both
@@ -164,7 +188,7 @@ Callers that round such a tail must retain at least one explicit guard digit.
 
 ## Remaining work in dependency order
 
-1. Establish guard-digit and alignment preconditions for every producer of a tail.
+1. Check division, square root and other remaining producers of tails.
 2. Connect fixed-scale conversion to signed narrowing at every width. Check
    the choice of scale and retry logic in DotNetDecimal.
 3. Compose the finite arithmetic paths, including fast paths and fused operations,
