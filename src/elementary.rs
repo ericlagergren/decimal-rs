@@ -31,6 +31,17 @@ pub(crate) struct Input {
     precision: i64,
 }
 
+impl From<crate::interchange::Fields> for Input {
+    fn from(x: crate::interchange::Fields) -> Self {
+        Self {
+            neg: x.neg,
+            kind: x.kind,
+            coeff: Wide::from(x.coeff),
+            exp: x.exp,
+            precision: 77,
+        }
+    }
+}
 impl From<Decoded> for Input {
     fn from(x: Decoded) -> Self {
         Self {
@@ -107,7 +118,7 @@ pub(crate) enum Output {
     /// Finite value with guard digits.
     Finite(Value),
     /// NaN or infinity.
-    Special(Decoded),
+    Special(crate::interchange::Fields),
     /// Insufficient reduction digits for a runtime scale.
     Range,
 }
@@ -118,11 +129,11 @@ pub(crate) enum Output {
 const PLACES: i64 = 128;
 
 /// A domain error in floating-point arithmetic.
-const INVALID: Output = Output::Special(Decoded::special(false, Kind::Quiet));
+const INVALID: Output = Output::Special(crate::interchange::Fields::special(false, Kind::Quiet));
 
 /// A signed infinity, rejected by fixed-point targets.
 const fn infinity(neg: bool) -> Output {
-    Output::Special(Decoded::special(neg, Kind::Infinite))
+    Output::Special(crate::interchange::Fields::special(neg, Kind::Infinite))
 }
 
 /// Return a small integer with exponent zero.
@@ -350,9 +361,18 @@ pub(crate) fn pow(x: Input, y: Input) -> Output {
     exponential(neg, negative ^ y.neg, product / ONE)
 }
 
+/// The stored reciprocal must include the entire reduction window.
+pub(crate) const fn can_reduce(x: Input) -> bool {
+    x.exp <= TURNS.len() as i64 - reduction_digits(x)
+}
+/// Wide inputs need more guard digits before multiplication.
+const fn reduction_digits(x: Input) -> i64 {
+    if x.coeff.bit_len() > 128 { 210 } else { 160 }
+}
+
 /// Reduce |x| to a quadrant and a residual in [0, pi/2). Only digits
 /// after the decimal point of 10^exp / (2 pi) affect the answer. The
-/// coefficient has at most 77 digits, leaving 83 places for reduction.
+/// coefficient has at most 77 digits, leaving at least 133 places for wide reduction.
 pub(crate) fn reduce(x: Input) -> (u8, Int) {
     // A tiny argument already lies in the first octant.
     if x.wide().adjusted() < -1 {
@@ -360,12 +380,19 @@ pub(crate) fn reduce(x: Input) -> (u8, Int) {
     }
     let mut m = Int::ZERO;
     let start = x.exp.max(0) as usize;
-    let end = (x.exp + 160).max(0) as usize;
+    let places = reduction_digits(x);
+    let end = (x.exp + places).max(0) as usize;
     for &digit in TURNS.iter().take(end).skip(start) {
         m = m * Int::from(10) + Int::from(digit - b'0');
     }
-    let unit = ten(160);
+    let unit = ten(places);
     let (q, r) = (m * Int::from(x.coeff) * Int::from(4) % (unit << 2usize)).div_rem(unit);
+    // Truncate before multiplying by pi to stay within U1024.
+    let (r, unit) = if places == 210 {
+        (r / ten(50), ten(160))
+    } else {
+        (r, unit)
+    };
     (q.wrapping_to(), (r * PI) / (unit << 1usize))
 }
 
@@ -379,7 +406,7 @@ fn trig(op: Trig, x: Input) -> Output {
         return INVALID;
     }
     // A runtime scale can exceed the stored range reduction digits.
-    if !x.coeff.is_zero() && x.exp > TURNS.len() as i64 - 160 {
+    if !x.coeff.is_zero() && !can_reduce(x) {
         return Output::Range;
     }
     if x.coeff.is_zero() || x.wide().adjusted() < -45 {
@@ -509,7 +536,7 @@ fn inverse(x: Input, cosine: bool) -> Output {
 
 /// Preserve the sign and payload when quieting a diagnostic.
 fn quiet(x: Input) -> Output {
-    Output::Special(Decoded {
+    Output::Special(crate::interchange::Fields {
         kind: Kind::Quiet,
         exp: 0,
         neg: x.neg,
@@ -990,7 +1017,7 @@ pub(crate) fn series(negative: bool, q: u8, mut a: Int) -> (bool, Int, bool, Int
 
 /// One reduction and one series evaluation supply both results.
 pub(crate) fn sin_cos(x: Input) -> (Output, Output) {
-    if x.kind == Kind::Finite && !x.coeff.is_zero() && x.exp > TURNS.len() as i64 - 160 {
+    if x.kind == Kind::Finite && !x.coeff.is_zero() && !can_reduce(x) {
         return (Output::Range, Output::Range);
     }
     if x.kind != Kind::Finite || x.coeff.is_zero() || x.wide().adjusted() < -45 {

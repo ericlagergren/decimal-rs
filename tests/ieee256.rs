@@ -1,0 +1,245 @@
+//! Full-width, mixed-encoding and range boundaries for decimal256.
+use decimal::{
+    Bid256 as B, Bits256 as U, ConversionError, DecimalClassify, DecimalConvert, Dpd, Dpd256 as D,
+    ExactDot, ExactSum, Fixed256,
+    Rounding::{Ceiling, Floor, HalfEven},
+    Status,
+};
+
+#[test]
+fn raw_fields() {
+    const ONE: D = D::from_bid_bits(B::ONE.to_bits());
+    assert_eq!(size_of::<B>(), 32);
+    assert_eq!(size_of::<D>(), 32);
+    assert_eq!(B::ONE.to_bits(), U::ONE | (U::from(1_572_932) << 233usize));
+    assert_eq!(
+        ONE.to_bits(),
+        U::ONE | (U::from(8) << 250usize) | (U::from(524356) << 230usize)
+    );
+    assert_eq!(B::MAX_COEFFICIENT, U::from(10).pow(U::from(70)) - U::ONE);
+    assert!(B::from_bits(B::MAX_COEFFICIENT + U::ONE).is_zero());
+    let steer = B::from_bits((U::from(3) << 253usize) | (U::from(44) << 231usize));
+    assert!(steer.is_zero());
+    assert_eq!(steer.exponent(), 44 - 1_572_932);
+    let mut seed = 987133u64;
+    for _ in 0..2048 {
+        let bits = U::from_limbs(core::array::from_fn(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        }));
+        let b = B::from_bits(bits);
+        let d = D::from_bits(bits);
+        assert_eq!(B::from_le_bytes(b.to_le_bytes()).to_bits(), bits);
+        assert_eq!(D::from_be_bytes(d.to_be_bytes()).to_bits(), bits);
+        assert_eq!(D::from(B::from(d)).to_bits(), d.canonical().to_bits());
+        assert_eq!(B::from(D::from(b)).to_bits(), b.canonical().to_bits());
+        assert_eq!((-(-Dpd(bits))).to_bits(), bits);
+    }
+}
+
+#[test]
+fn conversions() {
+    let n = "9".repeat(70);
+    let a = B::parse_quantum(&n).unwrap();
+    assert_eq!(a.precision(), 70);
+    assert_eq!(a.to_string(), n);
+    assert_eq!(
+        a.to_string(),
+        D::try_from_exact(&Fixed256::<0>::try_from_exact(&a).unwrap())
+            .unwrap()
+            .to_string()
+    );
+    assert!(u128::try_from(a).is_err());
+    assert_eq!(
+        B::try_from(u128::MAX).and_then(u128::try_from),
+        Ok(u128::MAX)
+    );
+    let name = format!("-sNaN{}", "7".repeat(69));
+    let d = D::parse_exact(&name).unwrap();
+    assert_eq!(B::from(d).to_string(), name);
+    assert_eq!(
+        B::try_from_exact(&Dpd(d.to_bits())).unwrap().to_string(),
+        name
+    );
+    assert_eq!(
+        decimal::d64::try_from_exact(&d),
+        Err(ConversionError::Inexact)
+    );
+    assert_eq!(
+        decimal::d64::try_from_rounded(&d, Floor)
+            .unwrap()
+            .to_string(),
+        "-sNaN777777777777777"
+    );
+    let (z, f) = d.add_round(a, Floor);
+    assert_eq!(z.to_string(), name.replace("sNaN", "NaN"));
+    assert_eq!(f, Status::INVALID_OPERATION);
+    assert!(B::parse_exact(&format!("NaN{n}")).is_err());
+    assert_eq!(D::from(-B::ZERO).to_string(), "-0");
+}
+
+#[test]
+fn rounding() {
+    let tiny = B::MIN_POSITIVE_SUBNORMAL;
+    assert_eq!(B::parse_exact("1e-1572932"), Ok(tiny));
+    assert_eq!(B::parse_exact("1e-1572863"), Ok(B::MIN_POSITIVE));
+    assert_eq!(tiny.next_down(), B::ZERO);
+    assert_eq!(B::ONE.next_up() - B::ONE, B::EPSILON);
+    assert_eq!(
+        B::ONE - B::ONE.next_down(),
+        B::parse_exact("1e-70").unwrap()
+    );
+    assert_eq!(B::MAX.next_up(), B::INFINITY);
+    assert_eq!(B::INFINITY.next_down(), B::MAX);
+    let (z, f) = D::parse_round("5e-1572933", HalfEven).unwrap();
+    assert!(z.is_zero());
+    assert_eq!(
+        f,
+        Status::UNDERFLOW | Status::SUBNORMAL | Status::INEXACT | Status::ROUNDED | Status::CLAMPED
+    );
+    let (z, f) = B::MAX.add_round(tiny, Ceiling);
+    assert_eq!(z, B::INFINITY);
+    assert_eq!(f, Status::OVERFLOW | Status::INEXACT | Status::ROUNDED);
+    assert_eq!(B::ONE.sub_round(tiny, Floor).0, B::ONE.next_down());
+    assert_eq!(
+        B::ONE.div_round(D::ZERO, HalfEven),
+        (B::INFINITY, Status::DIVISION_BY_ZERO)
+    );
+    assert_eq!(
+        (B::ONE / "3".parse::<D>().unwrap()).to_string(),
+        format!("0.{}", "3".repeat(70))
+    );
+    assert_eq!(
+        D::from(B::ONE).quantize_round(69, HalfEven).0.precision(),
+        70
+    );
+    assert_eq!(
+        B::ONE.quantize_round(70, HalfEven).1,
+        Status::INVALID_OPERATION
+    );
+    let a = B::ONE.next_up();
+    let b = D::from(B::ONE - B::EPSILON);
+    assert_eq!(a.mul_add(b, -B::ONE), B::parse_exact("-1e-138").unwrap());
+    assert!(a.mul_add_round(D::ONE, -a, Floor).0.is_sign_negative());
+    assert_eq!(
+        B::MAX.rem_round(D::ONE, Floor).1,
+        Status::INVALID_OPERATION | Status::DIVISION_IMPOSSIBLE
+    );
+    assert_eq!(
+        "2".parse::<B>().unwrap().sqrt().to_string(),
+        "1.414213562373095048801688724209698078569671875376948073176679737990732"
+    );
+}
+
+#[test]
+fn elementary() {
+    assert_eq!(
+        B::ONE.exp_round(HalfEven).0.to_string(),
+        "2.718281828459045235360287471352662497757247093699959574966967627724077"
+    );
+    assert_eq!(
+        D::ONE.sin_round(HalfEven).0.to_string(),
+        "0.8414709848078965066525023216302989996225630607983710656727517099919104"
+    );
+    assert_eq!(D::MAX.sin_round(Floor).1, Status::INSUFFICIENT_STORAGE);
+    assert_eq!(B::MAX.cos_pi_round(HalfEven).0, B::ONE);
+    assert!(
+        D::MIN_POSITIVE_SUBNORMAL
+            .ln_round(HalfEven)
+            .0
+            .is_sign_negative()
+    );
+    assert_eq!(
+        B::parse_exact("1e1572864").unwrap().log10_round(Floor),
+        (B::try_from(1572864).unwrap(), Status::EMPTY)
+    );
+    assert_eq!(
+        B::try_from(100000)
+            .unwrap()
+            .exp_round(HalfEven)
+            .0
+            .exponent(),
+        43360
+    );
+}
+
+#[test]
+fn exact_accumulators() {
+    // Dense on purpose. Leave room for debug-build copies of both workspaces.
+    std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(|| {
+            let mut s = ExactSum::<B>::new();
+            for v in [B::MAX, B::MIN_POSITIVE_SUBNORMAL, B::MIN] {
+                s.push(v).unwrap();
+            }
+            assert_eq!(s.finish_round(HalfEven).0, B::MIN_POSITIVE_SUBNORMAL);
+            let mut dot = ExactDot::<D>::new();
+            let x = D::parse_exact(&"9".repeat(70)).unwrap();
+            let y = x.scaleb_round(17 - (2 * 1_572_932) % 18, HalfEven).0;
+            dot.add_product(x, y).unwrap();
+            assert_eq!(dot.clone().finish_round(HalfEven), x.mul_round(y, HalfEven));
+            dot.add_product(D::ONE, D::ONE).unwrap();
+            dot.add_product(x, -y).unwrap();
+            assert_eq!(dot.finish_round(HalfEven).0, D::ONE);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn compare_with_arbitrary_precision() {
+    use decimal::{Context, Rounding};
+    let inputs = [
+        "1.000000000000000000000000000000000000000000000000000000000000000000001",
+        "-9.999999999999999999999999999999999999999999999999999999999999999999999",
+        "1E-145",
+        "1E165",
+        "7.25",
+        "-5.20202020202020202020202E-130",
+    ];
+    for mode in [
+        HalfEven,
+        Rounding::Up,
+        Rounding::Down,
+        Rounding::HalfUp,
+        Rounding::HalfDown,
+        Floor,
+        Ceiling,
+        Rounding::ZeroFiveUp,
+    ] {
+        for x in inputs {
+            let a = x.parse::<B>().unwrap();
+            for y in inputs {
+                let b = y.parse::<D>().unwrap();
+                let mut cx = Context::DECIMAL256.with_rounding(mode);
+                macro_rules! compare {
+                    ($op:ident,$actual:expr,$expected:expr) => {{
+                        let (value, flags) = $actual;
+                        let exact = $expected;
+                        assert_eq!(
+                            value.to_decimal().to_string(),
+                            exact.to_string(),
+                            "{} {x} {y} {mode:?}",
+                            stringify!($op)
+                        );
+                        assert_eq!(
+                            flags,
+                            cx.clear_status(),
+                            "{} {x} {y} {mode:?}",
+                            stringify!($op)
+                        );
+                    }};
+                }
+                compare!(mul, a.mul_round(b, mode), cx.mul(&a, &b));
+                compare!(div, a.div_round(b, mode), cx.div(&a, &b));
+                compare!(add, a.add_round(b, mode), cx.add(&a, &b));
+                compare!(fma, a.mul_add_round(b, -a, mode), cx.fma(&a, &b, &-a));
+            }
+        }
+    }
+}

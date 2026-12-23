@@ -166,6 +166,8 @@ pub extern "C" fn exercise_decimals() {
     exercise::<Dpd64>();
     exercise::<Dpd96>();
     exercise::<Dpd128>();
+    exercise::<decimal::Bid256>();
+    exercise::<decimal::Dpd256>();
     {
         use decimal::PostgresNumeric;
         let mut buf = [0; 48];

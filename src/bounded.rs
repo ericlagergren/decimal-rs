@@ -94,6 +94,60 @@ pub(crate) fn isqrt<const B: usize, const L: usize>(n: ruint::Uint<B, L>) -> rui
     }
 }
 
+/// The leading term has at most 154 digits. Keeping 157 positions
+/// makes it exact. Only the smaller term can have a fractional tail,
+/// in which case cancellation cannot consume the guard digits.
+pub(crate) fn fused_sum(a: Value, b: Value, floor: bool) -> Value {
+    use ruint::aliases::U1024;
+    if a.m.bit_len() <= 256 {
+        return a.sum(b, floor);
+    }
+    let top = if b.m.is_zero() {
+        a.adjusted()
+    } else {
+        a.adjusted().max(b.adjusted())
+    };
+    let mut e = a.e.min(b.e).max(top - 156);
+    let align = |v: Value| {
+        if v.m.is_zero() {
+            return (U1024::ZERO, false);
+        }
+        if v.e >= e {
+            return (
+                U1024::from(v.m) * U1024::from(10).pow(U1024::from(v.e - e)),
+                false,
+            );
+        }
+        let (q, lost, _) = v.cut(e - v.e);
+        (U1024::from(q), lost)
+    };
+    let ((x, tx), (y, ty)) = (align(a), align(b));
+    let (neg, mut n) = if a.neg == b.neg {
+        (a.neg, x + y)
+    } else if x >= y {
+        (a.neg, x - y - U1024::from(ty))
+    } else {
+        (b.neg, y - x - U1024::from(tx))
+    };
+    let mut tail = tx || ty;
+    while n.bit_len() > 512 {
+        let (q, r) = n.div_rem(U1024::from(10));
+        tail |= !r.is_zero();
+        n = q;
+        e += 1;
+    }
+    Value {
+        neg: if n.is_zero() && !tail && a.neg != b.neg {
+            floor
+        } else {
+            neg
+        },
+        m: Wide::from(n),
+        e,
+        tail,
+    }
+}
+
 impl Decoded {
     /// Compares magnitudes, aligning only when the leading positions agree.
     pub(crate) fn magnitude(self, b: Self) -> Ordering {

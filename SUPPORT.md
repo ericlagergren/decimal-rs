@@ -28,6 +28,7 @@ default dependency independently of other workspace packages.
 | `Bid64` (`d64`), `Dpd64` | BID or DPD, 16 digits, −383…384 | Same as d32 | Partial, `total_cmp` |
 | `Bid96` (`d96`), `Dpd96` | BID or DPD, 25 digits, −1535…1536 | Same as d32 | Partial, `total_cmp` |
 | `Bid128` (`d128`), `Dpd128` | BID or DPD, 34 digits, −6143…6144 | Same as d32 | Partial, `total_cmp` |
+| `Bid256` (`d256`), `Dpd256` | BID or DPD, 70 digits, −1572863…1572864 | Same as d32 | Partial, `total_cmp` |
 | `Fixed32<S>` | Signed 32-bit coefficient × 10⁻ˢ | Checked methods, generic math | `Eq`, `Ord`, `Hash` |
 | `Fixed64<S>` | Signed 64-bit coefficient × 10⁻ˢ | Checked methods, generic math | `Eq`, `Ord`, `Hash` |
 | `Fixed96<S>` | Signed 96-bit coefficient × 10⁻ˢ | Same as Fixed64 | `Eq`, `Ord`, `Hash` |
@@ -159,7 +160,7 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   allow explicit rounding. The layout follows `System.Decimal.GetBits`.
 - Fixed-point types have no binary arithmetic operators, compound
   assignments, `Sum` or `Product`. They return errors through checked methods.
-- [Dpd](src/dpd/mod.rs) wraps a `u32`, `u64`, `Bits96` or `u128` word. It implements
+- [Dpd](src/dpd/mod.rs) wraps a `u32`, `u64`, `Bits96`, `u128` or `Bits256` word. It implements
   `DecimalOperand` and raw equality. It supports `from_bits`, `to_bits`,
   endian byte conversions, `from_bid`, `decode`, `canonical`, `is_canonical`,
   `with_sign`, `is_sign_negative` and unary negation. Sign changes preserve
@@ -175,7 +176,7 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
 
 ## Directed elementary functions
 
-All eight IEEE word types support the following methods without an allocator.
+All ten IEEE word types support the following methods without an allocator.
 Append `_round` to each name and supply the rounding mode as the final
 argument. Each returns `(Self, Status)`. The paired `sin_cos_round`
 returns one such pair per component. Use `InterchangeContext::record`
@@ -264,9 +265,23 @@ the current API.
 
 ## Auditing IEEE input
 
-All eight IEEE types and `DecimalInterchange` expose `parse_round(text, mode)`
+All ten IEEE types and `DecimalInterchange` expose `parse_round(text, mode)`
 with flags, `parse_exact` for an unchanged numerical value, and
 `parse_quantum` for unchanged value and exponent. An exact subnormal is
 accepted by both strict methods. Both allow explicit infinities and NaNs.
 Use `is_finite()` for a finite-only field. With Serde, opt into exact input
 with `#[serde(deserialize_with = "decimal::deserialize_exact")]`.
+
+### Decimal256 resource bounds
+
+Both encodings use the general interchange layout with 23 declets or 233
+coefficient bits. `Bits256` is an unsigned four-limb integer. Use the explicit
+byte-order methods for wire data. The stored quantum ranges from −1572932
+through 1572795. The fixed-size trigonometric reduction table cannot cover
+that entire range. Radian methods report `INSUFFICIENT_STORAGE` if the
+required reciprocal digits are unavailable or the rounding is undecidable.
+
+Only exact reductions reserve bins across that range. `ExactSum<Bid256>`
+uses 174768 eight-byte bins and `ExactDot<Bid256>` uses 349535, with the
+same capacities for DPD. Allow stack space for copies, particularly in
+debug builds. Ordinary arithmetic needs neither of these accumulators.

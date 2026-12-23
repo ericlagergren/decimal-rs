@@ -94,21 +94,31 @@ fn repeat(f: &mut fmt::Formatter<'_>, ch: char, n: usize) -> fmt::Result {
 /// runs of leading or trailing zeros are streamed to the destination.
 pub(crate) fn display(x: Decoded, f: &mut fmt::Formatter<'_>, fixed: bool) -> fmt::Result {
     if x.kind != Kind::Finite {
-        let label = match x.kind {
-            Kind::Infinite => "Infinity",
-            Kind::Signaling => "sNaN",
-            _ => "NaN",
-        };
-        let mut buf = Buffer::default();
-        buf.write_str(label)?;
-        if x.coeff != 0 {
-            write!(buf, "{}", x.coeff)?;
-        }
-        return f.pad_integral(!x.neg, "", buf.text()?);
+        return special(x.kind, x.neg, x.coeff, x.coeff != 0, f);
     }
     finite(x.wide(), f, fixed)
 }
 
+/// Render a signed diagnostic of either interchange width.
+pub(crate) fn special(
+    kind: Kind,
+    neg: bool,
+    coeff: impl fmt::Display,
+    nonzero: bool,
+    f: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+    let label = match kind {
+        Kind::Infinite => "Infinity",
+        Kind::Signaling => "sNaN",
+        _ => "NaN",
+    };
+    let mut buf = Buffer::default();
+    buf.write_str(label)?;
+    if nonzero {
+        write!(buf, "{}", coeff)?;
+    }
+    f.pad_integral(!neg, "", buf.text()?)
+}
 /// Stream a finite value without narrowing a wide coefficient.
 pub(crate) fn finite(x: Value, f: &mut fmt::Formatter<'_>, fixed: bool) -> fmt::Result {
     let mut m = x.m;

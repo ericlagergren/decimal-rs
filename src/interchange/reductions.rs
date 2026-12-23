@@ -6,8 +6,8 @@ use core::fmt::Debug;
 
 use self::sealed::Layout;
 use crate::{
-    Bid32, Bid64, Bid96, Bid128, ConversionError, Dpd32, Dpd64, Dpd96, Dpd128, Fixed32, Fixed64,
-    Fixed96, Fixed128, Fixed256, Rounding, Status,
+    Bid32, Bid64, Bid96, Bid128, Bid256, ConversionError, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256,
+    Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Rounding, Status,
     bounded::{Value, Wide, ten},
 };
 
@@ -85,12 +85,26 @@ impl<B: AsMut<[i64]> + AsRef<[i64]>> State<B> {
             return Ok(());
         }
         let offset = (x.e - low) as usize;
-        // Fixed inputs have offset zero. IEEE products have at most 68
-        // digits before alignment, so at most 85 digits after alignment.
-        let mut m = x.m * ten(offset % 18);
+        // A decimal256 product can need 157 digits after alignment.
+        // Split off the low bin before multiplying the shorter prefix.
+        let shift = offset % 18;
+        let mut slots = self.bins.as_mut().iter_mut().skip(offset / 18);
+        let mut m = if x.m.bit_len() > 450 && shift != 0 {
+            let (prefix, low) = x.m.div_rem(ten(18 - shift));
+            let digit = (low * ten(shift)).wrapping_to::<u64>() as i64;
+            if let Some(slot) = slots.next() {
+                let c = accumulate(slot, if x.neg { -digit } else { digit });
+                // A nonzero carry always has the sign of the inserted term.
+                prefix + Wide::from(c.unsigned_abs())
+            } else {
+                return Err(ConversionError::Range);
+            }
+        } else {
+            x.m * ten(shift)
+        };
         let mut carry = 0;
         let d = Wide::from(RADIX as u64);
-        for slot in self.bins.as_mut().iter_mut().skip(offset / 18) {
+        for slot in slots {
             let (q, r) = m.div_rem(d);
             let digit = r.wrapping_to::<u64>() as i64;
             carry = accumulate(slot, carry + if x.neg { -digit } else { digit });
@@ -220,6 +234,12 @@ macro_rules! layout {
     };
 }
 
+impl super::Decoded {
+    /// Exact compact product for the accumulator.
+    const fn product(self, b: Self) -> Value {
+        Value::product(self, b)
+    }
+}
 /// Use the native IEEE final rounding and status kernel for each encoding.
 macro_rules! ieee {
     ($t:ident,$n:literal,$m:literal) => {
@@ -251,8 +271,7 @@ macro_rules! ieee {
                 if !a.is_finite() || !b.is_finite() {
                     return Err(ConversionError::NonFinite);
                 }
-                self.0
-                    .insert(Value::product(a.fields(), b.fields()), 2 * $t::LOW)
+                self.0.insert(a.fields().product(b.fields()), 2 * $t::LOW)
             }
             /// Round the exact dot product and report final flags.
             pub fn finish_round(self, mode: Rounding) -> ($t, Status) {
@@ -267,8 +286,10 @@ ieee!(Bid64, 45, 89);
 ieee!(Dpd64, 45, 89);
 ieee!(Bid96, 175, 347);
 ieee!(Bid128, 686, 1371);
+ieee!(Bid256, 174768, 349535);
 ieee!(Dpd96, 175, 347);
 ieee!(Dpd128, 686, 1371);
+ieee!(Dpd256, 174768, 349535);
 
 /// Fixed-point products always share the exponent -2S.
 macro_rules! fixed {

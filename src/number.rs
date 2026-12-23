@@ -4,9 +4,9 @@
 use alloc::borrow::Cow;
 
 use crate::{
-    Bid32, Bid64, Bid96, Bid128, Compact64, ConversionError, DecimalClassify, DecimalRound,
-    DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
-    Kind, Rounding, Scaled96, Scaled128, Scaled256,
+    Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DecimalClassify, DecimalRound,
+    DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128,
+    Fixed256, Kind, Rounding, Scaled96, Scaled128, Scaled256,
     bounded::Value,
     elementary::{self, Output},
     interchange::Decoded,
@@ -56,6 +56,12 @@ pub trait SealedOperand {}
 /// }
 /// ```
 pub trait DecimalOperand: SealedOperand {
+    /// Full IEEE fields, including a diagnostic wider than u128.
+    #[doc(hidden)]
+    fn wide_word(&self) -> Option<crate::interchange::Fields> {
+        None
+    }
+
     /// Full-width finite coefficient when the compact representation is too small.
     #[doc(hidden)]
     fn extended(&self) -> Option<([u64; 4], i32)> {
@@ -554,6 +560,7 @@ macro_rules! floating {
                 if let Some(v) = x.bounded() {
                     return Self::exact(v);
                 }
+                if let Some(v)=x.wide_word(){return Self::exact_wide(v)}
                 if let Some(v) = extended(x) {
                     return Self::exact_finite(v);
                 }
@@ -607,12 +614,15 @@ macro_rules! floating {
 /// Interchange operands share the generic API with fixed point, but
 /// regular arithmetic, fused products and roots use their own word format.
 macro_rules! interchange {
-    ($t:ident) => {
+    ($t:ident $(,$wide:ident)?) => {
         impl SealedOperand for $t {}
 
         impl DecimalOperand for $t {
             fn bounded(&self) -> Option<Decoded> {
-                Some(self.fields())
+                interchange!(@inline self $(,$wide)?)
+            }
+            fn wide_word(&self)->Option<crate::interchange::Fields>{
+                interchange!(@wide self $(,$wide)?)
             }
 
             #[cfg(feature = "alloc")]
@@ -627,13 +637,17 @@ macro_rules! interchange {
                 match z {
                     Output::Range => Err(ConversionError::Range),
                     Output::Finite(v) => Ok(Self::rounded(v)),
-                    Output::Special(s) => Self::exact(s),
+                    Output::Special(s) => Self::exact_wide(s),
                 }
             }
         }
 
         floating!($t);
     };
+    (@inline $x:ident)=>{Some($x.fields())};
+    (@inline $x:ident,wide)=>{None};
+    (@wide $x:ident)=>{None};
+    (@wide $x:ident,wide)=>{Some($x.fields())};
 }
 
 #[cfg(feature = "alloc")]
@@ -686,6 +700,8 @@ interchange!(Bid32);
 interchange!(Bid64);
 interchange!(Bid96);
 interchange!(Bid128);
+interchange!(Bid256, wide);
+interchange!(Dpd256, wide);
 interchange!(Dpd32);
 interchange!(Dpd64);
 interchange!(Dpd96);
@@ -771,6 +787,10 @@ macro_rules! fixed {
                         return Err(ConversionError::NonFinite);
                     }
                     return Self::fit(v.wide(), mode);
+                }
+                if let Some(v)=x.wide_word(){
+                    if v.kind!=Kind::Finite{return Err(ConversionError::NonFinite)}
+                    return Self::fit(v.wide(),mode)
                 }
                 if let Some(v) = extended(x) {
                     return Self::fit(v, mode);

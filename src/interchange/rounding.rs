@@ -13,7 +13,7 @@ use crate::{Kind, Rounding, Status, bounded::Value};
 #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(z =>
     ensures z.0 == contract::flags(clamped, discarded, lost, tiny, overflow),
 ))]
-const fn conditions(
+pub(super) const fn conditions(
     clamped: bool,
     discarded: bool,
     lost: bool,

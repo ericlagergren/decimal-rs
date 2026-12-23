@@ -293,3 +293,9 @@ Callers that round such a tail must retain at least one explicit guard digit.
 4. For elementary functions, bound argument reduction, series tails and
    intermediate errors. The interval rule requires valid bounds and a way to
    refine ambiguous cases. Extra guard digits alone give no such guarantee.
+
+[Decimal256.lean](Decimal256.lean) checks the finite BID field split,
+DPD combination decoding, the base-1000 limb bounds and exact low-bin
+split used to align 140-digit products. These are mathematical models.
+The Rust tests also exercise raw encodings and compare arithmetic and
+conditions with the arbitrary-precision context in all rounding modes.
