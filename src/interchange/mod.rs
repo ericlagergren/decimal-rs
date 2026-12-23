@@ -13,6 +13,28 @@ use crate::{
 };
 
 mod arithmetic;
+mod bits96;
+pub use bits96::Bits96;
+
+/// Const conversions between a native word and the arithmetic scratch integer.
+macro_rules! widen {
+    (Bits96,$x:expr) => {
+        ($x).to_u128()
+    };
+    ($storage:ident,$x:expr) => {
+        ($x) as u128
+    };
+}
+/// All callers supply an encoding masked to the declared width.
+macro_rules! narrow {
+    (Bits96,$x:expr) => {
+        Bits96::low($x)
+    };
+    ($storage:ident,$x:expr) => {
+        ($x) as $storage
+    };
+}
+
 mod coefficient;
 mod encoding;
 mod fast;
@@ -24,7 +46,7 @@ mod terms;
 mod transcendental;
 pub use transcendental::{DecimalExpRound, DecimalHyperbolicRound, DecimalTrigRound};
 
-/// Only the six IEEE word types may feed decoded fields directly to the
+/// Only the eight IEEE word types may feed decoded fields directly to the
 /// format kernels. They must satisfy the coefficient and exponent bounds.
 pub trait Sealed {
     /// Unpack the native word without transcoding.
@@ -35,7 +57,7 @@ pub trait Sealed {
 macro_rules! interchange {
     (
         name = $name:ident, encoding = $encoding:literal, dpd = $dpd:literal,
-        storage = $storage:ty,
+        storage = $storage:ident,
         exponent_bits = $eb:literal,
         digits = $p:literal, emax = $emax:literal, context = $ctx:ident $(,)?
     ) => {
@@ -65,6 +87,14 @@ macro_rules! interchange {
         }
 
         impl $name {
+            /// Extend without changing any of the stored bits.
+            const fn word(self) -> u128 {
+                widen!($storage, self.0)
+            }
+            /// The supplied encoding already fits this type.
+            const fn from_word(word: u128) -> Self {
+                Self(narrow!($storage, word))
+            }
             const FORMAT: Format = Format {
                 bits: <$storage>::BITS,
                 exponent_bits: $eb,
@@ -82,9 +112,10 @@ macro_rules! interchange {
             pub const EMAX: i64 = $emax;
 
             /// Largest canonical finite coefficient.
-            pub const MAX_COEFFICIENT: $storage = (10 as $storage).pow(Self::DIGITS as u32) - 1;
+            pub const MAX_COEFFICIENT: $storage =
+                narrow!($storage, 10u128.pow(Self::DIGITS as u32) - 1);
 
-            const SIGN_MASK: $storage = 1 << (<$storage>::BITS - 1);
+            const SIGN_MASK: u128 = 1 << (<$storage>::BITS - 1);
             const COMBINATION_SHIFT: u32 = <$storage>::BITS - 6;
 
             /// Positive zero with quantum one.
@@ -94,21 +125,21 @@ macro_rules! interchange {
             pub const ONE: Self = Self::encode(Decoded::finite(false, 1, 0));
 
             /// Positive infinity.
-            pub const INFINITY: Self = Self(0b11110 << Self::COMBINATION_SHIFT);
+            pub const INFINITY: Self = Self::from_word(0b11110 << Self::COMBINATION_SHIFT);
 
             /// Negative infinity.
-            pub const NEG_INFINITY: Self = Self(Self::INFINITY.0 | Self::SIGN_MASK);
+            pub const NEG_INFINITY: Self = Self::from_word(Self::INFINITY.word() | Self::SIGN_MASK);
 
             /// Quiet NaN.
-            pub const NAN: Self = Self(0b11111 << Self::COMBINATION_SHIFT);
+            pub const NAN: Self = Self::from_word(0b11111 << Self::COMBINATION_SHIFT);
 
             /// Signaling NaN.
-            pub const SNAN: Self = Self(63 << (<$storage>::BITS - 7));
+            pub const SNAN: Self = Self::from_word(63 << (<$storage>::BITS - 7));
 
             /// Largest positive finite number.
             pub const MAX: Self = Self::encode(Decoded::finite(
                 false,
-                Self::MAX_COEFFICIENT as u128,
+                10u128.pow(Self::DIGITS as u32) - 1,
                 Self::FORMAT.etop(),
             ));
 
@@ -126,31 +157,31 @@ macro_rules! interchange {
             pub const EPSILON: Self = Self::encode(Decoded::finite(false, 1, 1 - $p));
 
             /// Smallest positive subnormal.
-            pub const MIN_POSITIVE_SUBNORMAL: Self = Self(1);
+            pub const MIN_POSITIVE_SUBNORMAL: Self = Self::from_word(1);
 
             /// Whether the sign bit is set.
             pub const fn is_sign_negative(self) -> bool {
-                self.0 & Self::SIGN_MASK != 0
+                self.word() & Self::SIGN_MASK != 0
             }
 
             /// Whether the value is finite.
             pub const fn is_finite(self) -> bool {
-                (self.0 >> Self::COMBINATION_SHIFT) & 31 < 30
+                (self.word() >> Self::COMBINATION_SHIFT) & 31 < 30
             }
 
             /// Whether the value is a NaN.
             pub const fn is_nan(self) -> bool {
-                (self.0 >> Self::COMBINATION_SHIFT) & 31 == 31
+                (self.word() >> Self::COMBINATION_SHIFT) & 31 == 31
             }
 
             /// Whether the value is infinite.
             pub const fn is_infinite(self) -> bool {
-                (self.0 >> Self::COMBINATION_SHIFT) & 31 == 30
+                (self.word() >> Self::COMBINATION_SHIFT) & 31 == 30
             }
 
             /// Signless magnitude with the same trailing bits.
             pub const fn abs(self) -> Self {
-                Self(self.0 & !Self::SIGN_MASK)
+                Self::from_word(self.word() & !Self::SIGN_MASK)
             }
 
             /// Compares representations using the decimal total order.
@@ -199,12 +230,12 @@ macro_rules! interchange {
 
             /// Read BID bits and canonicalize redundant encodings.
             pub const fn from_bid_bits(bits: $storage) -> Self {
-                Self::encode(Self::FORMAT.decode(bits as u128, false))
+                Self::encode(Self::FORMAT.decode(widen!($storage, bits), false))
             }
 
             /// Canonical binary integer decimal encoding.
             pub const fn to_bid_bits(self) -> $storage {
-                Self::FORMAT.encode(self.fields(), false) as $storage
+                narrow!($storage, Self::FORMAT.encode(self.fields(), false))
             }
 
             /// Read DPD bits and canonicalize redundant encodings.
@@ -212,7 +243,7 @@ macro_rules! interchange {
                 if $dpd {
                     Self::from_bits(bits).canonical()
                 } else {
-                    Self::encode(Self::FORMAT.decode(bits as u128, true))
+                    Self::encode(Self::FORMAT.decode(widen!($storage, bits), true))
                 }
             }
 
@@ -221,14 +252,14 @@ macro_rules! interchange {
                 if $dpd {
                     self.canonical().0
                 } else {
-                    Self::FORMAT.encode(self.fields(), true) as $storage
+                    narrow!($storage, Self::FORMAT.encode(self.fields(), true))
                 }
             }
 
             /// Pack fields that already fit this format.
             #[inline]
             pub(crate) const fn encode(x: Decoded) -> Self {
-                Self(Self::FORMAT.encode(x, $dpd) as $storage)
+                Self::from_word(Self::FORMAT.encode(x, $dpd))
             }
 
             #[cfg(feature = "alloc")]
@@ -239,30 +270,30 @@ macro_rules! interchange {
 
             /// Unpack the native coefficient directly into the shared arithmetic format.
             pub(crate) const fn fields(self) -> Decoded {
-                Self::FORMAT.decode(self.0 as u128, $dpd)
+                Self::FORMAT.decode(self.word(), $dpd)
             }
 
             /// Returns the canonical encoding, preserving the value and quantum.
             pub const fn canonical(self) -> Self {
                 if $dpd {
-                    // The continuation holds 2, 5 or 11 ten-bit declets.
-                    const TAIL: $storage = (1 << (10 * (($p - 1) / 3))) - 1;
-                    const LANES: $storage = (TAIL / 1023) << 1;
+                    // The continuation holds 2, 5, 8 or 11 ten-bit declets.
+                    const TAIL: u128 = (1 << (10 * (($p - 1) / 3))) - 1;
+                    const LANES: u128 = (TAIL / 1023) << 1;
                     // Count bits from the right. A declet with bits 1, 2, 3,
                     // 5 and 6 set encodes three large digits (8 or 9).
                     // Mark bit 1 in each such lane and clear its ignored
                     // bits 8 and 9. No other declet has redundant bits.
-                    let x = self.0;
+                    let x = self.word();
                     let pairs = x & (x >> 1);
                     let hits = LANES & pairs & (pairs >> 1) & (pairs >> 4);
                     let repaired = x & !((hits << 7) | (hits << 8));
                     if self.is_finite() {
-                        Self(repaired)
+                        Self::from_word(repaired)
                     } else if self.is_infinite() {
-                        Self(x & (Self::SIGN_MASK | Self::INFINITY.0))
+                        Self::from_word(x & (Self::SIGN_MASK | Self::INFINITY.word()))
                     } else {
                         // Keep the NaN selector and the canonical payload.
-                        Self(repaired & (Self::SIGN_MASK | Self::SNAN.0 | TAIL))
+                        Self::from_word(repaired & (Self::SIGN_MASK | Self::SNAN.word() | TAIL))
                     }
                 } else {
                     Self::encode(self.fields())
@@ -271,7 +302,7 @@ macro_rules! interchange {
 
             /// Whether the raw native encoding is canonical.
             pub const fn is_canonical(self) -> bool {
-                self.canonical().0 == self.0
+                self.canonical().word() == self.word()
             }
 
             /// Tests either signed zero, including a noncanonical zero.
@@ -281,12 +312,12 @@ macro_rules! interchange {
 
             /// Tests for a signaling NaN without quieting it.
             pub const fn is_signaling(self) -> bool {
-                self.is_nan() && self.0 & (1 << (Self::COMBINATION_SHIFT - 1)) != 0
+                self.is_nan() && self.word() & (1 << (Self::COMBINATION_SHIFT - 1)) != 0
             }
 
             /// Replaces only the raw sign bit.
             pub const fn with_sign(self, negative: bool) -> Self {
-                Self(self.abs().0 | if negative { Self::SIGN_MASK } else { 0 })
+                Self::from_word(self.abs().word() | if negative { Self::SIGN_MASK } else { 0 })
             }
 
             /// Copies the sign without changing the coefficient or diagnostic bits.
@@ -642,7 +673,7 @@ macro_rules! interchange {
             type Output = Self;
 
             fn neg(self) -> Self {
-                Self(self.0 ^ Self::SIGN_MASK)
+                Self::from_word(self.word() ^ Self::SIGN_MASK)
             }
         }
     };
@@ -652,7 +683,7 @@ macro_rules! interchange {
 /// Converting between them canonicalizes redundant bits and preserves the
 /// sign, quantum, NaN kind and diagnostic payload.
 macro_rules! pair {
-    ($bid:ident, $dpd:ident, $word:ty, $eb:literal, $p:literal, $emax:literal, $ctx:ident) => {
+    ($bid:ident, $dpd:ident, $word:ident, $eb:literal, $p:literal, $emax:literal, $ctx:ident) => {
         interchange! {
             name = $bid, encoding = "BID", dpd = false,
             storage = $word, exponent_bits = $eb,
@@ -681,6 +712,7 @@ macro_rules! pair {
 
 pair!(Bid32, Dpd32, u32, 8, 7, 96, DECIMAL32);
 pair!(Bid64, Dpd64, u64, 10, 16, 384, DECIMAL64);
+pair!(Bid96, Dpd96, Bits96, 12, 25, 1536, DECIMAL96);
 pair!(Bid128, Dpd128, u128, 14, 34, 6144, DECIMAL128);
 
 #[cfg(test)]

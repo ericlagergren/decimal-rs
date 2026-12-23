@@ -3,9 +3,9 @@
 use core::cmp::Ordering;
 
 use crate::{
-    Bid32, Bid64, Bid128, Compact64, ConversionError, DecimalArithmetic, DecimalConvert,
-    DecimalOperand, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128,
-    Fixed256, Kind, Rounding, Scaled96, Scaled128, Scaled256, Status,
+    Bid32, Bid64, Bid96, Bid128, Compact64, ConversionError, DecimalArithmetic, DecimalConvert,
+    DecimalOperand, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Fixed32, Fixed64, Fixed96,
+    Fixed128, Fixed256, Kind, Rounding, Scaled96, Scaled128, Scaled256, Status,
     bounded::{Value, Wide},
     interchange::Decoded,
 };
@@ -580,9 +580,11 @@ macro_rules! floating {
 
 floating!(Bid32, u32);
 floating!(Bid64, u64);
+floating!(Bid96, crate::Bits96);
 floating!(Bid128, u128);
 floating!(Dpd32, u32);
 floating!(Dpd64, u64);
+floating!(Dpd96, crate::Bits96);
 floating!(Dpd128, u128);
 
 /// Fixed scales cannot gain precision by appending zeros. A .NET

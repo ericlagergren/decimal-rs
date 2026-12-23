@@ -4,9 +4,9 @@
 use alloc::borrow::Cow;
 
 use crate::{
-    Bid32, Bid64, Bid128, Compact64, ConversionError, DecimalClassify, DecimalRound, DotNetDecimal,
-    Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Kind, Rounding, Scaled96,
-    Scaled128, Scaled256,
+    Bid32, Bid64, Bid96, Bid128, Compact64, ConversionError, DecimalClassify, DecimalRound,
+    DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
+    Kind, Rounding, Scaled96, Scaled128, Scaled256,
     bounded::Value,
     elementary::{self, Output},
     interchange::Decoded,
@@ -684,9 +684,11 @@ impl DecimalArithmetic for Decimal {
 
 interchange!(Bid32);
 interchange!(Bid64);
+interchange!(Bid96);
 interchange!(Bid128);
 interchange!(Dpd32);
 interchange!(Dpd64);
+interchange!(Dpd96);
 interchange!(Dpd128);
 
 impl<const S: i16> SealedOperand for Fixed256<S> {}

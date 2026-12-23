@@ -5,8 +5,8 @@ use core::{fmt, marker::PhantomData, str::FromStr};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 use crate::{
-    Bid32, Bid64, Bid128, Compact64, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64,
-    Fixed96, Fixed128, Fixed256, Scaled96, Scaled128, Scaled256,
+    Bid32, Bid64, Bid96, Bid128, Compact64, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Fixed32,
+    Fixed64, Fixed96, Fixed128, Fixed256, Scaled96, Scaled128, Scaled256,
 };
 
 /// Parse directly from the deserializer's buffer, even without an allocator.
@@ -47,9 +47,11 @@ macro_rules! decimal_string {
 
 decimal_string!(Bid32);
 decimal_string!(Bid64);
+decimal_string!(Bid96);
 decimal_string!(Bid128);
 decimal_string!(Dpd32);
 decimal_string!(Dpd64);
+decimal_string!(Dpd96);
 decimal_string!(Dpd128);
 decimal_string!(Fixed32<S>);
 decimal_string!(Scaled96);

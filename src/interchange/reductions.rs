@@ -6,8 +6,8 @@ use core::fmt::Debug;
 
 use self::sealed::Layout;
 use crate::{
-    Bid32, Bid64, Bid128, ConversionError, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96,
-    Fixed128, Fixed256, Rounding, Status,
+    Bid32, Bid64, Bid96, Bid128, ConversionError, Dpd32, Dpd64, Dpd96, Dpd128, Fixed32, Fixed64,
+    Fixed96, Fixed128, Fixed256, Rounding, Status,
     bounded::{Value, Wide, ten},
 };
 
@@ -265,7 +265,9 @@ ieee!(Bid32, 13, 24);
 ieee!(Dpd32, 13, 24);
 ieee!(Bid64, 45, 89);
 ieee!(Dpd64, 45, 89);
+ieee!(Bid96, 175, 347);
 ieee!(Bid128, 686, 1371);
+ieee!(Dpd96, 175, 347);
 ieee!(Dpd128, 686, 1371);
 
 /// Fixed-point products always share the exponent -2S.

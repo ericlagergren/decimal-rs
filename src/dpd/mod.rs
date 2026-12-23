@@ -1,6 +1,6 @@
 //! Densely packed decimal interchange.
 //!
-//! [`Dpd32`], [`Dpd64`] and [`Dpd128`] use numerical comparisons and
+//! [`Dpd32`], [`Dpd64`], [`Dpd96`] and [`Dpd128`] use numerical comparisons and
 //! arithmetic. [`Dpd`] compares the original bits, including redundant
 //! declets. Sign changes preserve those bits on both forms.
 //!
@@ -22,20 +22,20 @@ use core::ops;
 
 #[cfg(feature = "alloc")]
 use crate::Decimal;
-use crate::{Bid32, Bid64, Bid128, DecimalOperand};
+use crate::{Bid32, Bid64, Bid96, Bid128, DecimalOperand};
 
 mod encoding;
 
 pub(crate) use encoding::{DECODE, ENCODE};
 
 #[doc(inline)]
-pub use crate::interchange::{Dpd32, Dpd64, Dpd128};
+pub use crate::interchange::{Dpd32, Dpd64, Dpd96, Dpd128};
 
 /// Raw densely packed decimal interchange bits.
 ///
 /// Changing the sign preserves all the other bits, including
 /// redundant declets and reserved NaN payload bits. Use a
-/// `u32`, `u64`, or `u128` word for the corresponding width.
+/// `u32`, `u64`, [`crate::Bits96`], or `u128` word for the corresponding width.
 ///
 /// ```
 /// use decimal::{Dpd, d64};
@@ -74,7 +74,7 @@ macro_rules! dpd {
 
             /// Whether the word uses only canonical declets and special-value bits.
             pub const fn is_canonical(self) -> bool {
-                self.canonical().0 == self.0
+                self.numeric().is_canonical()
             }
 
             /// Returns the original DPD word in big-endian order.
@@ -99,13 +99,12 @@ macro_rules! dpd {
 
             /// Changes only the sign bit.
             pub const fn with_sign(self, negative: bool) -> Self {
-                let mask = 1 << (<$t>::BITS - 1);
-                Self((self.0 & !mask) | if negative { mask } else { 0 })
+                Self(self.numeric().with_sign(negative).to_bits())
             }
 
             /// Reads the raw sign bit.
             pub const fn is_sign_negative(self) -> bool {
-                self.0 >> (<$t>::BITS - 1) != 0
+                self.numeric().is_sign_negative()
             }
 
             /// Interpret these bits as a numeric DPD value without transcoding.
@@ -170,4 +169,5 @@ macro_rules! dpd {
 
 dpd!(u32, Bid32, Dpd32);
 dpd!(u64, Bid64, Dpd64);
+dpd!(crate::Bits96, Bid96, Dpd96);
 dpd!(u128, Bid128, Dpd128);

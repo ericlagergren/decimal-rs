@@ -240,7 +240,9 @@ impl Format {
             }
             // Underflow may require dropping more places. Defer the
             // only rounding until the final quantum has been chosen.
-        } else if let Some(z) = self.divide128(a, b, r) {
+        } else if self.p == 34
+            && let Some(z) = self.divide128(a, b, r)
+        {
             return z;
         }
         self.round_quotient(a, b, r)
@@ -355,6 +357,10 @@ impl Format {
         let root = m.isqrt();
         if root * root == m {
             return (Word::finite(false, root, e), Status::EMPTY);
+        }
+        // The specialized 128-bit root requires a 67- or 68-digit radicand.
+        if self.p == 25 {
+            return self.round(x.wide().sqrt(25), r);
         }
         let shift = self.p as u32 - 1 - root.ilog10();
         let (q, rem) = if self.p <= 16 {

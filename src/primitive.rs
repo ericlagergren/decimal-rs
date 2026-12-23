@@ -3,8 +3,8 @@
 use core::fmt;
 
 use crate::{
-    Bid32, Bid64, Bid128, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32,
-    Fixed64, Fixed96, Fixed128, Fixed256, Kind, Scaled96, Scaled128, Scaled256,
+    Bid32, Bid64, Bid96, Bid128, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd96,
+    Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Kind, Scaled96, Scaled128, Scaled256,
     interchange::Decoded, literal,
 };
 
@@ -119,9 +119,11 @@ macro_rules! primitives {
 
 primitives!(Bid32, ieee);
 primitives!(Bid64, ieee);
+primitives!(Bid96, ieee);
 primitives!(Bid128, ieee);
 primitives!(Dpd32, ieee);
 primitives!(Dpd64, ieee);
+primitives!(Dpd96, ieee);
 primitives!(Dpd128, ieee);
 primitives!(Fixed32<S>, fixed);
 primitives!(Scaled96, fixed);
@@ -141,8 +143,8 @@ mod traits {
     use num_traits::{Bounded, MulAdd, One, Zero};
 
     use super::{
-        Bid32, Bid64, Bid128, Compact64, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64,
-        Fixed96, Fixed128, Fixed256, Scaled96, Scaled128, Scaled256,
+        Bid32, Bid64, Bid96, Bid128, Compact64, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128,
+        Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Scaled96, Scaled128, Scaled256,
     };
     #[cfg(feature = "alloc")]
     use crate::Decimal;
@@ -193,9 +195,11 @@ mod traits {
 
     ieee!(Bid32);
     ieee!(Bid64);
+    ieee!(Bid96);
     ieee!(Bid128);
     ieee!(Dpd32);
     ieee!(Dpd64);
+    ieee!(Dpd96);
     ieee!(Dpd128);
 
     #[cfg(feature = "alloc")]

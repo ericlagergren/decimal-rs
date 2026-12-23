@@ -4,8 +4,8 @@ use core::{fmt::Debug, str::FromStr};
 
 use decimal::{
     Compact64, ConversionError, DecimalArithmetic, DecimalConvert, DecimalExp, DecimalMath,
-    DecimalRoots, DecimalTrig, DotNetDecimal, Dpd, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96,
-    Fixed128, Fixed256, Scaled96, Scaled128, Scaled256, d32, d64, d128,
+    DecimalRoots, DecimalTrig, DotNetDecimal, Dpd, Dpd32, Dpd64, Dpd96, Dpd128, Fixed32, Fixed64,
+    Fixed96, Fixed128, Fixed256, Scaled96, Scaled128, Scaled256, d32, d64, d96, d128,
 };
 #[cfg(feature = "alloc")]
 use decimal::{Context, Decimal, Rounding, Status};
@@ -49,9 +49,11 @@ fn same_type_math() {
     arithmetic::<Decimal>();
     arithmetic::<d32>();
     arithmetic::<d64>();
+    arithmetic::<d96>();
     arithmetic::<d128>();
     arithmetic::<Dpd32>();
     arithmetic::<Dpd64>();
+    arithmetic::<Dpd96>();
     arithmetic::<Dpd128>();
     arithmetic::<Fixed32<4>>();
     arithmetic::<Fixed64<4>>();
@@ -154,9 +156,11 @@ fn floating_operators() {
     check!(Decimal);
     check!(d32);
     check!(d64);
+    check!(d96);
     check!(d128);
     check!(Dpd32);
     check!(Dpd64);
+    check!(Dpd96);
     check!(Dpd128);
 }
 

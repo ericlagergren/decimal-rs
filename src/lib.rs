@@ -1,7 +1,7 @@
 //! Fixed-point and IEEE decimal arithmetic without a heap dependency.
 //!
 //! The default build uses only `core`. [`DecimalMath`] works
-//! on [`Bid32`], [`Bid64`], [`Bid128`], [`Dpd32`], [`Dpd64`], [`Dpd128`],
+//! on [`Bid32`], [`Bid64`], [`Bid96`], [`Bid128`], [`Dpd32`], [`Dpd64`], [`Dpd96`], [`Dpd128`],
 //! [`Fixed32`], [`Fixed64`], [`Fixed96`], [`Fixed128`], [`Fixed256`],
 //! [`Scaled96`], [`Scaled128`], [`Compact64`], [`Scaled256`] and [`DotNetDecimal`]. Use [`Dpd`] to preserve raw densely packed encodings.
 //! Enable `alloc` for arbitrary precision and contexts. Enable `std` separately
@@ -71,10 +71,12 @@ use core::{cmp::Ordering, ops};
 pub use Bid32 as d32;
 /// Short name for [`Bid64`].
 pub use Bid64 as d64;
+/// Short name for [`Bid96`].
+pub use Bid96 as d96;
 /// Short name for [`Bid128`].
 pub use Bid128 as d128;
 #[doc(inline)]
-pub use bid::{Bid32, Bid64, Bid128};
+pub use bid::{Bid32, Bid64, Bid96, Bid128};
 pub use capabilities::{
     DecimalClassify, DecimalEncoding, DecimalFixed, DecimalFloat, DecimalInterchange, DecimalRound,
 };
@@ -85,7 +87,7 @@ pub use context::{Context, InvalidContext};
 #[cfg(feature = "alloc")]
 pub use convert::Parts;
 #[doc(inline)]
-pub use dpd::{Dpd, Dpd32, Dpd64, Dpd128};
+pub use dpd::{Dpd, Dpd32, Dpd64, Dpd96, Dpd128};
 pub use errors::{ConversionError, ParseError};
 #[cfg(feature = "alloc")]
 pub use expression::Expression;
@@ -93,7 +95,7 @@ pub use fixed::{
     Compact64, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, PostgresNumeric,
     Scaled96, Scaled128, Scaled256,
 };
-pub use interchange::{DecimalExpRound, DecimalHyperbolicRound, DecimalTrigRound};
+pub use interchange::{Bits96, DecimalExpRound, DecimalHyperbolicRound, DecimalTrigRound};
 pub use interchange_context::InterchangeContext;
 pub use midpoint::Rounding;
 #[cfg(feature = "alloc")]
@@ -114,12 +116,12 @@ pub use crate::interchange::{Accumulate, ExactDot, ExactSum};
 /// Commonly used decimal types and context settings.
 pub mod prelude {
     pub use crate::{
-        Bid32, Bid64, Bid128, Compact64, ConversionError, DecimalArithmetic, DecimalClassify,
-        DecimalConvert, DecimalEncoding, DecimalExp, DecimalExpRound, DecimalFixed, DecimalFloat,
-        DecimalHyperbolic, DecimalHyperbolicRound, DecimalInterchange, DecimalMath, DecimalOperand,
-        DecimalRoots, DecimalRound, DecimalTrig, DecimalTrigRound, DotNetDecimal, Dpd32, Dpd64,
-        Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Rounding,
-        Scaled96, Scaled128, Scaled256, Status, d32, d64, d128,
+        Bid32, Bid64, Bid96, Bid128, Compact64, ConversionError, DecimalArithmetic,
+        DecimalClassify, DecimalConvert, DecimalEncoding, DecimalExp, DecimalExpRound,
+        DecimalFixed, DecimalFloat, DecimalHyperbolic, DecimalHyperbolicRound, DecimalInterchange,
+        DecimalMath, DecimalOperand, DecimalRoots, DecimalRound, DecimalTrig, DecimalTrigRound,
+        DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
+        InterchangeContext, Rounding, Scaled96, Scaled128, Scaled256, Status, d32, d64, d96, d128,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};
