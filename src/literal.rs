@@ -47,7 +47,7 @@ pub(crate) fn parse(s: &str) -> Result<(Kind, Value), ParseError> {
             b'0'..=b'9' => {
                 any = true;
                 exp -= i64::from(point);
-                if n == 76 {
+                if n == 78 {
                     exp += 1;
                     tail |= b != b'0';
                 } else if n != 0 || b != b'0' {
@@ -90,7 +90,7 @@ fn repeat(f: &mut fmt::Formatter<'_>, ch: char, n: usize) -> fmt::Result {
     Ok(())
 }
 
-/// Produce a decimal expansion with at most 40 explicit digits. Long
+/// Produce a decimal expansion with at most 78 explicit digits. Long
 /// runs of leading or trailing zeros are streamed to the destination.
 pub(crate) fn display(x: Decoded, f: &mut fmt::Formatter<'_>, fixed: bool) -> fmt::Result {
     if x.kind != Kind::Finite {
@@ -106,22 +106,32 @@ pub(crate) fn display(x: Decoded, f: &mut fmt::Formatter<'_>, fixed: bool) -> fm
         }
         return f.pad_integral(!x.neg, "", buf.text()?);
     }
-    let mut m = x.coeff;
-    let mut e = x.exp;
+    finite(x.wide(), f, fixed)
+}
+
+/// Stream a finite value without narrowing a wide coefficient.
+pub(crate) fn finite(x: Value, f: &mut fmt::Formatter<'_>, fixed: bool) -> fmt::Result {
+    let mut m = x.m;
+    let mut e = x.e;
     let precision = f.precision();
     if let Some(p) = precision {
         let cut = -e - i64::try_from(p).unwrap_or(i64::MAX);
         if cut > 0 {
-            let (q, lost, half) = x.wide().cut(cut);
-            m = q.wrapping_to();
-            if lost && Rounding::HalfEven.increment(x.neg, (m % 10) as u8, half) {
-                m += 1;
+            let (q, lost, half) = x.cut(cut);
+            m = q;
+            if lost && Rounding::HalfEven.increment(x.neg, (m % Wide::from(10)).wrapping_to(), half)
+            {
+                m += Wide::ONE;
             }
             e += cut;
         }
     }
     let mut digits = Buffer::default();
-    write!(digits, "{m}")?;
+    if let Ok(n) = u128::try_from(m) {
+        write!(digits, "{n}")?;
+    } else {
+        write!(digits, "{m}")?;
+    }
     let d = digits.text()?;
     let adjusted = e + d.len() as i64 - 1;
     if !fixed && precision.is_none() && (e > 0 || adjusted < -6) {
@@ -135,7 +145,7 @@ pub(crate) fn display(x: Decoded, f: &mut fmt::Formatter<'_>, fixed: bool) -> fm
         write!(b, "E{adjusted:+}")?;
         return f.pad_integral(!x.neg, "", b.text()?);
     }
-    let pos = if m == 0 { 1 } else { adjusted + 1 };
+    let pos = if m.is_zero() { 1 } else { adjusted + 1 };
     let fraction = precision.unwrap_or((-e).max(0) as usize);
     let width = pos.max(1) as usize
         + fraction
@@ -185,7 +195,7 @@ pub(crate) fn display(x: Decoded, f: &mut fmt::Formatter<'_>, fixed: bool) -> fm
 /// Scratch space for a signless significand and an optional exponent.
 struct Buffer {
     /// ASCII digits and punctuation.
-    bytes: [u8; 56],
+    bytes: [u8; 104],
     /// Initialized prefix.
     len: usize,
 }
@@ -193,7 +203,7 @@ struct Buffer {
 impl Default for Buffer {
     fn default() -> Self {
         Self {
-            bytes: [0; 56],
+            bytes: [0; 104],
             len: 0,
         }
     }

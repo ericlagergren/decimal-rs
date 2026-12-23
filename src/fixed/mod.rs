@@ -38,10 +38,12 @@ use crate::{Decimal, Small};
 
 mod dotnet;
 mod scaled;
+mod wide;
 
 #[doc(inline)]
 pub use dotnet::DotNetDecimal;
 pub use scaled::{Scaled96, Scaled128};
+pub use wide::Fixed256;
 
 /// The magnitude of i128::MIN cannot be cast to a positive
 /// i128. Recognize it before checking the positive range.

@@ -7,7 +7,7 @@ use alloc::borrow::Cow;
 use crate::{Context, Decimal};
 use crate::{
     ConversionError, Decimal32, Decimal64, Decimal128, DotNetDecimal, Dpd32, Dpd64, Dpd128,
-    Fixed32, Fixed64, Fixed96, Fixed128, Kind, Rounding, Scaled96, Scaled128,
+    Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Kind, Rounding, Scaled96, Scaled128,
     bounded::Value,
     elementary::{self, Output},
     interchange::Decoded,
@@ -35,6 +35,12 @@ use crate::{
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub trait DecimalOperand {
+    /// Full-width finite coefficient when the compact representation is too small.
+    #[doc(hidden)]
+    fn extended(&self) -> Option<([u64; 4], i16)> {
+        None
+    }
+
     /// Provide the bounded representation when the coefficient is inline.
     #[doc(hidden)]
     fn bounded(&self) -> Option<Decoded> {
@@ -235,6 +241,14 @@ pub trait DecimalMath: DecimalOperand + Clone + PartialOrd + Sized {
     }
 }
 
+/// Decode a wide signed coefficient for allocation-free cross-format conversions.
+fn extended(x: &impl DecimalOperand) -> Option<Value> {
+    let (words, scale) = x.extended()?;
+    let mut v = Fixed256::<0>::from_raw(words).fields();
+    v.e = -i64::from(scale);
+    Some(v)
+}
+
 /// Resolve the backend and operand count at compile time. In particular,
 /// unary calls never construct or decode a placeholder second operand.
 macro_rules! math {
@@ -243,7 +257,7 @@ macro_rules! math {
         Ok(ctx.$op($($arg),*))
     }};
     (bounded, $op:ident $(, $arg:ident)*) => {
-        Self::finish_math(elementary::$op($($arg.fields()),*))
+        Self::finish_math(elementary::$op($(elementary::Input::from($arg.fields())),*))
     };
     ($backend:ident) => {
         fn try_pi() -> Result<Self, ConversionError> {
@@ -295,6 +309,11 @@ macro_rules! floating {
             fn try_from_exact(x: &impl DecimalOperand) -> Result<Self, ConversionError> {
                 if let Some(v) = x.bounded() {
                     return Self::exact(v);
+                }
+                if let Some(mut v) = extended(x) {
+                    v.strip(77);
+                    let m = u128::try_from(v.m).map_err(|_| ConversionError::Inexact)?;
+                    return Self::exact(Decoded::finite(v.neg, m, v.e));
                 }
                 #[cfg(feature = "alloc")]
                 {
@@ -411,10 +430,42 @@ interchange!(Dpd32);
 interchange!(Dpd64);
 interchange!(Dpd128);
 
+impl<const S: i16> DecimalOperand for Fixed256<S> {
+    fn extended(&self) -> Option<([u64; 4], i16)> {
+        Some((self.raw(), S))
+    }
+
+    #[cfg(feature = "alloc")]
+    fn as_decimal(&self) -> Cow<'_, Decimal> {
+        Cow::Owned((*self).into())
+    }
+}
+
 /// Keep checked arithmetic on the native coefficient paths. In particular,
 /// a fixed product must be rounded directly to the requested scale.
 macro_rules! fixed {
+    (@fma Fixed256) => {
+        fn try_abs(&self) -> Result<Self, ConversionError> {
+            if self.is_sign_negative() { self.checked_neg() } else { Ok(*self) }
+        }
+
+        fn try_mul_add(&self, b: &Self, c: &Self) -> Result<Self, ConversionError> {
+            self.checked_mul_add(*b, *c, Rounding::HalfEven)
+        }
+    };
+    (@fma $t:ident) => {
+        fn try_mul_add(&self, b: &Self, c: &Self) -> Result<Self, ConversionError> {
+            let product = Value::product(self.fields(), b.fields());
+            let sum = product.sum(c.fields().wide(), false);
+            Self::fit(sum, Some(Rounding::HalfEven))
+        }
+    };
     ($t:ident $(<$scale:ident>)?, $neg:expr $(, $round:expr)?) => {
+        fixed!(@operand $t$(<$scale>)?);
+        fixed!(@impl $t$(<$scale>)?, $neg $(, $round)?);
+    };
+    (@operand Fixed256<S>) => {};
+    (@operand $t:ident $(<$scale:ident>)?) => {
         impl$(<const $scale: i16>)? DecimalOperand for $t$(<$scale>)? {
             fn bounded(&self) -> Option<Decoded> {
                 Some(self.fields())
@@ -426,6 +477,8 @@ macro_rules! fixed {
             }
         }
 
+    };
+    (@impl $t:ident $(<$scale:ident>)?, $neg:expr $(, $round:expr)?) => {
         impl$(<const $scale: i16>)? $t$(<$scale>)? {
             /// Apply the destination scale once and reject special values.
             fn finish_math(z: Output) -> Result<Self, ConversionError> {
@@ -444,11 +497,7 @@ macro_rules! fixed {
                 math!(bounded, sqrt, self)
             }
 
-            fn try_mul_add(&self, b: &Self, c: &Self) -> Result<Self, ConversionError> {
-                let product = Value::product(self.fields(), b.fields());
-                let sum = product.sum(c.fields().wide(), false);
-                Self::fit(sum, Some(Rounding::HalfEven))
-            }
+            fixed!(@fma $t);
 
             fn try_from_exact(x: &impl DecimalOperand) -> Result<Self, ConversionError> {
                 if let Some(v) = x.bounded() {
@@ -456,6 +505,9 @@ macro_rules! fixed {
                         return Err(ConversionError::NonFinite);
                     }
                     return Self::fit(v.wide(), None);
+                }
+                if let Some(v) = extended(x) {
+                    return Self::fit(v, None);
                 }
                 #[cfg(feature = "alloc")]
                 {
@@ -497,6 +549,7 @@ macro_rules! fixed {
 fixed!(Fixed32<S>, Self::checked_neg, Rounding::HalfEven);
 fixed!(Fixed64<S>, Self::checked_neg, Rounding::HalfEven);
 fixed!(Fixed96<S>, Self::checked_neg, Rounding::HalfEven);
+fixed!(Fixed256<S>, Self::checked_neg, Rounding::HalfEven);
 fixed!(Fixed128<S>, Self::checked_neg, Rounding::HalfEven);
 fixed!(Scaled96, Self::checked_neg, Rounding::HalfEven);
 fixed!(Scaled128, Self::checked_neg, Rounding::HalfEven);

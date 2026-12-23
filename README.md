@@ -16,6 +16,7 @@ The crate forbids unsafe code.
 | `Fixed64<S>` | 8 bytes | Signed 64-bit coefficient, scale S |
 | `Fixed96<S>` | 12 bytes | Signed 96-bit coefficient, scale S |
 | `Fixed128<S>` | 16 bytes | Signed 128-bit coefficient, scale S |
+| `Fixed256<S>` | 32 bytes | Signed 256-bit coefficient, scale S |
 | `Scaled96` | 16 bytes | Signed 96-bit coefficient, runtime i32 scale |
 | `Scaled128` | i128 + i32 (layout depends on target) | Signed 128-bit coefficient, runtime i32 scale |
 | `DotNetDecimal` | 16 bytes | Unsigned 96-bit coefficient, separate sign and scale 0 to 28 |
@@ -131,7 +132,7 @@ The generic API dispatches to the implementation for each type.
 IEEE arithmetic decodes the interchange
 fields and rounds directly to the destination format. Fixed-point products
 and fused sums use bounded integer intermediates. The elementary functions
-use a workspace with 110 fractional digits and a separate decimal exponent.
+use a workspace with 128 fractional digits and a separate decimal exponent.
 Guard digits do not guarantee correct rounding for transcendental functions.
 `Dpd<T>` compares raw bits. Use `.numeric()` for arithmetic in DPD.
 

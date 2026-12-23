@@ -1,6 +1,6 @@
-//! Bounded decimal intermediates. A fixed-width product has at most 78
-//! digits. Alignment keeps the leading 81 positions and a sticky bit.
-//! Near cancellation is therefore always performed on exact integers.
+//! Compact products have at most 78 digits. Their sums keep 81 positions
+//! and a sticky bit. Fixed256 products use a separate full-width FMA finish
+//! so that the compact alignment limit never applies to 154-digit products.
 
 mod scaled;
 
@@ -298,6 +298,21 @@ impl Value {
         z
     }
 
+    /// Quotient for nonzero coefficients of up to 77 digits. A 1024-bit
+    /// numerator leaves room for the operand, guard and quotient digits.
+    pub(crate) fn long_quotient(a: Self, b: Self, precision: i64) -> Self {
+        use ruint::aliases::U1024;
+        let shift = (precision + 1 + digits(b.m) - digits(a.m)).max(0);
+        let m = U1024::from(a.m) * U1024::from(10).pow(U1024::from(shift));
+        let (q, r) = m.div_rem(U1024::from(b.m));
+        let mut z = Self::new(a.neg ^ b.neg, Wide::from(q), a.e - b.e - shift);
+        z.tail = !r.is_zero();
+        if !z.tail {
+            z.strip(shift);
+        }
+        z
+    }
+
     /// Strip up to n low zeros without changing the value.
     pub(crate) fn strip(&mut self, n: i64) {
         let d = Wide::from(10);
@@ -317,6 +332,19 @@ impl Value {
         let e = self.e.div_euclid(2);
         if self.m.is_zero() {
             return Self::new(self.neg, Wide::ZERO, e);
+        }
+        if precision > 75 {
+            use ruint::aliases::U1024;
+            let odd = self.e.rem_euclid(2);
+            let shift = (precision + 1 - (digits(self.m) + odd + 1) / 2).max(0);
+            let scaled = U1024::from(self.m) * U1024::from(10).pow(U1024::from(2 * shift + odd));
+            let root = isqrt(scaled);
+            let mut z = Self::new(false, Wide::from(root), e - shift);
+            z.tail = root * root != scaled || self.tail;
+            if !z.tail {
+                z.strip(shift);
+            }
+            return z;
         }
         let m = if self.e.rem_euclid(2) != 0 {
             self.m * Wide::from(10)

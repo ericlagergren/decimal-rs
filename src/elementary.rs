@@ -12,6 +12,80 @@ use crate::{
     interchange::Decoded,
 };
 
+/// An elementary operand. Interchange fields stay compact outside this module.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Input {
+    /// Sign bit, including negative zero.
+    neg: bool,
+    /// Finite or a special IEEE value.
+    kind: Kind,
+    /// Unbiased decimal exponent.
+    exp: i64,
+    /// Coefficient or diagnostic payload.
+    coeff: Wide,
+    /// Requested precision for roots and rational intermediates.
+    precision: i64,
+}
+
+impl From<Decoded> for Input {
+    fn from(x: Decoded) -> Self {
+        Self {
+            neg: x.neg,
+            kind: x.kind,
+            exp: x.exp,
+            coeff: Wide::from(x.coeff),
+            precision: 40,
+        }
+    }
+}
+
+impl From<Value> for Input {
+    fn from(x: Value) -> Self {
+        Self {
+            neg: x.neg,
+            kind: Kind::Finite,
+            exp: x.e,
+            coeff: x.m,
+            precision: 77,
+        }
+    }
+}
+
+impl Input {
+    /// Return the exact signed input.
+    const fn wide(self) -> Value {
+        Value::new(self.neg, self.coeff, self.exp)
+    }
+
+    /// Recover the original compact fields on the narrow path.
+    fn compact(self) -> Decoded {
+        Decoded {
+            neg: self.neg,
+            kind: self.kind,
+            exp: self.exp,
+            coeff: self.coeff.wrapping_to(),
+        }
+    }
+
+    /// Compare against a positive, nonzero constant without expanding large exponents.
+    fn magnitude(self, rhs: Decoded) -> core::cmp::Ordering {
+        if self.precision == 40 {
+            return self.compact().magnitude(rhs);
+        }
+        if self.coeff.is_zero() {
+            return core::cmp::Ordering::Less;
+        }
+        self.wide()
+            .adjusted()
+            .cmp(&rhs.wide().adjusted())
+            .then_with(|| {
+                let e = self.exp.min(rhs.exp);
+                (self.coeff * crate::bounded::ten((self.exp - e) as usize))
+                    .cmp(&(Wide::from(rhs.coeff) * crate::bounded::ten((rhs.exp - e) as usize)))
+            })
+    }
+}
+
 /// Which component of the simultaneous sine and cosine series to return.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Trig {
@@ -37,7 +111,7 @@ pub(crate) enum Output {
 /// Decimal places in the fixed-point workspace. Integer products of
 /// two scaled significands and the 160-digit reduction window fit in
 /// 1024 bits. The decimal exponent stays separate for unbounded shifts.
-const PLACES: i64 = 110;
+const PLACES: i64 = 128;
 
 /// A domain error in floating-point arithmetic.
 const INVALID: Output = Output::Special(Decoded::special(false, Kind::Quiet));
@@ -77,7 +151,7 @@ fn ten(n: i64) -> Int {
     Int::from(10).pow(Int::from(n))
 }
 
-/// Scale a magnitude whose adjusted exponent is at most 50.
+/// Scale a magnitude whose adjusted exponent is at most 87.
 fn scaled(m: Int, e: i64) -> Int {
     let k = PLACES + e;
     if k >= 0 {
@@ -110,8 +184,8 @@ fn log_mantissa(mut m: Int) -> Int {
 
 /// Split off the exact decimal exponent before computing the logarithm.
 /// This keeps tiny inputs and powers of ten independent of the series scale.
-fn logarithm(x: Decoded, base10: bool) -> (bool, Int) {
-    let d = i64::from(x.coeff.ilog10());
+fn logarithm(x: Input, base10: bool) -> (bool, Int) {
+    let d = crate::bounded::digits(x.coeff) - 1;
     let e = x.exp + d;
     let a = Int::from(e.unsigned_abs()) * if base10 { ONE } else { LN10 };
     let mut b = log_mantissa(scaled(Int::from(x.coeff), -d));
@@ -164,7 +238,7 @@ fn exponential(neg: bool, inverse: bool, x: Int) -> Output {
 
 /// Determine parity without expanding a large exponent. Return a small
 /// magnitude too, for exact integer powers and preferred exponents.
-fn integral(y: Decoded) -> Option<(bool, Option<u32>)> {
+fn integral(y: Input) -> Option<(bool, Option<u32>)> {
     if y.kind != Kind::Finite {
         return None;
     }
@@ -176,21 +250,24 @@ fn integral(y: Decoded) -> Option<(bool, Option<u32>)> {
                 .and_then(|m| m.checked_mul(10u32.checked_pow(y.exp as u32)?)),
         ));
     }
-    let d = 10u128.checked_pow((-y.exp) as u32)?;
-    if !y.coeff.is_multiple_of(d) {
+    if y.exp < -76 {
+        return None;
+    }
+    let d = crate::bounded::ten((-y.exp) as usize);
+    if !(y.coeff % d).is_zero() {
         return None;
     }
     let n = y.coeff / d;
-    Some((n & 1 != 0, u32::try_from(n).ok()))
+    Some((n.bit(0), u32::try_from(n).ok()))
 }
 
 /// Handle exact powers before using exp(y log |x|).
-pub(crate) fn pow(x: Decoded, y: Decoded) -> Output {
+pub(crate) fn pow(x: Input, y: Input) -> Output {
     if let Some(z) = diagnostic(x, y) {
         return z;
     }
-    let zero = x.kind == Kind::Finite && x.coeff == 0;
-    if y.kind == Kind::Finite && y.coeff == 0 {
+    let zero = x.kind == Kind::Finite && x.coeff.is_zero();
+    if y.kind == Kind::Finite && y.coeff.is_zero() {
         return if zero { INVALID } else { integer(false, 1) };
     }
     let n = integral(y);
@@ -208,7 +285,7 @@ pub(crate) fn pow(x: Decoded, y: Decoded) -> Output {
     let order = x.magnitude(Decoded::finite(false, 1, 0));
     if let Some((_, Some(p))) = n
         && p <= 512
-        && let Some(m) = Wide::from(x.coeff).checked_pow(Wide::from(p))
+        && let Some(m) = x.coeff.checked_pow(Wide::from(p))
         && m < crate::bounded::ten(153)
     {
         let e = x.exp * i64::from(p);
@@ -218,7 +295,7 @@ pub(crate) fn pow(x: Decoded, y: Decoded) -> Output {
         // A reciprocal can lie exactly on a fixed-scale midpoint.
         // Keep the integer remainder so logarithm error cannot move
         // it to the wrong side, e.g. 2^(-1) at scale zero.
-        let shift = crate::bounded::digits(m) + 40;
+        let shift = crate::bounded::digits(m) + x.precision;
         let (q, r) = ten(shift).div_rem(Int::from(m));
         let mut v = Value::new(neg, Wide::from(q), -e - shift);
         v.tail = !r.is_zero();
@@ -238,24 +315,25 @@ pub(crate) fn pow(x: Decoded, y: Decoded) -> Output {
         };
     }
     if !y.neg && y.magnitude(Decoded::finite(false, 5, -1)).is_eq() {
-        return Output::Finite(x.wide().sqrt(40));
+        return Output::Finite(x.wide().sqrt(x.precision));
     }
-    // A non-unit operand differs from one by at least 10^-39.
-    if y.wide().adjusted() > 50 {
+    // A non-unit operand differs from one by at least 10^-77.
+    if y.wide().adjusted() > 87 {
         return extreme(neg, order.is_lt() ^ y.neg);
     }
     let (negative, log) = logarithm(x, false);
-    exponential(
-        neg,
-        negative ^ y.neg,
-        mul(log, scaled(Int::from(y.coeff), y.exp)),
-    )
+    let factor = scaled(Int::from(y.coeff), y.exp);
+    let Some(product) = log.checked_mul(factor) else {
+        // A product exceeding 308 digits still has at least 88 after scaling.
+        return extreme(neg, negative ^ y.neg);
+    };
+    exponential(neg, negative ^ y.neg, product / ONE)
 }
 
 /// Reduce |x| to a quadrant and a residual in [0, pi/2). Only digits
 /// after the decimal point of 10^exp / (2 pi) affect the answer. The
-/// coefficient has at most 39 digits, leaving 121 reliable places.
-fn reduce(x: Decoded) -> (u8, Int) {
+/// coefficient has at most 77 digits, leaving 83 places for reduction.
+fn reduce(x: Input) -> (u8, Int) {
     let mut m = Int::ZERO;
     let start = x.exp.max(0) as usize;
     let end = (x.exp + 160).max(0) as usize;
@@ -269,7 +347,7 @@ fn reduce(x: Decoded) -> (u8, Int) {
 
 /// Simultaneous sine and cosine. Reflect about pi/4 to avoid cancellation
 /// at odd multiples of pi/2.
-fn trig(op: Trig, x: Decoded) -> Output {
+fn trig(op: Trig, x: Input) -> Output {
     if x.kind >= Kind::Quiet {
         return quiet(x);
     }
@@ -277,17 +355,23 @@ fn trig(op: Trig, x: Decoded) -> Output {
         return INVALID;
     }
     // A runtime scale can exceed the stored range reduction digits.
-    if x.coeff != 0 && x.exp > TURNS.len() as i64 - 160 {
+    if !x.coeff.is_zero() && x.exp > TURNS.len() as i64 - 160 {
         return Output::Range;
     }
-    if x.coeff == 0 || x.wide().adjusted() < -45 {
+    if x.coeff.is_zero() || x.wide().adjusted() < -45 {
         return if op == Trig::Cos {
             integer(false, 1)
         } else {
             Output::Finite(x.wide())
         };
     }
-    let (q, mut a) = reduce(x);
+    // Small arguments already lie in the first octant. Avoid losing
+    // significant digits to an absolute range-reduction error near zero.
+    let (q, mut a) = if x.wide().adjusted() < -1 {
+        (0, scaled(Int::from(x.coeff), x.exp))
+    } else {
+        reduce(x)
+    };
     let reflect = a > PI >> 2usize;
     if reflect {
         a = (PI >> 1usize) - a;
@@ -361,7 +445,7 @@ fn angle(a: Int, b: Int) -> Int {
 
 /// Polar angle with signed axes and infinite arguments. Divide at
 /// decimal precision before choosing a fixed scale for a small ratio.
-pub(crate) fn atan2(y: Decoded, x: Decoded) -> Output {
+pub(crate) fn atan2(y: Input, x: Input) -> Output {
     if let Some(z) = diagnostic(y, x) {
         return z;
     }
@@ -369,12 +453,16 @@ pub(crate) fn atan2(y: Decoded, x: Decoded) -> Output {
     let xi = x.kind == Kind::Infinite;
     let a = if yi && xi {
         PI >> 2usize
-    } else if xi || (!yi && y.coeff == 0) {
+    } else if xi || (!yi && y.coeff.is_zero()) {
         Int::ZERO
-    } else if yi || x.coeff == 0 {
+    } else if yi || x.coeff.is_zero() {
         PI >> 1usize
     } else {
-        let v = Value::quotient(y, x, 84);
+        let v = if x.precision == 77 {
+            Value::long_quotient(y.wide(), x.wide(), 84)
+        } else {
+            Value::quotient(y.compact(), x.compact(), 84)
+        };
         if v.adjusted() < -45 && !x.neg {
             // atan(t) is just below t for positive t. A true midpoint
             // therefore rounds toward zero, even for a subnormal.
@@ -386,7 +474,7 @@ pub(crate) fn atan2(y: Decoded, x: Decoded) -> Output {
             }
             return Output::Finite(v);
         }
-        if v.adjusted() > 45 {
+        if v.adjusted() > x.precision.max(45) {
             PI >> 1usize
         } else {
             angle(scaled(Int::from(v.m), v.e), ONE)
@@ -397,17 +485,17 @@ pub(crate) fn atan2(y: Decoded, x: Decoded) -> Output {
 
 /// Inverse sine and cosine share a right triangle. Subtract the
 /// squares before taking the root to preserve accuracy near one.
-fn inverse(x: Decoded, cosine: bool) -> Output {
+fn inverse(x: Input, cosine: bool) -> Output {
     if x.kind >= Kind::Quiet {
         return quiet(x);
     }
     if x.magnitude(Decoded::finite(false, 1, 0)).is_gt() {
         return INVALID;
     }
-    if !cosine && (x.coeff == 0 || x.wide().adjusted() < -45) {
+    if !cosine && (x.coeff.is_zero() || x.wide().adjusted() < -45) {
         return Output::Finite(x.wide());
     }
-    let a = if x.coeff == 0 {
+    let a = if x.coeff.is_zero() {
         Int::ZERO
     } else {
         scaled(Int::from(x.coeff), x.exp)
@@ -421,15 +509,17 @@ fn inverse(x: Decoded, cosine: bool) -> Output {
 }
 
 /// Preserve the sign and payload when quieting a diagnostic.
-const fn quiet(x: Decoded) -> Output {
+fn quiet(x: Input) -> Output {
     Output::Special(Decoded {
         kind: Kind::Quiet,
-        ..x
+        exp: 0,
+        neg: x.neg,
+        coeff: x.coeff.wrapping_to(),
     })
 }
 
 /// A signaling NaN takes precedence over either quiet NaN.
-fn diagnostic(x: Decoded, y: Decoded) -> Option<Output> {
+fn diagnostic(x: Input, y: Input) -> Option<Output> {
     if x.kind == Kind::Signaling || (x.kind == Kind::Quiet && y.kind != Kind::Signaling) {
         Some(quiet(x))
     } else if y.kind >= Kind::Quiet {
@@ -451,17 +541,17 @@ pub(crate) fn e() -> Output {
 
 /// Square root of a finite fixed-point operand. Interchange types
 /// use the width-specific integer square root directly.
-pub(crate) fn sqrt(x: Decoded) -> Output {
-    if x.neg && x.coeff != 0 {
+pub(crate) fn sqrt(x: Input) -> Output {
+    if x.neg && !x.coeff.is_zero() {
         INVALID
     } else {
-        Output::Finite(x.wide().sqrt(40))
+        Output::Finite(x.wide().sqrt(x.precision))
     }
 }
 
 /// A norm is infinite when one operand is infinite, even when the
 /// other is a quiet NaN. Signaling diagnostics still take precedence.
-pub(crate) fn hypot(x: Decoded, y: Decoded) -> Output {
+pub(crate) fn hypot(x: Input, y: Input) -> Output {
     if (x.kind == Kind::Infinite || y.kind == Kind::Infinite)
         && x.kind != Kind::Signaling
         && y.kind != Kind::Signaling
@@ -471,6 +561,13 @@ pub(crate) fn hypot(x: Decoded, y: Decoded) -> Output {
     if let Some(z) = diagnostic(x, y) {
         return z;
     }
+    if x.precision == 77 {
+        // Fixed256 inputs always share a scale. Both squares and their
+        // sum fit in 512 bits, including two minimum signed integers.
+        let m = x.coeff * x.coeff + y.coeff * y.coeff;
+        return Output::Finite(Value::new(false, m, 2 * x.exp).sqrt(77));
+    }
+    let (x, y) = (x.compact(), y.compact());
     Output::Finite(
         Value::product(x, x)
             .sum(Value::product(y, y), false)
@@ -479,7 +576,7 @@ pub(crate) fn hypot(x: Decoded, y: Decoded) -> Output {
 }
 
 /// Natural exponential with explicit handling outside the series range.
-pub(crate) fn exp(x: Decoded) -> Output {
+pub(crate) fn exp(x: Input) -> Output {
     if x.kind >= Kind::Quiet {
         return quiet(x);
     }
@@ -490,7 +587,7 @@ pub(crate) fn exp(x: Decoded) -> Output {
             infinity(false)
         };
     }
-    if x.coeff == 0 {
+    if x.coeff.is_zero() {
         return integer(false, 1);
     }
     if x.wide().adjusted() > 9 {
@@ -500,11 +597,11 @@ pub(crate) fn exp(x: Decoded) -> Output {
 }
 
 /// Check the logarithm's domain before reducing its mantissa.
-fn log(x: Decoded, base10: bool) -> Output {
+fn log(x: Input, base10: bool) -> Output {
     if x.kind >= Kind::Quiet {
         return quiet(x);
     }
-    if x.kind == Kind::Finite && x.coeff == 0 {
+    if x.kind == Kind::Finite && x.coeff.is_zero() {
         return infinity(true);
     }
     if x.neg {
@@ -518,41 +615,47 @@ fn log(x: Decoded, base10: bool) -> Output {
 }
 
 /// Natural logarithm.
-pub(crate) fn ln(x: Decoded) -> Output {
+pub(crate) fn ln(x: Input) -> Output {
     log(x, false)
 }
 
 /// Base-ten logarithm.
-pub(crate) fn log10(x: Decoded) -> Output {
+pub(crate) fn log10(x: Input) -> Output {
     log(x, true)
 }
 
 /// Sine in radians.
-pub(crate) fn sin(x: Decoded) -> Output {
+pub(crate) fn sin(x: Input) -> Output {
     trig(Trig::Sin, x)
 }
 
 /// Cosine in radians.
-pub(crate) fn cos(x: Decoded) -> Output {
+pub(crate) fn cos(x: Input) -> Output {
     trig(Trig::Cos, x)
 }
 
 /// Tangent in radians.
-pub(crate) fn tan(x: Decoded) -> Output {
+pub(crate) fn tan(x: Input) -> Output {
     trig(Trig::Tan, x)
 }
 
 /// Inverse sine in radians.
-pub(crate) fn asin(x: Decoded) -> Output {
+pub(crate) fn asin(x: Input) -> Output {
     inverse(x, false)
 }
 
 /// Inverse cosine in radians.
-pub(crate) fn acos(x: Decoded) -> Output {
+pub(crate) fn acos(x: Input) -> Output {
     inverse(x, true)
 }
 
 /// Inverse tangent in radians.
-pub(crate) fn atan(x: Decoded) -> Output {
-    atan2(x, Decoded::finite(false, 1, 0))
+pub(crate) fn atan(x: Input) -> Output {
+    atan2(
+        x,
+        Input {
+            precision: x.precision,
+            ..Input::from(Decoded::finite(false, 1, 0))
+        },
+    )
 }
