@@ -1,5 +1,6 @@
 //! Elementary functions on bounded decimal operands.
 
+pub(crate) mod arith;
 /// Smaller interchange formats can decide most roundings with two native words.
 mod compact;
 mod gamma;
@@ -18,6 +19,7 @@ pub(crate) mod small;
 use ruint::aliases::U1024 as Int;
 
 use self::{
+    arith::{div_rem, extend, lt, narrow, power, product, quotient, word},
     constants::{E, LN2, LN10, ONE, PI, TURNS},
     small::Even,
 };
@@ -44,10 +46,17 @@ pub(crate) struct Input {
 
 impl From<crate::interchange::Fields> for Input {
     fn from(x: crate::interchange::Fields) -> Self {
-        Self {
+        x.elementary()
+    }
+}
+impl crate::interchange::Fields {
+    /// Preserve the source precision when entering the elementary workspace.
+    pub(crate) const fn elementary(self) -> Input {
+        let x = self;
+        Input {
             neg: x.neg,
             kind: x.kind,
-            coeff: Wide::from(x.coeff),
+            coeff: x.wide().m,
             exp: x.exp,
             precision: 77,
         }
@@ -55,11 +64,18 @@ impl From<crate::interchange::Fields> for Input {
 }
 impl From<Decoded> for Input {
     fn from(x: Decoded) -> Self {
-        Self {
+        x.elementary()
+    }
+}
+impl Decoded {
+    /// Preserve the source precision when entering the elementary workspace.
+    pub(crate) const fn elementary(self) -> Input {
+        let x = self;
+        Input {
             neg: x.neg,
             kind: x.kind,
             exp: x.exp,
-            coeff: Wide::from(x.coeff),
+            coeff: x.wide().m,
             precision: 40,
         }
     }
@@ -67,7 +83,14 @@ impl From<Decoded> for Input {
 
 impl From<Value> for Input {
     fn from(x: Value) -> Self {
-        Self {
+        x.elementary()
+    }
+}
+impl Value {
+    /// Preserve the source precision when entering the elementary workspace.
+    pub(crate) const fn elementary(self) -> Input {
+        let x = self;
+        Input {
             neg: x.neg,
             kind: Kind::Finite,
             exp: x.e,
@@ -105,21 +128,11 @@ impl Input {
     }
 
     /// Compare against a positive, nonzero constant without expanding large exponents.
-    fn magnitude(self, rhs: Decoded) -> core::cmp::Ordering {
-        if self.precision == 40 {
-            return self.compact().magnitude(rhs);
+    const fn magnitude(self, rhs: Decoded) -> core::cmp::Ordering {
+        if matches!(self.kind, Kind::Infinite) {
+            return core::cmp::Ordering::Greater;
         }
-        if self.coeff.is_zero() {
-            return core::cmp::Ordering::Less;
-        }
-        self.wide()
-            .adjusted()
-            .cmp(&rhs.wide().adjusted())
-            .then_with(|| {
-                let e = self.exp.min(rhs.exp);
-                (self.coeff * crate::bounded::ten((self.exp - e) as usize))
-                    .cmp(&(Wide::from(rhs.coeff) * crate::bounded::ten((rhs.exp - e) as usize)))
-            })
+        crate::order::magnitude(self.wide(), rhs.wide())
     }
 }
 
@@ -164,72 +177,81 @@ const fn integer(neg: bool, n: u128) -> Output {
 }
 
 /// Transfer up to 153 digits to the rounding step.
-fn result(neg: bool, m: Int, e: i64) -> Output {
-    if m.is_zero() {
+const fn result(neg: bool, m: Int, e: i64) -> Output {
+    if m.const_is_zero() {
         return integer(neg, 0);
     }
     // A wide coefficient times pi or a logarithm with base near one
     // can use more than 512 bits. Preserve at least 89 significant
     // digits and a sticky bit when transferring it to the rounding step.
     if m.bit_len() > 508 {
-        let (q, rem) = m.div_rem(ten(64));
-        let mut v = Value::new(neg, Wide::from(q), e - PLACES + 64);
-        v.tail = !rem.is_zero();
+        let (q, rem) = div_rem(m, ten(64));
+        let mut v = Value::new(neg, narrow(q), e - PLACES + 64);
+        v.tail = !rem.const_is_zero();
         return Output::Finite(v);
     }
-    let mut v = Value::new(neg, Wide::from(m), e - PLACES);
-    v.strip((-v.e).max(0));
+    let mut v = Value::new(neg, narrow(m), e - PLACES);
+    v.strip(-v.e);
     Output::Finite(v)
 }
 
 /// Transfer a transcendental result from the fine scale with a sticky bit.
-fn sticky(neg: bool, m: Int, e: i64) -> Output {
+const fn sticky(neg: bool, m: Int, e: i64) -> Output {
     Output::Finite(Value {
         tail: true,
-        ..Value::new(neg, Wide::from(m), e - small::PLACES)
+        ..Value::new(neg, narrow(m), e - small::PLACES)
     })
 }
 
 /// Fixed-point product of two magnitudes.
-fn mul(x: Int, y: Int) -> Int {
-    x * y / ONE
+const fn mul(x: Int, y: Int) -> Int {
+    arith::rescale(product(x, y))
 }
 
 /// Fixed-point ratio with nonzero denominator.
-fn div(x: Int, y: Int) -> Int {
-    x * ONE / y
+const fn div(x: Int, y: Int) -> Int {
+    quotient(product(x, ONE), y)
 }
 
 /// Small decimal shift in the series workspace.
-fn ten(n: i64) -> Int {
-    Int::from(10).pow(Int::from(n))
+#[expect(
+    clippy::indexing_slicing,
+    reason = "each table index is in 0..=154 by construction"
+)]
+const fn ten(n: i64) -> Int {
+    use crate::bounded::POWERS;
+    match n {
+        0..=154 => extend(POWERS[n as usize]),
+        155..=308 => product(extend(POWERS[154]), extend(POWERS[(n - 154) as usize])),
+        _ => power(word(10), n as u32),
+    }
 }
 
 /// Scale a magnitude whose adjusted exponent is at most 87.
-fn scaled(m: Int, e: i64) -> Int {
+const fn scaled(m: Int, e: i64) -> Int {
     let k = PLACES + e;
     if k >= 0 {
-        m * ten(k)
+        product(m, ten(k))
     } else if k < -200 {
         Int::ZERO
     } else {
-        m / ten(-k)
+        quotient(m, ten(-k))
     }
 }
 
 /// Evaluate log(m) by reducing to [1, 2) and summing the odd
 /// powers of (m-1)/(m+1). Each term shrinks by at least a factor of nine.
-pub(crate) fn log_mantissa(mut m: Int) -> Int {
+pub(crate) const fn log_mantissa(mut m: Int) -> Int {
     let mut z = Int::ZERO;
-    while m >= ONE + ONE {
-        z += LN2;
-        m >>= 1usize;
+    while !lt(m, ONE.wrapping_add(ONE)) {
+        z = z.wrapping_add(LN2);
+        m = m.wrapping_shr(1);
     }
-    let mut term = div(m - ONE, m + ONE);
+    let mut term = div(m.wrapping_sub(ONE), m.wrapping_add(ONE));
     let square = mul(term, term);
     let mut k = 1u32;
-    while !term.is_zero() {
-        z += (term + term) / Int::from(k);
+    while !term.const_is_zero() {
+        z = z.wrapping_add(arith::by_word(term.wrapping_add(term), k as u64));
         term = mul(term, square);
         k += 2;
     }
@@ -238,10 +260,10 @@ pub(crate) fn log_mantissa(mut m: Int) -> Int {
 
 /// Return m * 10^k for the magnitude of a logarithm. Near one use the exact
 /// distance, so a later product keeps at least 111 significant digits.
-fn logarithm(x: Input, base10: bool) -> (bool, Int, i64) {
+const fn logarithm(x: Input, base10: bool) -> (bool, Int, i64) {
     if let Some((below, d)) = small::near_one(x.coeff, x.exp) {
         let ratio = small::growth(small::fixed(d, x.exp), below, true);
-        let m = small::mul(small::significand(d), ratio) / ten(small::EXTRA);
+        let m = quotient(small::mul(small::significand(d), ratio), ten(small::EXTRA));
         let k = crate::bounded::digits(d) - 1 + x.exp;
         return (below, if base10 { div(m, LN10) } else { m }, k);
     }
@@ -251,15 +273,19 @@ fn logarithm(x: Input, base10: bool) -> (bool, Int, i64) {
 
 /// Split off the exact decimal exponent before computing the logarithm.
 /// This keeps tiny inputs and powers of ten independent of the series scale.
-fn decades(x: Input, base10: bool) -> (bool, Int) {
+const fn decades(x: Input, base10: bool) -> (bool, Int) {
     let d = crate::bounded::digits(x.coeff) - 1;
     let e = x.exp + d;
-    let a = Int::from(e.unsigned_abs()) * if base10 { ONE } else { LN10 };
-    let mut b = log_mantissa(scaled(Int::from(x.coeff), -d));
+    let a = product(word(e.unsigned_abs()), if base10 { ONE } else { LN10 });
+    let mut b = log_mantissa(scaled(extend(x.coeff), -d));
     if base10 {
         b = div(b, LN10);
     }
-    if e < 0 { (true, a - b) } else { (false, a + b) }
+    if e < 0 {
+        (true, a.wrapping_sub(b))
+    } else {
+        (false, a.wrapping_add(b))
+    }
 }
 
 /// Beyond this exponent all formats have a known rounded value.
@@ -278,8 +304,8 @@ const fn extreme(neg: bool, tiny: bool) -> Output {
 
 /// Reduce modulo ln(10), sum exp(r/256), and undo the eight halvings.
 /// Only the decade is adjusted for large arguments.
-fn exponential(neg: bool, inverse: bool, x: Int) -> Output {
-    if x > ONE * Int::from(6_000_000_000u64) {
+const fn exponential(neg: bool, inverse: bool, x: Int) -> Output {
+    if lt(product(ONE, word(6_000_000_000)), x) {
         return extreme(neg, inverse);
     }
     let (z, e) = exp_parts(x);
@@ -292,64 +318,98 @@ fn exponential(neg: bool, inverse: bool, x: Int) -> Output {
 
 /// Positive exponential as a significand and an integer power of ten.
 /// Keep the full working scale until any subtraction or reciprocal.
-pub(crate) fn exp_parts(x: Int) -> (Int, i64) {
-    let (q, r) = x.div_rem(LN10);
-    let e = q.wrapping_to::<i64>();
-    let r = r >> 8usize;
+pub(crate) const fn exp_parts(x: Int) -> (Int, i64) {
+    let (q, r) = div_rem(x, LN10);
+    let e = q.as_limbs()[0] as i64;
+    let r = r.wrapping_shr(8);
     let mut z = ONE;
     let mut term = ONE;
     let mut k = 1u32;
-    while !term.is_zero() {
-        term = mul(term, r) / Int::from(k);
-        z += term;
+    while !term.const_is_zero() {
+        term = arith::by_word(mul(term, r), k as u64);
+        z = z.wrapping_add(term);
         k += 1;
     }
-    for _ in 0..8 {
+    let mut i = 0;
+    while i < 8 {
         z = mul(z, z);
+        i += 1;
     }
     (z, e)
 }
 
 /// Determine parity without expanding a large exponent. Return a small
 /// magnitude too, for exact integer powers and preferred exponents.
-fn integral(y: Input) -> Option<(bool, Option<u32>)> {
-    if y.kind != Kind::Finite {
+const fn integral(y: Input) -> Option<(bool, Option<u32>)> {
+    if !matches!(y.kind, Kind::Finite) || y.exp < -76 {
         return None;
     }
-    if y.exp > 0 {
-        return Some((
-            false,
-            u32::try_from(y.coeff)
-                .ok()
-                .and_then(|m| m.checked_mul(10u32.checked_pow(y.exp as u32)?)),
-        ));
+    let mut m = y.coeff;
+    let mut e = y.exp;
+    while e < 0 {
+        let (q, r) = crate::bounded::div_small(m, 10);
+        if r != 0 {
+            return None;
+        }
+        m = q;
+        e += 1;
     }
-    if y.exp < -76 {
-        return None;
+    let small = if m.bit_len() <= 32 && e <= 9 {
+        (m.as_limbs()[0] as u32).checked_mul(10u32.pow(e as u32))
+    } else {
+        None
+    };
+    Some((e == 0 && m.as_limbs()[0] & 1 != 0, small))
+}
+
+/// A product of two 512-bit factors fits exactly in the workspace.
+/// Check the width before each further multiplication.
+const fn exact_power(m: Wide, mut n: u32) -> Option<Wide> {
+    if m.bit_len() <= 128 {
+        let [a, b, ..] = m.into_limbs();
+        if let Some(z) = (a as u128 | ((b as u128) << 64)).checked_pow(n) {
+            return Some(Decoded::finite(false, z, 0).wide().m);
+        }
     }
-    let d = crate::bounded::ten((-y.exp) as usize);
-    if !(y.coeff % d).is_zero() {
-        return None;
+    let mut factor = extend(m);
+    let mut z = Int::ONE;
+    while n != 0 {
+        if n & 1 != 0 {
+            z = product(z, factor);
+            if z.bit_len() > 512 {
+                return None;
+            }
+        }
+        n >>= 1;
+        if n != 0 {
+            factor = product(factor, factor);
+            if factor.bit_len() > 512 {
+                return None;
+            }
+        }
     }
-    let n = y.coeff / d;
-    Some((n.bit(0), u32::try_from(n).ok()))
+    if lt(z, ten(153)) {
+        Some(narrow(z))
+    } else {
+        None
+    }
 }
 
 /// Handle exact powers before using exp(y log |x|).
-pub(crate) fn pow(x: Input, y: Input) -> Output {
+pub(crate) const fn pow(x: Input, y: Input) -> Output {
     if let Some(z) = diagnostic(x, y) {
         return z;
     }
-    let zero = x.kind == Kind::Finite && x.coeff.is_zero();
-    if y.kind == Kind::Finite && y.coeff.is_zero() {
+    let zero = matches!(x.kind, Kind::Finite) && x.coeff.const_is_zero();
+    if matches!(y.kind, Kind::Finite) && y.coeff.const_is_zero() {
         return if zero { INVALID } else { integer(false, 1) };
     }
     let n = integral(y);
     if x.neg && !zero && n.is_none() {
         return INVALID;
     }
-    let neg = x.neg && n.is_some_and(|(odd, _)| odd);
-    if zero || x.kind == Kind::Infinite {
+    let neg = x.neg && matches!(n, Some((true, _)));
+    if zero || matches!(x.kind, Kind::Infinite) {
         return if zero == y.neg {
             infinity(neg)
         } else {
@@ -359,10 +419,9 @@ pub(crate) fn pow(x: Input, y: Input) -> Output {
     let order = x.magnitude(Decoded::finite(false, 1, 0));
     if let Some((_, Some(p))) = n
         && p <= 512
-        && let Some(m) = x.coeff.checked_pow(Wide::from(p))
-        && m < crate::bounded::ten(153)
+        && let Some(m) = exact_power(x.coeff, p)
     {
-        let e = x.exp * i64::from(p);
+        let e = x.exp * p as i64;
         if !y.neg {
             return Output::Finite(Value::new(neg, m, e));
         }
@@ -370,9 +429,9 @@ pub(crate) fn pow(x: Input, y: Input) -> Output {
         // Keep the integer remainder so logarithm error cannot move
         // it to the wrong side, e.g. 2^(-1) at scale zero.
         let shift = crate::bounded::digits(m) + x.precision;
-        let (q, r) = ten(shift).div_rem(Int::from(m));
-        let mut v = Value::new(neg, Wide::from(q), -e - shift);
-        v.tail = !r.is_zero();
+        let (q, r) = div_rem(ten(shift), extend(m));
+        let mut v = Value::new(neg, narrow(q), -e - shift);
+        v.tail = !r.const_is_zero();
         if !v.tail {
             v.strip(shift);
         }
@@ -381,7 +440,7 @@ pub(crate) fn pow(x: Input, y: Input) -> Output {
     if order.is_eq() {
         return integer(neg, 1);
     }
-    if y.kind == Kind::Infinite {
+    if matches!(y.kind, Kind::Infinite) {
         return if order.is_gt() ^ y.neg {
             infinity(neg)
         } else {
@@ -402,7 +461,7 @@ pub(crate) fn pow(x: Input, y: Input) -> Output {
     if shift > 90 {
         return extreme(neg, negative ^ y.neg);
     }
-    let product = scaled(log * Int::from(y.coeff), shift - PLACES);
+    let product = scaled(product(log, extend(y.coeff)), shift - PLACES);
     exponential(neg, negative ^ y.neg, product)
 }
 
@@ -421,7 +480,7 @@ const fn reduction_digits(x: Input) -> i64 {
 fn reduce(x: Input) -> (u8, Int) {
     // A tiny argument already lies in the first octant.
     if x.wide().adjusted() < -1 {
-        return (0, scaled(Int::from(x.coeff), x.exp));
+        return (0, scaled(extend(x.coeff), x.exp));
     }
     let mut m = Int::ZERO;
     let start = x.exp.max(0) as usize;
@@ -455,7 +514,7 @@ pub(crate) fn radians<const EXTENDED: bool>(x: Input) -> Option<(u8, Int)> {
 /// Convert a fractional turn to the quadrant and angle used by the series.
 fn from_turns(m: Int, x: Input, places: i64) -> (u8, Int) {
     let unit = ten(places);
-    let (q, r) = (m * Int::from(x.coeff) * Int::from(4) % (unit << 2usize)).div_rem(unit);
+    let (q, r) = (m * extend(x.coeff) * Int::from(4) % (unit << 2usize)).div_rem(unit);
     // Truncate before multiplying by pi to stay within U1024.
     let (r, unit) = if places == 210 {
         (r / ten(50), ten(160))
@@ -531,7 +590,7 @@ pub(crate) fn axis_offset(x: Input) -> Option<Offset> {
     let r = (m * Long::from(x.coeff) * Long::from(4)) % unit;
     let distance = Int::from(r.min(unit - r));
     // Four times the coefficient bounds the omitted digits.
-    Some(Offset::new(distance, -WINDOW, Int::from(x.coeff) << 2usize))
+    Some(Offset::new(distance, -WINDOW, extend(x.coeff) << 2usize))
 }
 
 /// Distance to an axis for an exact fraction of a quarter turn.
@@ -564,21 +623,21 @@ fn large_output(pair: &crate::math::Reduced, op: Trig) -> Output {
 /// Simultaneous sine and cosine. Reflect about pi/4 to avoid cancellation
 /// at odd multiples of pi/2.
 fn trig<const EXTENDED: bool>(op: Trig, x: Input) -> Output {
-    if x.kind >= Kind::Quiet {
+    if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
         return quiet(x);
     }
-    if x.kind == Kind::Infinite {
+    if matches!(x.kind, Kind::Infinite) {
         return INVALID;
     }
     // A runtime scale can exceed the stored range reduction digits.
-    if !x.coeff.is_zero() && !can_reduce(x) {
+    if !x.coeff.const_is_zero() && !can_reduce(x) {
         #[cfg(feature = "alloc")]
         if EXTENDED && let Some(pair) = x.large(100) {
             return large_output(&pair, op);
         }
         return Output::Range;
     }
-    if x.coeff.is_zero() || x.wide().adjusted() < -45 {
+    if x.coeff.const_is_zero() || x.wide().adjusted() < -45 {
         return if op == Trig::Cos {
             integer(false, 1)
         } else {
@@ -614,7 +673,7 @@ fn trig<const EXTENDED: bool>(op: Trig, x: Input) -> Output {
     match op {
         Trig::Sin => result(sn, s, 0),
         Trig::Cos => result(cn, c, 0),
-        Trig::Tan if c.is_zero() => infinity(sn ^ cn),
+        Trig::Tan if c.const_is_zero() => infinity(sn ^ cn),
         Trig::Tan => {
             // Normalize the denominator before dividing near a pole.
             let mut e = 0;
@@ -630,10 +689,10 @@ fn trig<const EXTENDED: bool>(op: Trig, x: Input) -> Output {
 /// Compute atan(a/b) from nonnegative magnitudes. Taking reciprocals
 /// and applying the half-angle identity keeps the series below 1/256.
 pub(crate) fn angle(a: Int, b: Int) -> Int {
-    if a.is_zero() {
+    if a.const_is_zero() {
         return Int::ZERO;
     }
-    if b.is_zero() {
+    if b.const_is_zero() {
         return PI >> 1usize;
     }
     let mut x = div(a.min(b), a.max(b));
@@ -643,13 +702,13 @@ pub(crate) fn angle(a: Int, b: Int) -> Int {
     let mut z = x;
     let square = mul(x, x);
     let mut k = 3u32;
-    while !x.is_zero() {
+    while !x.const_is_zero() {
         x = mul(x, square);
         let term = x / Int::from(k);
         if k & 2 != 0 {
             z -= term;
         } else {
-            z += term;
+            z = z.wrapping_add(term);
         }
         k += 2;
     }
@@ -663,13 +722,13 @@ pub(crate) fn atan2(y: Input, x: Input) -> Output {
     if let Some(z) = diagnostic(y, x) {
         return z;
     }
-    let yi = y.kind == Kind::Infinite;
-    let xi = x.kind == Kind::Infinite;
+    let yi = matches!(y.kind, Kind::Infinite);
+    let xi = matches!(x.kind, Kind::Infinite);
     let a = if yi && xi {
         PI >> 2usize
-    } else if xi || (!yi && y.coeff.is_zero()) {
+    } else if xi || (!yi && y.coeff.const_is_zero()) {
         Int::ZERO
-    } else if yi || x.coeff.is_zero() {
+    } else if yi || x.coeff.const_is_zero() {
         PI >> 1usize
     } else {
         let v = if x.precision == 77 {
@@ -712,22 +771,22 @@ pub(crate) fn atan2(y: Input, x: Input) -> Output {
 /// Inverse sine and cosine share a right triangle. Subtract the
 /// squares before taking the root to preserve accuracy near one.
 fn inverse(x: Input, cosine: bool) -> Output {
-    if x.kind >= Kind::Quiet {
+    if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
         return quiet(x);
     }
     if x.magnitude(Decoded::finite(false, 1, 0)).is_gt() {
         return INVALID;
     }
-    if !cosine && (x.coeff.is_zero() || x.wide().adjusted() < -45) {
+    if !cosine && (x.coeff.const_is_zero() || x.wide().adjusted() < -45) {
         return Output::Finite(x.wide());
     }
     if !cosine && is_small(x) {
         return small_odd(x, Even::Asin);
     }
-    let a = if x.coeff.is_zero() {
+    let a = if x.coeff.const_is_zero() {
         Int::ZERO
     } else {
-        scaled(Int::from(x.coeff), x.exp)
+        scaled(extend(x.coeff), x.exp)
     };
     let b = isqrt(ONE * ONE - a * a);
     if !cosine {
@@ -738,20 +797,25 @@ fn inverse(x: Input, cosine: bool) -> Output {
 }
 
 /// Preserve the sign and payload when quieting a diagnostic.
-fn quiet(x: Input) -> Output {
+const fn quiet(x: Input) -> Output {
     Output::Special(crate::interchange::Fields {
         kind: Kind::Quiet,
         exp: 0,
         neg: x.neg,
-        coeff: x.coeff.wrapping_to(),
+        coeff: {
+            let [a, b, c, d, ..] = x.coeff.into_limbs();
+            ruint::aliases::U256::from_limbs([a, b, c, d])
+        },
     })
 }
 
 /// A signaling NaN takes precedence over either quiet NaN.
-fn diagnostic(x: Input, y: Input) -> Option<Output> {
-    if x.kind == Kind::Signaling || (x.kind == Kind::Quiet && y.kind != Kind::Signaling) {
+const fn diagnostic(x: Input, y: Input) -> Option<Output> {
+    if matches!(x.kind, Kind::Signaling)
+        || (matches!(x.kind, Kind::Quiet) && !matches!(y.kind, Kind::Signaling))
+    {
         Some(quiet(x))
-    } else if y.kind >= Kind::Quiet {
+    } else if matches!(y.kind, Kind::Quiet | Kind::Signaling) {
         Some(quiet(y))
     } else {
         None
@@ -781,18 +845,18 @@ pub(crate) const fn e() -> Value {
 }
 
 /// Natural exponential with explicit handling outside the series range.
-pub(crate) fn exp(x: Input) -> Output {
-    if x.kind >= Kind::Quiet {
+pub(crate) const fn exp(x: Input) -> Output {
+    if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
         return quiet(x);
     }
-    if x.kind == Kind::Infinite {
+    if matches!(x.kind, Kind::Infinite) {
         return if x.neg {
             integer(false, 0)
         } else {
             infinity(false)
         };
     }
-    if x.coeff.is_zero() {
+    if x.coeff.const_is_zero() {
         return integer(false, 1);
     }
     if x.wide().adjusted() > 9 {
@@ -804,27 +868,27 @@ pub(crate) fn exp(x: Input) -> Output {
         let a = small::fixed(x.coeff, x.exp);
         let d = small::mul(a, small::growth(a, x.neg, false));
         let v = if x.neg {
-            small::one() - d - Int::ONE
+            small::one().wrapping_sub(d).wrapping_sub(Int::ONE)
         } else {
-            small::one() + d
+            small::one().wrapping_add(d)
         };
         return sticky(false, v, 0);
     }
-    exponential(false, x.neg, scaled(Int::from(x.coeff), x.exp))
+    exponential(false, x.neg, scaled(extend(x.coeff), x.exp))
 }
 
 /// Check the logarithm's domain before reducing its mantissa.
-fn log(x: Input, base10: bool) -> Output {
-    if x.kind >= Kind::Quiet {
+const fn log(x: Input, base10: bool) -> Output {
+    if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
         return quiet(x);
     }
-    if x.kind == Kind::Finite && x.coeff.is_zero() {
+    if matches!(x.kind, Kind::Finite) && x.coeff.const_is_zero() {
         return infinity(true);
     }
     if x.neg {
         return INVALID;
     }
-    if x.kind == Kind::Infinite {
+    if matches!(x.kind, Kind::Infinite) {
         return infinity(false);
     }
     let (neg, m, k) = logarithm(x, base10);
@@ -837,12 +901,12 @@ fn log(x: Input, base10: bool) -> Output {
 }
 
 /// Natural logarithm.
-pub(crate) fn ln(x: Input) -> Output {
+pub(crate) const fn ln(x: Input) -> Output {
     log(x, false)
 }
 
 /// Base-ten logarithm.
-pub(crate) fn log10(x: Input) -> Output {
+pub(crate) const fn log10(x: Input) -> Output {
     log(x, true)
 }
 
@@ -883,37 +947,40 @@ pub(crate) fn atan(x: Input) -> Output {
 }
 
 /// Reuse integer power handling when the exponent is integral.
-pub(crate) fn exp2(x: Input) -> Output {
+pub(crate) const fn exp2(x: Input) -> Output {
     let two = Input {
         precision: x.precision,
-        ..Decoded::finite(false, 2, 0).into()
+        ..Decoded::finite(false, 2, 0).elementary()
     };
     pow(two, x)
 }
 
 /// log2(m * 10^e) is an integer precisely when every factor
 /// other than two cancels. Strip just the twos and fives of m.
-pub(crate) fn binary_power<const B: usize, const L: usize>(
-    coeff: ruint::Uint<B, L>,
-    exp: i64,
-) -> Option<i64> {
-    if coeff.is_zero() {
+pub(crate) const fn binary_power(mut m: Wide, exp: i64) -> Option<i64> {
+    if m.const_is_zero() || exp > 0 || exp < -220 {
         return None;
     }
-    let twos = coeff.trailing_zeros();
-    let mut m = coeff >> twos;
     let mut fives = 0;
-    let five = ruint::Uint::<B, L>::from(5);
-    while (m % five).is_zero() {
-        m /= five;
+    while fives < -exp {
+        let (q, r) = crate::bounded::div_small(m, 5);
+        if r != 0 {
+            return None;
+        }
+        m = q;
         fives += 1;
     }
-    (m == ruint::Uint::<B, L>::ONE && exp == -fives).then_some(twos as i64 + exp)
+    let twos = m.bit_len() - 1;
+    if m.const_eq(&Wide::ONE.wrapping_shl(twos)) {
+        Some(twos as i64 + exp)
+    } else {
+        None
+    }
 }
 
 /// Base two logarithm, evaluated before narrowing the significand.
-pub(crate) fn log2(x: Input) -> Output {
-    if x.kind != Kind::Finite || x.coeff.is_zero() || x.neg {
+pub(crate) const fn log2(x: Input) -> Output {
+    if !matches!(x.kind, Kind::Finite) || x.coeff.const_is_zero() || x.neg {
         return ln(x);
     }
     if let Some(k) = binary_power(x.coeff, x.exp) {
@@ -925,48 +992,52 @@ pub(crate) fn log2(x: Input) -> Output {
 
 /// Below this bound the destination needs relative precision long
 /// before the correction itself becomes invisible.
-fn is_small(x: Input) -> bool {
-    !x.coeff.is_zero() && x.wide().adjusted() < -16
+const fn is_small(x: Input) -> bool {
+    !x.coeff.const_is_zero() && x.wide().adjusted() < -16
 }
 
 /// Multiply a small operand by a factor close to one on the fine scale.
-fn small_product(x: Input, factor: Int) -> Output {
+const fn small_product(x: Input, factor: Int) -> Output {
     let m = small::mul(small::significand(x.coeff), factor);
     sticky(x.neg, m, x.wide().adjusted())
 }
 
 /// Odd function with the given normalized series.
-fn small_odd(x: Input, f: Even) -> Output {
+const fn small_odd(x: Input, f: Even) -> Output {
     let a = small::fixed(x.coeff, x.exp);
     small_product(x, f.at(small::mul(a, a)))
 }
 
 /// exp(x) - 1 or ln(1 + x) for a small operand.
-fn small_ratio(x: Input, log: bool) -> Output {
+const fn small_ratio(x: Input, log: bool) -> Output {
     small_product(x, small::growth(small::fixed(x.coeff, x.exp), x.neg, log))
 }
 
 /// Keep the leading nonzero term for tiny x, then perform subtraction
 /// before reducing the working precision.
-pub(crate) fn exp_m1(x: Input) -> Output {
-    if x.kind == Kind::Infinite && x.neg {
+pub(crate) const fn exp_m1(x: Input) -> Output {
+    if matches!(x.kind, Kind::Infinite) && x.neg {
         return integer(true, 1);
     }
-    if x.kind != Kind::Finite {
+    if !matches!(x.kind, Kind::Finite) {
         return exp(x);
     }
     if is_small(x) {
         return small_ratio(x, false);
     }
-    if x.coeff.is_zero() || x.wide().adjusted() < -45 {
+    if x.coeff.const_is_zero() || x.wide().adjusted() < -45 {
         return Output::Finite(x.wide());
     }
     match exp(x) {
         // Work at the original precision during cancellation. The
         // compact sum kernel would retain only 81 leading places.
-        Output::Finite(v) if x.precision == 77 && (-153..=0).contains(&v.e) => {
-            let one = crate::bounded::ten((-v.e) as usize);
-            let m = if v.m < one { one - v.m } else { v.m - one };
+        Output::Finite(v) if x.precision == 77 && v.e >= -153 && v.e <= 0 => {
+            let one = narrow(ten(-v.e));
+            let m = if crate::bounded::greater(one, v.m) {
+                one.wrapping_sub(v.m)
+            } else {
+                v.m.wrapping_sub(one)
+            };
             Output::Finite(Value::new(x.neg, m, v.e))
         }
         Output::Finite(v) => Output::Finite(v.sum(Decoded::finite(true, 1, 0).wide(), false)),
@@ -977,30 +1048,30 @@ pub(crate) fn exp_m1(x: Input) -> Output {
 /// For x < 0 take the log of the reciprocal, keeping the argument
 /// to log_mantissa at least one. The closest input to -1 differs by
 /// at least 10^-77, so its reciprocal fits the workspace.
-pub(crate) fn ln_1p(x: Input) -> Output {
-    if x.kind != Kind::Finite {
+pub(crate) const fn ln_1p(x: Input) -> Output {
+    if !matches!(x.kind, Kind::Finite) {
         return ln(x);
     }
     if is_small(x) {
         return small_ratio(x, true);
     }
-    if x.coeff.is_zero() || x.wide().adjusted() < -45 {
+    if x.coeff.const_is_zero() || x.wide().adjusted() < -45 {
         return Output::Finite(x.wide());
     }
     if x.wide().adjusted() > if x.precision == 77 { 80 } else { 41 } {
         return ln(x);
     }
-    let a = scaled(Int::from(x.coeff), x.exp);
+    let a = scaled(extend(x.coeff), x.exp);
     if x.neg {
-        if a == ONE {
+        if a.const_eq(&ONE) {
             return infinity(true);
         }
-        if a > ONE {
+        if lt(ONE, a) {
             return INVALID;
         }
-        return result(true, log_mantissa(div(ONE, ONE - a)), 0);
+        return result(true, log_mantissa(div(ONE, ONE.wrapping_sub(a))), 0);
     }
-    result(false, log_mantissa(ONE + a), 0)
+    result(false, log_mantissa(ONE.wrapping_add(a)), 0)
 }
 
 /// Compute sinh or cosh from the exponential and its reciprocal.
@@ -1008,13 +1079,13 @@ pub(crate) fn ln_1p(x: Input) -> Output {
 /// less than 10^-79 beyond 92 for a full-width coefficient.
 fn hyperbolic(x: Input, cosine: bool) -> Output {
     let neg = !cosine && x.neg;
-    if x.kind >= Kind::Quiet {
+    if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
         return quiet(x);
     }
-    if x.kind == Kind::Infinite {
+    if matches!(x.kind, Kind::Infinite) {
         return infinity(neg);
     }
-    if x.coeff.is_zero() || x.wide().adjusted() < -45 {
+    if x.coeff.const_is_zero() || x.wide().adjusted() < -45 {
         return if cosine {
             integer(false, 1)
         } else {
@@ -1031,7 +1102,7 @@ fn hyperbolic(x: Input, cosine: bool) -> Output {
         }
         return small_odd(x, Even::Sinh);
     }
-    let a = scaled(Int::from(x.coeff), x.exp);
+    let a = scaled(extend(x.coeff), x.exp);
     let Output::Finite(v) = exponential(false, false, a) else {
         return INVALID;
     };
@@ -1057,14 +1128,14 @@ pub(crate) fn cosh(x: Input) -> Output {
 
 /// Use exp(-2|x|) so large arguments cannot overflow.
 pub(crate) fn tanh(x: Input) -> Output {
-    if x.kind >= Kind::Quiet {
+    if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
         return quiet(x);
     }
-    if x.kind == Kind::Infinite {
+    if matches!(x.kind, Kind::Infinite) {
         return integer(x.neg, 1);
     }
     // The exponent of a signed zero can be arbitrarily large.
-    if x.coeff.is_zero() || x.wide().adjusted() < -45 {
+    if x.coeff.const_is_zero() || x.wide().adjusted() < -45 {
         return Output::Finite(x.wide());
     }
     if x.wide().adjusted() > 1 {
@@ -1073,7 +1144,7 @@ pub(crate) fn tanh(x: Input) -> Output {
     if is_small(x) {
         return small_odd(x, Even::Tanh);
     }
-    let a = scaled(Int::from(x.coeff), x.exp);
+    let a = scaled(extend(x.coeff), x.exp);
     let Output::Finite(v) = exponential(false, true, a + a) else {
         return INVALID;
     };
@@ -1084,16 +1155,16 @@ pub(crate) fn tanh(x: Input) -> Output {
 /// Reduce large arguments to log(2|x|). This bounds the square of
 /// the scaled argument and avoids materializing extreme exponents.
 fn inverse_hyperbolic(x: Input, cosine: bool) -> Output {
-    if x.kind >= Kind::Quiet {
+    if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
         return quiet(x);
     }
     if cosine && (x.neg || x.magnitude(Decoded::finite(false, 1, 0)).is_lt()) {
         return INVALID;
     }
-    if x.kind == Kind::Infinite {
+    if matches!(x.kind, Kind::Infinite) {
         return infinity(x.neg);
     }
-    if x.coeff.is_zero() || x.wide().adjusted() < -45 {
+    if x.coeff.const_is_zero() || x.wide().adjusted() < -45 {
         return Output::Finite(x.wide());
     }
     if is_small(x) {
@@ -1106,7 +1177,7 @@ fn inverse_hyperbolic(x: Input, cosine: bool) -> Output {
         if x.precision < 77 || x.wide().adjusted() > 40 {
             return result(x.neg, log + LN2, 0);
         }
-        let inv = div(ONE, scaled(Int::from(x.coeff), x.exp));
+        let inv = div(ONE, scaled(extend(x.coeff), x.exp));
         let unit = ONE * ONE;
         let t = if cosine {
             unit - inv * inv
@@ -1115,7 +1186,7 @@ fn inverse_hyperbolic(x: Input, cosine: bool) -> Output {
         };
         return result(x.neg, log + log_mantissa(ONE + isqrt(t)), 0);
     }
-    let a = scaled(Int::from(x.coeff), x.exp);
+    let a = scaled(extend(x.coeff), x.exp);
     let b = if cosine {
         a * a - ONE * ONE
     } else {
@@ -1136,7 +1207,7 @@ pub(crate) fn acosh(x: Input) -> Output {
 
 /// Inverse hyperbolic tangent from the log of (1+x)/(1-x).
 pub(crate) fn atanh(x: Input) -> Output {
-    if x.kind >= Kind::Quiet {
+    if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
         return quiet(x);
     }
     match x.magnitude(Decoded::finite(false, 1, 0)) {
@@ -1144,13 +1215,13 @@ pub(crate) fn atanh(x: Input) -> Output {
         core::cmp::Ordering::Equal => return infinity(x.neg),
         core::cmp::Ordering::Less => {}
     }
-    if x.coeff.is_zero() || x.wide().adjusted() < -45 {
+    if x.coeff.const_is_zero() || x.wide().adjusted() < -45 {
         return Output::Finite(x.wide());
     }
     if is_small(x) {
         return small_odd(x, Even::Atanh);
     }
-    let a = scaled(Int::from(x.coeff), x.exp);
+    let a = scaled(extend(x.coeff), x.exp);
     result(x.neg, log_mantissa(div(ONE + a, ONE - a)) >> 1usize, 0)
 }
 
@@ -1165,7 +1236,7 @@ pub(crate) fn series(negative: bool, q: u8, mut a: Int) -> (bool, Int, bool, Int
     let (mut s, mut c) = (a, ONE);
     let (mut u, mut v) = (s, c);
     let mut k = 2u32;
-    while !u.is_zero() || !v.is_zero() {
+    while !u.const_is_zero() || !v.const_is_zero() {
         u = mul(u, square) / Int::from(k * (k + 1));
         v = mul(v, square) / Int::from(k * (k - 1));
         if k & 2 != 0 {
@@ -1188,7 +1259,7 @@ pub(crate) fn series(negative: bool, q: u8, mut a: Int) -> (bool, Int, bool, Int
 
 /// One reduction and one series evaluation supply both results.
 pub(crate) fn sin_cos<const EXTENDED: bool>(x: Input) -> (Output, Output) {
-    if x.kind == Kind::Finite && !x.coeff.is_zero() && !can_reduce(x) {
+    if matches!(x.kind, Kind::Finite) && !x.coeff.const_is_zero() && !can_reduce(x) {
         #[cfg(feature = "alloc")]
         if EXTENDED && let Some(pair) = x.large(100) {
             return (
@@ -1198,7 +1269,7 @@ pub(crate) fn sin_cos<const EXTENDED: bool>(x: Input) -> (Output, Output) {
         }
         return (Output::Range, Output::Range);
     }
-    if x.kind != Kind::Finite || x.coeff.is_zero() || x.wide().adjusted() < -45 {
+    if !matches!(x.kind, Kind::Finite) || x.coeff.const_is_zero() || x.wide().adjusted() < -45 {
         return (sin::<EXTENDED>(x), cos::<EXTENDED>(x));
     }
     let (q, a) = reduce(x);
@@ -1211,13 +1282,13 @@ pub(crate) fn sin_cos<const EXTENDED: bool>(x: Input) -> (Output, Output) {
 
 /// Work in half-turns so integer and half-integer answers are exact.
 fn half_turn(x: Input, cosine: bool) -> Output {
-    if x.kind >= Kind::Quiet {
+    if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
         return quiet(x);
     }
-    if x.kind == Kind::Infinite {
+    if matches!(x.kind, Kind::Infinite) {
         return INVALID;
     }
-    if x.coeff.is_zero() || x.exp >= 0 {
+    if x.coeff.const_is_zero() || x.exp >= 0 {
         return if cosine {
             integer(x.exp == 0 && x.coeff.bit(0), 1)
         } else {
@@ -1228,13 +1299,13 @@ fn half_turn(x: Input, cosine: bool) -> Output {
         return if cosine {
             integer(false, 1)
         } else {
-            result(x.neg, PI * Int::from(x.coeff), x.exp)
+            result(x.neg, PI * extend(x.coeff), x.exp)
         };
     }
-    let twice = scaled(Int::from(x.coeff), x.exp) << 1usize;
+    let twice = scaled(extend(x.coeff), x.exp) << 1usize;
     let (n, r) = twice.div_rem(ONE);
     let q = n.wrapping_to::<u8>() & 3;
-    if r.is_zero() {
+    if r.const_is_zero() {
         return if cosine {
             integer(q == 2, u128::from(q % 2 == 0))
         } else {
@@ -1267,21 +1338,21 @@ pub(crate) fn cos_pi(x: Input) -> Output {
 
 /// A base near one can produce a logarithm as large as 10^49
 /// when the argument has a signed runtime scale.
-pub(crate) fn log_base(x: Input, b: Input) -> Output {
+pub(crate) const fn log_base(x: Input, b: Input) -> Output {
     if let Some(z) = diagnostic(x, b) {
         return z;
     }
     let one = Decoded::finite(false, 1, 0);
     if b.neg
-        || b.kind != Kind::Finite
-        || b.coeff.is_zero()
+        || !matches!(b.kind, Kind::Finite)
+        || b.coeff.const_is_zero()
         || b.magnitude(one).is_eq()
-        || (x.neg && (x.kind == Kind::Infinite || !x.coeff.is_zero()))
+        || (x.neg && (matches!(x.kind, Kind::Infinite) || !x.coeff.const_is_zero()))
     {
         return INVALID;
     }
-    if x.kind == Kind::Finite
-        && !x.coeff.is_zero()
+    if matches!(x.kind, Kind::Finite)
+        && !x.coeff.const_is_zero()
         && let (Some(n), Some(d)) = (binary_power(x.coeff, x.exp), binary_power(b.coeff, b.exp))
     {
         if n == 0 {
@@ -1294,13 +1365,13 @@ pub(crate) fn log_base(x: Input, b: Input) -> Output {
         return Output::Finite(Value::quotient(num, den, 84));
     }
     let (bn, den, bk) = logarithm(b, false);
-    if x.kind == Kind::Infinite {
+    if matches!(x.kind, Kind::Infinite) {
         return infinity(bn);
     }
-    if x.coeff.is_zero() {
+    if x.coeff.const_is_zero() {
         return infinity(!bn);
     }
-    if x.exp == b.exp && x.coeff == b.coeff {
+    if x.exp == b.exp && x.coeff.const_eq(&b.coeff) {
         return integer(false, 1);
     }
     let (xn, num, xk) = logarithm(x, false);

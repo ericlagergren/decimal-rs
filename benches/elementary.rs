@@ -1,0 +1,50 @@
+//! Standalone comparison of the concrete bounded math kernels.
+use std::{hint::black_box, time::Instant};
+
+use decimal::{Bid128, Fixed128, Numeric};
+fn sample<T>(name: &str, mut f: impl FnMut() -> T) {
+    let mut samples = [0.; 9];
+    for t in &mut samples {
+        let start = Instant::now();
+        for _ in 0..500 {
+            black_box(f());
+        }
+        *t = start.elapsed().as_nanos() as f64 / 500.;
+    }
+    samples.sort_unstable_by(f64::total_cmp);
+    println!("{name} {:.1}", samples[4]);
+}
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    macro_rules! measure {
+        ($t:ty) => {{
+            let x = "1.987654321".parse::<$t>()?;
+            let y = "0.718281828".parse::<$t>()?;
+            sample(concat!(stringify!($t), " powi"), || {
+                black_box(x).try_powi(black_box(-3))
+            });
+            sample(concat!(stringify!($t), " pow"), || {
+                black_box(x).try_pow(black_box(&y))
+            });
+            sample(concat!(stringify!($t), " log"), || {
+                black_box(x).try_log(black_box(&y))
+            });
+            sample(concat!(stringify!($t), " exp"), || black_box(x).try_exp());
+            sample(concat!(stringify!($t), " ln"), || black_box(x).try_ln());
+            sample(concat!(stringify!($t), " exp2"), || black_box(y).try_exp2());
+            sample(concat!(stringify!($t), " log2"), || black_box(y).try_log2());
+            sample(concat!(stringify!($t), " sinh"), || black_box(x).try_sinh());
+            sample(concat!(stringify!($t), " acosh"), || {
+                black_box(x).try_acosh()
+            });
+            sample(concat!(stringify!($t), " asin"), || black_box(y).try_asin());
+            sample(concat!(stringify!($t), " sin"), || black_box(y).try_sin());
+            sample(concat!(stringify!($t), " sin_pi"), || {
+                black_box(y).try_sin_pi()
+            });
+        }};
+    }
+    measure!(Bid128);
+    measure!(Fixed128<12>);
+    measure!(Numeric<50,12>);
+    Ok(())
+}

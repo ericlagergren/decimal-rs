@@ -16,12 +16,16 @@ use crate::{
 /// matters for directed modes. Put a witness three places beyond the
 /// maximum coefficient length. This is below half the nearest spacing,
 /// including at a power of ten.
-fn beside(v: Value, larger: bool) -> Output {
+const fn beside(v: Value, larger: bool) -> Output {
     let extra = 80 - digits(v.m);
     let m = scale_256(v.m, extra as u32);
     Output::Finite(Value::new(
         v.neg,
-        if larger { m + Wide::ONE } else { m - Wide::ONE },
+        if larger {
+            m.wrapping_add(Wide::ONE)
+        } else {
+            m.wrapping_sub(Wide::ONE)
+        },
         v.e - extra,
     ))
 }
@@ -53,7 +57,7 @@ enum Limit {
 impl Limit {
     /// Only perturb a nonzero argument where the correction is
     /// strictly smaller than the adjacent spacing of every format.
-    fn near(self, v: Value) -> Option<Output> {
+    const fn near(self, v: Value) -> Option<Output> {
         if v.exact_zero() {
             return None;
         }
@@ -75,23 +79,27 @@ impl Limit {
 
 /// Unary operations sharing the fixed-point destination finish.
 macro_rules! unary {
-    ($($name:ident => $kernel:ident $([$extended:expr])?, $limit:ident;)+) => {$(
+    ([$($qual:ident)?] $($name:ident => $kernel:ident $([$extended:expr])?, $limit:ident;)+) => {
+        unary!(@list [$($qual)?] $($name => $kernel $([$extended])?, $limit;)+);
+    };
+    (@list $qual:tt $($name:ident => $kernel:ident $([$extended:expr])?, $limit:ident;)+) => {$(unary!(@one $qual $name => $kernel $([$extended])?, $limit);)+};
+    (@one [$($qual:ident)?] $name:ident => $kernel:ident $([$extended:expr])?, $limit:ident) => {
         #[doc=concat!("Round the computed `",stringify!($kernel),"` approximation at the destination.")]
         /// The mode controls final rounding. This is not a certified interval bound.
         ///
         /// # Errors
         ///
         /// Rejects domain, range and argument reduction failures.
-        pub fn $name(&self,mode:Rounding)->Result<Self,ConversionError>{
+        pub $($qual)? fn $name(&self,mode:Rounding)->Result<Self,ConversionError>{
             let x=self.fields();
             if !matches!(mode,Rounding::HalfEven)
                 && let Some(v)=self.finite_value()
                 && let Some(z)=Limit::$limit.near(v){
                 return Self::finish_math(z,mode);
             }
-            Self::finish_math(elementary::$kernel$(::<{ $extended }>)?(x.into()),mode)
+            Self::finish_math(elementary::$kernel$(::<{ $extended }>)?(x.elementary()),mode)
         }
-    )+};
+    };
 }
 
 /// General powers and arbitrary-base logarithms use the common guarded
@@ -99,11 +107,13 @@ macro_rules! unary {
 macro_rules! methods {
     (@fixed $t:ident ieee)=>{};
     (@fixed $t:ident $kind:ident)=>{
-        unary!(
+        unary!([const]
             try_exp_round=>exp,Exp; try_exp2_round=>exp2,Exp;
             try_exp_m1_round=>exp_m1,Expm1; try_ln_round=>ln,Other;
             try_ln_1p_round=>ln_1p,Log1p; try_log2_round=>log2,Other;
             try_log10_round=>log10,Other;
+        );
+        unary!([]
             try_sin_round=>sin[extended_trig!($t)],Smaller; try_cos_round=>cos[extended_trig!($t)],Cos;
             try_tan_round=>tan[extended_trig!($t)],Larger; try_sin_pi_round=>sin_pi,Other;
             try_cos_pi_round=>cos_pi,Cos; try_asin_round=>asin,Larger;
@@ -124,7 +134,7 @@ macro_rules! methods {
                 && v.adjusted() < -45 {
                 return Ok((self.try_sin_round(mode)?,self.try_cos_round(mode)?));
             }
-            let (s,c)=elementary::sin_cos::<{ extended_trig!($t) }>(self.fields().into());
+            let (s,c)=elementary::sin_cos::<{ extended_trig!($t) }>(self.fields().elementary());
             Ok((Self::finish_math(s,mode)?,Self::finish_math(c,mode)?))
         }
         /// Round the computed polar angle in radians at the destination.
@@ -133,7 +143,7 @@ macro_rules! methods {
         ///
         /// Rejects nonfinite or unrepresentable results.
         pub fn try_atan2_round(&self,x:&Self,mode:Rounding)->Result<Self,ConversionError>{
-            Self::finish_math(elementary::atan2(self.fields().into(),x.fields().into()),mode)
+            Self::finish_math(elementary::atan2(self.fields().elementary(),x.fields().elementary()),mode)
         }
     };
     ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $kind:ident) => {
@@ -145,8 +155,8 @@ macro_rules! methods {
             /// # Errors
             ///
             /// Rejects nonfinite or out-of-range fixed-point results.
-            pub fn try_pow_round(&self,y:&Self,mode:Rounding)->Result<Self,ConversionError>{
-                Self::finish_math(elementary::pow(self.fields().into(),y.fields().into()),mode)
+            pub const fn try_pow_round(&self,y:&Self,mode:Rounding)->Result<Self,ConversionError>{
+                Self::finish_math(elementary::pow(self.fields().elementary(),y.fields().elementary()),mode)
             }
             /// Round an integer power without narrowing the exponent.
             /// This is not a certified interval bound.
@@ -154,9 +164,9 @@ macro_rules! methods {
             /// # Errors
             ///
             /// Rejects nonfinite or out-of-range fixed-point results.
-            pub fn try_powi_round(&self,n:i32,mode:Rounding)->Result<Self,ConversionError>{
-                let y=Decoded::finite(n<0,u128::from(n.unsigned_abs()),0);
-                Self::finish_math(elementary::pow(self.fields().into(),y.into()),mode)
+            pub const fn try_powi_round(&self,n:i32,mode:Rounding)->Result<Self,ConversionError>{
+                let y=Decoded::finite(n<0,n.unsigned_abs() as u128,0);
+                Self::finish_math(elementary::pow(self.fields().elementary(),y.elementary()),mode)
             }
             /// Round the computed logarithm in the supplied base.
             /// This is not a certified interval bound.
@@ -164,8 +174,8 @@ macro_rules! methods {
             /// # Errors
             ///
             /// Rejects nonfinite or out-of-range fixed-point results.
-            pub fn try_log_round(&self,base:&Self,mode:Rounding)->Result<Self,ConversionError>{
-                Self::finish_math(elementary::log_base(self.fields().into(),base.fields().into()),mode)
+            pub const fn try_log_round(&self,base:&Self,mode:Rounding)->Result<Self,ConversionError>{
+                Self::finish_math(elementary::log_base(self.fields().elementary(),base.fields().elementary()),mode)
             }
         }
     };

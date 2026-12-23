@@ -22,13 +22,58 @@ macro_rules! forward {
     )+};
 }
 
-/// These algorithms use runtime multiprecision division and range reduction.
+/// Concrete powers share the directed kernel and use nearest-even by default.
+macro_rules! powers {
+    ($($name:ident($arg:ident:$ty:ty) => $round:ident;)+) => {$(
+        #[doc=concat!("See [`DecimalExp::",stringify!($name),"`].")]
+        ///
+        /// # Errors
+        ///
+        /// Rejects nonfinite or out-of-range fixed-point results.
+        pub const fn $name(&self,$arg:$ty)->Result<Self,ConversionError>{
+            self.$round($arg,Rounding::HalfEven)
+        }
+    )+};
+}
+
+/// Fixed-point approximations round once at the destination.
+macro_rules! checked {
+    ($($name:ident => $round:ident;)+) => {$(
+        #[doc=concat!("Nearest-even [`Self::",stringify!($round),"`].")]
+        ///
+        /// # Errors
+        ///
+        /// Rejects domain and range errors.
+        pub const fn $name(&self)->Result<Self,ConversionError>{
+            self.$round(Rounding::HalfEven)
+        }
+    )+};
+}
+
+/// Inherent entry points for bounded and arbitrary precision.
 macro_rules! elementary_methods {
-    () => {
+    (context) => {
+        forward!(DecimalExp; try_pow(exponent:&Self); try_powi(exponent:i32); try_log(base:&Self););
+        elementary_methods!(@exp);
+    };
+    (bounded $kind:ident) => {
+        powers!(try_pow(exponent:&Self)=>try_pow_round; try_powi(exponent:i32)=>try_powi_round; try_log(base:&Self)=>try_log_round;);
+        elementary_methods!($kind);
+    };
+    (ieee) => {elementary_methods!(@exp);};
+    ($kind:ident) => {
+        checked!(try_exp=>try_exp_round; try_exp2=>try_exp2_round; try_exp_m1=>try_exp_m1_round;
+            try_ln=>try_ln_round; try_ln_1p=>try_ln_1p_round; try_log2=>try_log2_round; try_log10=>try_log10_round;);
+        elementary_methods!(@other);
+    };
+    (@exp) => {
         forward!(DecimalExp;
-            try_pow(exponent:&Self); try_powi(exponent:i32); try_exp; try_exp2;
-            try_exp_m1; try_ln; try_ln_1p; try_log2; try_log10; try_log(base:&Self);
+            try_exp; try_exp2;
+            try_exp_m1; try_ln; try_ln_1p; try_log2; try_log10;
         );
+        elementary_methods!(@other);
+    };
+    (@other) => {
         forward!(DecimalTrig;
             try_sin; try_cos; try_tan; try_sin_pi; try_cos_pi;
             try_asin; try_acos; try_atan; try_atan2(x:&Self);
@@ -92,7 +137,7 @@ macro_rules! constant {
 macro_rules! bounded {
     ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $kind:ident) => {
         impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
-            elementary_methods!();
+            elementary_methods!(bounded $kind);
             constant!($kind,PI,pi_round,try_pi,try_pi_round,pi,"Circle constant π.");
             constant!($kind,E,e_round,try_e,try_e_round,e,"Euler's number e.");
         }
@@ -102,7 +147,7 @@ formats!(bounded);
 
 #[cfg(feature = "alloc")]
 impl crate::Decimal {
-    elementary_methods!();
+    elementary_methods!(context);
     forward!(DecimalRoots; try_sqrt; try_cbrt; try_hypot(other:&Self););
 
     /// Three-dimensional length in the default context.

@@ -226,15 +226,16 @@ impl Value {
     }
 
     /// Strip up to n low zeros without changing the value.
-    pub(crate) fn strip(&mut self, n: i64) {
-        let d = Wide::from(10);
-        for _ in 0..n {
-            let (q, r) = self.m.div_rem(d);
-            if !r.is_zero() {
+    pub(crate) const fn strip(&mut self, n: i64) {
+        let mut count = 0;
+        while count < n {
+            let (q, r) = div_small(self.m, 10);
+            if r != 0 {
                 break;
             }
             self.m = q;
             self.e += 1;
+            count += 1;
         }
     }
 }

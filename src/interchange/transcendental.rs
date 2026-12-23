@@ -235,7 +235,7 @@ fn fine(x: Word, factor: Int) -> Bounds {
 
 /// Square on the fine scale. Truncating x first costs <1 unit since
 /// |x| < 10^-16, within the allowance for the series.
-fn fine_square(x: Word) -> Int {
+const fn fine_square(x: Word) -> Int {
     let a = small::fixed(x.wide().m, x.exp);
     small::mul(a, a)
 }
@@ -432,7 +432,7 @@ impl Format {
                 return integer(e < 0, u128::from(e.unsigned_abs()));
             }
             if op == Log::Binary
-                && let Some(k) = elementary::binary_power(x.coeff, x.exp)
+                && let Some(k) = elementary::binary_power(x.wide().m, x.exp)
             {
                 return integer(k < 0, u128::from(k.unsigned_abs()));
             }
