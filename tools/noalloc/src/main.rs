@@ -11,13 +11,13 @@ use core::{
     str::FromStr,
 };
 
+#[cfg(feature = "count")]
+use decimal::DecimalArithmetic;
 use decimal::{
     Compact64, DecimalConvert, DecimalMath, DotNetDecimal, Dpd, Dpd32, Dpd64, Dpd96, Dpd128,
     Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96, Scaled128, Scaled256, d32,
     d64, d96, d128,
 };
-#[cfg(feature = "count")]
-use decimal::DecimalArithmetic;
 
 #[cfg(not(feature = "count"))]
 #[panic_handler]
