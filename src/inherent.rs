@@ -87,6 +87,21 @@ macro_rules! concrete {
     (@pair $kind:ident,$x:ident)=>{$x.try_sin_cos_round(Rounding::HalfEven)};
 }
 
+/// Special functions use the common guarded approximation on bounded types.
+macro_rules! special {
+    ($($name:ident => $kernel:ident;)+)=>{$(
+        #[doc=concat!("See [`crate::DecimalSpecial::",stringify!($name),"`].")]
+        /// The result uses guard digits without a correct-rounding guarantee.
+        ///
+        /// # Errors
+        ///
+        /// Rejects nonfinite and out-of-range fixed-point results.
+        pub const fn $name(&self)->Result<Self,ConversionError>{
+            Self::finish_math(elementary::$kernel(self.fields().elementary()),Rounding::HalfEven)
+        }
+    )+};
+}
+
 /// Inherent entry points for bounded and arbitrary precision.
 macro_rules! elementary_methods {
     (context) => {
@@ -97,6 +112,7 @@ macro_rules! elementary_methods {
         elementary_methods!(@other);
     };
     (bounded $t:ident $kind:ident) => {
+        special!(try_erf=>erf;try_erfc=>erfc;try_gamma=>gamma;);
         powers!(try_pow(exponent:&Self)=>try_pow_round; try_powi(exponent:i32)=>try_powi_round; try_log(base:&Self)=>try_log_round;);
         checked!($kind;
             try_exp => exp_round, try_exp_round;
@@ -190,6 +206,7 @@ formats!(bounded);
 #[cfg(feature = "alloc")]
 impl crate::Decimal {
     elementary_methods!(context);
+    forward!(DecimalSpecial; try_erf; try_erfc; try_gamma;);
     forward!(DecimalRoots; try_sqrt; try_cbrt; try_hypot(other:&Self););
 
     /// Three-dimensional length in the default context.
@@ -219,7 +236,7 @@ impl crate::Decimal {
 }
 
 #[cfg(feature = "alloc")]
-use crate::{DecimalExp, DecimalHyperbolic, DecimalRoots, DecimalTrig};
+use crate::{DecimalExp, DecimalHyperbolic, DecimalRoots, DecimalSpecial, DecimalTrig};
 
 /// IEEE convenience methods discard conditions just like `sqrt`.
 macro_rules! nearest {

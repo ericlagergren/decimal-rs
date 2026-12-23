@@ -1,56 +1,64 @@
 //! Gaussian error functions. Preserve the exponential separately in the tail.
 use super::{
-    Input, Int, Kind, ONE, Output, PI, div, exp_parts, extreme, integer, isqrt, mul, quiet, result,
-    scaled, ten,
+    Input, Int, Kind, ONE, Output, PI,
+    arith::{by_word, extend, lt, product, quotient, word},
+    div, exp_parts, extreme, integer, isqrt, mul, quiet, result, scaled, ten,
 };
 
 /// Twice the integral of exp(-t²) from zero to x, divided by sqrt(pi).
-pub(crate) fn erf(x: Input) -> Output {
+pub(crate) const fn erf(x: Input) -> Output {
     gaussian(x, false)
 }
 /// Complementary error function without subtracting rounded values.
-pub(crate) fn erfc(x: Input) -> Output {
+pub(crate) const fn erfc(x: Input) -> Output {
     gaussian(x, true)
 }
 
 /// Maclaurin series for erf(x)/x on |x| < 8. Split signs because the
 /// workspace is unsigned. The absolute sum is below exp(64), leaving
 /// room for the next multiplication and the fixed-point denominator.
-fn center(square: Int, root_pi: Int) -> Int {
+const fn center(square: Int, root_pi: Int) -> Int {
     let (mut pos, mut neg, mut term) = (ONE, Int::ZERO, ONE);
-    for n in 1u32.. {
-        term = mul(term, square) / Int::from(n);
-        let contribution = term / Int::from(2 * n + 1);
-        if contribution.is_zero() {
+    let mut n = 0;
+    loop {
+        n += 1;
+        term = by_word(mul(term, square), n);
+        let contribution = by_word(term, 2 * n + 1);
+        if contribution.const_is_zero() {
             break;
         }
-        if n % 2 == 0 {
-            pos += contribution;
+        if n & 1 == 0 {
+            pos = pos.wrapping_add(contribution);
         } else {
-            neg += contribution;
+            neg = neg.wrapping_add(contribution);
         }
     }
-    div((pos - neg) << 1usize, root_pi)
+    div(pos.wrapping_sub(neg).wrapping_shl(1), root_pi)
 }
 
 /// Laplace's continued fraction has denominator
 /// x + (1/2)/(x + 1/(x + (3/2)/(x + ...))). For x >= 8 successive
 /// relative widths contract by at most k/(128+k) at level k.
 /// The 512-level product is 1 / binomial(640,128).
-fn tail(x: Int, square: Int, root_pi: Int) -> (Int, i64) {
+const fn tail(x: Int, square: Int, root_pi: Int) -> (Int, i64) {
     let mut d = x;
-    let unit2 = ONE * ONE;
-    let levels = if x >= ONE * Int::from(64) { 80u32 } else { 512 };
-    for k in (1..=levels).rev() {
-        d = x + (unit2 * Int::from(k)) / (d << 1usize);
+    const UNIT2: Int = product(ONE, ONE);
+    let mut k = if lt(x, ONE.wrapping_shl(6)) { 512 } else { 80 };
+    // 1 <= k <= 512, 8 <= x < 10^5 and x <= d <= x + 32.
+    // Thus k*10^256 has 14 limbs and twice the scaled d has seven.
+    let mut numerator = product(UNIT2, word(k));
+    while k > 0 {
+        d = x.wrapping_add(super::arith::tail_quotient(numerator, d.wrapping_shl(1)));
+        numerator = numerator.wrapping_sub(UNIT2);
+        k -= 1;
     }
     let (m, e) = exp_parts(square);
     (div(ONE, mul(m, mul(root_pi, d))), -e)
 }
 
 /// Reduce to a positive argument, preserving signed zero and NaN payloads.
-fn gaussian(x: Input, complement: bool) -> Output {
-    if x.kind >= Kind::Quiet {
+const fn gaussian(x: Input, complement: bool) -> Output {
+    if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
         return quiet(x);
     }
     let direct_tail = complement && !x.neg;
@@ -59,10 +67,10 @@ fn gaussian(x: Input, complement: bool) -> Output {
     } else {
         integer(x.neg, 1)
     };
-    if x.kind == Kind::Infinite {
+    if matches!(x.kind, Kind::Infinite) {
         return limit;
     }
-    if x.coeff.is_zero() {
+    if x.coeff.const_is_zero() {
         return if complement {
             integer(false, 1)
         } else {
@@ -76,31 +84,43 @@ fn gaussian(x: Input, complement: bool) -> Output {
     if adj >= 5 {
         return extreme(false, true);
     }
-    let root_pi = isqrt(PI * ONE);
-    let a = scaled(Int::from(x.coeff), x.exp);
+    const ROOT_PI: Int = isqrt(product(PI, ONE));
+    let a = scaled(extend(x.coeff), x.exp);
     let z = mul(a, a);
-    if a < ONE * Int::from(8) {
-        let factor = center(z, root_pi);
+    if lt(a, ONE.wrapping_shl(3)) {
+        let factor = center(z, ROOT_PI);
         if complement {
             let y = mul(a, factor);
-            return result(false, if x.neg { ONE + y } else { ONE - y }, 0);
+            return result(
+                false,
+                if x.neg {
+                    ONE.wrapping_add(y)
+                } else {
+                    ONE.wrapping_sub(y)
+                },
+                0,
+            );
         }
         // The fixed-point x may be zero for tiny inputs. Normalize the
         // exact operand before multiplying by the regular factor.
-        let mantissa = scaled(Int::from(x.coeff), x.exp - adj);
+        let mantissa = scaled(extend(x.coeff), x.exp - adj);
         return result(x.neg, mul(mantissa, factor), adj);
     }
-    if !direct_tail && a >= ONE * Int::from(18) {
+    if !direct_tail && !lt(a, product(ONE, word(18))) {
         return limit;
     }
-    let (m, e) = tail(a, z, root_pi);
+    let (m, e) = tail(a, z, ROOT_PI);
     if direct_tail {
         return result(false, m, e);
     }
-    let y = if -e > 128 { Int::ZERO } else { m / ten(-e) };
-    if complement {
-        result(false, ONE + ONE - y, 0)
+    let y = if -e > 128 {
+        Int::ZERO
     } else {
-        result(x.neg, ONE - y, 0)
+        quotient(m, ten(-e))
+    };
+    if complement {
+        result(false, ONE.wrapping_add(ONE).wrapping_sub(y), 0)
+    } else {
+        result(x.neg, ONE.wrapping_sub(y), 0)
     }
 }
