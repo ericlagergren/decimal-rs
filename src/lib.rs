@@ -2,7 +2,7 @@
 //!
 //! The default build uses only `core`. [`DecimalMath`] works
 //! on [`Bid32`], [`Bid64`], [`Bid128`], [`Dpd32`], [`Dpd64`], [`Dpd128`],
-//! [`Fixed32`], [`Fixed64`], [`Fixed96`], [`Fixed128`], [`Fixed256`],
+//! [`Fixed32`], [`Fixed64`], [`Fixed96`], [`Fixed128`], [`Fixed256`], [`Numeric`],
 //! [`Scaled96`], [`Scaled128`], [`Compact64`], [`Scaled256`] and [`DotNetDecimal`]. Use [`Dpd`] to preserve raw densely packed encodings.
 //! Enable `alloc` for arbitrary precision and contexts. Enable `std` separately
 //! for standard library support. Enable `serde` for string serialization
@@ -98,8 +98,8 @@ pub use errors::{ConversionError, ParseError};
 #[cfg(feature = "alloc")]
 pub use expression::Expression;
 pub use fixed::{
-    Compact64, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, PostgresNumeric,
-    Scaled96, Scaled128, Scaled256,
+    Compact64, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric,
+    PostgresNumeric, Scaled96, Scaled128, Scaled256,
 };
 pub use fused::DecimalFused;
 pub use inspect::{DecimalInspect, Digits};
@@ -132,7 +132,8 @@ pub mod prelude {
         DecimalHyperbolicRound, DecimalInspect, DecimalInterchange, DecimalMath, DecimalOperand,
         DecimalRoots, DecimalRound, DecimalSpacing, DecimalTrig, DecimalTrigRound, Digits,
         DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
-        InterchangeContext, Rounding, Scaled96, Scaled128, Scaled256, Status, Ulps, d32, d64, d128,
+        InterchangeContext, Numeric, Rounding, Scaled96, Scaled128, Scaled256, Status, Ulps, d32,
+        d64, d128,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};

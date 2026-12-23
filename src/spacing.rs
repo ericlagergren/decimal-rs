@@ -2,7 +2,7 @@
 
 use crate::{
     Bid32, Bid64, Bid128, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32,
-    Fixed64, Fixed96, Fixed128, Fixed256, Scaled96, Scaled128, Scaled256,
+    Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96, Scaled128, Scaled256,
     bounded::{Value, Wide, digits, div_small, greater, last_digit, product_256, scale_256},
     decompose::formats,
     integer::{divide, extend},
@@ -220,8 +220,8 @@ impl Grid {
 
 /// Forward shared operations to the inherent methods.
 macro_rules! api {
-    ($t:ident $(<$s:ident>)?, [$($c:tt)?]) => {
-        impl$(<const $s:i16>)? $t$(<$s>)? {
+    ($t:ident $(<$($s:ident),+>)?, [$($c:tt)?]) => {
+        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? {
             /// Positive unit at the finest exponent representing this value.
             ///
             /// # Errors
@@ -297,7 +297,7 @@ macro_rules! api {
                 Self::grid_output(Self::GRID.jump(x,true,n))
             }
         }
-        impl$(<const $s:i16>)? DecimalSpacing for $t$(<$s>)? {
+        impl$(<$(const $s:i16),+>)? DecimalSpacing for $t$(<$($s),+>)? {
             fn try_quantum(&self) -> Result<Self,ConversionError> { self.quantum() }
             fn try_ulp(&self) -> Result<Self,ConversionError> { self.ulp() }
             fn try_spacing_up(&self) -> Result<Self,ConversionError> { self.spacing_up() }
@@ -313,11 +313,11 @@ macro_rules! api {
 
 /// Concrete storage bounds are constants, including asymmetric endpoints.
 macro_rules! bounded {
-    ($t:ident $(<$s:ident>)?, $kind:ident) => {
-        impl$(<const $s:i16>)? $t$(<$s>)? {
+    ($t:ident $(<$($s:ident),+>)?, $kind:ident) => {
+        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? {
             /// Finite storage limits for this type.
             const GRID:Grid = Grid {
-                tiny:bounded!(@tiny $kind $(,$s)?), top:Self::TOP_EXP,
+                tiny:bounded!(@tiny $kind $(, $($s),+)?), top:Self::TOP_EXP,
                 negative:match Self::MIN.finite_value() { Some(v)=>v.m,None=>Wide::ZERO },
                 positive:match Self::MAX.finite_value() { Some(v)=>v.m,None=>Wide::ZERO },
             };
@@ -341,8 +341,9 @@ macro_rules! bounded {
                 Self::from_value(Value::new(false,Wide::ONE,v.e))
             }
         }
-        api!($t$(<$s>)?,[const]);
+        api!($t$(<$($s),+>)?,[const]);
     };
+    (@tiny fixed,$p:ident,$s:ident) => { -($s as i64) };
     (@tiny fixed,$s:ident) => { -($s as i64) };
     (@tiny scaled) => { -(Self::MAX_SCALE as i64) };
     (@tiny dotnet) => { -28 };

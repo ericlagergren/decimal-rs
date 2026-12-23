@@ -2,7 +2,7 @@
 
 use crate::{
     Bid32, Bid64, Bid128, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32,
-    Fixed64, Fixed96, Fixed128, Fixed256, Scaled96, Scaled128, Scaled256,
+    Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96, Scaled128, Scaled256,
     bounded::{Value, Wide, digits, div_small, scale_256},
     inspect::zeros,
 };
@@ -132,8 +132,8 @@ const fn ratio(v: Value) -> Result<(Fixed256<0>, Fixed256<0>), ConversionError> 
 
 /// Forward the fallible API for generic callers.
 macro_rules! forward {
-    ($t:ident $(<$s:ident>)?, $ratio:ty) => {
-        impl$(<const $s:i16>)? DecimalDecompose for $t$(<$s>)? {
+    ($t:ident $(<$($s:ident),+>)?, $ratio:ty) => {
+        impl$(<$(const $s:i16),+>)? DecimalDecompose for $t$(<$($s),+>)? {
             type Ratio = $ratio;
             fn try_split(&self) -> Result<(Self,Self),ConversionError> { self.split() }
             fn try_fract(&self) -> Result<Self,ConversionError> { self.fract() }
@@ -158,6 +158,7 @@ macro_rules! formats {
         $apply!(Fixed96<S>, fixed);
         $apply!(Fixed128<S>, fixed);
         $apply!(Fixed256<S>, fixed);
+        $apply!(Numeric<P,S>, fixed);
         $apply!(Compact64, scaled);
         $apply!(Scaled96, scaled);
         $apply!(Scaled128, scaled);
@@ -168,10 +169,10 @@ macro_rules! formats {
 
 /// Share the finite conversion and the storage bounds across both components.
 macro_rules! bounded {
-    ($t:ident $(<$s:ident>)?, $kind:ident) => {
-        impl$(<const $s:i16>)? $t$(<$s>)? {
+    ($t:ident $(<$($s:ident),+>)?, $kind:ident) => {
+        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? {
             /// Largest supported storage exponent.
-            pub(crate) const TOP_EXP: i64 = bounded!(@top $kind $(, $s)?);
+            pub(crate) const TOP_EXP: i64 = bounded!(@top $kind $(, $($s),+)?);
             /// Require an exact finite result without context rounding.
             pub(crate) const fn from_value(v:Value) -> Result<Self,ConversionError> {
                 bounded!(@out $kind, v)
@@ -229,8 +230,9 @@ macro_rules! bounded {
                 ratio(v)
             }
         }
-        forward!($t$(<$s>)?, (Fixed256<0>,Fixed256<0>));
+        forward!($t$(<$($s),+>)?, (Fixed256<0>,Fixed256<0>));
     };
+    (@top fixed,$p:ident,$s:ident) => { -($s as i64) };
     (@top fixed,$s:ident) => { -($s as i64) };
     (@top scaled) => { -(Self::MIN_SCALE as i64) };
     (@top ieee) => { Self::EMAX - Self::DIGITS as i64 + 1 };

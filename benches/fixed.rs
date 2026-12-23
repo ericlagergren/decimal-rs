@@ -4,7 +4,8 @@ use std::{hint::black_box, time::Instant};
 
 use decimal::{
     Compact64, DecimalArithmetic, DecimalFused, DecimalRoots, DecimalTrig, DotNetDecimal, Fixed32,
-    Fixed64, Fixed96, Fixed128, Fixed256, Rounding, Scaled96, Scaled128, Scaled256, d32, d64, d128,
+    Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Rounding, Scaled96, Scaled128, Scaled256, d32,
+    d64, d128,
 };
 
 fn measure<T: core::fmt::Debug>(name: &str, mut f: impl FnMut() -> T) {
@@ -243,6 +244,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
         }};
     }
+    compare!(Numeric<18, 2>);
+    compare!(Fixed256<2>);
+    let carry = Scaled96::new(999995, 3)?;
+    measure("Numeric precision carry", || {
+        <Numeric<5, 2> as decimal::DecimalConvert>::try_from_rounded(
+            black_box(&carry),
+            Rounding::HalfEven,
+        )
+    });
     compare!(Compact64);
     compare!(Scaled96);
     compare!(Fixed64<2>);

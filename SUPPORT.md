@@ -7,12 +7,12 @@ The default build uses `core` and fixed-size integer storage. The two opt-ins
 
 | Features | Available API |
 |---|---|
-| None | All sixteen fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
+| None | All seventeen fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
 | `std` | Same numeric types with standard library support |
 | `alloc` | Adds `Decimal`, `Context`, arbitrary-precision conversions and series, still usable with `no_std` |
 | `alloc, std` | Also enables standard library support in the arbitrary-precision integer dependencies |
-| `alloc, serde` | String serialization for all seventeen numeric types |
-| `serde` without `alloc` | String serialization for all sixteen fixed-width numeric types |
+| `alloc, serde` | String serialization for all eighteen numeric types |
+| `serde` without `alloc` | String serialization for all seventeen fixed-width numeric types |
 | `large-dpd-tables` | Use 8 KiB of additional read-only lookup tables when decoding DPD64 and DPD128 |
 | `num-traits` | `Bounded` on fixed-width types. `Zero`, `One` and `MulAdd` on floating types |
 
@@ -35,13 +35,14 @@ default dependency independently of other workspace packages.
 | `Scaled96` | Signed 96-bit coefficient, runtime i32 scale | Checked methods, generic math | Numeric `Eq`, `Ord`, `Hash` |
 | `Scaled128` | Signed 128-bit coefficient, runtime i32 scale | Checked methods, generic math | Numeric `Eq`, `Ord`, `Hash` |
 | `Scaled256` | Signed 256-bit coefficient, runtime i32 scale | Checked methods, generic math | Numeric `Eq`, `Ord`, `Hash` |
+| `Numeric<P, S>` | Precision-limited signed coefficient, scale S | Checked methods, generic math | `Eq`, `Ord`, `Hash` |
 | `Compact64` | Signed 56-bit coefficient, runtime i8 scale | Checked methods, generic math | Numeric `Eq`, `Ord`, `Hash` |
 | `DotNetDecimal` | 96-bit magnitude, separate sign, scale 0…28 in four words | Checked methods, unary `-`, generic math | Numeric `Eq`, `Ord`, `Hash` |
 | `Decimal` (alloc) | Inline `u128` or `BigUint`, signed exponent | Operators, generic math, configurable `Context` | Partial, `total_cmp`, `total_cmp_abs` |
 
-All seventeen implement `Clone`, `Debug`, `Default`, `PartialEq`, `PartialOrd`,
+All eighteen implement `Clone`, `Debug`, `Default`, `PartialEq`, `PartialOrd`,
 `FromStr`, `Display`, [`DecimalOperand` and `DecimalMath`](src/number.rs).
-The sixteen fixed-width numeric types are also `Copy`. All seventeen implement
+The seventeen fixed-width numeric types are also `Copy`. All eighteen implement
 `LowerExp` and `UpperExp`. All fixed-width numbers support exact
 `TryFrom` conversions to and from every primitive integer width.
 These conversions reject fractions, nonfinite values and range errors.
@@ -140,6 +141,10 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   `from_raw` and `raw` use `[u64; 4]`. `from_i128` sign-extends a raw
   coefficient. `checked_mul_add` takes a rounding mode. Fused operations
   retain all product digits through cancellation.
+- `Numeric<P, S>` uses `Fixed256<S>` storage. Precision P is 1 through 76.
+  Operations check the decimal bound after rounding. Fused operations
+  and exact reductions check only the final result. Mixed-scale methods
+  retain P. Use `DecimalConvert` to change both P and S at once.
 - `Compact64` uses the same runtime arithmetic with a signed 56-bit
   coefficient in the upper bits and an i8 scale in the low byte.
   `new` and explicit rescaling reject out-of-range scales. Arithmetic
@@ -260,7 +265,7 @@ exact `From<f32>` and `From<f64>`, `to_f64` with an exactness indicator,
 `compose` and `decompose` with `Parts`, `to_engineering_string`, `from_json`
 and `postgres_text`. The JSON reader is independent of Serde.
 
-All sixteen fixed-width numeric types support `From<T> for Decimal`,
+All seventeen fixed-width numeric types support `From<T> for Decimal`,
 `TryFrom<&Decimal>` and `round_from` with a rounding mode. BID and DPD types
 also provide `to_decimal` and return flags from `round_from`.
 
@@ -274,15 +279,6 @@ digits and have no universal correct-rounding guarantee. The extended functions 
 guard precision and can signal `INSUFFICIENT_STORAGE` for very large
 precision requests. Special functions such as gamma and erf are outside
 the current API.
-
-## Auditing IEEE input
-
-All six IEEE types and `DecimalInterchange` expose `parse_round(text, mode)`
-with flags, `parse_exact` for an unchanged numerical value, and
-`parse_quantum` for unchanged value and exponent. An exact subnormal is
-accepted by both strict methods. Both allow explicit infinities and NaNs.
-Use `is_finite()` for a finite-only field. With Serde, opt into exact input
-with `#[serde(deserialize_with = "decimal::deserialize_exact")]`.
 
 ## Constant evaluation of fused operations
 
@@ -327,3 +323,12 @@ compared with the divisor. If necessary, the operation reports an error.
 | Truncating pair | −1 | −4 |
 | Euclidean pair | −2 | 2 |
 | Nearest remainder, ties to even | −2 | 2 |
+
+## Auditing IEEE input
+
+All six IEEE types and `DecimalInterchange` expose `parse_round(text, mode)`
+with flags, `parse_exact` for an unchanged numerical value, and
+`parse_quantum` for unchanged value and exponent. An exact subnormal is
+accepted by both strict methods. Both allow explicit infinities and NaNs.
+Use `is_finite()` for a finite-only field. With Serde, opt into exact input
+with `#[serde(deserialize_with = "decimal::deserialize_exact")]`.

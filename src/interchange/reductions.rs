@@ -7,7 +7,7 @@ use core::fmt::Debug;
 use self::sealed::Layout;
 use crate::{
     Bid32, Bid64, Bid128, ConversionError, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96,
-    Fixed128, Fixed256, Rounding, Status,
+    Fixed128, Fixed256, Numeric, Rounding, Status,
     bounded::{Value, Wide, ten},
 };
 
@@ -209,8 +209,8 @@ accumulator!(
 
 /// Choose capacity for the entire exponent span and 20 extra count digits.
 macro_rules! layout {
-    ($t:ident $(<$s:ident>)?, $n:expr,$m:expr,$lo:expr) => {
-        impl$(<const $s: i16>)? Layout for $t$(<$s>)? {
+    ($t:ident $(<$($s:ident),+>)?, $n:expr,$m:expr,$lo:expr) => {
+        impl$(<$(const $s: i16),+>)? Layout for $t$(<$($s),+>)? {
             type Sum = [i64; $n];
             type Dot = [i64; $m];
             const SUM: Self::Sum = [0; $n];
@@ -270,44 +270,44 @@ ieee!(Dpd128, 686, 1371);
 
 /// Fixed-point products always share the exponent -2S.
 macro_rules! fixed {
-    ($t:ident, $n:literal, $m:literal $(,$expand:ident)?) => {
-        layout!($t<S>,$n,$m,-(S as i64));
-        impl<const S: i16> ExactSum<$t<S>> {
+    ($t:ident $(<$p:ident>)?, $n:literal, $m:literal $(,$expand:ident)?) => {
+        layout!($t<$($p,)?S>,$n,$m,-(S as i64));
+        impl<$(const $p:i16,)? const S:i16> ExactSum<$t<$($p,)?S>> {
             /// Accumulate a term without narrowing.
             ///
             /// # Errors
             ///
             /// Rejects count overflow.
-            pub fn push(&mut self, x: $t<S>) -> Result<(), ConversionError> {
-                self.0.insert(x.fields()$(.$expand())?, $t::<S>::LOW)
+            pub fn push(&mut self, x: $t<$($p,)?S>) -> Result<(), ConversionError> {
+                self.0.insert(x.fields()$(.$expand())?, $t::<$($p,)?S>::LOW)
             }
             /// Return the exact sum in the original type.
             ///
             /// # Errors
             ///
             /// Rejects an out-of-range final coefficient.
-            pub fn finish(self) -> Result<$t<S>, ConversionError> {
-                $t::fit(self.0.finish($t::<S>::LOW, Rounding::HalfEven), None)
+            pub fn finish(self) -> Result<$t<$($p,)?S>, ConversionError> {
+                $t::fit(self.0.finish($t::<$($p,)?S>::LOW, Rounding::HalfEven), None)
             }
         }
-        impl<const S: i16> ExactDot<$t<S>> {
+        impl<$(const $p:i16,)? const S:i16> ExactDot<$t<$($p,)?S>> {
             /// Accumulate a product without intermediate rounding.
             ///
             /// # Errors
             ///
             /// Rejects count overflow.
-            pub fn add_product(&mut self, a: $t<S>, b: $t<S>) -> Result<(), ConversionError> {
+            pub fn add_product(&mut self, a: $t<$($p,)?S>, b: $t<$($p,)?S>) -> Result<(), ConversionError> {
                 let a = a.fields()$(.$expand())?;
                 let b = b.fields()$(.$expand())?;
-                self.0.insert(Value::new(a.neg ^ b.neg, a.m * b.m, a.e + b.e), 2 * $t::<S>::LOW)
+                self.0.insert(Value::new(a.neg ^ b.neg, a.m * b.m, a.e + b.e), 2 * $t::<$($p,)?S>::LOW)
             }
             /// Choose the output scale and round the entire dot product once.
             ///
             /// # Errors
             ///
             /// Rejects overflow after rounding.
-            pub fn finish_round<const OUT: i16>(self, mode: Rounding) -> Result<$t<OUT>, ConversionError> {
-                $t::fit(self.0.finish(2 * $t::<S>::LOW, mode), Some(mode))
+            pub fn finish_round<const OUT: i16>(self, mode: Rounding) -> Result<$t<$($p,)?OUT>, ConversionError> {
+                $t::fit(self.0.finish(2 * $t::<$($p,)?S>::LOW, mode), Some(mode))
             }
         }
     };
@@ -317,6 +317,7 @@ fixed!(Fixed64, 3, 4, wide);
 fixed!(Fixed96, 3, 5, wide);
 fixed!(Fixed128, 4, 6, wide);
 fixed!(Fixed256, 6, 10);
+fixed!(Numeric<P>, 6, 10);
 
 /// Verify the production carry step over every in-range pair of signed
 /// bins and an arbitrary carry from the preceding bin.
