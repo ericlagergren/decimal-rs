@@ -292,7 +292,19 @@ fn wide_fused128_matches_single_rounding() {
         (max, leading, leading / 2, 0),
         (max, leading, leading / 2 + 1, 0),
         (max, max, max, -1),
+        (leading, leading + 1, 1, -35),
+        (leading * 5, leading + 1, 1, -34),
+        (leading * 5, leading + 1, 10, -1),
         (max, max, max, 35),
+        (max, max, leading, 35),
+        (max, max, leading * 5, 35),
+        (max, max, 1, 35),
+        (leading * 5 - 1, leading, max - 1, 67),
+        (leading * 5, leading, max - 1, 67),
+        (leading * 5 + 1, leading, max - 1, 67),
+        (max, max, max, 68),
+        (max, max, max, 69),
+        (max, max, max, 6000),
     ] {
         for e in [f.etiny() - 33, f.etiny(), -66, 0, f.etop() - 34] {
             if !(f.etiny()..=f.etop()).contains(&(e + gap)) {

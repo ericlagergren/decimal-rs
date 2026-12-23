@@ -130,6 +130,7 @@ impl Format {
                 }
                 if addend.kind == Kind::Finite {
                     if self.p == 34
+                        && small.is_none()
                         && let Some(z) = self.fused128(a, b, addend, r)
                     {
                         return z;
