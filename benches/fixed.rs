@@ -2,7 +2,10 @@
 
 use std::{hint::black_box, time::Instant};
 
-use decimal::{DecimalMath, DotNetDecimal, Fixed64, Fixed96, Fixed128, Rounding, d32, d64, d128};
+use decimal::{
+    DecimalMath, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Rounding, Scaled96, Scaled128,
+    d32, d64, d128,
+};
 
 fn measure<T: core::fmt::Debug>(name: &str, mut f: impl FnMut() -> T) {
     let result = f();
@@ -50,8 +53,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("DotNetDecimal add", || {
         black_box(a).checked_add(black_box(b))
     });
+    let a = "123.450".parse::<Scaled96>()?;
+    let b = "3.25".parse::<Scaled96>()?;
+    measure("Scaled96 add", || black_box(a).try_add(&black_box(b)));
+    measure("Scaled96 mul", || black_box(a).try_mul(&black_box(b)));
+    measure("Scaled96 div", || black_box(a).try_div(&black_box(b)));
+    measure("Scaled96 fma", || {
+        black_box(a).try_mul_add(&black_box(b), &black_box(a))
+    });
+    let a = "123456789012345678901234567890.12345".parse::<Scaled128>()?;
+    let b = "3.25".parse::<Scaled128>()?;
+    measure("Scaled128 add", || black_box(a).try_add(&black_box(b)));
+    measure("Scaled128 mul", || black_box(a).try_mul(&black_box(b)));
+    measure("Scaled128 div", || black_box(a).try_div(&black_box(b)));
+    measure("Scaled128 fma", || {
+        black_box(a).try_mul_add(&black_box(b), &black_box(a))
+    });
+    let x = Fixed32::<2>::from_raw(12345);
+    let y = Fixed32::<2>::from_raw(250);
+    measure("Fixed32 add", || black_box(x).try_add(&black_box(y)));
+    measure("Fixed32 mul", || black_box(x).try_mul(&black_box(y)));
+    measure("Fixed32 div", || black_box(x).try_div(&black_box(y)));
     let x = Fixed64::<2>::from_raw(12345);
     measure("Fixed64 add", || black_box(x).try_add(&black_box(x)));
+    let k = Fixed64::<-3>::from_raw(12345);
+    measure("Fixed64 negative mul", || {
+        black_box(k).try_mul(&black_box(k))
+    });
+    measure("Fixed64 negative div", || {
+        black_box(k).try_div(&black_box(Fixed64::from_raw(2)))
+    });
     let x = Fixed96::<24>::from_raw(10i128.pow(24))?;
     measure("Fixed96 div", || black_box(x).try_div(&black_box(x)));
     let x = Fixed128::<38>::from_raw(10i128.pow(38));

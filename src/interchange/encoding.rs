@@ -174,7 +174,7 @@ impl Format {
         if dpd {
             let (head, low) = if k > 60 {
                 // m < 10^34, so this cut leaves at most 16 digits above it.
-                let (high, low) = super::coefficient::split(m, 18);
+                let (high, low) = super::reciprocal::split(m, 18);
                 let (lead, top) = pack(high, k - 60);
                 (lead, (top as u128) << 60 | pack(low, 60).1 as u128)
             } else {

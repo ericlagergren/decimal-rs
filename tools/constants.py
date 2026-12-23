@@ -17,16 +17,16 @@ def constants(precision):
             ("E", mp.e, "Natural exponential of one."),
         ]:
             yield f"/// {doc}\npub(super) const {name}: U1024 = uint!({int(scale * value)}_U1024);\n"
-        # Decimal128's highest stored exponent is 6111. Each window
+        # Fixed scale i16::MIN has exponent 32768. Each window
         # needs 160 digits, including room for the coefficient.
-        digits = mp.nstr(1 / (2 * mp.pi), 6301)[2:6302]
+        digits = mp.nstr(1 / (2 * mp.pi), 33001)[2:33002]
         yield "/// Fractional digits of the reciprocal of a full turn."
-        yield 'pub(super) const TURNS: &[u8; 6300] = b"\\'
+        yield 'pub(super) const TURNS: &[u8; 33000] = b"\\'
         for start in range(0, len(digits), 90):
             yield digits[start : start + 90] + "\\"
         yield '";'
 
 
-lines = list(constants(6400))
-assert lines == list(constants(6600))
+lines = list(constants(33100))
+assert lines == list(constants(33300))
 Path("src/elementary/constants.rs").write_text("\n".join(lines) + "\n")

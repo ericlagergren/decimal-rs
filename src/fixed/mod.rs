@@ -1,6 +1,7 @@
 //! Fixed-point decimal types.
 //!
-//! The const parameter `S` counts decimal places. A signed
+//! The const parameter `S` counts decimal places. Negative values round to
+//! multiples of powers of ten, so `Fixed64<-3>` stores thousands. A signed
 //! coefficient `n` represents `n × 10^(-S)`. Addition and
 //! subtraction check the result at that scale. Multiplication
 //! and division take an explicit [`Rounding`] mode.
@@ -36,9 +37,11 @@ use crate::{
 use crate::{Decimal, Small};
 
 mod dotnet;
+mod scaled;
 
 #[doc(inline)]
 pub use dotnet::DotNetDecimal;
+pub use scaled::{Scaled96, Scaled128};
 
 /// The magnitude of i128::MIN cannot be cast to a positive
 /// i128. Recognize it before checking the positive range.
@@ -48,6 +51,17 @@ pub(crate) fn signed(n: u128, neg: bool) -> Result<i128, ConversionError> {
     }
     let v = i128::try_from(n).map_err(|_| ConversionError::Range)?;
     Ok(if neg { -v } else { v })
+}
+
+/// Shift the quantum before using the common integer rounding kernel.
+/// Saturation only affects exponents already outside the meaningful range.
+pub(super) fn at_scale(
+    mut v: Value,
+    scale: i32,
+    mode: Option<Rounding>,
+) -> Result<u128, ConversionError> {
+    v.e = v.e.saturating_add(i64::from(scale));
+    v.scaled(0, mode)
 }
 
 /// Divide compact magnitudes and report zero divisors or rounding overflow.
@@ -61,7 +75,7 @@ fn quick(a: u128, b: u128, neg: bool, mode: Rounding) -> Result<u128, Conversion
 
 #[cfg(feature = "alloc")]
 /// Convert the magnitude to a scaled integer, optionally allowing rounding.
-fn rescale(x: &Decimal, scale: u8, r: Option<Rounding>) -> Result<u128, ConversionError> {
+fn rescale(x: &Decimal, scale: i32, r: Option<Rounding>) -> Result<u128, ConversionError> {
     if !x.is_finite() {
         return Err(ConversionError::NonFinite);
     }
@@ -91,10 +105,15 @@ fn rescale(x: &Decimal, scale: u8, r: Option<Rounding>) -> Result<u128, Conversi
     q.checked_add(u128::from(inc)).ok_or(ConversionError::Range)
 }
 
+/// Signed 32-bit integer in units of 10^(-S).
+#[repr(transparent)]
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
+pub struct Fixed32<const S: i16>(i32);
+
 /// Signed 64-bit integer in units of 10^(-S).
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
-pub struct Fixed64<const S: u8>(i64);
+pub struct Fixed64<const S: i16>(i64);
 
 /// A signed 96-bit integer in units of `10^(-S)`.
 ///
@@ -103,19 +122,41 @@ pub struct Fixed64<const S: u8>(i64);
 /// [`Self::raw`] sign-extends the value to an `i128`.
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
-pub struct Fixed96<const S: u8>([u32; 3]);
+pub struct Fixed96<const S: i16>([u32; 3]);
 
 /// Signed 128-bit integer in units of 10^(-S).
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
-pub struct Fixed128<const S: u8>(i128);
+pub struct Fixed128<const S: i16>(i128);
 const _: () = {
+    assert!(size_of::<Fixed32<0>>() == 4);
     assert!(size_of::<Fixed64<0>>() == 8);
     assert!(size_of::<Fixed96<0>>() == 12);
     assert!(size_of::<Fixed128<0>>() == 16);
 };
 
-impl<const S: u8> Fixed64<S> {
+impl<const S: i16> Fixed32<S> {
+    /// Constructs from a scaled integer, without rounding.
+    pub const fn from_raw(x: i32) -> Self {
+        Self(x)
+    }
+
+    /// Scaled signed coefficient.
+    pub const fn raw(self) -> i32 {
+        self.0
+    }
+
+    /// Check the coefficient against the signed 32-bit range.
+    const fn narrow(v: i128) -> Result<Self, ConversionError> {
+        if v < i32::MIN as i128 || v > i32::MAX as i128 {
+            Err(ConversionError::Range)
+        } else {
+            Ok(Self(v as i32))
+        }
+    }
+}
+
+impl<const S: i16> Fixed64<S> {
     /// Constructs from a scaled integer, without rounding.
     pub const fn from_raw(x: i64) -> Self {
         Self(x)
@@ -136,7 +177,7 @@ impl<const S: u8> Fixed64<S> {
     }
 }
 
-impl<const S: u8> Fixed96<S> {
+impl<const S: i16> Fixed96<S> {
     /// Constructs from a scaled integer, checking the signed 96-bit range.
     ///
     /// # Errors
@@ -165,7 +206,7 @@ impl<const S: u8> Fixed96<S> {
     }
 }
 
-impl<const S: u8> Fixed128<S> {
+impl<const S: i16> Fixed128<S> {
     /// Constructs from a scaled integer, without rounding.
     pub const fn from_raw(x: i128) -> Self {
         Self(x)
@@ -182,12 +223,12 @@ impl<const S: u8> Fixed128<S> {
     }
 }
 
-/// Define the arithmetic common to all three fixed scales.
+/// Define the arithmetic common to signed fixed scales.
 macro_rules! fixed {
     ($name:ident) => {
-        impl<const S: u8> $name<S> {
-            /// Number of places after the decimal point.
-            pub const SCALE: u8 = S;
+        impl<const S: i16> $name<S> {
+            /// Signed decimal scale. Negative scales count places left of the point.
+            pub const SCALE: i16 = S;
 
             /// Expand the signed coefficient and its compile-time quantum.
             pub(crate) const fn fields(self) -> Decoded {
@@ -197,7 +238,7 @@ macro_rules! fixed {
 
             /// Narrow a bounded result directly to the destination scale.
             pub(crate) fn fit(v: Value, r: Option<Rounding>) -> Result<Self, ConversionError> {
-                Self::narrow(signed(v.scaled(S, r)?, v.neg)?)
+                Self::narrow(signed(at_scale(v, i32::from(S), r)?, v.neg)?)
             }
 
             #[cfg(feature = "alloc")]
@@ -208,7 +249,7 @@ macro_rules! fixed {
             /// Rejects nonfinite inputs and coefficients that exceed the
             /// signed range after rounding.
             pub fn round_from(x: &Decimal, mode: Rounding) -> Result<Self, ConversionError> {
-                Self::narrow(signed(rescale(x, S, Some(mode))?, x.neg)?)
+                Self::narrow(signed(rescale(x, i32::from(S), Some(mode))?, x.neg)?)
             }
 
             /// Reverses the sign, checking the asymmetric signed range.
@@ -260,11 +301,14 @@ macro_rules! fixed {
             pub fn checked_mul(self, rhs: Self, r: Rounding) -> Result<Self, ConversionError> {
                 let (a, b) = (i128::from(self.raw()), i128::from(rhs.raw()));
                 let neg = (a < 0) ^ (b < 0);
+                if S < 0 {
+                    return Self::fit(Value::product(self.fields(), rhs.fields()), Some(r));
+                }
                 // The product has scale 2S. Divide by 10^S to
                 // restore scale S, keeping the full remainder.
                 if let (Some(m), Some(d)) = (
                     a.unsigned_abs().checked_mul(b.unsigned_abs()),
-                    10u128.checked_pow(u32::from(S)),
+                    10u128.checked_pow(S as u32),
                 ) {
                     return Self::narrow(signed(quick(m, d, neg, r)?, neg)?);
                 }
@@ -281,10 +325,20 @@ macro_rules! fixed {
             pub fn checked_div(self, rhs: Self, r: Rounding) -> Result<Self, ConversionError> {
                 let (a, b) = (i128::from(self.raw()), i128::from(rhs.raw()));
                 let neg = (a < 0) ^ (b < 0);
+                if S < 0 {
+                    if b == 0 {
+                        return Err(ConversionError::DivisionByZero);
+                    }
+                    if a == 0 {
+                        return Self::narrow(0);
+                    }
+                    // Keep a guard digit even for a full-width quotient.
+                    return Self::fit(Value::quotient(self.fields(), rhs.fields(), 39), Some(r));
+                }
                 // The input scales cancel. Shift the numerator
                 // before dividing so the quotient has scale S.
                 if let Some(m) = 10u128
-                    .checked_pow(u32::from(S))
+                    .checked_pow(S as u32)
                     .and_then(|u| a.unsigned_abs().checked_mul(u))
                 {
                     return Self::narrow(signed(quick(m, b.unsigned_abs(), neg, r)?, neg)?);
@@ -301,7 +355,7 @@ macro_rules! fixed {
                     return Err(ConversionError::Range);
                 }
                 let d = b.unsigned_abs();
-                let m = Wide::from(a.unsigned_abs()) * ten(usize::from(S));
+                let m = Wide::from(a.unsigned_abs()) * ten(S as usize);
                 let (q, rem) = m.div_rem(Wide::from(d));
                 let q = u128::try_from(q).map_err(|_| ConversionError::Range)?;
                 let z = crate::midpoint::round_parts(q, rem.wrapping_to(), d, neg, r)
@@ -327,22 +381,22 @@ macro_rules! fixed {
         }
 
         #[cfg(feature = "alloc")]
-        impl<const S: u8> From<$name<S>> for Decimal {
+        impl<const S: i16> From<$name<S>> for Decimal {
             fn from(x: $name<S>) -> Self {
                 Decimal::new(i128::from(x.raw()), i32::from(S))
             }
         }
 
         #[cfg(feature = "alloc")]
-        impl<const S: u8> TryFrom<&Decimal> for $name<S> {
+        impl<const S: i16> TryFrom<&Decimal> for $name<S> {
             type Error = ConversionError;
 
             fn try_from(x: &Decimal) -> Result<Self, ConversionError> {
-                Self::narrow(signed(rescale(x, S, None)?, x.neg)?)
+                Self::narrow(signed(rescale(x, i32::from(S), None)?, x.neg)?)
             }
         }
 
-        impl<const S: u8> FromStr for $name<S> {
+        impl<const S: i16> FromStr for $name<S> {
             type Err = ConversionError;
 
             fn from_str(s: &str) -> Result<Self, ConversionError> {
@@ -354,19 +408,19 @@ macro_rules! fixed {
             }
         }
 
-        impl<const S: u8> fmt::Display for $name<S> {
+        impl<const S: i16> fmt::Display for $name<S> {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 literal::display(self.fields(), f, true)
             }
         }
 
-        impl<const S: u8> PartialOrd for $name<S> {
+        impl<const S: i16> PartialOrd for $name<S> {
             fn partial_cmp(&self, b: &Self) -> Option<Ordering> {
                 Some(self.cmp(b))
             }
         }
 
-        impl<const S: u8> Ord for $name<S> {
+        impl<const S: i16> Ord for $name<S> {
             fn cmp(&self, b: &Self) -> Ordering {
                 self.raw().cmp(&b.raw())
             }
@@ -374,6 +428,7 @@ macro_rules! fixed {
     };
 }
 
+fixed!(Fixed32);
 fixed!(Fixed64);
 fixed!(Fixed96);
 fixed!(Fixed128);

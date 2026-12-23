@@ -1,15 +1,11 @@
-//! Exact coefficient reduction for normal interchange results.
-//!
-//! For M < d·10^p, d = 10^k, let a = floor(log2(d)), n = M >> a
-//! and c = floor(2^(w+a)/d). Compute q = (n*c) >> w. Both truncations
-//! round down. Before flooring n*c / 2^w the error is bounded by
-//! 2^a/d + n/2^w < 2^a/d + 2·10^p/2^w < 1 (checked below).
-//! Thus q is exact or one low and the residual is less than 2d. Only
-//! the low word of M - q*d is needed to correct both q and the remainder.
+//! Exact reduction of aligned sums, products and quotients.
 
 use ruint::aliases::U256;
 
-use super::encoding::{Decoded as Word, Format};
+use super::{
+    encoding::{Decoded as Word, Format},
+    reciprocal::{Reciprocal, power, split},
+};
 use crate::{Rounding, Status, midpoint::round_parts};
 
 /// Exact product, including the high half.
@@ -23,90 +19,6 @@ const fn widening_mul(a: u128, b: u128) -> U256 {
     let mid2 = al * bh + (mid1 & LOW);
     let hi = ah * bh + (mid1 >> 64) + (mid2 >> 64);
     U256::from_limbs([ll as u64, mid2 as u64, hi as u64, (hi >> 64) as u64])
-}
-
-/// Precomputed parameters for division by a decimal power.
-#[derive(Clone, Copy)]
-struct Reciprocal {
-    /// 10^k.
-    divisor: u128,
-    /// Floor of the binary logarithm of the divisor.
-    shift: usize,
-    /// Floor of 2^(128+shift) / divisor. The high half gives the 64-bit multiplier.
-    multiplier: u128,
-}
-
-/// Long division at compile time. The remainder stays below 10^34.
-const fn reciprocal(k: u32) -> Reciprocal {
-    let divisor = 10u128.pow(k);
-    let shift = divisor.ilog2() as usize;
-    let mut rem = 1u128 << shift;
-    let mut multiplier = 0u128;
-    let mut i = 0;
-    while i < 128 {
-        rem *= 2;
-        multiplier <<= 1;
-        if rem >= divisor {
-            rem -= divisor;
-            multiplier += 1;
-        }
-        i += 1;
-    }
-    // Bound the first error term by 499/500 for every supported cut.
-    assert!((1u128 << shift) * 500 <= divisor * 499);
-    Reciprocal {
-        divisor,
-        shift,
-        multiplier,
-    }
-}
-
-/// A zero cut is exact and never uses a reciprocal. Keep its divisor
-/// available for the digit count comparison at 10^34.
-#[expect(
-    clippy::indexing_slicing,
-    reason = "table initialization is checked during const evaluation"
-)]
-const POWERS: [Reciprocal; 35] = {
-    // The second error term is below 1/500 in both word sizes.
-    assert!(2 * 10u64.pow(16) * 500 < u64::MAX);
-    assert!(2 * 10u128.pow(34) * 500 < u128::MAX);
-    let mut t = [Reciprocal {
-        divisor: 1,
-        shift: 0,
-        multiplier: 0,
-    }; 35];
-    let mut k = 1;
-    while k <= 34 {
-        t[k] = reciprocal(k as u32);
-        k += 1;
-    }
-    t
-};
-
-/// All product cuts and input precisions are in 0..=34.
-#[inline]
-#[expect(
-    clippy::indexing_slicing,
-    reason = "a product has at most twice the format precision"
-)]
-const fn power(k: usize) -> Reciprocal {
-    POWERS[k]
-}
-
-/// Split off k digits, 1 <= k <= 18, with a quotient below 10^16.
-/// Both the shifted dividend and the residual fit in 64 bits.
-#[inline]
-pub(super) const fn split(m: u128, k: usize) -> (u64, u64) {
-    let Reciprocal {
-        divisor,
-        shift,
-        multiplier,
-    } = power(k);
-    let d = divisor as u64;
-    let q = (((m >> shift) * (multiplier >> 64)) >> 64) as u64;
-    let r = (m as u64).wrapping_sub(q.wrapping_mul(d));
-    if r >= d { (q + 1, r - d) } else { (q, r) }
 }
 
 /// Split off k digits, 1 <= k <= 34, with a quotient below 10^34.
@@ -126,6 +38,50 @@ fn split_wide(m: U256, k: usize) -> (u128, u128) {
         (q + 1, r - divisor)
     } else {
         (q, r)
+    }
+}
+
+impl Format {
+    /// Scale two nonzero finite decimal128 coefficients to produce 34
+    /// quotient digits. If their digit counts are A and B, start with
+    /// k = 33+B-A. The dividend has 33+B digits and needs at most one
+    /// further decimal shift. Splitting k at 34 keeps both factors in
+    /// u128 and the final dividend below 10^68.
+    #[inline]
+    pub(super) fn divide128(self, a: Word, b: Word, mode: Rounding) -> Option<(Word, Status)> {
+        let mut k = (33 + b.coeff.ilog10() - a.coeff.ilog10()) as usize;
+        let mut m = widening_mul(
+            a.coeff * power(k.saturating_sub(34)).divisor,
+            power(k.min(34)).divisor,
+        );
+        if m < widening_mul(b.coeff, 10u128.pow(33)) {
+            m *= U256::from(10);
+            k += 1;
+        }
+        let (mut q, rem) = if m.bit_len() <= 128 {
+            let v = m.wrapping_to::<u128>();
+            (v / b.coeff, v % b.coeff)
+        } else {
+            let (q, rem) = m.div_rem(U256::from(b.coeff));
+            (q.wrapping_to::<u128>(), rem.wrapping_to::<u128>())
+        };
+        let neg = a.neg ^ b.neg;
+        let preferred = a.exp - b.exp;
+        if rem == 0 {
+            // The quotient has at most 33 trailing zeros. Keep any
+            // zeros already present at the preferred exponent.
+            for step in [32, 16, 8, 4, 2, 1] {
+                let d = power(step).divisor;
+                if k >= step && q.is_multiple_of(d) {
+                    q /= d;
+                    k -= step;
+                }
+            }
+            let e = preferred - k as i64;
+            return (e >= 1 - self.emax && e <= self.etop())
+                .then_some((Word::finite(neg, q, e), Status::EMPTY));
+        }
+        self.round_reduced(neg, preferred - k as i64, q, rem, b.coeff, mode)
     }
 }
 
@@ -216,6 +172,48 @@ impl Format {
             power(k).divisor,
             mode,
         )
+    }
+}
+
+/// Exponent gaps through 38 can fit in a single u128.
+#[inline]
+pub(super) const fn align_power(k: usize) -> u128 {
+    if k <= 34 {
+        power(k).divisor
+    } else {
+        10u128.pow(k as u32)
+    }
+}
+
+impl Format {
+    /// Reduce a nonzero aligned sum with more than p digits. Most
+    /// carries cost one division by ten. Longer alignments can use
+    /// the same reciprocal as products when the residual fits in u64.
+    #[inline]
+    pub(super) fn reduce_sum(
+        self,
+        neg: bool,
+        m: u128,
+        e: i64,
+        mode: Rounding,
+    ) -> Option<(Word, Status)> {
+        let (q, rem, d, k) = if m < 10 * power(self.p).divisor {
+            (m / 10, m % 10, 10, 1)
+        } else {
+            let k = m.ilog10() as usize + 1 - self.p;
+            if self.p <= 16 {
+                if k > 18 {
+                    return None;
+                }
+                let (q, rem) = split(m, k);
+                (u128::from(q), u128::from(rem), power(k).divisor, k)
+            } else {
+                // A u128 holds at most 39 decimal digits, so k <= 5.
+                let d = power(k).divisor;
+                (m / d, m % d, d, k)
+            }
+        };
+        self.round_reduced(neg, e + k as i64, q, rem, d, mode)
     }
 }
 

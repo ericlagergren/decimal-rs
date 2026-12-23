@@ -30,6 +30,8 @@ pub(crate) enum Output {
     Finite(Value),
     /// NaN or infinity.
     Special(Decoded),
+    /// Insufficient reduction digits for a runtime scale.
+    Range,
 }
 
 /// Decimal places in the fixed-point workspace. Integer products of
@@ -75,7 +77,7 @@ fn ten(n: i64) -> Int {
     Int::from(10).pow(Int::from(n))
 }
 
-/// Scale a magnitude whose adjusted exponent is at most 45.
+/// Scale a magnitude whose adjusted exponent is at most 50.
 fn scaled(m: Int, e: i64) -> Int {
     let k = PLACES + e;
     if k >= 0 {
@@ -125,14 +127,18 @@ const fn extreme(neg: bool, tiny: bool) -> Output {
     Output::Finite(Value::new(
         neg,
         Wide::ONE,
-        if tiny { -20000 } else { 20000 },
+        if tiny {
+            -10_000_000_000
+        } else {
+            10_000_000_000
+        },
     ))
 }
 
 /// Reduce modulo ln(10), sum exp(r/256), and undo the eight halvings.
 /// Only the decade is adjusted for large arguments.
 fn exponential(neg: bool, inverse: bool, x: Int) -> Output {
-    if x > ONE * Int::from(20000) {
+    if x > ONE * Int::from(6_000_000_000u64) {
         return extreme(neg, inverse);
     }
     let (q, r) = x.div_rem(LN10);
@@ -235,7 +241,7 @@ pub(crate) fn pow(x: Decoded, y: Decoded) -> Output {
         return Output::Finite(x.wide().sqrt(40));
     }
     // A non-unit operand differs from one by at least 10^-39.
-    if y.wide().adjusted() > 45 {
+    if y.wide().adjusted() > 50 {
         return extreme(neg, order.is_lt() ^ y.neg);
     }
     let (negative, log) = logarithm(x, false);
@@ -269,6 +275,10 @@ fn trig(op: Trig, x: Decoded) -> Output {
     }
     if x.kind == Kind::Infinite {
         return INVALID;
+    }
+    // A runtime scale can exceed the stored range reduction digits.
+    if x.coeff != 0 && x.exp > TURNS.len() as i64 - 160 {
+        return Output::Range;
     }
     if x.coeff == 0 || x.wide().adjusted() < -45 {
         return if op == Trig::Cos {
@@ -483,7 +493,7 @@ pub(crate) fn exp(x: Decoded) -> Output {
     if x.coeff == 0 {
         return integer(false, 1);
     }
-    if x.wide().adjusted() > 4 {
+    if x.wide().adjusted() > 9 {
         return extreme(false, x.neg);
     }
     exponential(false, x.neg, scaled(Int::from(x.coeff), x.exp))

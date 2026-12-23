@@ -7,7 +7,7 @@ use alloc::borrow::Cow;
 use crate::{Context, Decimal};
 use crate::{
     ConversionError, Decimal32, Decimal64, Decimal128, DotNetDecimal, Dpd32, Dpd64, Dpd128,
-    Fixed64, Fixed96, Fixed128, Kind, Rounding,
+    Fixed32, Fixed64, Fixed96, Fixed128, Kind, Rounding, Scaled96, Scaled128,
     bounded::Value,
     elementary::{self, Output},
     interchange::Decoded,
@@ -352,6 +352,7 @@ macro_rules! interchange {
             /// Round a bounded result or preserve the diagnostic payload.
             fn finish_math(z: Output) -> Result<Self, ConversionError> {
                 match z {
+                    Output::Range => Err(ConversionError::Range),
                     Output::Finite(v) => Ok(Self::rounded(v)),
                     Output::Special(s) => Self::exact(s),
                 }
@@ -414,7 +415,7 @@ interchange!(Dpd128);
 /// a fixed product must be rounded directly to the requested scale.
 macro_rules! fixed {
     ($t:ident $(<$scale:ident>)?, $neg:expr $(, $round:expr)?) => {
-        impl$(<const $scale: u8>)? DecimalOperand for $t$(<$scale>)? {
+        impl$(<const $scale: i16>)? DecimalOperand for $t$(<$scale>)? {
             fn bounded(&self) -> Option<Decoded> {
                 Some(self.fields())
             }
@@ -425,17 +426,18 @@ macro_rules! fixed {
             }
         }
 
-        impl$(<const $scale: u8>)? $t$(<$scale>)? {
+        impl$(<const $scale: i16>)? $t$(<$scale>)? {
             /// Apply the destination scale once and reject special values.
             fn finish_math(z: Output) -> Result<Self, ConversionError> {
                 match z {
+                    Output::Range => Err(ConversionError::Range),
                     Output::Finite(v) => Self::fit(v, Some(Rounding::HalfEven)),
                     Output::Special(_) => Err(ConversionError::NonFinite),
                 }
             }
         }
 
-        impl$(<const $scale: u8>)? DecimalMath for $t$(<$scale>)? {
+        impl$(<const $scale: i16>)? DecimalMath for $t$(<$scale>)? {
             math!(bounded);
 
             fn try_sqrt(&self) -> Result<Self, ConversionError> {
@@ -492,7 +494,10 @@ macro_rules! fixed {
     };
 }
 
+fixed!(Fixed32<S>, Self::checked_neg, Rounding::HalfEven);
 fixed!(Fixed64<S>, Self::checked_neg, Rounding::HalfEven);
 fixed!(Fixed96<S>, Self::checked_neg, Rounding::HalfEven);
 fixed!(Fixed128<S>, Self::checked_neg, Rounding::HalfEven);
+fixed!(Scaled96, Self::checked_neg, Rounding::HalfEven);
+fixed!(Scaled128, Self::checked_neg, Rounding::HalfEven);
 fixed!(DotNetDecimal, |v: Self| Ok(-v));
