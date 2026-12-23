@@ -2,15 +2,14 @@
 
 ## Cargo features
 
-The default build uses `core` and fixed-size integer storage. The two opt-ins
-`alloc` and `std` are independent.
+The default build uses `core` and fixed-size integer storage. Enabling
+`std` also enables `alloc`. Enabling `alloc` alone keeps the crate `no_std`.
 
 | Features | Available API |
 |---|---|
 | None | All twenty-one fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
-| `std` | Same numeric types with standard library support |
+| `std` | All of `alloc` plus standard library support in the crate and its arbitrary-precision dependencies |
 | `alloc` | Adds `Decimal`, `Context`, arbitrary-precision conversions and series, and adaptive decimal256 exact reductions. Works with `no_std` |
-| `alloc, std` | Also enables standard library support in the arbitrary-precision integer dependencies |
 | `alloc, serde` | String serialization for all twenty-two numeric types |
 | `serde` without `alloc` | String serialization for all twenty-one fixed-width numeric types |
 | `large-dpd-tables` | Use 8 KiB of additional read-only lookup tables when decoding DPD64, DPD96 and DPD128 |

@@ -56,9 +56,9 @@ include the inline sizes for builds without an allocator.
 decimal = { git = "https://github.com/ericlagergren/decimal-rs" }
 ```
 
-The features are independent. Add `features = ["alloc"]` to use the examples
-that mention `Decimal` or `Context`. Use `serde` for string serialization
-of any numeric type. Enable `std` to use the standard library. The optional
+Enable `alloc` to use `Decimal` and `Context` in a `no_std` build with an
+allocator. Enable `std` for the standard library and everything in `alloc`.
+Use `serde` for string serialization of any numeric type. The optional
 `num-traits` feature supplies floating identities and fused multiply-add,
 plus bounds for each fixed-width format.
 Cargo combines features across dependencies. Check `cargo tree -e features`
