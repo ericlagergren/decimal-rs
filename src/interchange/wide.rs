@@ -271,16 +271,8 @@ impl Fields {
         })
     }
     /// Orders all representations, including signed zeros and NaN diagnostics.
-    pub(crate) fn total_cmp(self, b: Self) -> Ordering {
-        if self.neg != b.neg {
-            return b.neg.cmp(&self.neg);
-        }
-        let c = match (self.kind >= Kind::Quiet, b.kind >= Kind::Quiet) {
-            (true, true) => b.kind.cmp(&self.kind).then(self.coeff.cmp(&b.coeff)),
-            (false, false) => self.magnitude(b).then(self.exp.cmp(&b.exp)),
-            (x, y) => x.cmp(&y),
-        };
-        if self.neg { c.reverse() } else { c }
+    pub(crate) const fn total_cmp(self, b: Self) -> Ordering {
+        crate::order::compare(self.wide(), self.kind, b.wide(), b.kind, true)
     }
 
     /// Numerical order collapses zeros and ignores different quantum exponents.
@@ -573,53 +565,56 @@ impl Format256 {
     }
 
     /// At a power of ten the predecessor can have an extra fractional place.
-    pub(super) fn next(self, x: Fields, down: bool) -> Fields {
-        if x.kind >= Kind::Quiet {
+    pub(super) const fn next(self, x: Fields, down: bool) -> Fields {
+        if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
             return Fields {
                 kind: Kind::Quiet,
                 ..x
             };
         }
-        let limit = ten(70);
-        if x.kind == Kind::Infinite {
+        let limit = POWERS[70];
+        if matches!(x.kind, Kind::Infinite) {
             return if x.neg == down {
                 x
             } else {
-                Fields::new(x.neg, U::from(limit - Wide::ONE), self.etop())
+                Fields::new(x.neg, Fields::MAX, self.etop())
             };
         }
-        if x.coeff.is_zero() {
+        if x.coeff.bit_len() == 0 {
             return Fields::finite(down, 1, self.etiny());
         }
-        let shift = (70 - digits(x.wide().m)).min(x.exp - self.etiny());
+        let room = 70 - digits(x.wide().m);
+        let available = x.exp - self.etiny();
+        let shift = if room < available { room } else { available };
         let mut e = x.exp - shift;
-        let mut m = x.wide().m * ten(shift as usize);
+        let mut m = scale_256(x.wide().m, shift as u32);
         if x.neg == down {
             m = m.wrapping_add(Wide::ONE);
-            if m == limit {
+            if m.const_eq(&limit) {
                 if e == self.etop() {
                     return Fields::special(x.neg, Kind::Infinite);
                 }
-                m /= Wide::from(10);
+                m = POWERS[69];
                 e += 1;
             }
-        } else if m == ten(69) && e > self.etiny() {
-            m = limit - Wide::ONE;
+        } else if m.const_eq(&POWERS[69]) && e > self.etiny() {
+            m = limit.wrapping_sub(Wide::ONE);
             e -= 1;
         } else {
-            m -= Wide::ONE;
+            m = m.wrapping_sub(Wide::ONE);
         }
-        Fields::new(x.neg, U::from(m), e)
+        let [a, b, c, d, ..] = m.into_limbs();
+        Fields::new(x.neg, U::from_limbs([a, b, c, d]), e)
     }
 
     /// Equal numbers retain the source quantum and take the target sign.
-    pub(super) fn toward(self, x: Fields, y: Fields) -> Fields {
+    pub(super) const fn toward(self, x: Fields, y: Fields) -> Fields {
         if let Some((z, _)) = nan(&[x, y]) {
             return z;
         }
-        match x.compare(y) {
-            Some(Ordering::Equal) => Fields { neg: y.neg, ..x },
-            order => self.next(x, order == Some(Ordering::Greater)),
+        match crate::order::compare(x.wide(), x.kind, y.wide(), y.kind, false) {
+            Ordering::Equal => Fields { neg: y.neg, ..x },
+            order => self.next(x, matches!(order, Ordering::Greater)),
         }
     }
 }

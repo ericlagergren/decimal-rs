@@ -605,15 +605,15 @@ impl Format {
     }
 
     /// At a power of ten the predecessor can have an extra fractional place.
-    pub(super) fn next(self, x: Word, down: bool) -> Word {
-        if x.kind >= Kind::Quiet {
+    pub(super) const fn next(self, x: Word, down: bool) -> Word {
+        if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
             return Word {
                 kind: Kind::Quiet,
                 ..x
             };
         }
         let limit = 10u128.pow(self.p as u32);
-        if x.kind == Kind::Infinite {
+        if matches!(x.kind, Kind::Infinite) {
             return if x.neg == down {
                 x
             } else {
@@ -623,7 +623,9 @@ impl Format {
         if x.coeff == 0 {
             return Word::finite(down, 1, self.etiny());
         }
-        let shift = (self.p as i64 - 1 - i64::from(x.coeff.ilog10())).min(x.exp - self.etiny());
+        let room = self.p as i64 - 1 - x.coeff.ilog10() as i64;
+        let available = x.exp - self.etiny();
+        let shift = if room < available { room } else { available };
         let mut e = x.exp - shift;
         let mut m = x.coeff * 10u128.pow(shift as u32);
         if x.neg == down {
@@ -645,13 +647,13 @@ impl Format {
     }
 
     /// Equal numbers retain the source quantum and take the target sign.
-    pub(super) fn toward(self, x: Word, y: Word) -> Word {
+    pub(super) const fn toward(self, x: Word, y: Word) -> Word {
         if let Some((z, _)) = nan(&[x, y]) {
             return z;
         }
-        match x.compare(y) {
-            Some(Ordering::Equal) => Word { neg: y.neg, ..x },
-            order => self.next(x, order == Some(Ordering::Greater)),
+        match crate::order::compare(x.wide(), x.kind, y.wide(), y.kind, false) {
+            Ordering::Equal => Word { neg: y.neg, ..x },
+            order => self.next(x, matches!(order, Ordering::Greater)),
         }
     }
 }

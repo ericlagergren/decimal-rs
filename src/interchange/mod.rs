@@ -85,8 +85,13 @@ macro_rules! numeric {
     ($name:ident,$storage:ident,$fields:ident,$p:literal,$ctx:ident) => {
         impl $name {
             /// Compares representations using the decimal total order.
-            pub fn total_cmp(&self, b: &Self) -> Ordering {
+            pub const fn total_cmp(&self, b: &Self) -> Ordering {
                 self.fields().total_cmp(b.fields())
+            }
+
+            /// Order representations ignoring their signs.
+            pub const fn total_cmp_abs(&self, b: &Self) -> Ordering {
+                self.abs().total_cmp(&b.abs())
             }
 
             /// Fused multiply-add, rounded once to nearest with ties to even.
@@ -642,17 +647,17 @@ macro_rules! numeric {
             }
 
             /// Adjacent number toward positive infinity.
-            pub fn next_up(self) -> Self {
+            pub const fn next_up(self) -> Self {
                 Self::encode(Self::FORMAT.next(self.fields(), false))
             }
 
             /// Adjacent number toward negative infinity.
-            pub fn next_down(self) -> Self {
+            pub const fn next_down(self) -> Self {
                 Self::encode(Self::FORMAT.next(self.fields(), true))
             }
 
             /// Adjacent number toward the target.
-            pub fn next_toward(self, target: Self) -> Self {
+            pub const fn next_toward(self, target: Self) -> Self {
                 Self::encode(Self::FORMAT.toward(self.fields(), target.fields()))
             }
         }

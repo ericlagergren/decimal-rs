@@ -264,5 +264,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "9.876543210987654321098765432109876",
         "1.234567890123456789012345678901234"
     );
+    let (x, y) = ("1.00".parse::<Bid128>()?, Bid128::ONE);
+    let (p, q) = ("1.00".parse::<Dpd128>()?, Dpd128::ONE);
+    let bid = || black_box(x).total_cmp(&black_box(y));
+    let dpd = || black_box(p).total_cmp(&black_box(q));
+    assert_eq!(bid(), dpd());
+    paired("128,quantum,total_cmp", bid, dpd);
+    let bid = || black_box(x).next_toward(black_box(Bid128::ZERO));
+    let dpd = || black_box(p).next_toward(black_box(Dpd128::ZERO));
+    assert_eq!(bid().to_bits(), dpd().to_bid_bits());
+    paired("128,decade,next_toward", bid, dpd);
     Ok(())
 }

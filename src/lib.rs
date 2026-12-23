@@ -66,6 +66,7 @@ mod math;
 mod midpoint;
 mod number;
 mod operators;
+mod order;
 #[cfg(feature = "serde")]
 mod serialization;
 #[cfg(feature = "serde")]

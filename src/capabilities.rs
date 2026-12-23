@@ -859,10 +859,12 @@ macro_rules! wide_fixed {
             }
 
             fn total_cmp(&self, other: &Self) -> Ordering {
+                if self.fields().e != other.fields().e { return self.total_cmp(other); }
                 self.cmp(other)
             }
 
             fn total_cmp_abs(&self, other: &Self) -> Ordering {
+                if self.fields().e != other.fields().e { return self.total_cmp_abs(other); }
                 self.cmp_abs(*other)
             }
         }
