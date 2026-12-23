@@ -88,6 +88,16 @@ macro_rules! width {
             assert_eq!(bid()?.to_bid_bits(), dpd()?.to_bid_bits());
             paired(&format!("{bits},{case},sin"), bid, dpd);
         }
+
+        // DPD 0x3ff and 0x0ff both represent 999. Repair only the first.
+        for (case, tail) in [("canonical", 0x0ff), ("redundant", 0x3ff)] {
+            let d = <$dpd>::from_bits(<$dpd>::ZERO.to_bits() | tail);
+            let b = <$bid>::from_dpd_bits(d.to_bits());
+            let bid = || black_box(b).canonical();
+            let dpd = || black_box(d).canonical();
+            assert_eq!(dpd().to_bits(), bid().to_dpd_bits());
+            paired(&format!("{bits},{case},canonicalize"), bid, dpd);
+        }
     }};
 }
 
