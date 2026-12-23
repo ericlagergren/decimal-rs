@@ -13,6 +13,7 @@ use crate::{ConversionError, Kind, ParseError, Rounding, Status, literal};
 mod arithmetic;
 mod coefficient;
 mod encoding;
+mod reciprocal;
 mod rounding;
 
 /// Define the numeric API once for both coefficient encodings.

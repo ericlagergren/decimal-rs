@@ -14,6 +14,8 @@ mod cut;
 mod dpd;
 #[path = "../src/interchange/encoding.rs"]
 mod encoding;
+#[path = "../src/interchange/reciprocal.rs"]
+mod reciprocal;
 #[path = "../src/interchange/rounding.rs"]
 mod rounding;
 #[path = "../src/status.rs"]
