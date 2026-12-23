@@ -226,6 +226,12 @@ pub extern "C" fn exercise_decimals() {
             let _ = black_box(codec.read(black_box(bytes)));
         }
     }
+    {
+        let mut buf = [0; 42];
+        if let Ok(bytes) = decimal::write_cbor_decimal(black_box(&Scaled256::MIN), &mut buf) {
+            let _ = black_box(decimal::read_cbor_decimal(black_box(bytes)));
+        }
+    }
     exercise::<Scaled96>();
     exercise::<Scaled128>();
     exercise::<Compact64>();

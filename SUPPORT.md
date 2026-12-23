@@ -348,3 +348,11 @@ byte arrays and minimally encoded variable-length byte arrays. Supply
 the payload without a length prefix or page metadata. Precision is
 limited to 76 digits and physical width to 32 bytes. Scale must be
 between zero and precision. All conversions are exact.
+
+### CBOR decimal fractions
+
+`write_cbor_decimal` encodes a finite operand as tag 4 with a preferred
+integer or bignum mantissa. A 42-byte buffer suffices. `read_cbor_decimal`
+accepts a single definite-length item with an exponent representable as
+a signed i32 scale and a signed 256-bit coefficient. Indefinite arrays
+and strings, wider bignums, special values and trailing items are rejected.

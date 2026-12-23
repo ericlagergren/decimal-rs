@@ -49,6 +49,8 @@ use crate::{Decimal, Small};
 
 mod arrow;
 pub use arrow::{ArrowDecimal, ByteOrder};
+mod cbor;
+pub use cbor::{read_cbor_decimal, write_cbor_decimal};
 mod dotnet;
 mod mixed;
 mod numeric;

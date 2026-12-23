@@ -100,7 +100,7 @@ pub use expression::Expression;
 pub use fixed::{
     ArrowDecimal, ByteOrder, Compact64, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128,
     Fixed256, Numeric, ParquetDecimal, ParquetStorage, PostgresNumeric, Scaled96, Scaled128,
-    Scaled256,
+    Scaled256, read_cbor_decimal, write_cbor_decimal,
 };
 pub use fused::DecimalFused;
 pub use inspect::{DecimalInspect, Digits};
