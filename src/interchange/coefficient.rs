@@ -129,6 +129,50 @@ fn split_wide(m: U256, k: usize) -> (u128, u128) {
     }
 }
 
+impl Format {
+    /// Scale two nonzero finite decimal128 coefficients to produce 34
+    /// quotient digits. If their digit counts are A and B, start with
+    /// k = 33+B-A. The dividend has 33+B digits and needs at most one
+    /// further decimal shift. Splitting k at 34 keeps both factors in
+    /// u128 and the final dividend below 10^68.
+    #[inline]
+    pub(super) fn divide128(self, a: Word, b: Word, mode: Rounding) -> Option<(Word, Status)> {
+        let mut k = (33 + b.coeff.ilog10() - a.coeff.ilog10()) as usize;
+        let mut m = widening_mul(
+            a.coeff * power(k.saturating_sub(34)).divisor,
+            power(k.min(34)).divisor,
+        );
+        if m < widening_mul(b.coeff, 10u128.pow(33)) {
+            m *= U256::from(10);
+            k += 1;
+        }
+        let (mut q, rem) = if m.bit_len() <= 128 {
+            let v = m.wrapping_to::<u128>();
+            (v / b.coeff, v % b.coeff)
+        } else {
+            let (q, rem) = m.div_rem(U256::from(b.coeff));
+            (q.wrapping_to::<u128>(), rem.wrapping_to::<u128>())
+        };
+        let neg = a.neg ^ b.neg;
+        let preferred = a.exp - b.exp;
+        if rem == 0 {
+            // The quotient has at most 33 trailing zeros. Keep any
+            // zeros already present at the preferred exponent.
+            for step in [32, 16, 8, 4, 2, 1] {
+                let d = power(step).divisor;
+                if k >= step && q.is_multiple_of(d) {
+                    q /= d;
+                    k -= step;
+                }
+            }
+            let e = preferred - k as i64;
+            return (e >= 1 - self.emax && e <= self.etop())
+                .then_some((Word::finite(neg, q, e), Status::EMPTY));
+        }
+        self.round_reduced(neg, preferred - k as i64, q, rem, b.coeff, mode)
+    }
+}
+
 /// Digits to drop from a 35–68 digit product. Full-width products
 /// have 67 or 68 digits. Otherwise use the same bit-length estimate
 /// as bounded::digits and compare the one ambiguous threshold.

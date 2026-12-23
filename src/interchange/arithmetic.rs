@@ -135,8 +135,11 @@ impl Format {
     }
 
     /// Divide with the preferred exponent of an exact quotient.
+    #[inline]
     pub(super) fn divide(self, a: Word, b: Word, r: Rounding) -> (Word, Status) {
-        if let Some(z) = nan(&[a, b]) {
+        if (a.kind != Kind::Finite || b.kind != Kind::Finite)
+            && let Some(z) = nan(&[a, b])
+        {
             return z;
         }
         let neg = a.neg ^ b.neg;
@@ -200,6 +203,8 @@ impl Format {
             }
             // Underflow may require dropping more places. Defer the
             // only rounding until the final quantum has been chosen.
+        } else if let Some(z) = self.divide128(a, b, r) {
+            return z;
         }
         self.round(Value::quotient(a, b, self.p as i64), r)
     }
