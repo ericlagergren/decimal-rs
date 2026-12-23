@@ -1,0 +1,335 @@
+//! Finite sums and dot products in signed base 10^18. Each bin stays
+//! strictly between -RADIX and RADIX. Opposite signs can cancel across
+//! arbitrary exponent gaps, even after merging independently built chunks.
+
+use core::fmt::Debug;
+
+use self::sealed::Layout;
+use crate::{
+    Bid32, Bid64, Bid128, ConversionError, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96,
+    Fixed128, Fixed256, Rounding, Status,
+    bounded::{Value, Wide, ten},
+};
+
+/// Eighteen digits leave room for two signed digits plus a carry.
+const RADIX: i64 = 1_000_000_000_000_000_000;
+
+/// Move a carry to the next bin. The remainder can have either sign.
+const fn accumulate(slot: &mut i64, add: i64) -> i64 {
+    let v = *slot + add;
+    if v >= RADIX {
+        *slot = v - RADIX;
+        1
+    } else if v <= -RADIX {
+        *slot = v + RADIX;
+        -1
+    } else {
+        *slot = v;
+        0
+    }
+}
+
+/// Internal shape of the two workspaces for a single input format.
+mod sealed {
+    use super::Debug;
+    /// Bins are sized by exponent range, precision and the count bound.
+    pub trait Layout {
+        /// Storage for sums.
+        type Sum: AsMut<[i64]> + AsRef<[i64]> + Clone + Debug;
+        /// Storage for exact products.
+        type Dot: AsMut<[i64]> + AsRef<[i64]> + Clone + Debug;
+        /// Empty sum.
+        const SUM: Self::Sum;
+        /// Empty dot product.
+        const DOT: Self::Dot;
+        /// Smallest exponent of one input.
+        const LOW: i64;
+    }
+}
+
+/// A fixed-scale or IEEE type with bounded exact accumulation storage.
+pub trait Accumulate: Layout {}
+impl<T: Layout> Accumulate for T {}
+
+/// Signed bins, term count and preferred quantum. The sign mask records
+/// even zero inputs so signed zero is independent of the order of merging.
+#[derive(Debug, Clone)]
+struct State<B> {
+    /// Least significant bin first.
+    bins: B,
+    /// Count including signed zeros.
+    len: u64,
+    /// Smallest supplied exponent.
+    quantum: i64,
+    /// Bit zero for positive terms, bit one for negative terms.
+    signs: u8,
+}
+
+impl<B: AsMut<[i64]> + AsRef<[i64]>> State<B> {
+    /// Start with all bins zero.
+    const fn new(bins: B) -> Self {
+        Self {
+            bins,
+            len: 0,
+            quantum: i64::MAX,
+            signs: 0,
+        }
+    }
+
+    /// Align a complete finite coefficient and propagate only live carries.
+    fn insert(&mut self, x: Value, low: i64) -> Result<(), ConversionError> {
+        self.len = self.len.checked_add(1).ok_or(ConversionError::Range)?;
+        self.quantum = self.quantum.min(x.e);
+        self.signs |= if x.neg { 2 } else { 1 };
+        if x.m.is_zero() {
+            return Ok(());
+        }
+        let offset = (x.e - low) as usize;
+        // Fixed inputs have offset zero. IEEE products have at most 68
+        // digits before alignment, so at most 85 digits after alignment.
+        let mut m = x.m * ten(offset % 18);
+        let mut carry = 0;
+        let d = Wide::from(RADIX as u64);
+        for slot in self.bins.as_mut().iter_mut().skip(offset / 18) {
+            let (q, r) = m.div_rem(d);
+            let digit = r.wrapping_to::<u64>() as i64;
+            carry = accumulate(slot, carry + if x.neg { -digit } else { digit });
+            m = q;
+            if m.is_zero() && carry == 0 {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Combine equal layouts. A count overflow leaves both states intact.
+    fn merge(&mut self, other: &Self) -> Result<(), ConversionError> {
+        self.len = self
+            .len
+            .checked_add(other.len)
+            .ok_or(ConversionError::Range)?;
+        self.quantum = self.quantum.min(other.quantum);
+        self.signs |= other.signs;
+        let mut carry = 0;
+        for (slot, rhs) in self.bins.as_mut().iter_mut().zip(other.bins.as_ref()) {
+            carry = accumulate(slot, *rhs + carry);
+        }
+        Ok(())
+    }
+
+    /// Convert signed digits to a magnitude in place. Keep six leading bins
+    /// (at least 91 digits when a bin is discarded) and a sticky bit.
+    /// Every destination needs at most 77 digits plus a guard digit.
+    fn finish(mut self, low: i64, mode: Rounding) -> Value {
+        let bins = self.bins.as_mut();
+        let Some(high) = bins.iter().rev().find(|v| **v != 0) else {
+            let neg = self.signs == 2 || (self.signs == 3 && mode == Rounding::Floor);
+            return Value::new(
+                neg,
+                Wide::ZERO,
+                if self.len == 0 { 0 } else { self.quantum },
+            );
+        };
+        let neg = *high < 0;
+        let mut borrow = 0;
+        for slot in bins.iter_mut() {
+            let v = (if neg { -*slot } else { *slot }) - borrow;
+            borrow = i64::from(v < 0);
+            *slot = v + borrow * RADIX;
+        }
+        let mut digits = bins.iter().rev().skip_while(|v| **v == 0);
+        let mut m = Wide::ZERO;
+        for v in digits.by_ref().take(6) {
+            m = m * Wide::from(RADIX as u64) + Wide::from(*v as u64);
+        }
+        let mut tail = false;
+        let mut e = low;
+        for v in digits {
+            e += 18;
+            tail |= *v != 0;
+        }
+        let mut z = Value { m, e, neg, tail };
+        if e < self.quantum {
+            z.strip(self.quantum - e);
+        }
+        z
+    }
+}
+
+/// Declare the common lifecycle while keeping sums and products distinct.
+macro_rules! accumulator {
+    ($(#[$doc:meta])* $name:ident, $layout:ident,$zero:ident) => {
+        $(#[$doc])*
+        #[derive(Clone, Debug)]
+        pub struct $name<T: Accumulate>(State<T::$layout>);
+        impl<T: Accumulate> Default for $name<T> {
+            fn default() -> Self { Self::new() }
+        }
+        impl<T: Accumulate> $name<T> {
+            /// Start an empty accumulator with inline storage.
+            pub const fn new() -> Self { Self(State::new(T::$zero)) }
+            /// Number of accepted inputs, including zeros.
+            pub const fn len(&self) -> u64 { self.0.len }
+            /// Whether the next input would be the first.
+            pub const fn is_empty(&self) -> bool { self.len() == 0 }
+            /// Merge exact partial results without rounding.
+            ///
+            /// # Errors
+            ///
+            /// Rejects count overflow before changing the accumulator.
+            pub fn merge(&mut self, other: &Self) -> Result<(), ConversionError> {
+                self.0.merge(&other.0)
+            }
+        }
+    };
+}
+
+accumulator!(
+    /// Exact sum of up to `u64::MAX` finite terms. Round once at the end.
+    /// The empty IEEE sum is +0. Cancellation gives -0 under Floor.
+    /// A sum of only negative zeros preserves that sign in every mode.
+    ///
+    /// ```
+    /// use decimal::{Bid64, ExactSum, Rounding};
+    /// let mut sum = ExactSum::<Bid64>::new();
+    /// for term in ["1e16", "1", "-1e16"] {
+    ///     sum.push(term.parse()?)?;
+    /// }
+    /// assert_eq!(sum.finish_round(Rounding::HalfEven).0, Bid64::ONE);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ExactSum, Sum, SUM
+);
+accumulator!(
+    /// Exact sum of finite products. Neither products nor partial sums
+    /// are rounded. Storage is inline and depends on the format. The largest
+    /// workspace, decimal128, uses 1,371 signed 64-bit bins plus metadata.
+    ExactDot, Dot, DOT
+);
+
+/// Choose capacity for the entire exponent span and 20 extra count digits.
+macro_rules! layout {
+    ($t:ident $(<$s:ident>)?, $n:expr,$m:expr,$lo:expr) => {
+        impl$(<const $s: i16>)? Layout for $t$(<$s>)? {
+            type Sum = [i64; $n];
+            type Dot = [i64; $m];
+            const SUM: Self::Sum = [0; $n];
+            const DOT: Self::Dot = [0; $m];
+            const LOW: i64 = $lo;
+        }
+    };
+}
+
+/// Use the native IEEE final rounding and status kernel for each encoding.
+macro_rules! ieee {
+    ($t:ident,$n:literal,$m:literal) => {
+        layout!($t, $n, $m, $t::FORMAT.etiny());
+        impl ExactSum<$t> {
+            /// Accumulate a finite term.
+            ///
+            /// # Errors
+            ///
+            /// Rejects nonfinite values or count overflow without mutation.
+            pub fn push(&mut self, x: $t) -> Result<(), ConversionError> {
+                if !x.is_finite() {
+                    return Err(ConversionError::NonFinite);
+                }
+                self.0.insert(x.fields().wide(), $t::LOW)
+            }
+            /// Round the exact sum to the input format and report final flags.
+            pub fn finish_round(self, mode: Rounding) -> ($t, Status) {
+                $t::result($t::FORMAT.round(self.0.finish($t::LOW, mode), mode))
+            }
+        }
+        impl ExactDot<$t> {
+            /// Accumulate the unrounded product of two finite inputs.
+            ///
+            /// # Errors
+            ///
+            /// Rejects nonfinite values or count overflow without mutation.
+            pub fn add_product(&mut self, a: $t, b: $t) -> Result<(), ConversionError> {
+                if !a.is_finite() || !b.is_finite() {
+                    return Err(ConversionError::NonFinite);
+                }
+                self.0
+                    .insert(Value::product(a.fields(), b.fields()), 2 * $t::LOW)
+            }
+            /// Round the exact dot product and report final flags.
+            pub fn finish_round(self, mode: Rounding) -> ($t, Status) {
+                $t::result($t::FORMAT.round(self.0.finish(2 * $t::LOW, mode), mode))
+            }
+        }
+    };
+}
+ieee!(Bid32, 13, 24);
+ieee!(Dpd32, 13, 24);
+ieee!(Bid64, 45, 89);
+ieee!(Dpd64, 45, 89);
+ieee!(Bid128, 686, 1371);
+ieee!(Dpd128, 686, 1371);
+
+/// Fixed-point products always share the exponent -2S.
+macro_rules! fixed {
+    ($t:ident, $n:literal, $m:literal $(,$expand:ident)?) => {
+        layout!($t<S>,$n,$m,-(S as i64));
+        impl<const S: i16> ExactSum<$t<S>> {
+            /// Accumulate a term without narrowing.
+            ///
+            /// # Errors
+            ///
+            /// Rejects count overflow.
+            pub fn push(&mut self, x: $t<S>) -> Result<(), ConversionError> {
+                self.0.insert(x.fields()$(.$expand())?, $t::<S>::LOW)
+            }
+            /// Return the exact sum in the original type.
+            ///
+            /// # Errors
+            ///
+            /// Rejects an out-of-range final coefficient.
+            pub fn finish(self) -> Result<$t<S>, ConversionError> {
+                $t::fit(self.0.finish($t::<S>::LOW, Rounding::HalfEven), None)
+            }
+        }
+        impl<const S: i16> ExactDot<$t<S>> {
+            /// Accumulate a product without intermediate rounding.
+            ///
+            /// # Errors
+            ///
+            /// Rejects count overflow.
+            pub fn add_product(&mut self, a: $t<S>, b: $t<S>) -> Result<(), ConversionError> {
+                let a = a.fields()$(.$expand())?;
+                let b = b.fields()$(.$expand())?;
+                self.0.insert(Value::new(a.neg ^ b.neg, a.m * b.m, a.e + b.e), 2 * $t::<S>::LOW)
+            }
+            /// Choose the output scale and round the entire dot product once.
+            ///
+            /// # Errors
+            ///
+            /// Rejects overflow after rounding.
+            pub fn finish_round<const OUT: i16>(self, mode: Rounding) -> Result<$t<OUT>, ConversionError> {
+                $t::fit(self.0.finish(2 * $t::<S>::LOW, mode), Some(mode))
+            }
+        }
+    };
+}
+fixed!(Fixed32, 2, 3, wide);
+fixed!(Fixed64, 3, 4, wide);
+fixed!(Fixed96, 3, 5, wide);
+fixed!(Fixed128, 4, 6, wide);
+fixed!(Fixed256, 6, 10);
+
+/// Verify the production carry step over every in-range pair of signed
+/// bins and an arbitrary carry from the preceding bin.
+#[cfg(kani)]
+#[kani::proof]
+fn reduction_signed_bin() {
+    let (a, b, cin): (i64, i64, i64) = kani::any();
+    kani::assume(-RADIX < a && a < RADIX);
+    kani::assume(-RADIX < b && b < RADIX);
+    kani::assume(-1 <= cin && cin <= 1);
+    let mut slot = a;
+    let carry = accumulate(&mut slot, b + cin);
+    assert!(-1 <= carry && carry <= 1);
+    assert!(-RADIX < slot && slot < RADIX);
+    assert_eq!(slot + RADIX * carry, a + b + cin);
+}
