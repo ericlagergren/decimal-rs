@@ -251,6 +251,7 @@ fn division128() {
 }
 
 fn main() {
+    const_products();
     numeric();
     scaled256();
     division128();
@@ -531,4 +532,57 @@ fn numeric() {
     measure!(38, 38, "full");
     measure!(39, 2, "price");
     measure!(76, 76, "full");
+}
+
+/// Compare runtime use of the explicit const entry point with the existing
+/// checked kernel. The same input pairs also exercise normal dispatch.
+fn const_products() {
+    macro_rules! bench {
+        ($p:literal, $s:literal, $case:literal) => {{
+            type A = base::Numeric<$p, $s>;
+            type B = trial::Numeric<$p, $s>;
+            let mut rng = Stream(0xfeed);
+            let mut left = Vec::new();
+            let mut right = Vec::new();
+            for _ in 0..N {
+                let mut value = || {
+                    let sign = if rng.next() & 1 == 0 { "" } else { "-" };
+                    let mut s = format!("{sign}1");
+                    for _ in 1..$s {
+                        s.push(char::from(b'0' + (rng.next() % 10) as u8));
+                    }
+                    s.push_str(&format!("e-{}", $s));
+                    s
+                };
+                let (x, y) = (value(), value());
+                left.push((x.parse::<A>().unwrap(), y.parse::<A>().unwrap()));
+                right.push((x.parse::<B>().unwrap(), y.parse::<B>().unwrap()));
+            }
+            fixed_pair(
+                concat!($p, ",", $case, ",Numeric", $p, ",const_mul_add"),
+                &left,
+                &right,
+                |&(x, y)| {
+                    x.checked_mul_add(y, x, base::Rounding::HalfEven)
+                        .unwrap()
+                        .raw()
+                },
+                |&(x, y)| {
+                    x.const_mul_add(y, x, trial::Rounding::HalfEven)
+                        .unwrap()
+                        .raw()
+                },
+            );
+            fixed_pair(
+                concat!($p, ",", $case, ",Numeric", $p, ",const_mul"),
+                &left,
+                &right,
+                |&(x, y)| x.checked_mul(y, base::Rounding::HalfEven).unwrap().raw(),
+                |&(x, y)| x.const_mul(y, trial::Rounding::HalfEven).unwrap().raw(),
+            );
+        }};
+    }
+    bench!(19, 2, "compact");
+    bench!(38, 38, "dense");
+    bench!(76, 76, "dense");
 }

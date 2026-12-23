@@ -1,7 +1,7 @@
 //! Full-width, mixed-encoding and range boundaries for decimal256.
 use decimal::{
-    Bid256 as B, Bits256 as U, ConversionError, DecimalClassify, DecimalConvert, Dpd, Dpd256 as D,
-    ExactDot, ExactSum, Fixed256,
+    Bid256 as B, Bits256 as U, ConversionError, DecimalConvert, Dpd, Dpd256 as D, ExactDot,
+    ExactSum, Fixed256,
     Rounding::{Ceiling, Floor, HalfEven},
     Status,
 };
