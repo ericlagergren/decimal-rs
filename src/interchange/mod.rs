@@ -260,6 +260,19 @@ macro_rules! numeric {
                 Self::result(Self::FORMAT.round(v, Rounding::HalfEven)).0
             }
 
+            /// Convert a bounded operand with IEEE status in a constant expression.
+            /// Preserve signaling state and keep low diagnostic digits.
+            pub const fn const_from_with_status(
+                x: crate::ConstOperand,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                if matches!(x.0.kind, Kind::Finite) {
+                    return Self::reduction_round(x.0.wide(), mode);
+                }
+                let payload = x.diagnostic($p - 1);
+                (Self::encode($fields::diagnostic(payload)), Status::EMPTY)
+            }
+
             /// Check that a cross-format conversion is numerically exact.
             pub(crate) const fn exact(x: Decoded) -> Result<Self, ConversionError> {
                 if matches!(x.kind, Kind::Finite) {
