@@ -1,8 +1,8 @@
 # Fixed-width arithmetic
 
 These measurements compare [9405b57](https://github.com/ericlagergren/decimal-rs/commit/9405b57dc1633ba0bdfce7e4d149978641ede96e)
-with the bounded backend. Both builds used the default features, including
-arbitrary precision, on x86-64 Linux with Rust 1.100.1 and Cargo's release
+with the bounded backend. Both builds enabled arbitrary precision, the default
+at the time of measurement, on x86-64 Linux with Rust 1.100.1 and Cargo's release
 profile. The host reported an AMD EPYC 9V74. Both processes ran on logical
 CPU 2. A shared virtual host can introduce substantial timing noise.
 
@@ -48,6 +48,7 @@ two 34-digit coefficients ten places apart.
 To repeat the comparison, copy `benches/fixed.rs` and the corresponding
 `[[bench]]` stanza into a checkout of the baseline. Build both with
 `cargo build --locked --release --bench fixed --message-format=json`.
+On versions with opt-in arbitrary precision, add `--features alloc`.
 The artifact's `executable` field gives the path to run. Each output line
 contains the name, iteration count, total nanoseconds and result, separated
 by tabs. Divide column three by column two before taking medians.
@@ -84,7 +85,7 @@ cargo run --locked --manifest-path tools/noalloc/Cargo.toml --release --features
 
 ## Correctness checks
 
-`cargo test --release --test bounded` generates 32,768 raw operand triples
+`cargo test --features alloc --release --test bounded` generates 32,768 raw operand triples
 per interchange width with seed 7219 and cycles through eight rounding
 modes. It compares the bounded backend against the arbitrary-precision
 context, including result encodings and flags for add, subtract, multiply,

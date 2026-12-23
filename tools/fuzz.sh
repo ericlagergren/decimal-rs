@@ -20,7 +20,7 @@ count=${2:-24000}
 echo "decNumber 3.68 profile=${PROFILE:-bounded} seed=$seed cases=$count"
 python3 tools/fuzz.py "$seed" "$count" | "$dir/ref" > "$dir/generated.decTest"
 test "$(grep -c ' -> ' "$dir/generated.decTest")" = "$count"
-if VERBOSE=1 DEC_TEST_DIR="$dir" cargo test --release --locked --test dectest -- --ignored --nocapture >"$dir/log" 2>&1; then
+if VERBOSE=1 DEC_TEST_DIR="$dir" cargo test --release --locked --features alloc --test dectest -- --ignored --nocapture >"$dir/log" 2>&1; then
   cat "$dir/log"
 else
   head -n 12 "$dir/log"

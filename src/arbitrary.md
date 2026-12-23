@@ -36,12 +36,12 @@ assert!(ctx.status().contains(Status::INEXACT));
 
 # Cargo features
 
-The default `alloc` feature enables [`Decimal`] and [`Context`].
+The `alloc` feature enables [`Decimal`] and [`Context`].
 An arbitrary-precision intermediate may allocate even when the
 final value fits in a word. Enabling this feature leaves fixed-width
 arithmetic on its bounded implementation.
 
-- `std` enables standard library support in the dependencies.
+- `std` enables standard library support in the enabled integer dependencies.
 - `serde` serializes [`Decimal`] as a string, preserving signed
   zero, the exponent and diagnostic digits.
 

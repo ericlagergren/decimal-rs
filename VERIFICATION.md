@@ -97,7 +97,7 @@ worst-case error bound. Use care near rounding boundaries and singularities.
 ## Performance
 
 [Raw benchmark output](benchmarks.txt) is from a shared Linux x86-64 host
-reporting AMD EPYC 9V74. `cargo bench --bench decimal` calibrates the loop
+reporting AMD EPYC 9V74. `cargo bench --features alloc --bench decimal` calibrates the loop
 count to at least 10 ms, then reports the median of nine batches divided by
 the loop count. The harness uses `black_box` on operands and results. It
 parses arithmetic operands outside the timed loops. Results include loop
@@ -140,7 +140,7 @@ this correction. The original archives remain unchanged. For a strict run
 against raw data, extract both into a single directory and run
 
 ```sh
-DEC_TEST_DIR=/path/to/both cargo test --release --test dectest -- --ignored --nocapture
+DEC_TEST_DIR=/path/to/both cargo test --features alloc --release --test dectest -- --ignored --nocapture
 ```
 
 Set `DEC_SUBSET_ARCHIVE` alongside `DEC_TEST_ARCHIVE` for offline runs of

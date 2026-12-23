@@ -521,3 +521,10 @@ fn scientific_format_outside_context_limits() {
     let x = d("1.235e-1000000000000000010");
     assert_eq!(format!("{x:.2e}"), "1.24e-1000000000000000010");
 }
+
+#[cfg(feature = "serde")]
+#[test]
+fn decimal_serde_traits() {
+    fn check<T: serde::Serialize + serde::de::DeserializeOwned>() {}
+    check::<Decimal>();
+}

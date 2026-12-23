@@ -1,7 +1,7 @@
 # decimal
 
 A standalone Rust port of [ericlagergren/decimal at df487615](https://github.com/ericlagergren/decimal/tree/df48761585dd48483bb0b93da7df27f2c4372c8a).
-Rust 2024, minimum Rust 1.88, `no_std` with `alloc` by default.
+Rust 2024, minimum Rust 1.88. The default build uses only `core`.
 The crate forbids unsafe code.
 
 ## Choose a representation
@@ -23,17 +23,21 @@ the numbered `Decimal` types. All fixed-width types use bounded storage for
 arithmetic, math, parsing and writing to a formatter. A caller that collects
 the output into a `String` still needs an allocator.
 
-For a `no_std` build without `alloc`, disable default features.
+For fixed-width arithmetic, use the default build.
 
 ```toml
 [dependencies]
-decimal = { git = "https://github.com/ericlagergren/decimal-rs", default-features = false }
+decimal = { git = "https://github.com/ericlagergren/decimal-rs" }
 ```
 
-The default `alloc` feature adds `Decimal`, `Context` and conversions to and
-from arbitrary precision. The `std` and `serde` features imply `alloc`.
+The features are independent. Add `features = ["alloc"]` to use the examples
+that mention `Decimal` or `Context`. Use `["alloc", "serde"]` for string
+serialization of `Decimal`. Enable `std` to use the standard library.
 Cargo combines features across dependencies. Check `cargo tree -e features`
 if another dependency enables `alloc` in an embedded build.
+
+See the [operation matrix](SUPPORT.md) for the methods, traits, formats
+and rounding behavior of each type.
 
 The [BID](src/bid/mod.rs) types also have short names `d32`,
 `d64` and `d128`, available from `decimal::prelude`. Use
@@ -213,10 +217,11 @@ cargo clippy --workspace --locked --all-features --all-targets -- -D warnings
 
 ```sh
 cargo test --locked --all-features
-cargo test --locked --no-default-features
+cargo test --locked
+cargo test --locked --features alloc
 cargo bench --bench fixed
-cargo run --example amount
-cargo bench --bench decimal
+cargo run --features alloc --example amount
+cargo bench --features alloc --bench decimal
 cargo doc --no-deps --all-features --open
 ```
 

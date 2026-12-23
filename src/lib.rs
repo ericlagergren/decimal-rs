@@ -1,9 +1,11 @@
 //! Fixed-point and IEEE decimal arithmetic without a heap dependency.
 //!
-//! Disable default features for a `core`-only build. [`DecimalMath`] works
+//! The default build uses only `core`. [`DecimalMath`] works
 //! on [`d32`], [`d64`], [`d128`], [`Fixed64`], [`Fixed96`], [`Fixed128`] and
 //! [`DotNetDecimal`]. Use [`Dpd`] to preserve raw densely packed encodings.
-//! The default `alloc` feature adds arbitrary precision and contexts.
+//! Enable `alloc` for arbitrary precision and contexts. Enable `std` separately
+//! for standard library support. The `serde` implementations for `Decimal`
+//! require both `alloc` and `serde`.
 //!
 #![cfg_attr(feature = "alloc", doc = include_str!("arbitrary.md"))]
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
@@ -407,6 +409,11 @@ impl ops::Neg for &Decimal {
 #[cfg(all(doctest, feature = "alloc"))]
 #[doc = include_str!("../README.md")]
 mod readme {}
+
+// The support matrix includes a fixed-only example.
+#[cfg(doctest)]
+#[doc = include_str!("../SUPPORT.md")]
+mod support {}
 
 #[cfg(kani)]
 mod proofs;

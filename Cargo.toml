@@ -62,18 +62,24 @@ rust-version.workspace = true
 workspace = true
 
 [features]
-default = ["alloc"]
-alloc = ["dep:num-bigint", "dep:num-integer", "dep:num-traits"]
+default = []
 
-# Implement exact string serialization and deserialization.
-serde = ["alloc", "dep:serde"]
+# Enable Decimal, Context and their arbitrary-precision dependencies.
+alloc = [
+	"dep:num-bigint",
+	"dep:num-integer",
+	"dep:num-traits",
+	"serde?/alloc",
+]
 
-# Enable standard library support in the integer dependencies.
+# Implement string serialization for Decimal when alloc is also enabled.
+serde = ["dep:serde"]
+
+# Forward std only to dependencies already enabled by other features.
 std = [
-	"alloc",
-	"num-bigint/std",
-	"num-integer/std",
-	"num-traits/std",
+	"num-bigint?/std",
+	"num-integer?/std",
+	"num-traits?/std",
 ]
 
 [dependencies]
@@ -81,7 +87,7 @@ num-bigint = { version = "0.4.6", optional = true, default-features = false }
 num-integer = { version = "0.1.46", optional = true, default-features = false }
 num-traits = { version = "0.2.19", optional = true, default-features = false }
 ruint = { version = "1.17.2", default-features = false }
-serde = { version = "1", optional = true, default-features = false, features = ["alloc"] }
+serde = { version = "1", optional = true, default-features = false }
 
 [[example]]
 name = "amount"

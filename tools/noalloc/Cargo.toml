@@ -7,7 +7,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
-decimal = { path = "../..", default-features = false }
+# Exercise the published defaults so accidentally enabling alloc breaks the link.
+decimal = { path = "../.." }
 
 [profile.release]
 panic = "abort"

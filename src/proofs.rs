@@ -1,4 +1,4 @@
-//! Bit-precise checks on the implementation. Run with cargo kani.
+//! Bit-precise checks on the implementation. Run with `cargo kani --features alloc`.
 
 use core::cmp::Ordering;
 
@@ -154,6 +154,7 @@ fn signed_magnitudes() {
     }
 }
 
+#[cfg(feature = "alloc")]
 /// Compare the bit-length estimate to the exact decimal intervals.
 #[kani::proof]
 fn compact_digits() {
