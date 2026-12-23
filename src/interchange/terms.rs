@@ -10,8 +10,9 @@ use crate::{contract, term_math as math};
 impl Format {
     /// A compact intermediate has no implicit tail.
     #[inline]
-    #[cfg_attr(verus_keep_ghost, verus_spec(
+    #[cfg_attr(verus_keep_ghost, verus_spec(out =>
         requires contract::format(self), -2500000000 <= e <= 2500000000,
+        ensures m == 0 ==> crate::dispatch::zero(self,neg,e as vstd::prelude::int,out),
     ))]
     pub(super) const fn round_exact(
         self,
@@ -86,14 +87,18 @@ impl Format {
 
 impl Format {
     /// Produce an explicit guard before the precision and range checks.
-    #[cfg_attr(verus_keep_ghost, verus_spec(
+    #[cfg_attr(verus_keep_ghost, verus_spec(out =>
         requires contract::format(self), math::operand(a), math::operand(b),
             a.coeff > 0, b.coeff > 0,
+        ensures crate::dispatch::rounded(self,a,b,r,out),
     ))]
     pub(super) fn round_quotient(self, a: Word, b: Word, r: Rounding) -> (Word, Status) {
         let z = Value::quotient(a, b, self.p as i64);
         #[cfg(verus_keep_ghost)]
         proof! { math::ready(self,z,self.p as vstd::prelude::nat); }
-        self.round(z, r)
+        let out = self.round(z, r);
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(crate::dispatch::witness(self,a,b,r,out,z)); }
+        out
     }
 }

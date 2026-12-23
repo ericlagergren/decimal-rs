@@ -33,6 +33,9 @@ mod fast;
 mod fast_math;
 #[path = "../src/interchange/terms.rs"]
 mod interchange_terms;
+mod dispatch;
+#[path = "../src/interchange/divide.rs"]
+mod divide;
 mod narrow;
 mod newton;
 mod preferred;
@@ -57,6 +60,9 @@ enum Kind {
 }
 
 mod bounded {
+    pub(super) mod compact {
+        pub(crate) use crate::dispatch::compact_digits;
+    }
     pub(super) use super::Value;
 }
 

@@ -283,32 +283,22 @@ impl Format {
     }
 
     /// Divide with the preferred exponent of an exact quotient.
-    #[inline]
+    /// Specialize the width before entering either coefficient kernel.
+    #[inline(always)]
     pub(super) fn divide(self, a: Word, b: Word, r: Rounding) -> (Word, Status) {
-        if (a.kind != Kind::Finite || b.kind != Kind::Finite)
-            && let Some(z) = nan(&[a, b])
-        {
+        if self.p == 34 {
+            return self.division_dispatch(
+                a,
+                b,
+                r,
+                cfg!(target_arch = "aarch64"),
+                &crate::bounded::compact::POW10,
+            );
+        }
+        if let Some(z) = self.division_special(a, b, r) {
             return z;
         }
         let neg = a.neg ^ b.neg;
-        if a.kind == Kind::Infinite {
-            if b.kind == Kind::Infinite {
-                return INVALID;
-            }
-            return (Word::special(neg, Kind::Infinite), Status::EMPTY);
-        }
-        if b.kind == Kind::Infinite {
-            return (Word::finite(neg, 0, self.etiny()), Status::CLAMPED);
-        }
-        if b.coeff == 0 {
-            if a.coeff == 0 {
-                return (INVALID.0, INVALID.1 | Status::DIVISION_UNDEFINED);
-            }
-            return (Word::special(neg, Kind::Infinite), Status::DIVISION_BY_ZERO);
-        }
-        if a.coeff == 0 {
-            return self.round_exact(neg, 0, a.exp - b.exp, r);
-        }
         // In the two smaller formats the dividend needs at most
         // 32 digits. Produce exactly p digits and round straight from
         // the remainder whenever the exponent is in the normal range.
@@ -340,10 +330,6 @@ impl Format {
             }
             // Underflow may require dropping more places. Defer the
             // only rounding until the final quantum has been chosen.
-        } else if self.p == 34
-            && let Some(z) = self.divide128(a, b, r)
-        {
-            return z;
         }
         self.round_quotient(a, b, r)
     }
