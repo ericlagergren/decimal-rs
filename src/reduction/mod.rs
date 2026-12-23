@@ -171,3 +171,9 @@ pub use weighted::DecimalWeightedMean;
 mod norms;
 pub use norms::DecimalNorm;
 pub(crate) use norms::length;
+
+mod quadrature;
+pub use quadrature::{DecimalQuadrature, Quadrature};
+
+mod interpolate;
+pub use interpolate::{DecimalInterpolate, LinearTable};

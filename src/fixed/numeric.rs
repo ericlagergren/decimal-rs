@@ -4,11 +4,11 @@ use core::{cmp::Ordering, fmt, str::FromStr};
 use hybrid_array::{Array, ArraySize, typenum::U};
 use ruint::aliases::U256;
 
-use super::Fixed256;
+use super::{Fixed128, Fixed256};
 #[cfg(feature = "alloc")]
 use crate::Decimal;
 use crate::{
-    ConversionError, Rounding,
+    ConversionError, DecimalFixed, Rounding,
     bounded::{POWERS, Value, Wide},
 };
 
@@ -103,6 +103,14 @@ where
     (): NumericPrecision<P>,
 {
     fn cmp(&self, other: &Self) -> Ordering {
+        // Both magnitudes are below 10^18 < 2^63. Avoid comparing
+        // redundant sign words on targets with 64-bit registers.
+        if P <= 18 {
+            return (self.compact() as i64).cmp(&(other.compact() as i64));
+        }
+        if P <= 38 {
+            return self.compact().cmp(&other.compact());
+        }
         self.into_fixed().cmp(&other.into_fixed())
     }
 }
@@ -212,9 +220,21 @@ where
     }
     /// Both operands have the same scale.
     pub(crate) fn cmp_abs(self, b: Self) -> Ordering {
+        if P <= 38 {
+            return self
+                .compact()
+                .unsigned_abs()
+                .cmp(&b.compact().unsigned_abs());
+        }
         self.fields().m.cmp(&b.fields().m)
     }
-    /// All result paths converge on the same post-rounding check.
+    /// Every valid coefficient for P <= 38 fits in i128. Fixed128 rounds
+    /// wide intermediates before narrowing, so a signed overflow there
+    /// also exceeds the decimal bound. Check the tighter bound on success.
+    const fn fixed128(self) -> Fixed128<S> {
+        Fixed128::from_raw(self.compact())
+    }
+    /// Check a result from the wide coefficient kernel.
     const fn checked(x: Fixed256<S>) -> Result<Self, ConversionError> {
         if crate::bounded::greater(Self::LIMIT, x.fields().m) {
             Ok(Self::pack(x.raw()))
@@ -286,6 +306,9 @@ where
     ///
     /// Rejects overflow.
     pub fn checked_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
+        if P <= 38 {
+            return Self::from_i128(self.fixed128().checked_mul(b.fixed128(), mode)?.raw());
+        }
         Self::checked(self.into_fixed().checked_mul(b.into_fixed(), mode)?)
     }
     /// Apply the precision check only to the final fused result.
@@ -299,6 +322,12 @@ where
         c: Self,
         mode: Rounding,
     ) -> Result<Self, ConversionError> {
+        if P <= 38 {
+            let z = self
+                .fixed128()
+                .try_mul_add_round(&b.fixed128(), &c.fixed128(), mode)?;
+            return Self::from_i128(z.raw());
+        }
         Self::checked(
             self.into_fixed()
                 .checked_mul_add(b.into_fixed(), c.into_fixed(), mode)?,
@@ -310,7 +339,12 @@ where
     ///
     /// Rejects a zero divisor or overflow.
     pub fn checked_div(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
-        Self::checked(self.into_fixed().checked_div(b.into_fixed(), mode)?)
+        if P <= 38 {
+            return Self::from_i128(self.fixed128().checked_div(b.fixed128(), mode)?.raw());
+        }
+        // Ask the mixed-scale kernel for exactly S places. It rounds
+        // using the remainder of a single 512-bit division.
+        self.checked_div_to(b, mode)
     }
     /// Signed remainder.
     ///
@@ -318,7 +352,13 @@ where
     ///
     /// Rejects a zero divisor.
     pub fn checked_rem(self, b: Self) -> Result<Self, ConversionError> {
-        Self::checked(self.into_fixed().checked_rem(b.into_fixed())?)
+        if P <= 38 {
+            return Self::from_i128(self.fixed128().checked_rem(b.fixed128())?.raw());
+        }
+        // The remainder magnitude cannot exceed that of the dividend.
+        Ok(Self::pack(
+            self.into_fixed().checked_rem(b.into_fixed())?.raw(),
+        ))
     }
     #[cfg(feature = "alloc")]
     /// Round an arbitrary decimal to this precision and scale.
@@ -438,4 +478,30 @@ fn numeric_compact_arithmetic() {
         assert_eq!(x.checked_sub(y).map(N::raw), reference(a.checked_sub(b)));
         assert_eq!(x.checked_neg().map(N::raw), reference(a.checked_neg()));
     }
+}
+
+/// Compare the compact and wide round-result gates at representative
+/// signed byte widths. Include i128::MIN and out-of-precision results.
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(33)]
+fn numeric_kernel_boundary() {
+    let (a, b): (i128, i128) = kani::any();
+    macro_rules! check {
+        ($p:literal) => {{
+            type N = Numeric<$p, 2>;
+            let x = N::from_i128(a);
+            assert_eq!(x, N::checked(Fixed256::from_i128(a)));
+            if let (Ok(x), Ok(y)) = (x, N::from_i128(b)) {
+                assert_eq!(x.fixed128().raw(), a);
+                assert_eq!(x.cmp(&y), a.cmp(&b));
+                assert_eq!(x.cmp_abs(y), a.unsigned_abs().cmp(&b.unsigned_abs()));
+            }
+        }};
+    }
+    check!(1);
+    check!(9);
+    check!(18);
+    check!(19);
+    check!(38);
 }
