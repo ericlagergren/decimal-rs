@@ -106,10 +106,10 @@ theorem fixed_division (a b s : Nat) (ha : 0 < a) (ua : a ≤ 2 ^ 127)
 -- Value::quotient. For nonzero u128 inputs with known leading decimal
 -- positions, shifting the numerator yields at least p+1 digits before
 -- stripping exact zeros. The largest current request is atan2 at p=84.
-theorem guard_digit (a b i j p : Nat) (lo : 10 ^ i ≤ a) (up : a < 10 ^ (i+1))
-    (hb : 0 < b) (ub : b < 10 ^ (j+1)) (hi : i ≤ 38) (hj : j ≤ 38) (hp : p ≤ 84) :
+private theorem guard_bounds (a b i j p limit : Nat) (lo : 10 ^ i ≤ a) (up : a < 10 ^ (i+1))
+    (hb : 0 < b) (ub : b < 10 ^ (j+1)) (hi : i ≤ limit) (hj : j ≤ limit) (hp : p ≤ 84) :
     let shift := p+1+j-i
-    10 ^ p ≤ a * 10 ^ shift / b ∧ a * 10 ^ shift < 2 ^ 512 := by
+    10 ^ p ≤ a * 10 ^ shift / b ∧ a * 10 ^ shift < 10 ^ (limit + 86) := by
   dsimp only
   constructor
   · apply (Nat.le_div_iff_mul_le hb).mpr
@@ -120,12 +120,44 @@ theorem guard_digit (a b i j p : Nat) (lo : 10 ^ i ≤ a) (up : a < 10 ^ (i+1))
         exact Nat.pow_le_pow_right (by decide) (by omega)
       _ ≤ a * 10 ^ (p+1+j-i) := Nat.mul_le_mul_right _ lo
   · calc
-      a * 10 ^ (p+1+j-i) ≤ 10 ^ (i+1) * 10 ^ (p+1+j-i) :=
-        Nat.mul_le_mul_right _ (Nat.le_of_lt up)
-      _ ≤ 10 ^ 124 := by
+      a * 10 ^ (p+1+j-i) < 10 ^ (i+1) * 10 ^ (p+1+j-i) :=
+        Nat.mul_lt_mul_of_pos_right up (Nat.pow_pos (by decide))
+      _ ≤ 10 ^ (limit + 86) := by
         rw [← Nat.pow_add]
         exact Nat.pow_le_pow_right (by decide) (by omega)
-      _ < 2 ^ 512 := by decide +kernel
+
+theorem guard_digit (a b i j p : Nat) (lo : 10 ^ i ≤ a) (up : a < 10 ^ (i+1))
+    (hb : 0 < b) (ub : b < 10 ^ (j+1)) (hi : i ≤ 38) (hj : j ≤ 38) (hp : p ≤ 84) :
+    let shift := p+1+j-i
+    10 ^ p ≤ a * 10 ^ shift / b ∧ a * 10 ^ shift < 2 ^ 512 := by
+  have ⟨guard, bound⟩ := guard_bounds a b i j p 38 lo up hb ub hi hj hp
+  exact ⟨guard, Nat.lt_trans bound (by decide +kernel : 10 ^ (38 + 86) < 2 ^ 512)⟩
+
+-- Value::long_quotient uses U1024 for the scaled dividend and then
+-- narrows the integer quotient back to U512. Both conversions are exact.
+theorem long_guard (a b i j p : Nat) (lo : 10 ^ i ≤ a) (up : a < 10 ^ (i+1))
+    (lb : 10 ^ j ≤ b) (ub : b < 10 ^ (j+1)) (hi : i ≤ 76) (hj : j ≤ 76) (hp : p ≤ 84) :
+    let shift := p+1+j-i
+    let q := a * 10 ^ shift / b
+    10 ^ p ≤ q ∧ a * 10 ^ shift < 2 ^ 1024 ∧ q < 2 ^ 512 := by
+  have hb : 0 < b := Nat.lt_of_lt_of_le (Nat.pow_pos (by decide)) lb
+  have ⟨guard, bound⟩ := guard_bounds a b i j p 76 lo up hb ub hi hj hp
+  refine ⟨guard, Nat.lt_trans bound (by decide +kernel : 10 ^ (76+86) < 2 ^ 1024), ?_⟩
+  apply (Nat.div_lt_iff_lt_mul hb).mpr
+  calc
+    a * 10 ^ (p+1+j-i) < 10 ^ (i+1) * 10 ^ (p+1+j-i) :=
+      Nat.mul_lt_mul_of_pos_right up (Nat.pow_pos (by decide))
+    _ ≤ 10 ^ 86 * 10 ^ j := by
+      rw [← Nat.pow_add, ← Nat.pow_add]
+      exact Nat.pow_le_pow_right (by decide) (by omega)
+    _ ≤ 2 ^ 512 * b := Nat.mul_le_mul (by decide +kernel) lb
+
+-- At full Fixed256 precision an uncut sticky quotient cannot fit,
+-- even at the negative endpoint. An exact product fits before rounding.
+theorem fixed256_capacity (a b q : Nat) (ha : a ≤ 2 ^ 255) (hb : b ≤ 2 ^ 255)
+    (hq : 10 ^ 77 ≤ q) : a*b < 2 ^ 512 ∧ 2 ^ 255 < q := by
+  exact ⟨Nat.lt_of_le_of_lt (Nat.mul_le_mul ha hb) (by decide +kernel),
+    Nat.lt_of_lt_of_le (by decide +kernel) hq⟩
 
 -- The power-of-ten divisor in the nontrivial branch fits and is even.
 -- The first excluded shift would lose an exact midpoint at 5*10^153

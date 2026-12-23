@@ -4,6 +4,7 @@
 
 mod accumulate;
 mod cut;
+mod division;
 mod limbs;
 mod scaled;
 mod terms;
@@ -147,41 +148,6 @@ impl Value {
             e,
             tail: false,
         }
-    }
-
-    /// Generate a quotient with at least one guard digit. For exact
-    /// results remove only the zeros introduced by the division.
-    pub(crate) fn quotient(a: Decoded, b: Decoded, precision: i64) -> Self {
-        let shift =
-            (precision + 1 + i64::from(b.coeff.ilog10()) - i64::from(a.coeff.ilog10())).max(0);
-        // The scaled dividend for decimal32 and decimal64 fits u128.
-        // Exact quotients often introduce a long run of trailing zeros.
-        if shift <= 38
-            && let Some(m) = a.coeff.checked_mul(10u128.pow(shift as u32))
-        {
-            let mut q = m / b.coeff;
-            let tail = !m.is_multiple_of(b.coeff);
-            let mut e = a.exp - b.exp - shift;
-            if !tail {
-                while e < a.exp - b.exp && q.is_multiple_of(10) {
-                    q /= 10;
-                    e += 1;
-                }
-            }
-            return Self {
-                neg: a.neg ^ b.neg,
-                m: Wide::from(q),
-                e,
-                tail,
-            };
-        }
-        let (q, r) = (Wide::from(a.coeff) * ten(shift as usize)).div_rem(Wide::from(b.coeff));
-        let mut z = Self::new(a.neg ^ b.neg, q, a.exp - b.exp - shift);
-        z.tail = !r.is_zero();
-        if !z.tail {
-            z.strip(shift);
-        }
-        z
     }
 
     /// Quotient for nonzero coefficients of up to 77 digits. A 1024-bit

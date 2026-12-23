@@ -1,7 +1,11 @@
 //! Check production rounding, including the wide decimal cut. Kani
 //! checks the representation and the digit interval used here.
 #![feature(proc_macro_hygiene)]
+#[path = "../src/bounded/division.rs"]
+mod division;
 mod limb_math;
+#[path = "quotient.rs"]
+mod quotient_math;
 #[path = "terms.rs"]
 mod term_math;
 #[path = "../src/bounded/terms.rs"]

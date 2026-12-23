@@ -52,3 +52,17 @@ impl Format {
         self.round(z, r)
     }
 }
+
+impl Format {
+    /// Produce an explicit guard before the precision and range checks.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        requires contract::format(self), math::operand(a), math::operand(b),
+            a.coeff > 0, b.coeff > 0,
+    ))]
+    pub(super) fn round_quotient(self, a: Word, b: Word, r: Rounding) -> (Word, Status) {
+        let z = Value::quotient(a, b, self.p as i64);
+        #[cfg(verus_keep_ghost)]
+        proof! { math::ready(self,z,self.p as vstd::prelude::nat); }
+        self.round(z, r)
+    }
+}
