@@ -1,5 +1,8 @@
 //! Round to a fixed quantum before checking the destination's signed range.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::{SpecAdd, SpecOrd};
+
 use super::Value;
 #[cfg(verus_keep_ghost)]
 use crate::contract;
@@ -16,6 +19,10 @@ impl Value {
         if self.exact_zero() {
             return Ok(0);
         }
+        #[cfg(verus_keep_ghost)]
+        vstd::prelude::proof! {
+            if self.e + scale >= 0 { contract::scale_product(self, scale); }
+        }
         // Check before adding so even an extreme exponent cannot overflow.
         if self.e > 38 - scale as i64 {
             return Err(ConversionError::Range);
@@ -30,6 +37,10 @@ impl Value {
             0
         };
         let (q, lost, half) = self.cut_word(n);
+        #[cfg(verus_keep_ghost)]
+        vstd::prelude::proof! {
+            contract::scale_cut(self, scale, n);
+        }
         let Some(m) = q else {
             return Err(ConversionError::Range);
         };

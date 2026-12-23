@@ -1,8 +1,14 @@
-//! Check the production rounding code with a symbolic summary of the
-//! coefficient. A cut can only be requested at the specified quantum.
+//! Check production rounding, including the wide decimal cut. Kani
+//! checks the representation and the digit interval used here.
+#![feature(proc_macro_hygiene)]
+mod limb_math;
+#[path = "../src/bounded/limbs.rs"]
+mod limbs;
 use core::cmp::Ordering;
 
-use vstd::prelude::{SpecAdd, SpecOrd, SpecSub, verus_spec, verus_verify};
+use vstd::prelude::{verus_spec, verus_verify};
+#[path = "../src/bounded/cut.rs"]
+mod cut;
 
 #[path = "../src/dpd/encoding.rs"]
 mod dpd;
@@ -38,52 +44,61 @@ mod scaled;
 use errors::ConversionError;
 use midpoint::Rounding;
 
-/// Each instance represents one input at the specified precision or scale.
-/// None represents a quotient strictly larger than u128::MAX.
+/// Model just the U512 layout and the separately checked digit count.
+/// Only the original input needs a digit count. Quotients are read as limbs.
+#[derive(Clone, Copy)]
+#[verus_verify]
+struct Wide {
+    a: [u64; 8],
+    digits: i64,
+}
+
+vstd::prelude::verus! {
+    impl Wide {
+        fn from_limbs(a: [u64; 8]) -> (z: Wide)
+            ensures z.a == a,
+        { Wide { a, digits: 0 } }
+    }
+}
+
+impl Wide {
+    #[verus_spec(z => ensures z == self.a)]
+    fn into_limbs(self) -> [u64; 8] {
+        self.a
+    }
+
+    #[verus_spec(z => ensures z == (limb_math::high(self.a,0) == 0))]
+    fn is_zero(self) -> bool {
+        vstd::prelude::proof! { limb_math::bounds(self.a); }
+        matches!(limbs::narrow(self.a), Some(0))
+    }
+}
+
+#[verus_spec(z => ensures z == m.digits)]
+fn digits(m: Wide) -> i64 {
+    m.digits
+}
+
 #[derive(Clone, Copy)]
 #[verus_verify]
 struct Value {
     neg: bool,
     e: i64,
+    m: Wide,
+    tail: bool,
+}
+
+/// Mathematical result of a single cut, used only in specifications.
+#[verus_verify]
+struct Summary {
+    neg: bool,
+    e: i64,
     zero: bool,
     digits: i64,
-    shift: i64,
+    shift: vstd::prelude::int,
     quotient: Option<u128>,
     lost: bool,
     half: Ordering,
-}
-
-impl Value {
-    #[verus_spec(a =>
-        requires 1 <= self.digits <= 155, self.e <= i64::MAX - 155,
-        ensures a == self.e + self.digits - 1,
-    )]
-    fn adjusted(self) -> i64 {
-        self.e + self.digits - 1
-    }
-
-    #[verus_spec(z =>
-        requires n == self.shift, self.quotient.is_some(),
-        ensures Some(z.0) == self.quotient, z.1 == self.lost, z.2 == self.half,
-    )]
-    fn cut_significand(self, n: i64) -> (u128, bool, Ordering) {
-        let _ = n;
-        (self.quotient.unwrap(), self.lost, self.half)
-    }
-
-    #[verus_spec(z => ensures z == self.zero)]
-    fn exact_zero(self) -> bool {
-        self.zero
-    }
-
-    #[verus_spec(z =>
-        requires n == self.shift,
-        ensures z == (self.quotient, self.lost, self.half),
-    )]
-    fn cut_word(self, n: i64) -> (Option<u128>, bool, Ordering) {
-        let _ = n;
-        (self.quotient, self.lost, self.half)
-    }
 }
 
 mod contract {
@@ -100,19 +115,20 @@ mod contract {
     };
 
     use super::{
-        ConversionError, Kind, Ordering, Rounding, Status, Value,
+        ConversionError, Kind, Ordering, Rounding, Status, Summary, Value,
         encoding::{Decoded, Format},
+        limb_math::high,
     };
 
     verus! {
-        // Give a witness for the abstract cut used by the two method contracts.
+        // Specify the requested cut using unbounded Euclidean division.
         // m is the coefficient before rounding. The independent Lean cut lemma
         // explains why knowing only the presence of a lower fraction suffices.
-        spec fn summary(m: int, tail: bool, neg: bool, e: i64, digits: i64, n: i64) -> Value {
+        pub(super) open spec fn summary(m: int, tail: bool, neg: bool, e: i64, digits: i64, n: int) -> Summary {
             let d = pow(10, n as nat);
             let q = m / d;
             let r = m % d;
-            Value {
+            Summary {
                 e, digits, neg, zero: m == 0 && !tail, shift: n,
                 quotient: if q > u128::MAX { None } else { Some(q as u128) },
                 lost: r != 0 || tail,
@@ -122,20 +138,34 @@ mod contract {
             }
         }
 
-        // Show that choosing the specified quantum makes narrowing safe. No
-        // assumption that the quotient fits a word or has a particular length.
-        proof fn round_cut(f: Format, m: int, tail: bool, neg: bool, e: i64, digits: i64, n: i64)
-            requires
-                format(f),
-                i64::MIN + 40 <= e <= i64::MAX - 155,
-                1 <= digits <= 155,
-                pow(10, (digits-1) as nat) <= m < pow(10, digits as nat),
-                n == shift(f, summary(m, tail, neg, e, digits, n)),
-                tail ==> n > 0,
+        pub(super) open spec fn round_view(f: Format, v: Value) -> Summary {
+            let m = high(v.m.a,0);
+            let x = summary(m,v.tail,v.neg,v.e,v.m.digits,0);
+            summary(m,v.tail,v.neg,v.e,v.m.digits,shift(f,x))
+        }
+
+        pub(super) open spec fn round_input(f: Format, v: Value) -> bool {
+            let m = high(v.m.a,0);
+            let digits = v.m.digits;
+            format(f) && ((m == 0 && !v.tail) || (
+                i64::MIN + 40 <= v.e <= i64::MAX - 155 &&
+                1 <= digits <= 155 &&
+                pow(10, (digits-1) as nat) <= m < pow(10, digits as nat) &&
+                (v.tail ==> round_view(f,v).shift > 0)
+            ))
+        }
+
+        // Derive the bound needed for unchecked low-word extraction.
+        pub(super) proof fn round_cut(f: Format, v: Value)
+            requires round_input(f,v), !round_view(f,v).zero,
             ensures
-                round_input(f, summary(m, tail, neg, e, digits, n)),
-                m / pow(10, n as nat) < pow(10, f.p as nat),
+                admissible(f, round_view(f,v)),
+                high(v.m.a,0) / pow(10, round_view(f,v).shift as nat) <= u128::MAX,
         {
+            let m = high(v.m.a,0);
+            let e = v.e;
+            let digits = v.m.digits;
+            let n = round_view(f,v).shift;
             let d = pow(10, n as nat);
             let p = f.p as nat;
             assert(n >= 0);
@@ -169,18 +199,54 @@ mod contract {
             lemma_mul_increases(m, pow(10, k));
         }
 
-        // For a nonzero scale input every quotient, including one too large
-        // to narrow, is admissible. Positive shifts require explicit guards.
-        proof fn scale_cut(m: int, tail: bool, neg: bool, e: i64, s: u8, n: i64)
-            requires
-                m >= 0,
-                n == (if e + s >= 0 { 0int } else if e + s < -154 { 155int } else { -(e+s) }),
-                tail ==> n > 0,
-            ensures scale_input(summary(m, tail, neg, e, 1, n), s),
+        pub(super) proof fn scale_product(v: Value, s: u8)
+            requires v.e + s >= 0, !v.tail, high(v.m.a,0) != 0,
+            ensures
+                pow(10,0) == 1,
+                high(v.m.a,0) / pow(10,0) == high(v.m.a,0),
+                high(v.m.a,0) % pow(10,0) == 0,
+                high(v.m.a,0) > 0,
+                v.e + s > 38 || high(v.m.a,0) > u128::MAX ==>
+                    high(v.m.a,0) * pow(10,(v.e+s) as nat) > u128::MAX,
         {
-            if n == 0 {
+            let m = high(v.m.a,0);
+            let k = (v.e+s) as nat;
+            super::limb_math::bounds(v.m.a);
+            lemma_pow0(10);
+            if k > 38 {
+                scale_overflow(m,k);
+            } else if m > u128::MAX {
+                lemma_pow_positive(10,k);
+                lemma_mul_increases(pow(10,k),m);
+                vstd::arithmetic::mul::lemma_mul_is_commutative(pow(10,k),m);
+            }
+        }
+
+        pub(super) open spec fn scale_view(v: Value, s: u8) -> Summary {
+            let k = v.e as int + s as int;
+            let n = if k >= 0 { 0int } else { -k };
+            summary(high(v.m.a,0),v.tail,v.neg,v.e,v.m.digits,n)
+        }
+
+        // The unbounded shift can even be 2^63. Connect the implementation's
+        // cap to the actual requested power, including loss and tie handling.
+        pub(super) proof fn scale_cut(v: Value, s: u8, n: i64)
+            requires
+                n == (if v.e + s >= 0 { 0int } else if v.e + s < -154 { 155int } else { -(v.e+s) }),
+            ensures
+                ({
+                    let expected = scale_view(v,s);
+                    let actual = summary(high(v.m.a,0),v.tail,v.neg,v.e,v.m.digits,n as int);
+                    expected.quotient == actual.quotient &&
+                    expected.lost == actual.lost && expected.half == actual.half
+                }),
+                n == 0 ==> scale_view(v,s).lost == v.tail,
+        {
+            if n == 155 {
+                super::limb_math::beyond(v.m.a,155);
+                super::limb_math::beyond(v.m.a,(-(v.e+s)) as nat);
+            } else if n == 0 {
                 lemma_pow0(10);
-                assert(m % 1 == 0);
             }
         }
 
@@ -226,12 +292,12 @@ mod contract {
             if f.p == 7 { 90 } else if f.p == 16 { 369 } else { 6111 }
         }
 
-        pub(super) open spec fn shift(f: Format, v: Value) -> int {
+        pub(super) open spec fn shift(f: Format, v: Summary) -> int {
             let excess = if v.digits > f.p { v.digits - f.p } else { 0int };
             if v.e + excess < bottom(f) { bottom(f) - v.e } else { excess }
         }
 
-        pub(super) open spec fn round_input(f: Format, v: Value) -> bool {
+        pub(super) open spec fn admissible(f: Format, v: Summary) -> bool {
             format(f) && (v.zero || (
                 i64::MIN + 40 <= v.e <= i64::MAX - 155 &&
                 1 <= v.digits <= 155 && v.shift == shift(f, v) &&
@@ -254,6 +320,7 @@ mod contract {
 
         pub(super) open spec fn round_result(f: Format, v: Value, r: Rounding,
                                               z: (Decoded, Status)) -> bool {
+            let v = round_view(f,v);
             let (word, status) = z;
             let e = v.e as int;
             let lo = bottom(f);
@@ -320,11 +387,7 @@ mod contract {
         }
 
         pub(super) open spec fn scale_input(v: Value, s: u8) -> bool {
-            let k = v.e as int + s as int;
-            v.zero || k > 38 || (
-                v.shift == (if k >= 0 { 0int } else if -k > 154 { 155int } else { -k }) &&
-                (k >= 0 ==> !v.lost)
-            )
+            v.tail ==> (v.e as int + s as int) < 0
         }
 
         pub(super) open spec fn fits(m: int, z: Result<u128, ConversionError>) -> bool {
@@ -335,14 +398,15 @@ mod contract {
         pub(super) open spec fn scale_result(v: Value, s: u8, mode: Option<Rounding>,
                                               z: Result<u128, ConversionError>) -> bool {
             let k = v.e as int + s as int;
+            let m = high(v.m.a,0);
+            let v = scale_view(v,s);
             if v.zero { z == Ok(0u128) }
-            else if k > 38 { z == Err(ConversionError::Range) }
+            else if k > 0 { fits(m * pow(10,k as nat), z) }
             else {
                 match v.quotient {
                     None => z == Err(ConversionError::Range),
                     Some(q) => {
-                        if k > 0 { fits(q as int * pow(10, k as nat), z) }
-                        else if !v.lost { z == Ok(q) }
+                        if !v.lost { z == Ok(q) }
                         else {
                             match mode {
                                 None => z == Err(ConversionError::Inexact),

@@ -168,36 +168,4 @@ fn compact_digits() {
 
 mod interchange;
 
-/// Check dispatch at both boundaries for all i64 shifts and all U512s.
-/// The bytewise comparisons can iterate over 64 bytes and one exit check.
-#[kani::proof]
-#[kani::unwind(65)]
-fn cut_boundary() {
-    use crate::bounded::{Value, Wide};
-
-    let limbs: [u64; 8] = kani::any();
-    let tail = kani::any();
-    let n: i64 = kani::any();
-    let v = Value {
-        m: Wide::from_limbs(limbs),
-        tail,
-        neg: kani::any(),
-        e: kani::any(),
-    };
-    match v.cut_boundary(n) {
-        None => assert!((1..=154).contains(&n)),
-        Some((q, lost, side)) => {
-            assert_eq!(side, Ordering::Less);
-            if n <= 0 {
-                assert_eq!(q.into_limbs(), limbs);
-                assert_eq!(lost, tail);
-            } else {
-                assert!(n >= 155);
-                assert_eq!(q.into_limbs(), [0; 8]);
-                assert_eq!(lost, tail || limbs != [0; 8]);
-            }
-        }
-    }
-}
-
 mod wide;

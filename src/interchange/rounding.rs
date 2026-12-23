@@ -53,6 +53,8 @@ impl Format {
             let f = conditions(e != v.e, false, false, false, false);
             return (Word::finite(neg, 0, e), f);
         }
+        #[cfg(verus_keep_ghost)]
+        vstd::prelude::proof! { contract::round_cut(self, v); }
         let adj = v.adjusted();
         let tiny = adj < 1 - self.emax;
         let mut e = (adj - self.p as i64 + 1).max(low).max(v.e);

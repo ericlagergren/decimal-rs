@@ -2,6 +2,8 @@
 //! digits. Alignment keeps the leading 81 positions and a sticky bit.
 //! Near cancellation is therefore always performed on exact integers.
 
+mod cut;
+mod limbs;
 mod scaled;
 
 use core::cmp::Ordering;
@@ -148,65 +150,6 @@ impl Value {
             e,
             tail: false,
         }
-    }
-
-    /// Exponent of the most significant digit.
-    pub(crate) fn adjusted(self) -> i64 {
-        self.e + digits(self.m) - 1
-    }
-
-    /// Resolve shifts outside the range of nontrivial power-of-ten divisors.
-    /// A zero shift passes the sticky bit through. Its midpoint comparison
-    /// is a placeholder, so rounding a tail requires a positive shift.
-    #[inline]
-    pub(crate) fn cut_boundary(self, n: i64) -> Option<(Wide, bool, Ordering)> {
-        if n <= 0 {
-            return Some((self.m, self.tail, Ordering::Less));
-        }
-        // 10^154 fits in 512 bits. Even twice Wide::MAX is below 10^155.
-        if n > 154 {
-            return Some((Wide::ZERO, self.tail || !self.m.is_zero(), Ordering::Less));
-        }
-        None
-    }
-
-    /// Drop low places with a sticky bit and the relation to a midpoint.
-    pub(crate) fn cut(self, n: i64) -> (Wide, bool, Ordering) {
-        if let Some(result) = self.cut_boundary(n) {
-            return result;
-        }
-        if n <= 38 && self.m.bit_len() <= 128 {
-            let m = self.m.wrapping_to::<u128>();
-            let d = 10u128.pow(n as u32);
-            let (q, lost, side) = crate::midpoint::cut_compact(m, d, self.tail);
-            return (Wide::from(q), lost, side);
-        }
-        let d = ten(n as usize);
-        let (q, r) = self.m.div_rem(d);
-        let (lost, side) =
-            crate::midpoint::with_tail(!r.is_zero(), r.cmp(&(d >> 1usize)), self.tail);
-        (q, lost, side)
-    }
-
-    /// Discard digits selected to leave at most 34 significant digits.
-    #[inline]
-    pub(crate) fn cut_significand(self, n: i64) -> (u128, bool, Ordering) {
-        let (q, lost, half) = self.cut(n);
-        (q.wrapping_to(), lost, half)
-    }
-
-    /// Whether the exact input is zero, including discarded digits.
-    #[inline]
-    pub(crate) fn exact_zero(self) -> bool {
-        self.m.is_zero() && !self.tail
-    }
-
-    /// Narrow only after removing all requested positions. None records
-    /// an already out-of-range quotient, before any rounding increment.
-    #[inline]
-    pub(crate) fn cut_word(self, n: i64) -> (Option<u128>, bool, Ordering) {
-        let (q, lost, half) = self.cut(n);
-        (u128::try_from(q).ok(), lost, half)
     }
 
     /// Multiply two input coefficients exactly.
@@ -362,6 +305,26 @@ mod tests {
         assert_eq!(cut(Wide::MAX, true, 155), (zero, true, Ordering::Less));
     }
 
+    /// Exercise a midpoint separated from its last nonzero digit by
+    /// several full blocks, with an odd quotient larger than a limb.
+    #[test]
+    fn cut_across_blocks() {
+        let q = Wide::from(u128::MAX);
+        let d = ten(114);
+        let tie = q * d + (d >> 1usize);
+        let cut = |m| Value::new(false, m, 0).cut_word(114);
+        assert_eq!(
+            cut(tie - Wide::ONE),
+            (Some(u128::MAX), true, Ordering::Less)
+        );
+        assert_eq!(cut(tie), (Some(u128::MAX), true, Ordering::Equal));
+        assert_eq!(
+            cut(tie + Wide::ONE),
+            (Some(u128::MAX), true, Ordering::Greater)
+        );
+        assert_eq!(cut((q + Wide::ONE) * d), (None, false, Ordering::Less));
+    }
+
     /// Cross-check the Rust dispatch, power table boundaries and wide
     /// division against exact integers with an explicit third of a unit.
     #[cfg(feature = "alloc")]
@@ -385,6 +348,10 @@ mod tests {
                 d,
                 d + one,
                 Wide::MAX,
+                Wide::from(u128::MAX),
+                Wide::from(u128::MAX) + one,
+                Wide::from_limbs([0, 1, 0, u64::MAX, 0, 1, 0, 1]),
+                Wide::from_limbs([u64::MAX, 0, 1, 0, u64::MAX, 0, 1, 0]),
             ] {
                 let digits = if m.is_zero() {
                     1
