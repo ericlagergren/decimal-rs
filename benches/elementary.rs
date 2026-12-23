@@ -1,7 +1,7 @@
 //! Standalone comparison of the concrete bounded math kernels.
 use std::{hint::black_box, time::Instant};
 
-use decimal::{Bid128, Fixed128, Numeric};
+use decimal::{Bid128, Bid256, Fixed128, Numeric};
 fn sample<T>(name: &str, mut f: impl FnMut() -> T) {
     let mut samples = [0.; 9];
     for t in &mut samples {
@@ -58,6 +58,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         sample(&format!("Bid128 erfc {input}"), || black_box(x).try_erfc());
         sample(&format!("Bid128 gamma {input}"), || {
             black_box(x).try_gamma()
+        });
+    }
+    for (input, n) in [
+        ("1.987654321", 2),
+        ("2", 200),
+        ("3", 201),
+        ("1234567890123456789012345678901234", 4),
+        ("1.1234567890123456789012345678901234567890123456789", 3),
+        ("10", 153),
+    ] {
+        let x = input.parse::<Bid256>()?;
+        sample(&format!("Bid256 {input}^{n}"), || {
+            black_box(x).try_powi(black_box(n))
         });
     }
     measure!(Bid128);
