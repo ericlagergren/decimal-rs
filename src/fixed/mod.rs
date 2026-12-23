@@ -6,6 +6,17 @@
 //! subtraction check the result at that scale. Multiplication
 //! and division take an explicit [`Rounding`] mode.
 //!
+//! Mixed scales can round directly to a different output scale.
+//!
+//! ```
+//! use decimal::{Fixed64, Rounding};
+//! let price: Fixed64<4> = "1.2300".parse()?;
+//! let units: Fixed64<3> = "1.004".parse()?;
+//! let cents: Fixed64<2> = price.checked_mul_to(units, Rounding::HalfEven)?;
+//! assert_eq!(cents.raw(), 123);
+//! # Ok::<(), decimal::ConversionError>(())
+//! ```
+//!
 //! [`DotNetDecimal`] stores its scale alongside the coefficient.
 //! Its 96 magnitude bits are distinct from the signed 96-bit
 //! representation of [`Fixed96`].
@@ -37,6 +48,7 @@ use crate::{
 use crate::{Decimal, Small};
 
 mod dotnet;
+mod mixed;
 mod scaled;
 mod wide;
 
@@ -253,6 +265,11 @@ macro_rules! fixed {
             pub(crate) const fn fields(self) -> Decoded {
                 let n = self.raw() as i128;
                 Decoded::finite(n < 0, n.unsigned_abs(), -(S as i64))
+            }
+
+            /// Expand without rescaling, including the signed minimum.
+            const fn mixed_term(self) -> Value {
+                self.fields().wide()
             }
 
             /// Narrow a bounded result directly to the destination scale.

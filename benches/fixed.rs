@@ -86,6 +86,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("Fixed32 div", || black_box(x).try_div(&black_box(y)));
     let x = Fixed64::<2>::from_raw(12345);
     measure("Fixed64 add", || black_box(x).try_add(&black_box(x)));
+    let price = Fixed64::<4>::from_raw(12300);
+    let units = Fixed64::<3>::from_raw(1004);
+    measure("Fixed64 mixed product", || {
+        black_box(price).checked_mul_to::<3, 2>(black_box(units), Rounding::HalfEven)
+    });
+    measure("Fixed64 mixed quotient", || {
+        black_box(price).checked_div_to::<3, 2>(black_box(units), Rounding::HalfEven)
+    });
+    measure("Fixed64 mixed mul_div", || {
+        black_box(price).checked_mul_div_to::<3, 2, 2>(
+            black_box(units),
+            black_box(x),
+            Rounding::HalfEven,
+        )
+    });
+    measure("Fixed256 mixed mul_div", || {
+        black_box(a).checked_mul_div_to::<60, 60, 18>(
+            black_box(a),
+            black_box(b),
+            Rounding::HalfEven,
+        )
+    });
     let k = Fixed64::<-3>::from_raw(12345);
     measure("Fixed64 negative mul", || {
         black_box(k).try_mul(&black_box(k))
