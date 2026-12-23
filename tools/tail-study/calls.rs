@@ -21,7 +21,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ($ty:ty,$label:literal,$op:ident,$vals:expr) => {
             for s in $vals {
                 let x = s.parse::<$ty>()?;
-                run(&format!("{}/{}/{}", $label, stringify!($op), s), if matches!(s,"-18"|"18"|"100000") { 20000 } else { 35 }, || {
+                run(&format!("{}/{}/{}", $label, stringify!($op), s), if matches!(s,"-18"|"18"|"100000"|"999999.9"|"1e7"|"123456789"|"1234567890123456789012"|"0"|"inf") { 20000 } else { 35 }, || {
                     black_box(x).$op()
                 });
             }
@@ -52,6 +52,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "512",
             "99999",
             "100000",
+            "999999.9",
+            "1e7",
+            "123456789",
+            "1234567890123456789012",
+            "0",
+            "inf",
             "-8",
             "-18"
         ]
