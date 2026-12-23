@@ -1,6 +1,7 @@
 //! On-demand reduction for large radian arguments. Compute only
 //! the quadrant and fractional quarter-turns. The function series never
-//! sees the exponent-sized integers. No global cache or extra ROM table.
+//! sees the exponent-sized integers. Short coefficients use a packed
+//! reciprocal window. Long inputs retain the binary splitting fallback.
 
 use num_integer::Integer;
 use num_traits::{One, ToPrimitive, Zero};
@@ -108,7 +109,16 @@ pub(super) fn reduce(coeff: &BigUint, exp: i64, places: usize) -> Option<(u8, Bi
     if coeff.bits() > ((Bid256::EMAX - exp + 1) as u64 * 10).div_ceil(3) {
         return None;
     }
-    let scale = ten(places);
+    let lower = if let Some(q) = super::window::scaled(coeff, exp, places) {
+        q
+    } else {
+        full(coeff, exp, places)?
+    };
+    center(lower, places)
+}
+
+/// Use an exponent-sized reciprocal when the packed window is insufficient.
+fn full(coeff: &BigUint, exp: i64, places: usize) -> Option<BigUint> {
     // A long Decimal coefficient may already hold the integer part
     // and some fractional digits. Cutting excess decimals here loses
     // less than one working unit of phase because 2/pi < 1.
@@ -132,11 +142,42 @@ pub(super) fn reduce(coeff: &BigUint, exp: i64, places: usize) -> Option<(u8, Bi
     if (&product + error) >> bits != lower {
         return None;
     }
+    Some(lower)
+}
+
+/// Both paths supply the scaled floor up to a multiple of four quadrants.
+fn center(lower: BigUint, places: usize) -> Option<(u8, BigInt)> {
+    let scale = ten(places);
     let (q, r) = lower.div_rem(&scale);
     let quadrant = (q % 4u32).to_u8()?;
     if (&r << 1usize) > scale {
         Some(((quadrant + 1) & 3, BigInt::from(r) - BigInt::from(scale)))
     } else {
         Some((quadrant, r.into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{center, full};
+    use crate::{coeff::ten, math::window};
+
+    #[test]
+    fn packed_phase_matches_full_at_every_alignment() {
+        let c = ten(70) - 1u32;
+        for exp in 1024..1024 + 19 {
+            let direct = full(&c, exp, 256).unwrap();
+            let packed = window::scaled(&c, exp, 256).unwrap();
+            assert_eq!(center(packed, 256), center(direct, 256), "exp={exp}");
+        }
+    }
+
+    #[test]
+    fn fallback_for_long_windows() {
+        let c = ten(70) - 1u32;
+        assert!(window::scaled(&c, 1024, 4100).is_none());
+        let expected = center(full(&c, 1024, 4100).unwrap(), 4100);
+        assert!(expected.is_some());
+        assert_eq!(super::reduce(&c, 1024, 4100), expected);
     }
 }

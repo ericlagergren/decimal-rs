@@ -431,3 +431,19 @@ The Chudnovsky and Machin identities, alternating tail estimate, analytic
 series error estimates, big integer implementation and Rust translation
 remain outside the Lean model. The release regression checks the maximum
 finite argument on a 256 KiB thread stack against MPFR reference digits.
+
+### Packed reciprocal windows
+
+[TrigWindow.lean](TrigWindow.lean) checks the 19-digit alignment and
+Horner step, capacity of the U1024 products including leading overlap,
+coverage at the maximum adjusted exponent and removal of whole turns.
+The strict remainder test for the BigUint retry preserves the floor for
+every missing tail within its enclosure. These integer models assume the
+packed digits and the Rust implementation of the operations are correct.
+
+[The generator](../tools/turns.py) computes directed MPFR bounds on the
+entire scaled reciprocal and requires identical integer parts before
+writing little-endian words. CI regenerates the file and compares every
+byte. Tests compare all 19 alignments to the small table and the original
+binary splitting reducer. MPFR and the transcendental series remain
+outside the Lean proofs.

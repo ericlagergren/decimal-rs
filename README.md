@@ -29,9 +29,9 @@ The crate forbids unsafe code.
 Use `Fixed96<2>` for a twelve-byte integer number of cents. For data exchanged
 as four words with C# use `DotNetDecimal`. For IEEE decimal interchange use
 the numbered BID or DPD types. The default build uses bounded storage for
-arithmetic, math, parsing and writing to a formatter. With `alloc`, radian
-sine, cosine and tangent can use temporary heap storage for arguments
-[beyond the reduction table](SUPPORT.md#large-radian-arguments). A caller
+arithmetic, math, parsing and writing to a formatter. With `alloc`, the
+[large radian reducer](SUPPORT.md#large-radian-arguments) uses a 647 KiB
+read-only table and can use temporary heap storage for extra precision. A caller
 that collects the output into a `String` also needs an allocator.
 
 For fixed-width arithmetic, use the default build. When using decimal256
