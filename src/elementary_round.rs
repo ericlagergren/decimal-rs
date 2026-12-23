@@ -116,7 +116,10 @@ macro_rules! methods {
         unary!([]
             try_sin_round=>sin[extended_trig!($t)],Smaller; try_cos_round=>cos[extended_trig!($t)],Cos;
             try_tan_round=>tan[extended_trig!($t)],Larger; try_sin_pi_round=>sin_pi,Other;
-            try_cos_pi_round=>cos_pi,Cos; try_asin_round=>asin,Larger;
+            try_cos_pi_round=>cos_pi,Cos;
+        );
+        unary!([const]
+            try_asin_round=>asin,Larger;
             try_acos_round=>acos,Other; try_atan_round=>atan,Smaller;
             try_sinh_round=>sinh,Larger; try_cosh_round=>cosh,Cosh;
             try_tanh_round=>tanh,Tanh; try_asinh_round=>asinh,Smaller;
@@ -142,7 +145,7 @@ macro_rules! methods {
         /// # Errors
         ///
         /// Rejects nonfinite or unrepresentable results.
-        pub fn try_atan2_round(&self,x:&Self,mode:Rounding)->Result<Self,ConversionError>{
+        pub const fn try_atan2_round(&self,x:&Self,mode:Rounding)->Result<Self,ConversionError>{
             Self::finish_math(elementary::atan2(self.fields().elementary(),x.fields().elementary()),mode)
         }
     };

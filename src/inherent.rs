@@ -1,10 +1,9 @@
 //! Concrete entry points for the shared elementary function traits.
 
 use crate::{
-    Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DecimalExp, DecimalHyperbolic,
-    DecimalTrig, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96,
-    Fixed128, Fixed256, Numeric, Rounding, Scaled96, Scaled128, Scaled256, Status,
-    decompose::formats, elementary,
+    Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DecimalTrig, DotNetDecimal,
+    Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric,
+    Rounding, Scaled96, Scaled128, Scaled256, Status, decompose::formats, elementary,
 };
 
 /// Keep one inventory for concrete methods on every representation.
@@ -25,7 +24,7 @@ macro_rules! forward {
 /// Concrete powers share the directed kernel and use nearest-even by default.
 macro_rules! powers {
     ($($name:ident($arg:ident:$ty:ty) => $round:ident;)+) => {$(
-        #[doc=concat!("See [`DecimalExp::",stringify!($name),"`].")]
+        #[doc=concat!("See [`crate::DecimalExp::",stringify!($name),"`].")]
         ///
         /// # Errors
         ///
@@ -36,16 +35,24 @@ macro_rules! powers {
     )+};
 }
 
-/// Fixed-point approximations round once at the destination.
+/// IEEE methods report unresolved interval rounding as a range error.
+/// Fixed-point methods already use the checked result type.
 macro_rules! checked {
-    ($($name:ident => $round:ident;)+) => {$(
-        #[doc=concat!("Nearest-even [`Self::",stringify!($round),"`].")]
+    (@call ieee, $x:ident, $method:ident, $fixed:ident $(,$arg:ident)?) => {{
+        let (v,flags)=$x.$method($(*$arg,)? Rounding::HalfEven);
+        if flags.contains(Status::INSUFFICIENT_STORAGE) {Err(ConversionError::Range)} else {Ok(v)}
+    }};
+    (@call $kind:ident, $x:ident, $ieee:ident, $method:ident $(,$arg:ident)?) => {
+        $x.$method($($arg,)? Rounding::HalfEven)
+    };
+    ($kind:ident; $($name:ident $(($arg:ident))? => $ieee:ident, $fixed:ident;)+) => {$(
+        #[doc=concat!("Evaluate `",stringify!($name),"` with nearest-even rounding.")]
         ///
         /// # Errors
         ///
-        /// Rejects domain and range errors.
-        pub const fn $name(&self)->Result<Self,ConversionError>{
-            self.$round(Rounding::HalfEven)
+        /// Rejects unresolved rounding and unrepresentable fixed-point results.
+        pub const fn $name(&self,$($arg:&Self)?)->Result<Self,ConversionError>{
+            checked!(@call $kind,self,$ieee,$fixed $(,$arg)?)
         }
     )+};
 }
@@ -53,34 +60,37 @@ macro_rules! checked {
 /// Inherent entry points for bounded and arbitrary precision.
 macro_rules! elementary_methods {
     (context) => {
-        forward!(DecimalExp; try_pow(exponent:&Self); try_powi(exponent:i32); try_log(base:&Self););
-        elementary_methods!(@exp);
+        forward!(DecimalExp; try_pow(exponent:&Self); try_powi(exponent:i32); try_log(base:&Self);
+            try_exp; try_exp2; try_exp_m1; try_ln; try_ln_1p; try_log2; try_log10;);
+        forward!(DecimalHyperbolic; try_sinh; try_cosh; try_tanh; try_asinh; try_acosh; try_atanh;);
+        forward!(DecimalTrig; try_asin; try_acos; try_atan; try_atan2(x:&Self););
+        elementary_methods!(@other);
     };
     (bounded $kind:ident) => {
         powers!(try_pow(exponent:&Self)=>try_pow_round; try_powi(exponent:i32)=>try_powi_round; try_log(base:&Self)=>try_log_round;);
-        elementary_methods!($kind);
-    };
-    (ieee) => {elementary_methods!(@exp);};
-    ($kind:ident) => {
-        checked!(try_exp=>try_exp_round; try_exp2=>try_exp2_round; try_exp_m1=>try_exp_m1_round;
-            try_ln=>try_ln_round; try_ln_1p=>try_ln_1p_round; try_log2=>try_log2_round; try_log10=>try_log10_round;);
-        elementary_methods!(@other);
-    };
-    (@exp) => {
-        forward!(DecimalExp;
-            try_exp; try_exp2;
-            try_exp_m1; try_ln; try_ln_1p; try_log2; try_log10;
+        checked!($kind;
+            try_exp => exp_round, try_exp_round;
+            try_exp2 => exp2_round, try_exp2_round;
+            try_exp_m1 => exp_m1_round, try_exp_m1_round;
+            try_ln => ln_round, try_ln_round;
+            try_ln_1p => ln_1p_round, try_ln_1p_round;
+            try_log2 => log2_round, try_log2_round;
+            try_log10 => log10_round, try_log10_round;
+            try_asin => asin_round, try_asin_round;
+            try_acos => acos_round, try_acos_round;
+            try_atan => atan_round, try_atan_round;
+            try_sinh => sinh_round, try_sinh_round;
+            try_cosh => cosh_round, try_cosh_round;
+            try_tanh => tanh_round, try_tanh_round;
+            try_asinh => asinh_round, try_asinh_round;
+            try_acosh => acosh_round, try_acosh_round;
+            try_atanh => atanh_round, try_atanh_round;
+            try_atan2(x) => polar_round, try_atan2_round;
         );
         elementary_methods!(@other);
     };
     (@other) => {
-        forward!(DecimalTrig;
-            try_sin; try_cos; try_tan; try_sin_pi; try_cos_pi;
-            try_asin; try_acos; try_atan; try_atan2(x:&Self);
-        );
-        forward!(DecimalHyperbolic;
-            try_sinh; try_cosh; try_tanh; try_asinh; try_acosh; try_atanh;
-        );
+        forward!(DecimalTrig; try_sin; try_cos; try_tan; try_sin_pi; try_cos_pi;);
         /// Sine and cosine of the same angle in radians.
         ///
         /// # Errors
@@ -177,15 +187,15 @@ impl crate::Decimal {
 }
 
 #[cfg(feature = "alloc")]
-use crate::DecimalRoots;
+use crate::{DecimalExp, DecimalHyperbolic, DecimalRoots};
 
 /// IEEE convenience methods discard conditions just like `sqrt`.
 macro_rules! nearest {
-    ($($name:ident => $round:ident),+) => {$(
+    ($([$($qual:ident)?] $name:ident => $round:ident),+) => {$(
         #[doc=concat!("Nearest-even [`Self::",stringify!($round),"`], discarding status flags.")]
         /// Returns a quiet NaN if the rounding cannot be resolved.
         #[inline]
-        pub fn $name(self)->Self {self.$round(Rounding::HalfEven).0}
+        pub $($qual)? fn $name(self)->Self {self.$round(Rounding::HalfEven).0}
     )+};
 }
 
@@ -193,15 +203,15 @@ macro_rules! nearest {
 macro_rules! ieee {
     ($t:ident,ieee) => {
         impl $t {
-            nearest!(exp=>exp_round,exp2=>exp2_round,exp_m1=>exp_m1_round,
-                ln=>ln_round,ln_1p=>ln_1p_round,log2=>log2_round,log10=>log10_round,
-                sin=>sin_round,cos=>cos_round,tan=>tan_round,asin=>asin_round,
-                acos=>acos_round,atan=>atan_round,sin_pi=>sin_pi_round,cos_pi=>cos_pi_round,
-                sinh=>sinh_round,cosh=>cosh_round,tanh=>tanh_round,asinh=>asinh_round,
-                acosh=>acosh_round,atanh=>atanh_round);
+            nearest!([const] exp=>exp_round,[const] exp2=>exp2_round,[const] exp_m1=>exp_m1_round,
+                [const] ln=>ln_round,[const] ln_1p=>ln_1p_round,[const] log2=>log2_round,[const] log10=>log10_round,
+                [] sin=>sin_round,[] cos=>cos_round,[] tan=>tan_round,[const] asin=>asin_round,
+                [const] acos=>acos_round,[const] atan=>atan_round,[] sin_pi=>sin_pi_round,[] cos_pi=>cos_pi_round,
+                [const] sinh=>sinh_round,[const] cosh=>cosh_round,[const] tanh=>tanh_round,[const] asinh=>asinh_round,
+                [const] acosh=>acosh_round,[const] atanh=>atanh_round);
             /// Nearest-even polar angle in radians, discarding status flags.
             #[inline]
-            pub fn atan2(self,x:Self)->Self { self.atan2_round(x,Rounding::HalfEven).0 }
+            pub const fn atan2(self,x:Self)->Self { self.polar_round(x,Rounding::HalfEven).0 }
             /// Sine and cosine with one argument reduction, discarding status flags.
             #[inline]
             pub fn sin_cos(self)->(Self,Self){

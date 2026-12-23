@@ -653,6 +653,15 @@ macro_rules! numeric {
                 (Self::math_result(s), Self::math_result(c))
             }
 
+            /// Same-encoding path for the concrete angle methods.
+            pub(crate) const fn polar_round(self, x: Self, mode: Rounding) -> (Self, Status) {
+                Self::math_result(Self::MATH.polar(
+                    self.fields().math_word(),
+                    x.fields().math_word(),
+                    mode,
+                ))
+            }
+
             /// Polar angle of (x, self) in radians, preserving signed axes.
             /// An undecidable rounding signals [`Status::INSUFFICIENT_STORAGE`].
             pub fn atan2_round(
@@ -927,7 +936,7 @@ macro_rules! interchange {
                 Self::FORMAT.decode(widen!($storage, b.to_bits()), B::DPD)
             }
             /// The endpoint decision has already checked the destination width.
-            fn math_result((x, f): (Fields, Status)) -> (Self, Status) {
+            const fn math_result((x, f): (Fields, Status)) -> (Self, Status) {
                 match x.compact() {
                     Some(v) => Self::result((v, f)),
                     None => (Self::NAN, Status::INSUFFICIENT_STORAGE),

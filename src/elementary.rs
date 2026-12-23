@@ -19,13 +19,13 @@ pub(crate) mod small;
 use ruint::aliases::U1024 as Int;
 
 use self::{
-    arith::{div_rem, extend, lt, narrow, power, product, quotient, word},
+    arith::{div_rem, extend, isqrt, lt, narrow, power, product, quotient, word},
     constants::{E, LN2, LN10, ONE, PI, TURNS},
     small::Even,
 };
 use crate::{
     Kind,
-    bounded::{Value, Wide, isqrt},
+    bounded::{Value, Wide},
     interchange::Decoded,
 };
 
@@ -118,12 +118,15 @@ impl Input {
     }
 
     /// Recover the original compact fields on the narrow path.
-    fn compact(self) -> Decoded {
+    const fn compact(self) -> Decoded {
         Decoded {
             neg: self.neg,
             kind: self.kind,
             exp: self.exp,
-            coeff: self.coeff.wrapping_to(),
+            coeff: {
+                let [a, b, ..] = self.coeff.into_limbs();
+                a as u128 | ((b as u128) << 64)
+            },
         }
     }
 
@@ -218,7 +221,7 @@ const fn div(x: Int, y: Int) -> Int {
     clippy::indexing_slicing,
     reason = "each table index is in 0..=154 by construction"
 )]
-const fn ten(n: i64) -> Int {
+pub(crate) const fn ten(n: i64) -> Int {
     use crate::bounded::POWERS;
     match n {
         0..=154 => extend(POWERS[n as usize]),
@@ -567,7 +570,7 @@ impl Offset {
 
 /// Is this reduced angle in [0, pi/2] below 10^-16 from either end?
 pub(crate) fn near_axis(a: Int) -> bool {
-    a.min((PI >> 1usize).saturating_sub(a)) < ten(PLACES - 16)
+    a.min((PI.wrapping_shr(1)).saturating_sub(a)) < ten(PLACES - 16)
 }
 
 /// Distance of a radian argument to the nearest multiple of pi/2. An
@@ -688,57 +691,67 @@ fn trig<const EXTENDED: bool>(op: Trig, x: Input) -> Output {
 
 /// Compute atan(a/b) from nonnegative magnitudes. Taking reciprocals
 /// and applying the half-angle identity keeps the series below 1/256.
-pub(crate) fn angle(a: Int, b: Int) -> Int {
+pub(crate) const fn angle(a: Int, b: Int) -> Int {
     if a.const_is_zero() {
         return Int::ZERO;
     }
     if b.const_is_zero() {
-        return PI >> 1usize;
+        return PI.wrapping_shr(1);
     }
-    let mut x = div(a.min(b), a.max(b));
-    for _ in 0..8 {
-        x = div(x, ONE + isqrt(ONE * ONE + x * x));
+    let swap = lt(b, a);
+    let mut x = if swap { div(b, a) } else { div(a, b) };
+    let mut i = 0;
+    while i < 8 {
+        x = div(
+            x,
+            ONE.wrapping_add(isqrt(product(ONE, ONE).wrapping_add(product(x, x)))),
+        );
+        i += 1;
     }
     let mut z = x;
     let square = mul(x, x);
     let mut k = 3u32;
     while !x.const_is_zero() {
         x = mul(x, square);
-        let term = x / Int::from(k);
+        let term = arith::by_word(x, k as u64);
         if k & 2 != 0 {
-            z -= term;
+            z = z.wrapping_sub(term);
         } else {
             z = z.wrapping_add(term);
         }
         k += 2;
     }
-    z <<= 8usize;
-    if a > b { (PI >> 1usize) - z } else { z }
+    z = z.wrapping_shl(8);
+    if swap {
+        PI.wrapping_shr(1).wrapping_sub(z)
+    } else {
+        z
+    }
 }
 
 /// Polar angle with signed axes and infinite arguments. Divide at
 /// decimal precision before choosing a fixed scale for a small ratio.
-pub(crate) fn atan2(y: Input, x: Input) -> Output {
+pub(crate) const fn atan2(y: Input, x: Input) -> Output {
     if let Some(z) = diagnostic(y, x) {
         return z;
     }
     let yi = matches!(y.kind, Kind::Infinite);
     let xi = matches!(x.kind, Kind::Infinite);
     let a = if yi && xi {
-        PI >> 2usize
+        PI.wrapping_shr(2)
     } else if xi || (!yi && y.coeff.const_is_zero()) {
         Int::ZERO
     } else if yi || x.coeff.const_is_zero() {
-        PI >> 1usize
+        PI.wrapping_shr(1)
     } else {
         let v = if x.precision == 77 {
-            Value::long_quotient(y.wide(), x.wide(), 84)
+            Value::guarded_quotient(y.wide(), x.wide(), 84)
         } else {
             Value::quotient(y.compact(), x.compact(), 84)
         };
-        if x.precision == 77 && !x.neg && (-45..-16).contains(&v.adjusted()) {
+        if x.precision == 77 && !x.neg && v.adjusted() >= -45 && v.adjusted() < -16 {
             // Extend the quotient beyond the first correction term.
-            let v = Value::long_quotient(y.wide(), x.wide(), 150);
+            let v = Value::guarded_quotient(y.wide(), x.wide(), 150);
             let t = small::fixed(v.m, v.e);
             let m = small::mul(small::significand(v.m), Even::Atan.at(small::mul(t, t)));
             return sticky(y.neg, m, v.adjusted());
@@ -752,25 +765,26 @@ pub(crate) fn atan2(y: Input, x: Input) -> Output {
                 // Restore guard digits before borrowing so even a 77-digit
                 // destination discards the borrowed unit. The quotient
                 // starts with at most 86 digits and stays within U512.
-                let extra = (85 - crate::bounded::digits(v.m)).max(0);
-                v.m = v.m * crate::bounded::ten(extra as usize) - Wide::ONE;
+                let extra = 85 - crate::bounded::digits(v.m);
+                let extra = if extra > 0 { extra } else { 0 };
+                v.m = crate::bounded::scale_256(v.m, extra as u32).wrapping_sub(Wide::ONE);
                 v.e -= extra;
                 v.tail = true;
             }
             return Output::Finite(v);
         }
-        if v.adjusted() > x.precision.max(45) {
-            PI >> 1usize
+        if v.adjusted() > if x.precision > 45 { x.precision } else { 45 } {
+            PI.wrapping_shr(1)
         } else {
-            angle(scaled(Int::from(v.m), v.e), ONE)
+            angle(scaled(extend(v.m), v.e), ONE)
         }
     };
-    result(y.neg, if x.neg { PI - a } else { a }, 0)
+    result(y.neg, if x.neg { PI.wrapping_sub(a) } else { a }, 0)
 }
 
 /// Inverse sine and cosine share a right triangle. Subtract the
 /// squares before taking the root to preserve accuracy near one.
-fn inverse(x: Input, cosine: bool) -> Output {
+const fn inverse(x: Input, cosine: bool) -> Output {
     if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
         return quiet(x);
     }
@@ -788,12 +802,12 @@ fn inverse(x: Input, cosine: bool) -> Output {
     } else {
         scaled(extend(x.coeff), x.exp)
     };
-    let b = isqrt(ONE * ONE - a * a);
+    let b = isqrt(product(ONE, ONE).wrapping_sub(product(a, a)));
     if !cosine {
         return result(x.neg, angle(a, b), 0);
     }
     let c = angle(b, a);
-    result(false, if x.neg { PI - c } else { c }, 0)
+    result(false, if x.neg { PI.wrapping_sub(c) } else { c }, 0)
 }
 
 /// Preserve the sign and payload when quieting a diagnostic.
@@ -926,22 +940,22 @@ pub(crate) fn tan<const EXTENDED: bool>(x: Input) -> Output {
 }
 
 /// Inverse sine in radians.
-pub(crate) fn asin(x: Input) -> Output {
+pub(crate) const fn asin(x: Input) -> Output {
     inverse(x, false)
 }
 
 /// Inverse cosine in radians.
-pub(crate) fn acos(x: Input) -> Output {
+pub(crate) const fn acos(x: Input) -> Output {
     inverse(x, true)
 }
 
 /// Inverse tangent in radians.
-pub(crate) fn atan(x: Input) -> Output {
+pub(crate) const fn atan(x: Input) -> Output {
     atan2(
         x,
         Input {
             precision: x.precision,
-            ..Input::from(Decoded::finite(false, 1, 0))
+            ..Decoded::finite(false, 1, 0).elementary()
         },
     )
 }
@@ -1077,7 +1091,7 @@ pub(crate) const fn ln_1p(x: Input) -> Output {
 /// Compute sinh or cosh from the exponential and its reciprocal.
 /// The reciprocal contributes less than 10^-43 beyond 50, or
 /// less than 10^-79 beyond 92 for a full-width coefficient.
-fn hyperbolic(x: Input, cosine: bool) -> Output {
+const fn hyperbolic(x: Input, cosine: bool) -> Output {
     let neg = !cosine && x.neg;
     if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
         return quiet(x);
@@ -1106,28 +1120,40 @@ fn hyperbolic(x: Input, cosine: bool) -> Output {
     let Output::Finite(v) = exponential(false, false, a) else {
         return INVALID;
     };
-    if a > ONE * Int::from(if x.precision == 77 { 92 } else { 50 }) {
+    if lt(
+        product(ONE, word(if x.precision == 77 { 92 } else { 50 })),
+        a,
+    ) {
         // Multiplying the significand by five and lowering the exponent
         // by one divides by two without losing the low digit.
-        return Output::Finite(Value::new(neg, v.m * Wide::from(5), v.e - 1));
+        return Output::Finite(Value::new(neg, crate::bounded::mul_digit(v.m, 5), v.e - 1));
     }
-    let p = scaled(Int::from(v.m), v.e);
+    let p = scaled(extend(v.m), v.e);
     let q = div(ONE, p);
-    result(neg, (if cosine { p + q } else { p - q }) >> 1usize, 0)
+    result(
+        neg,
+        (if cosine {
+            p.wrapping_add(q)
+        } else {
+            p.wrapping_sub(q)
+        })
+        .wrapping_shr(1),
+        0,
+    )
 }
 
 /// Hyperbolic sine.
-pub(crate) fn sinh(x: Input) -> Output {
+pub(crate) const fn sinh(x: Input) -> Output {
     hyperbolic(x, false)
 }
 
 /// Hyperbolic cosine.
-pub(crate) fn cosh(x: Input) -> Output {
+pub(crate) const fn cosh(x: Input) -> Output {
     hyperbolic(x, true)
 }
 
 /// Use exp(-2|x|) so large arguments cannot overflow.
-pub(crate) fn tanh(x: Input) -> Output {
+pub(crate) const fn tanh(x: Input) -> Output {
     if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
         return quiet(x);
     }
@@ -1145,16 +1171,16 @@ pub(crate) fn tanh(x: Input) -> Output {
         return small_odd(x, Even::Tanh);
     }
     let a = scaled(extend(x.coeff), x.exp);
-    let Output::Finite(v) = exponential(false, true, a + a) else {
+    let Output::Finite(v) = exponential(false, true, a.wrapping_add(a)) else {
         return INVALID;
     };
-    let q = scaled(Int::from(v.m), v.e);
-    result(x.neg, div(ONE - q, ONE + q), 0)
+    let q = scaled(extend(v.m), v.e);
+    result(x.neg, div(ONE.wrapping_sub(q), ONE.wrapping_add(q)), 0)
 }
 
 /// Reduce large arguments to log(2|x|). This bounds the square of
 /// the scaled argument and avoids materializing extreme exponents.
-fn inverse_hyperbolic(x: Input, cosine: bool) -> Output {
+const fn inverse_hyperbolic(x: Input, cosine: bool) -> Output {
     if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
         return quiet(x);
     }
@@ -1175,38 +1201,42 @@ fn inverse_hyperbolic(x: Input, cosine: bool) -> Output {
         // square can still affect the result even beyond 10^24.
         let log = decades(x, false).1;
         if x.precision < 77 || x.wide().adjusted() > 40 {
-            return result(x.neg, log + LN2, 0);
+            return result(x.neg, log.wrapping_add(LN2), 0);
         }
         let inv = div(ONE, scaled(extend(x.coeff), x.exp));
-        let unit = ONE * ONE;
+        let unit = product(ONE, ONE);
         let t = if cosine {
-            unit - inv * inv
+            unit.wrapping_sub(product(inv, inv))
         } else {
-            unit + inv * inv
+            unit.wrapping_add(product(inv, inv))
         };
-        return result(x.neg, log + log_mantissa(ONE + isqrt(t)), 0);
+        return result(
+            x.neg,
+            log.wrapping_add(log_mantissa(ONE.wrapping_add(isqrt(t)))),
+            0,
+        );
     }
     let a = scaled(extend(x.coeff), x.exp);
     let b = if cosine {
-        a * a - ONE * ONE
+        product(a, a).wrapping_sub(product(ONE, ONE))
     } else {
-        a * a + ONE * ONE
+        product(a, a).wrapping_add(product(ONE, ONE))
     };
-    result(x.neg, log_mantissa(a + isqrt(b)), 0)
+    result(x.neg, log_mantissa(a.wrapping_add(isqrt(b))), 0)
 }
 
 /// Inverse hyperbolic sine.
-pub(crate) fn asinh(x: Input) -> Output {
+pub(crate) const fn asinh(x: Input) -> Output {
     inverse_hyperbolic(x, false)
 }
 
 /// Inverse hyperbolic cosine.
-pub(crate) fn acosh(x: Input) -> Output {
+pub(crate) const fn acosh(x: Input) -> Output {
     inverse_hyperbolic(x, true)
 }
 
 /// Inverse hyperbolic tangent from the log of (1+x)/(1-x).
-pub(crate) fn atanh(x: Input) -> Output {
+pub(crate) const fn atanh(x: Input) -> Output {
     if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
         return quiet(x);
     }
@@ -1222,15 +1252,19 @@ pub(crate) fn atanh(x: Input) -> Output {
         return small_odd(x, Even::Atanh);
     }
     let a = scaled(extend(x.coeff), x.exp);
-    result(x.neg, log_mantissa(div(ONE + a, ONE - a)) >> 1usize, 0)
+    result(
+        x.neg,
+        log_mantissa(div(ONE.wrapping_add(a), ONE.wrapping_sub(a))).wrapping_shr(1),
+        0,
+    )
 }
 
 /// Sine and cosine of a reduced angle, retaining both signs. Reflect
 /// about pi/4 to avoid cancellation near the quadrant boundaries.
 pub(crate) fn series(negative: bool, q: u8, mut a: Int) -> (bool, Int, bool, Int) {
-    let reflect = a > PI >> 2usize;
+    let reflect = a > PI.wrapping_shr(2);
     if reflect {
-        a = (PI >> 1usize) - a;
+        a = (PI.wrapping_shr(1)) - a;
     }
     let square = mul(a, a);
     let (mut s, mut c) = (a, ONE);

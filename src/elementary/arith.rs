@@ -205,6 +205,25 @@ pub(crate) const fn power(mut x: Int, mut n: u32) -> Int {
     z
 }
 
+/// Newton iteration from an upper bound. An even shift retains 127
+/// or 128 leading bits and gives at least 63 correct root bits at entry.
+pub(crate) const fn isqrt(n: Int) -> Int {
+    let shift = n.bit_len().saturating_sub(128).div_ceil(2);
+    let [a, b, ..] = n.wrapping_shr(shift * 2).into_limbs();
+    let head = (a as u128 | ((b as u128) << 64)).isqrt() as u64;
+    if shift == 0 {
+        return word(head);
+    }
+    let mut x = word(head).wrapping_add(Int::ONE).wrapping_shl(shift);
+    loop {
+        let next = x.wrapping_add(quotient(n, x)).wrapping_shr(1);
+        if !lt(next, x) {
+            return x;
+        }
+        x = next;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Int, by_word, div_rem, lt, product, rescale};
@@ -234,6 +253,24 @@ mod tests {
                     assert_eq!(rescale(x), x / ONE);
                     assert_eq!(by_word(x, 37), x / Int::from(37));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn newton_boundaries() {
+        for bits in 1..=1024 {
+            let top = Int::ONE << (bits - 1) as usize;
+            for n in [
+                top - Int::ONE,
+                top,
+                top + Int::ONE,
+                (top << 1usize) - Int::ONE,
+            ] {
+                let root = super::isqrt(n);
+                assert!(root.checked_mul(root).is_some_and(|x| x <= n));
+                let next = root + Int::ONE;
+                assert!(next.checked_mul(next).is_none_or(|x| x > n));
             }
         }
     }
