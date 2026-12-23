@@ -538,6 +538,43 @@ pub(crate) fn e() -> Output {
     result(false, E, 0)
 }
 
+/// Align squared 256-bit coefficients at an even exponent. At least
+/// 158 leading places keep the integer root and its guard digit explicit.
+/// A scale gap never determines the amount of storage used.
+fn wide_norm<const N: usize>(args: [Input; N]) -> Output {
+    let squares = args.map(|a| Value::new(false, a.coeff * a.coeff, 2 * a.exp));
+    let Some(top) = squares
+        .iter()
+        .filter(|a| !a.m.is_zero())
+        .map(|a| a.adjusted())
+        .max()
+    else {
+        return integer(false, 0);
+    };
+    let e = (top - 157).div_euclid(2) * 2;
+    let mut n = Int::ZERO;
+    let mut tail = false;
+    for a in squares {
+        if a.m.is_zero() {
+            continue;
+        }
+        if a.e >= e {
+            n += Int::from(a.m) * Int::from(10).pow(Int::from(a.e - e));
+        } else {
+            let (q, lost, _) = a.cut(e - a.e);
+            n += Int::from(q);
+            tail |= lost;
+        }
+    }
+    let r = isqrt(n);
+    let mut v = Value::new(false, Wide::from(r), e / 2);
+    v.tail = tail || r * r != n;
+    if !v.tail {
+        v.strip(80)
+    }
+    Output::Finite(v)
+}
+
 /// A norm is infinite when one operand is infinite, even when the
 /// other is a quiet NaN. Signaling diagnostics still take precedence.
 pub(crate) fn hypot(x: Input, y: Input) -> Output {
@@ -551,6 +588,9 @@ pub(crate) fn hypot(x: Input, y: Input) -> Output {
         return z;
     }
     if x.precision == 77 {
+        if x.exp != y.exp {
+            return wide_norm([x, y]);
+        }
         // Fixed256 inputs always share a scale. Both squares and their
         // sum fit in 512 bits, including two minimum signed integers.
         let m = x.coeff * x.coeff + y.coeff * y.coeff;
@@ -1056,6 +1096,9 @@ pub(crate) fn hypot3(x: Input, y: Input, z: Input) -> Output {
         return quiet(*a);
     }
     if x.precision == 77 {
+        if x.exp != y.exp || x.exp != z.exp {
+            return wide_norm(args);
+        }
         // The three inputs share a scale. Even 3 * 2^510 fits in 512 bits.
         let m = x.coeff * x.coeff + y.coeff * y.coeff + z.coeff * z.coeff;
         return Output::Finite(Value::new(false, m, 2 * x.exp).sqrt(77));

@@ -3,7 +3,7 @@
 //! The default build uses only `core`. [`DecimalMath`] works
 //! on [`Bid32`], [`Bid64`], [`Bid128`], [`Dpd32`], [`Dpd64`], [`Dpd128`],
 //! [`Fixed32`], [`Fixed64`], [`Fixed96`], [`Fixed128`], [`Fixed256`],
-//! [`Scaled96`], [`Scaled128`] and [`DotNetDecimal`]. Use [`Dpd`] to preserve raw densely packed encodings.
+//! [`Scaled96`], [`Scaled128`], [`Scaled256`] and [`DotNetDecimal`]. Use [`Dpd`] to preserve raw densely packed encodings.
 //! Enable `alloc` for arbitrary precision and contexts. Enable `std` separately
 //! for standard library support. Enable `serde` for string serialization
 //! of all numeric types. Enable `num-traits` for numeric identities, bounds
@@ -91,7 +91,7 @@ pub use errors::{ConversionError, ParseError};
 pub use expression::Expression;
 pub use fixed::{
     DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, PostgresNumeric, Scaled96,
-    Scaled128,
+    Scaled128, Scaled256,
 };
 pub use interchange::{DecimalExpRound, DecimalHyperbolicRound, DecimalTrigRound};
 pub use interchange_context::InterchangeContext;
@@ -119,7 +119,7 @@ pub mod prelude {
         DecimalHyperbolic, DecimalHyperbolicRound, DecimalInterchange, DecimalMath, DecimalOperand,
         DecimalRoots, DecimalRound, DecimalTrig, DecimalTrigRound, DotNetDecimal, Dpd32, Dpd64,
         Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Rounding,
-        Scaled96, Scaled128, Status, d32, d64, d128,
+        Scaled96, Scaled128, Scaled256, Status, d32, d64, d128,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};

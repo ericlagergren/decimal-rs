@@ -51,8 +51,14 @@ fn runtime_fields() {
 fn runtime_candidate() {
     let preferred: i64 = kani::any();
     let adjusted: i64 = kani::any();
-    let digits = if kani::any() { 29 } else { 39 };
-    kani::assume(adjusted >= i64::MIN + 39);
+    let digits = if kani::any() {
+        29
+    } else if kani::any() {
+        39
+    } else {
+        77
+    };
+    kani::assume(adjusted >= i64::MIN + 77);
     let ceiling = preferred.max(i64::from(i32::MIN));
     let valid = |s: i32| {
         i64::from(s) <= ceiling && i128::from(adjusted) + i128::from(s) < i128::from(digits)

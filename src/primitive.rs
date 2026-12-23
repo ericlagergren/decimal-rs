@@ -4,7 +4,8 @@ use core::fmt;
 
 use crate::{
     Bid32, Bid64, Bid128, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64,
-    Fixed96, Fixed128, Fixed256, Kind, Scaled96, Scaled128, interchange::Decoded, literal,
+    Fixed96, Fixed128, Fixed256, Kind, Scaled96, Scaled128, Scaled256, interchange::Decoded,
+    literal,
 };
 
 impl crate::bounded::Value {
@@ -103,6 +104,9 @@ macro_rules! primitives {
             }
         }
     };
+    (@scientific Scaled256, $v:expr, $f:ident, $e:literal) => {
+        literal::scientific_finite($v, $f, $e)
+    };
     (@scientific Fixed256, $v:expr, $f:ident, $e:literal) => {
         literal::scientific_finite($v, $f, $e)
     };
@@ -122,6 +126,7 @@ primitives!(Dpd128, ieee);
 primitives!(Fixed32<S>, fixed);
 primitives!(Scaled96, fixed);
 primitives!(Scaled128, fixed);
+primitives!(Scaled256, fixed);
 primitives!(Fixed64<S>, fixed);
 primitives!(Fixed96<S>, fixed);
 primitives!(Fixed128<S>, fixed);
@@ -136,7 +141,7 @@ mod traits {
 
     use super::{
         Bid32, Bid64, Bid128, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96,
-        Fixed128, Fixed256, Scaled96, Scaled128,
+        Fixed128, Fixed256, Scaled96, Scaled128, Scaled256,
     };
     #[cfg(feature = "alloc")]
     use crate::Decimal;
@@ -226,5 +231,6 @@ mod traits {
     bounds!(Fixed256<S>);
     bounds!(Scaled96);
     bounds!(Scaled128);
+    bounds!(Scaled256);
     bounds!(DotNetDecimal);
 }

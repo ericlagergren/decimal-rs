@@ -51,12 +51,13 @@ mod dotnet;
 mod mixed;
 mod postgres;
 mod scaled;
+mod scaled256;
 mod wide;
-
 #[doc(inline)]
 pub use dotnet::DotNetDecimal;
 pub use postgres::PostgresNumeric;
 pub use scaled::{Scaled96, Scaled128};
+pub use scaled256::Scaled256;
 pub use wide::Fixed256;
 
 /// The magnitude of i128::MIN cannot be cast to a positive
