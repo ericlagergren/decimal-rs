@@ -7,7 +7,7 @@ use core::{
     ops,
 };
 
-use crate::{Bid32, Bid64, Bid128, Dpd32, Dpd64, Dpd128, Rounding};
+use crate::{Bid32, Bid64, Bid96, Bid128, Bid256, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Rounding};
 #[cfg(feature = "alloc")]
 use crate::{Context, Decimal};
 
@@ -146,7 +146,11 @@ macro_rules! arithmetic {
 arithmetic!(Decimal);
 arithmetic!(Bid32, Dpd32);
 arithmetic!(Bid64, Dpd64);
+arithmetic!(Bid96, Dpd96);
 arithmetic!(Bid128, Dpd128);
+arithmetic!(Bid256, Dpd256);
 arithmetic!(Dpd32, Bid32);
 arithmetic!(Dpd64, Bid64);
+arithmetic!(Dpd96, Bid96);
 arithmetic!(Dpd128, Bid128);
+arithmetic!(Dpd256, Bid256);

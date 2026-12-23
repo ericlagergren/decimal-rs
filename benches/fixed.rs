@@ -4,7 +4,8 @@ use std::{hint::black_box, time::Instant};
 
 use decimal::{
     Compact64, DecimalArithmetic, DecimalFused, DecimalRoots, DecimalTrig, DotNetDecimal, Fixed32,
-    Fixed64, Fixed96, Fixed128, Fixed256, Rounding, Scaled96, Scaled128, Scaled256, d32, d64, d128,
+    Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Rounding, Scaled96, Scaled128, Scaled256, d32,
+    d64, d128,
 };
 
 fn measure<T: core::fmt::Debug>(name: &str, mut f: impl FnMut() -> T) {
@@ -72,6 +73,15 @@ fn scaled_division() {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     scaled_division();
+    let x = decimal::Interval::new("-1.25".parse::<d64>()?, "1.5".parse()?)?;
+    let y = decimal::Interval::new("2.75".parse::<d64>()?, "3.0".parse()?)?;
+    measure("interval d64 mul", || black_box(x).try_mul(black_box(y)));
+    measure("interval d64 div", || black_box(x).try_div(black_box(y)));
+    measure("interval d64 fma", || {
+        black_box(x).try_mul_add(black_box(y), black_box(x))
+    });
+    let z = decimal::Interval::new(Fixed64::<2>::from_raw(-125), Fixed64::from_raw(150))?;
+    measure("interval Fixed64 square", || black_box(z).try_square());
     let x = "123.45".parse::<d64>()?;
     measure("d64 mean 32", || d64::mean(black_box(&[x; 32])));
     measure("Fixed256 mean 8", || {
@@ -250,10 +260,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
         }};
     }
+    compare!(Numeric<18, 2>);
+    compare!(Fixed256<2>);
+    let carry = Scaled96::new(999995, 3)?;
+    measure("Numeric precision carry", || {
+        <Numeric<5, 2> as decimal::DecimalConvert>::try_from_rounded(
+            black_box(&carry),
+            Rounding::HalfEven,
+        )
+    });
     compare!(Compact64);
     compare!(Scaled96);
     compare!(Fixed64<2>);
     compare!(d64);
+    compare!(decimal::Bid96);
+    compare!(decimal::Dpd96);
+    compare!(decimal::Bid256);
+    compare!(decimal::Dpd256);
+    let a = "9.999999999999999999999999999999999999999999999999999999999999999999997"
+        .parse::<decimal::Bid256>()?;
+    let b = "3.141592653589793238462643383279502884197169399375105820974944592307816"
+        .parse::<decimal::Dpd256>()?;
+    measure("Bid256 full mul", || black_box(a) * black_box(a));
+    measure("Dpd256 full div", || black_box(b) / black_box(a));
+    measure("Bid256 full fma", || {
+        black_box(a).mul_add(black_box(b), black_box(a))
+    });
+    measure("Bid256 full sqrt", || black_box(a).try_sqrt());
+    measure("Bid256 to DPD", || black_box(a).to_dpd_bits());
+    let a = "9.999999999999999999999997".parse::<decimal::Bid96>()?;
+    let b = "3.141592653589793238462643".parse::<decimal::Dpd96>()?;
+    measure("Bid96 full mul", || black_box(a) * black_box(a));
+    measure("Dpd96 full div", || black_box(b) / black_box(a));
+    measure("Bid96 full sqrt", || black_box(a).try_sqrt());
+    measure("Bid96 to DPD", || black_box(a).to_dpd_bits());
     let a = "123.450".parse::<Scaled96>()?;
     let b = "3.25".parse::<Scaled96>()?;
     measure("Scaled96 add", || black_box(a).try_add(&black_box(b)));

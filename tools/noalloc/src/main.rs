@@ -12,8 +12,9 @@ use core::{
 };
 
 use decimal::{
-    Compact64, DecimalConvert, DecimalMath, DotNetDecimal, Dpd, Dpd32, Dpd64, Dpd128, Fixed32,
-    Fixed64, Fixed96, Fixed128, Fixed256, Scaled96, Scaled128, Scaled256, d32, d64, d128,
+    Compact64, DecimalConvert, DecimalMath, DotNetDecimal, Dpd, Dpd32, Dpd64, Dpd96, Dpd128,
+    Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96, Scaled128, Scaled256, d32,
+    d64, d96, d128,
 };
 #[cfg(feature = "count")]
 use decimal::{DecimalArithmetic, DecimalRoots};
@@ -189,10 +190,22 @@ pub extern "C" fn exercise_decimals() {
     let _ = black_box(Dpd128::try_from(black_box(i128::MIN)));
     exercise::<d32>();
     exercise::<d64>();
+    exercise::<d96>();
     exercise::<d128>();
     exercise::<Dpd32>();
     exercise::<Dpd64>();
+    exercise::<Dpd96>();
     exercise::<Dpd128>();
+    exercise::<decimal::Bid256>();
+    exercise::<decimal::Dpd256>();
+    if let Ok(x) = decimal::Interval::new(black_box(d64::ONE), black_box(d64::MAX)) {
+        let _ = black_box(x.try_div(x));
+        let _ = black_box(x.try_mul_add(x, x));
+    }
+    if let Ok(x) = decimal::Interval::singleton(black_box(Fixed64::<2>::from_raw(123))) {
+        let _ = black_box(x.try_square());
+        let _ = black_box(x.try_sqrt());
+    }
     {
         use decimal::PostgresNumeric;
         let mut buf = [0; 48];
@@ -204,6 +217,7 @@ pub extern "C" fn exercise_decimals() {
     exercise::<Fixed64<2>>();
     exercise::<Fixed96<6>>();
     exercise::<Fixed256<60>>();
+    exercise::<Numeric<76, 60>>();
     let a = black_box(Fixed256::<4>::from_i128(12300));
     let b = black_box(Fixed256::<3>::from_i128(1004));
     let _ = black_box(a.checked_mul_div_to::<3, 4, 2>(b, a, decimal::Rounding::HalfEven));

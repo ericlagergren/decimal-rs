@@ -12,7 +12,32 @@ use crate::{
     ConversionError, DecimalEncoding, DecimalOperand, Kind, ParseError, Rounding, Status, literal,
 };
 
+mod wide;
+pub use wide::Bits256;
+pub(crate) use wide::Fields;
 mod arithmetic;
+mod bits96;
+pub use bits96::Bits96;
+
+/// Const conversions between a native word and the arithmetic scratch integer.
+macro_rules! widen {
+    (Bits96,$x:expr) => {
+        ($x).to_u128()
+    };
+    ($storage:ident,$x:expr) => {
+        ($x) as u128
+    };
+}
+/// All callers supply an encoding masked to the declared width.
+macro_rules! narrow {
+    (Bits96,$x:expr) => {
+        Bits96::low($x)
+    };
+    ($storage:ident,$x:expr) => {
+        ($x) as $storage
+    };
+}
+
 mod coefficient;
 mod encoding;
 mod fast;
@@ -24,135 +49,40 @@ mod terms;
 mod transcendental;
 pub use transcendental::{DecimalExpRound, DecimalHyperbolicRound, DecimalTrigRound};
 
-/// Only the six IEEE word types may feed decoded fields directly to the
+/// Only the IEEE word types may feed decoded fields directly to the
 /// format kernels. They must satisfy the coefficient and exponent bounds.
 pub trait Sealed {
-    /// Unpack the native word without transcoding.
-    fn decode(self) -> Decoded;
+    /// Whether the native coefficient uses declets.
+    const DPD: bool;
 }
 
-/// Define the numeric API once for both coefficient encodings.
-macro_rules! interchange {
-    (
-        name = $name:ident, encoding = $encoding:literal, dpd = $dpd:literal,
-        storage = $storage:ty,
-        exponent_bits = $eb:literal,
-        digits = $p:literal, emax = $emax:literal, context = $ctx:ident $(,)?
-    ) => {
-        #[doc = concat!("An IEEE ", stringify!($name), " value stored as ", $encoding, ".")]
-        ///
-        /// The exponent is biased by the negative of the
-        /// minimum stored exponent. [`Self::EMIN`] and
-        /// [`Self::EMAX`] refer to the adjusted exponent.
-        ///
-        /// Ordinary parsing rounds to nearest, ties to even. Use
-        /// [`Self::parse_round`] for explicit rounding and flags or
-        /// [`Self::parse_exact`] to reject loss of value.
-        /// For decimal operands, use [`Self::try_from_with_status`] or
-        /// [`crate::DecimalConvert::try_from_exact`].
-        #[repr(transparent)]
-        #[derive(Copy, Clone, Debug)]
-        #[must_use]
-        pub struct $name($storage);
-
-        const _: () = assert!(size_of::<$name>() == size_of::<$storage>());
-
-        impl Sealed for $name {
-            #[inline]
-            fn decode(self) -> Decoded {
-                self.fields()
-            }
+impl Fields {
+    /// Preserve every payload digit after checking the destination bound.
+    const fn diagnostic(x: Self) -> Self {
+        x
+    }
+}
+impl Decoded {
+    /// The destination payload bound guarantees at most 33 digits.
+    const fn diagnostic(x: Fields) -> Self {
+        let [lo, hi, ..] = x.coeff.into_limbs();
+        Self {
+            neg: x.neg,
+            kind: x.kind,
+            exp: 0,
+            coeff: lo as u128 | ((hi as u128) << 64),
         }
+    }
 
+    /// Display using the compact formatter.
+    fn display(self, f: &mut fmt::Formatter<'_>, _: Option<char>) -> fmt::Result {
+        literal::display(self, f, false)
+    }
+}
+/// Numeric API shared by both coefficient widths and encodings.
+macro_rules! numeric {
+    ($name:ident,$storage:ident,$fields:ident,$p:literal,$ctx:ident) => {
         impl $name {
-            const FORMAT: Format = Format {
-                bits: <$storage>::BITS,
-                exponent_bits: $eb,
-                p: $p,
-                emax: $emax,
-            };
-
-            /// Number of decimal digits retained.
-            pub const DIGITS: usize = $p;
-
-            /// Minimum adjusted exponent of a normal number.
-            pub const EMIN: i64 = 1 - $emax;
-
-            /// Maximum adjusted exponent of a finite number.
-            pub const EMAX: i64 = $emax;
-
-            /// Largest canonical finite coefficient.
-            pub const MAX_COEFFICIENT: $storage = (10 as $storage).pow(Self::DIGITS as u32) - 1;
-
-            const SIGN_MASK: $storage = 1 << (<$storage>::BITS - 1);
-            const COMBINATION_SHIFT: u32 = <$storage>::BITS - 6;
-
-            /// Positive zero with quantum one.
-            pub const ZERO: Self = Self::encode(Decoded::finite(false, 0, 0));
-
-            /// Positive one.
-            pub const ONE: Self = Self::encode(Decoded::finite(false, 1, 0));
-
-            /// Positive infinity.
-            pub const INFINITY: Self = Self(0b11110 << Self::COMBINATION_SHIFT);
-
-            /// Negative infinity.
-            pub const NEG_INFINITY: Self = Self(Self::INFINITY.0 | Self::SIGN_MASK);
-
-            /// Quiet NaN.
-            pub const NAN: Self = Self(0b11111 << Self::COMBINATION_SHIFT);
-
-            /// Signaling NaN.
-            pub const SNAN: Self = Self(63 << (<$storage>::BITS - 7));
-
-            /// Largest positive finite number.
-            pub const MAX: Self = Self::encode(Decoded::finite(
-                false,
-                Self::MAX_COEFFICIENT as u128,
-                Self::FORMAT.etop(),
-            ));
-
-            /// Most negative finite number.
-            pub const MIN: Self = Self::MAX.with_sign(true);
-
-            /// Smallest positive normal number.
-            pub const MIN_POSITIVE: Self = Self::encode(Decoded::finite(
-                false,
-                10u128.pow($p - 1),
-                Self::FORMAT.etiny(),
-            ));
-
-            /// Distance from one to the next larger number.
-            pub const EPSILON: Self = Self::encode(Decoded::finite(false, 1, 1 - $p));
-
-            /// Smallest positive subnormal.
-            pub const MIN_POSITIVE_SUBNORMAL: Self = Self(1);
-
-            /// Whether the sign bit is set.
-            pub const fn is_sign_negative(self) -> bool {
-                self.0 & Self::SIGN_MASK != 0
-            }
-
-            /// Whether the value is finite.
-            pub const fn is_finite(self) -> bool {
-                (self.0 >> Self::COMBINATION_SHIFT) & 31 < 30
-            }
-
-            /// Whether the value is a NaN.
-            pub const fn is_nan(self) -> bool {
-                (self.0 >> Self::COMBINATION_SHIFT) & 31 == 31
-            }
-
-            /// Whether the value is infinite.
-            pub const fn is_infinite(self) -> bool {
-                (self.0 >> Self::COMBINATION_SHIFT) & 31 == 30
-            }
-
-            /// Signless magnitude with the same trailing bits.
-            pub const fn abs(self) -> Self {
-                Self(self.0 & !Self::SIGN_MASK)
-            }
-
             /// Compares representations using the decimal total order.
             pub fn total_cmp(&self, b: &Self) -> Ordering {
                 self.fields().total_cmp(b.fields())
@@ -197,109 +127,12 @@ macro_rules! interchange {
                 Self(<$storage>::from_le_bytes(bytes))
             }
 
-            /// Read BID bits and canonicalize redundant encodings.
-            pub const fn from_bid_bits(bits: $storage) -> Self {
-                Self::encode(Self::FORMAT.decode(bits as u128, false))
-            }
-
-            /// Canonical binary integer decimal encoding.
-            pub const fn to_bid_bits(self) -> $storage {
-                Self::FORMAT.encode(self.fields(), false) as $storage
-            }
-
-            /// Read DPD bits and canonicalize redundant encodings.
-            pub const fn from_dpd_bits(bits: $storage) -> Self {
-                if $dpd {
-                    Self::from_bits(bits).canonical()
-                } else {
-                    Self::encode(Self::FORMAT.decode(bits as u128, true))
-                }
-            }
-
-            /// Canonical densely packed decimal encoding.
-            pub const fn to_dpd_bits(self) -> $storage {
-                if $dpd {
-                    self.canonical().0
-                } else {
-                    Self::FORMAT.encode(self.fields(), true) as $storage
-                }
-            }
-
-            /// Pack fields that already fit this format.
-            #[inline]
-            pub(crate) const fn encode(x: Decoded) -> Self {
-                Self(Self::FORMAT.encode(x, $dpd) as $storage)
-            }
-
-            #[cfg(feature = "alloc")]
-            /// Lossless conversion to arbitrary precision, canonicalizing redundant encodings.
-            pub const fn to_decimal(self) -> Decimal {
-                self.fields().decimal()
-            }
-
-            /// Unpack the native coefficient directly into the shared arithmetic format.
-            pub(crate) const fn fields(self) -> Decoded {
-                Self::FORMAT.decode(self.0 as u128, $dpd)
-            }
-
-            /// Returns the canonical encoding, preserving the value and quantum.
-            pub const fn canonical(self) -> Self {
-                if $dpd {
-                    // The continuation holds 2, 5 or 11 ten-bit declets.
-                    const TAIL: $storage = (1 << (10 * (($p - 1) / 3))) - 1;
-                    const LANES: $storage = (TAIL / 1023) << 1;
-                    // Count bits from the right. A declet with bits 1, 2, 3,
-                    // 5 and 6 set encodes three large digits (8 or 9).
-                    // Mark bit 1 in each such lane and clear its ignored
-                    // bits 8 and 9. No other declet has redundant bits.
-                    let x = self.0;
-                    let pairs = x & (x >> 1);
-                    let hits = LANES & pairs & (pairs >> 1) & (pairs >> 4);
-                    let repaired = x & !((hits << 7) | (hits << 8));
-                    if self.is_finite() {
-                        Self(repaired)
-                    } else if self.is_infinite() {
-                        Self(x & (Self::SIGN_MASK | Self::INFINITY.0))
-                    } else {
-                        // Keep the NaN selector and the canonical payload.
-                        Self(repaired & (Self::SIGN_MASK | Self::SNAN.0 | TAIL))
-                    }
-                } else {
-                    Self::encode(self.fields())
-                }
-            }
-
-            /// Whether the raw native encoding is canonical.
-            pub const fn is_canonical(self) -> bool {
-                self.canonical().0 == self.0
-            }
-
-            /// Tests either signed zero, including a noncanonical zero.
-            pub const fn is_zero(self) -> bool {
-                self.is_finite() && self.fields().coeff == 0
-            }
-
-            /// Tests for a signaling NaN without quieting it.
-            pub const fn is_signaling(self) -> bool {
-                self.is_nan() && self.0 & (1 << (Self::COMBINATION_SHIFT - 1)) != 0
-            }
-
-            /// Replaces only the raw sign bit.
-            pub const fn with_sign(self, negative: bool) -> Self {
-                Self(self.abs().0 | if negative { Self::SIGN_MASK } else { 0 })
-            }
-
-            /// Copies the sign without changing the coefficient or diagnostic bits.
-            pub const fn copy_sign(self, other: Self) -> Self {
-                self.with_sign(other.is_sign_negative())
-            }
-
             #[cfg(feature = "alloc")]
             /// Packs one rounded result and propagates its arithmetic conditions.
             fn pack(x: &Decimal, flags: Status) -> (Self, Status) {
-                // A correctly rounded result has at most 34 digits. Fail closed
+                // A correctly rounded result has at most Self::DIGITS digits. Fail closed
                 // if a future kernel accidentally supplies a wide intermediate.
-                match Decoded::from_rounded(x) {
+                match $fields::from_rounded(x) {
                     Some(fields) => (Self::encode(fields), flags),
                     None => (Self::NAN, flags | Status::INVALID_OPERATION),
                 }
@@ -336,10 +169,27 @@ macro_rules! interchange {
             ) -> Result<(Self, Status), ConversionError> {
                 if let Some(mut v) = x.bounded() {
                     if v.kind != Kind::Finite {
-                        v.coeff %= 10u128.pow($p - 1);
-                        return Ok((Self::encode(v), Status::EMPTY));
+                        if let Some(limit) = 10u128.checked_pow($p - 1) {
+                            v.coeff %= limit;
+                        }
+                        return Ok((Self::encode(v.into()), Status::EMPTY));
                     }
                     return Ok(Self::result(Self::FORMAT.round(v.wide(), mode)));
+                }
+                if let Some(v) = x.wide_word() {
+                    if v.kind == Kind::Finite {
+                        return Ok(Self::result(Self::FORMAT.round(v.wide(), mode)));
+                    }
+                    let payload = v.wide().m % crate::bounded::ten($p - 1);
+                    return Ok((
+                        Self::encode($fields {
+                            kind: v.kind,
+                            neg: v.neg,
+                            exp: 0,
+                            coeff: payload.wrapping_to(),
+                        }),
+                        Status::EMPTY,
+                    ));
                 }
                 if let Some(v) = crate::number::extended(x) {
                     return Ok(Self::result(Self::FORMAT.round(v, mode)));
@@ -360,7 +210,7 @@ macro_rules! interchange {
                 b: impl DecimalEncoding<Bits = $storage>,
                 r: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.add(self.fields(), b.decode(), false, r))
+                Self::result(Self::FORMAT.add(self.fields(), Self::operand(b), false, r))
             }
 
             /// Subtracts with explicit rounding and flags.
@@ -369,7 +219,7 @@ macro_rules! interchange {
                 b: impl DecimalEncoding<Bits = $storage>,
                 r: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.add(self.fields(), b.decode(), true, r))
+                Self::result(Self::FORMAT.add(self.fields(), Self::operand(b), true, r))
             }
 
             /// Multiplies with explicit rounding and flags.
@@ -378,7 +228,7 @@ macro_rules! interchange {
                 b: impl DecimalEncoding<Bits = $storage>,
                 r: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.product(self.fields(), b.decode(), None, r))
+                Self::result(Self::FORMAT.product(self.fields(), Self::operand(b), None, r))
             }
 
             /// Divides with explicit rounding and flags.
@@ -387,12 +237,12 @@ macro_rules! interchange {
                 b: impl DecimalEncoding<Bits = $storage>,
                 r: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.divide(self.fields(), b.decode(), r))
+                Self::result(Self::FORMAT.divide(self.fields(), Self::operand(b), r))
             }
 
             /// Encode fields which have already been rounded once.
             #[inline]
-            const fn result((x, flags): (Decoded, Status)) -> (Self, Status) {
+            const fn result((x, flags): ($fields, Status)) -> (Self, Status) {
                 (Self::encode(x), flags)
             }
 
@@ -411,13 +261,24 @@ macro_rules! interchange {
 
             /// Check that a cross-format conversion is numerically exact.
             pub(crate) const fn exact(x: Decoded) -> Result<Self, ConversionError> {
-                if !matches!(x.kind, Kind::Finite) {
-                    if x.coeff >= 10u128.pow($p - 1) {
-                        return Err(ConversionError::Inexact);
-                    }
-                    return Ok(Self::result((x, Status::EMPTY)).0);
+                if matches!(x.kind, Kind::Finite) {
+                    return Self::exact_finite(x.wide());
                 }
-                Self::exact_finite(x.wide())
+                Self::exact_wide(Fields {
+                    kind: x.kind,
+                    ..Fields::finite(x.neg, x.coeff, 0)
+                })
+            }
+
+            /// Preserve the full diagnostic across an exact conversion.
+            pub(crate) const fn exact_wide(x: Fields) -> Result<Self, ConversionError> {
+                if matches!(x.kind, Kind::Finite) {
+                    return Self::exact_finite(x.wide());
+                }
+                if !crate::bounded::greater(crate::bounded::POWERS[$p - 1], x.wide().m) {
+                    return Err(ConversionError::Inexact);
+                }
+                Ok(Self::encode($fields::diagnostic(x)))
             }
 
             /// Preserve the preferred quantum until the format requires a shift.
@@ -462,7 +323,7 @@ macro_rules! interchange {
                 if v.m >= crate::bounded::ten($p - 1) {
                     return Err(ParseError);
                 }
-                let x = Decoded {
+                let x = $fields {
                     kind,
                     neg: v.neg,
                     exp: 0,
@@ -502,12 +363,17 @@ macro_rules! interchange {
                 d: impl DecimalEncoding<Bits = $storage>,
                 r: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.product(self.fields(), b.decode(), Some(d.decode()), r))
+                Self::result(Self::FORMAT.product(
+                    self.fields(),
+                    Self::operand(b),
+                    Some(Self::operand(d)),
+                    r,
+                ))
             }
 
             /// Same-encoding comparison of two unrounded products in a constant expression.
             pub const fn const_cmp_products(self, b: Self, c: Self, d: Self) -> Option<Ordering> {
-                arithmetic::compare_products([self.fields(), b.fields(), c.fields(), d.fields()])
+                Self::FORMAT.compare_products([self.fields(), b.fields(), c.fields(), d.fields()])
             }
 
             /// Compute `self * b + c * d` in a constant expression, ties to even.
@@ -557,7 +423,12 @@ macro_rules! interchange {
                 c: &impl DecimalEncoding<Bits = $storage>,
                 d: &impl DecimalEncoding<Bits = $storage>,
             ) -> Option<Ordering> {
-                arithmetic::compare_products([self.fields(), b.decode(), c.decode(), d.decode()])
+                Self::FORMAT.compare_products([
+                    self.fields(),
+                    Self::operand(*b),
+                    Self::operand(*c),
+                    Self::operand(*d),
+                ])
             }
 
             /// Compute `self * b + c * d`, rounding once to nearest, ties to even.
@@ -579,7 +450,12 @@ macro_rules! interchange {
                 mode: Rounding,
             ) -> (Self, Status) {
                 Self::result(Self::FORMAT.products(
-                    [self.fields(), b.decode(), c.decode(), d.decode()],
+                    [
+                        self.fields(),
+                        Self::operand(b),
+                        Self::operand(c),
+                        Self::operand(d),
+                    ],
                     false,
                     mode,
                 ))
@@ -604,7 +480,12 @@ macro_rules! interchange {
                 mode: Rounding,
             ) -> (Self, Status) {
                 Self::result(Self::FORMAT.products(
-                    [self.fields(), b.decode(), c.decode(), d.decode()],
+                    [
+                        self.fields(),
+                        Self::operand(b),
+                        Self::operand(c),
+                        Self::operand(d),
+                    ],
                     true,
                     mode,
                 ))
@@ -628,13 +509,13 @@ macro_rules! interchange {
                 b: impl DecimalEncoding<Bits = $storage>,
                 mode: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.remainder(self.fields(), b.decode(), mode))
+                Self::result(Self::FORMAT.remainder(self.fields(), Self::operand(b), mode))
             }
 
             /// Multiply by a power of ten and round once to the word format.
             pub fn scaleb_round(self, power: i32, mode: Rounding) -> (Self, Status) {
                 let x = self.fields();
-                if !matches!(x.kind, Kind::Finite) {
+                if x.kind != Kind::Finite {
                     return self.round_to_int(mode);
                 }
                 let mut v = x.wide();
@@ -660,8 +541,8 @@ macro_rules! interchange {
             /// Each result carries its own conditions, including
             /// [`Status::INSUFFICIENT_STORAGE`] if rounding was undecidable.
             pub fn sin_cos_round(self, mode: Rounding) -> ((Self, Status), (Self, Status)) {
-                let (s, c) = Self::FORMAT.sin_cos(self.fields(), mode);
-                (Self::result(s), Self::result(c))
+                let (s, c) = Self::MATH.sin_cos(self.fields().into(), mode);
+                (Self::math_result(s), Self::math_result(c))
             }
 
             /// Polar angle of (x, self) in radians, preserving signed axes.
@@ -671,7 +552,11 @@ macro_rules! interchange {
                 x: impl DecimalEncoding<Bits = $storage>,
                 mode: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.polar(self.fields(), x.decode(), mode))
+                Self::math_result(Self::MATH.polar(
+                    self.fields().into(),
+                    Self::operand(x).into(),
+                    mode,
+                ))
             }
 
             /// Adjacent number toward positive infinity.
@@ -729,7 +614,7 @@ macro_rules! interchange {
 
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                literal::display(self.fields(), f, false)
+                self.fields().display(f, None)
             }
         }
 
@@ -757,9 +642,384 @@ macro_rules! interchange {
             type Output = Self;
 
             fn neg(self) -> Self {
-                Self(self.0 ^ Self::SIGN_MASK)
+                self.with_sign(!self.is_sign_negative())
             }
         }
+    };
+}
+
+/// Define the numeric API once for both coefficient encodings.
+macro_rules! interchange {
+    (name=$name:ident, encoding=$encoding:literal, dpd=$dpd:literal,storage=Bits256,exponent_bits=$eb:literal,digits=$p:literal,emax=$emax:literal,context=$ctx:ident,) => {
+        #[doc=concat!("Decimal256 in ",$encoding," encoding, with 70 significant digits.")]
+        #[repr(transparent)]
+        #[derive(Debug, Clone, Copy)]
+        #[must_use]
+        pub struct $name(Bits256);
+        impl Sealed for $name {
+            const DPD: bool = $dpd;
+        }
+        impl $name {
+            const FORMAT: wide::Format256 = wide::Format256;
+            const MATH: Format = wide::SPEC;
+            /// Significant digits.
+            pub const DIGITS: usize = $p;
+            /// Least normal adjusted exponent.
+            pub const EMIN: i64 = 1 - $emax;
+            /// Largest adjusted exponent.
+            pub const EMAX: i64 = $emax;
+            /// Largest finite coefficient.
+            pub const MAX_COEFFICIENT: Bits256 = Fields::MAX;
+            /// Positive zero at exponent zero.
+            pub const ZERO: Self = Self::encode(Fields::finite(false, 0, 0));
+            /// Positive one.
+            pub const ONE: Self = Self::encode(Fields::finite(false, 1, 0));
+            /// Positive infinity.
+            pub const INFINITY: Self = Self::encode(Fields::special(false, Kind::Infinite));
+            /// Negative infinity.
+            pub const NEG_INFINITY: Self = Self::INFINITY.with_sign(true);
+            /// Quiet NaN.
+            pub const NAN: Self = Self::encode(Fields::special(false, Kind::Quiet));
+            /// Signaling NaN.
+            pub const SNAN: Self = Self::encode(Fields::special(false, Kind::Signaling));
+            /// Largest finite number.
+            pub const MAX: Self = Self::encode(Fields::new(false, Fields::MAX, Self::MATH.etop()));
+            /// Smallest finite number.
+            pub const MIN: Self = Self::MAX.with_sign(true);
+            /// Least positive normal number.
+            pub const MIN_POSITIVE: Self = Self::encode(Fields::new(
+                false,
+                wide::maximum(0).wrapping_add(Bits256::ONE),
+                Self::MATH.etiny(),
+            ));
+            /// Distance to the successor of one.
+            pub const EPSILON: Self = Self::encode(Fields::finite(false, 1, -69));
+            /// Least positive subnormal number.
+            pub const MIN_POSITIVE_SUBNORMAL: Self = Self(Bits256::ONE);
+            /// Test the raw sign bit.
+            pub const fn is_sign_negative(self) -> bool {
+                wide::high(self.0) >> 63 != 0
+            }
+            /// Test for a finite number.
+            pub const fn is_finite(self) -> bool {
+                (wide::high(self.0) >> 58) & 31 < 30
+            }
+            /// Test for infinity.
+            pub const fn is_infinite(self) -> bool {
+                (wide::high(self.0) >> 58) & 31 == 30
+            }
+            /// Test for either kind of NaN.
+            pub const fn is_nan(self) -> bool {
+                (wide::high(self.0) >> 58) & 31 == 31
+            }
+            /// Test for a signaling NaN.
+            pub const fn is_signaling(self) -> bool {
+                (wide::high(self.0) >> 57) & 63 == 63
+            }
+            /// Test for either signed zero.
+            pub const fn is_zero(self) -> bool {
+                self.is_finite() && self.fields().coeff.const_is_zero()
+            }
+            /// Replace only the sign bit.
+            pub const fn with_sign(self, neg: bool) -> Self {
+                Self(wide::header(
+                    self.0,
+                    (wide::high(self.0) & (u64::MAX >> 1)) | ((neg as u64) << 63),
+                ))
+            }
+            /// Copy the sign bit.
+            pub const fn copy_sign(self, other: Self) -> Self {
+                self.with_sign(other.is_sign_negative())
+            }
+            /// Remove the sign bit.
+            pub const fn abs(self) -> Self {
+                self.with_sign(false)
+            }
+            /// Decode a BID word and canonicalize it.
+            pub const fn from_bid_bits(bits: Bits256) -> Self {
+                Self::encode(Fields::decode(bits, false))
+            }
+            /// Decode a DPD word and canonicalize it.
+            pub const fn from_dpd_bits(bits: Bits256) -> Self {
+                Self::encode(Fields::decode(bits, true))
+            }
+            /// Canonical BID representation.
+            pub const fn to_bid_bits(self) -> Bits256 {
+                self.fields().encode(false)
+            }
+            /// Canonical DPD representation.
+            pub const fn to_dpd_bits(self) -> Bits256 {
+                self.fields().encode(true)
+            }
+            /// Remove redundant encodings.
+            pub const fn canonical(self) -> Self {
+                Self::encode(self.fields())
+            }
+            /// Test for a canonical encoding.
+            pub const fn is_canonical(self) -> bool {
+                self.0.const_eq(&self.canonical().0)
+            }
+            /// Pack a rounded result.
+            const fn encode(x: Fields) -> Self {
+                Self(x.encode($dpd))
+            }
+            /// Unpack the native word.
+            pub(crate) const fn fields(self) -> Fields {
+                Fields::decode(self.0, $dpd)
+            }
+            /// Decode a same-width operand directly.
+            fn operand<B: DecimalEncoding<Bits = Bits256>>(b: B) -> Fields {
+                Fields::decode(b.to_bits(), B::DPD)
+            }
+            /// Pack a certified elementary result.
+            const fn math_result(z: (Fields, Status)) -> (Self, Status) {
+                Self::result(z)
+            }
+            #[cfg(feature = "alloc")]
+            /// Convert to an arbitrary-precision decimal without loss.
+            pub fn to_decimal(self) -> Decimal {
+                self.fields().decimal()
+            }
+        }
+        numeric!($name, Bits256, Fields, $p, $ctx);
+    };
+
+    (
+        name = $name:ident, encoding = $encoding:literal, dpd = $dpd:literal,
+        storage = $storage:ident,
+        exponent_bits = $eb:literal,
+        digits = $p:literal, emax = $emax:literal, context = $ctx:ident $(,)?
+    ) => {
+        #[doc = concat!("An IEEE ", stringify!($name), " value stored as ", $encoding, ".")]
+        ///
+        /// The exponent is biased by the negative of the
+        /// minimum stored exponent. [`Self::EMIN`] and
+        /// [`Self::EMAX`] refer to the adjusted exponent.
+        ///
+        /// Ordinary parsing rounds to nearest, ties to even. Use
+        /// [`Self::parse_round`] for explicit rounding and flags or
+        /// [`Self::parse_exact`] to reject loss of value.
+        /// For decimal operands, use [`Self::try_from_with_status`] or
+        /// [`crate::DecimalConvert::try_from_exact`].
+        #[repr(transparent)]
+        #[derive(Copy, Clone, Debug)]
+        #[must_use]
+        pub struct $name($storage);
+
+        const _: () = assert!(size_of::<$name>() == size_of::<$storage>());
+
+        impl Sealed for $name {
+            const DPD: bool = $dpd;
+        }
+
+        impl $name {
+            const MATH: Format = Self::FORMAT;
+            /// Decode either encoding directly.
+            fn operand<B: DecimalEncoding<Bits = $storage>>(b: B) -> Decoded {
+                Self::FORMAT.decode(widen!($storage, b.to_bits()), B::DPD)
+            }
+            /// The endpoint decision has already checked the destination width.
+            fn math_result((x, f): (Fields, Status)) -> (Self, Status) {
+                match x.compact() {
+                    Some(v) => Self::result((v, f)),
+                    None => (Self::NAN, Status::INSUFFICIENT_STORAGE),
+                }
+            }
+            /// Extend without changing any of the stored bits.
+            const fn word(self) -> u128 {
+                widen!($storage, self.0)
+            }
+            /// The supplied encoding already fits this type.
+            const fn from_word(word: u128) -> Self {
+                Self(narrow!($storage, word))
+            }
+            const FORMAT: Format = Format {
+                bits: <$storage>::BITS,
+                exponent_bits: $eb,
+                p: $p,
+                emax: $emax,
+            };
+
+            /// Number of decimal digits retained.
+            pub const DIGITS: usize = $p;
+
+            /// Minimum adjusted exponent of a normal number.
+            pub const EMIN: i64 = 1 - $emax;
+
+            /// Maximum adjusted exponent of a finite number.
+            pub const EMAX: i64 = $emax;
+
+            /// Largest canonical finite coefficient.
+            pub const MAX_COEFFICIENT: $storage =
+                narrow!($storage, 10u128.pow(Self::DIGITS as u32) - 1);
+
+            const SIGN_MASK: u128 = 1 << (<$storage>::BITS - 1);
+            const COMBINATION_SHIFT: u32 = <$storage>::BITS - 6;
+
+            /// Positive zero with quantum one.
+            pub const ZERO: Self = Self::encode(Decoded::finite(false, 0, 0));
+
+            /// Positive one.
+            pub const ONE: Self = Self::encode(Decoded::finite(false, 1, 0));
+
+            /// Positive infinity.
+            pub const INFINITY: Self = Self::from_word(0b11110 << Self::COMBINATION_SHIFT);
+
+            /// Negative infinity.
+            pub const NEG_INFINITY: Self = Self::from_word(Self::INFINITY.word() | Self::SIGN_MASK);
+
+            /// Quiet NaN.
+            pub const NAN: Self = Self::from_word(0b11111 << Self::COMBINATION_SHIFT);
+
+            /// Signaling NaN.
+            pub const SNAN: Self = Self::from_word(63 << (<$storage>::BITS - 7));
+
+            /// Largest positive finite number.
+            pub const MAX: Self = Self::encode(Decoded::finite(
+                false,
+                10u128.pow(Self::DIGITS as u32) - 1,
+                Self::FORMAT.etop(),
+            ));
+
+            /// Most negative finite number.
+            pub const MIN: Self = Self::MAX.with_sign(true);
+
+            /// Smallest positive normal number.
+            pub const MIN_POSITIVE: Self = Self::encode(Decoded::finite(
+                false,
+                10u128.pow($p - 1),
+                Self::FORMAT.etiny(),
+            ));
+
+            /// Distance from one to the next larger number.
+            pub const EPSILON: Self = Self::encode(Decoded::finite(false, 1, 1 - $p));
+
+            /// Smallest positive subnormal.
+            pub const MIN_POSITIVE_SUBNORMAL: Self = Self::from_word(1);
+
+            /// Whether the sign bit is set.
+            pub const fn is_sign_negative(self) -> bool {
+                self.word() & Self::SIGN_MASK != 0
+            }
+
+            /// Whether the value is finite.
+            pub const fn is_finite(self) -> bool {
+                (self.word() >> Self::COMBINATION_SHIFT) & 31 < 30
+            }
+
+            /// Whether the value is a NaN.
+            pub const fn is_nan(self) -> bool {
+                (self.word() >> Self::COMBINATION_SHIFT) & 31 == 31
+            }
+
+            /// Whether the value is infinite.
+            pub const fn is_infinite(self) -> bool {
+                (self.word() >> Self::COMBINATION_SHIFT) & 31 == 30
+            }
+
+            /// Signless magnitude with the same trailing bits.
+            pub const fn abs(self) -> Self {
+                Self::from_word(self.word() & !Self::SIGN_MASK)
+            }
+
+            /// Read BID bits and canonicalize redundant encodings.
+            pub const fn from_bid_bits(bits: $storage) -> Self {
+                Self::encode(Self::FORMAT.decode(widen!($storage, bits), false))
+            }
+
+            /// Canonical binary integer decimal encoding.
+            pub const fn to_bid_bits(self) -> $storage {
+                narrow!($storage, Self::FORMAT.encode(self.fields(), false))
+            }
+
+            /// Read DPD bits and canonicalize redundant encodings.
+            pub const fn from_dpd_bits(bits: $storage) -> Self {
+                if $dpd {
+                    Self::from_bits(bits).canonical()
+                } else {
+                    Self::encode(Self::FORMAT.decode(widen!($storage, bits), true))
+                }
+            }
+
+            /// Canonical densely packed decimal encoding.
+            pub const fn to_dpd_bits(self) -> $storage {
+                if $dpd {
+                    self.canonical().0
+                } else {
+                    narrow!($storage, Self::FORMAT.encode(self.fields(), true))
+                }
+            }
+
+            /// Pack fields that already fit this format.
+            #[inline]
+            pub(crate) const fn encode(x: Decoded) -> Self {
+                Self::from_word(Self::FORMAT.encode(x, $dpd))
+            }
+
+            #[cfg(feature = "alloc")]
+            /// Lossless conversion to arbitrary precision, canonicalizing redundant encodings.
+            pub const fn to_decimal(self) -> Decimal {
+                self.fields().decimal()
+            }
+
+            /// Unpack the native coefficient directly into the shared arithmetic format.
+            pub(crate) const fn fields(self) -> Decoded {
+                Self::FORMAT.decode(self.word(), $dpd)
+            }
+
+            /// Returns the canonical encoding, preserving the value and quantum.
+            pub const fn canonical(self) -> Self {
+                if $dpd {
+                    // The continuation holds 2, 5, 8 or 11 ten-bit declets.
+                    const TAIL: u128 = (1 << (10 * (($p - 1) / 3))) - 1;
+                    const LANES: u128 = (TAIL / 1023) << 1;
+                    // Count bits from the right. A declet with bits 1, 2, 3,
+                    // 5 and 6 set encodes three large digits (8 or 9).
+                    // Mark bit 1 in each such lane and clear its ignored
+                    // bits 8 and 9. No other declet has redundant bits.
+                    let x = self.word();
+                    let pairs = x & (x >> 1);
+                    let hits = LANES & pairs & (pairs >> 1) & (pairs >> 4);
+                    let repaired = x & !((hits << 7) | (hits << 8));
+                    if self.is_finite() {
+                        Self::from_word(repaired)
+                    } else if self.is_infinite() {
+                        Self::from_word(x & (Self::SIGN_MASK | Self::INFINITY.word()))
+                    } else {
+                        // Keep the NaN selector and the canonical payload.
+                        Self::from_word(repaired & (Self::SIGN_MASK | Self::SNAN.word() | TAIL))
+                    }
+                } else {
+                    Self::encode(self.fields())
+                }
+            }
+
+            /// Whether the raw native encoding is canonical.
+            pub const fn is_canonical(self) -> bool {
+                self.canonical().word() == self.word()
+            }
+
+            /// Tests either signed zero, including a noncanonical zero.
+            pub const fn is_zero(self) -> bool {
+                self.is_finite() && self.fields().coeff == 0
+            }
+
+            /// Tests for a signaling NaN without quieting it.
+            pub const fn is_signaling(self) -> bool {
+                self.is_nan() && self.word() & (1 << (Self::COMBINATION_SHIFT - 1)) != 0
+            }
+
+            /// Replaces only the raw sign bit.
+            pub const fn with_sign(self, negative: bool) -> Self {
+                Self::from_word(self.abs().word() | if negative { Self::SIGN_MASK } else { 0 })
+            }
+
+            /// Copies the sign without changing the coefficient or diagnostic bits.
+            pub const fn copy_sign(self, other: Self) -> Self {
+                self.with_sign(other.is_sign_negative())
+            }
+        }
+        numeric!($name, $storage, Decoded, $p, $ctx);
     };
 }
 
@@ -767,7 +1027,7 @@ macro_rules! interchange {
 /// Converting between them canonicalizes redundant bits and preserves the
 /// sign, quantum, NaN kind and diagnostic payload.
 macro_rules! pair {
-    ($bid:ident, $dpd:ident, $word:ty, $eb:literal, $p:literal, $emax:literal, $ctx:ident) => {
+    ($bid:ident, $dpd:ident, $word:ident, $eb:literal, $p:literal, $emax:literal, $ctx:ident) => {
         interchange! {
             name = $bid, encoding = "BID", dpd = false,
             storage = $word, exponent_bits = $eb,
@@ -796,7 +1056,10 @@ macro_rules! pair {
 
 pair!(Bid32, Dpd32, u32, 8, 7, 96, DECIMAL32);
 pair!(Bid64, Dpd64, u64, 10, 16, 384, DECIMAL64);
+pair!(Bid96, Dpd96, Bits96, 12, 25, 1536, DECIMAL96);
 pair!(Bid128, Dpd128, u128, 14, 34, 6144, DECIMAL128);
 
 #[cfg(test)]
 mod tests;
+
+pair!(Bid256, Dpd256, Bits256, 22, 70, 1_572_864, DECIMAL256);

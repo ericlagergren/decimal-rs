@@ -328,6 +328,20 @@ Callers that round such a tail must retain at least one explicit guard digit.
    intermediate errors. The interval rule requires valid bounds and a way to
    refine ambiguous cases. Extra guard digits alone give no such guarantee.
 
+[Decimal256.lean](Decimal256.lean) checks the finite BID field split,
+DPD combination decoding, the base-1000 limb bounds and exact low-bin
+split used to align 140-digit products. These are mathematical models.
+The Rust tests also exercise raw encodings and compare arithmetic and
+conditions with the arbitrary-precision context in all rounding modes.
+
+[Interval.lean](Interval.lean) models decimal endpoints in a common integer
+unit. Given outward scalar bounds at the corners, the theorems prove
+enclosure of all interior sums, differences, products, fused multiply-adds
+and quotients for strictly positive or strictly negative divisor intervals.
+The quotient proof uses cross multiplication, so a recurring decimal
+requires no exact representation. The model assumes the scalar rounding
+contracts and does not verify the Rust dispatch or elementary functions.
+
 ### Two-product arithmetic
 
 Verus checks that the two calls to `Value::product` meet the input

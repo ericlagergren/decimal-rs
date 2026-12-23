@@ -163,7 +163,7 @@ impl Scaled256 {
         mode: Rounding,
     ) -> Result<Self, ConversionError> {
         let p = product(self.fields(), b.fields());
-        Self::fit(fused_sum(p, c.fields()), Some(mode))
+        Self::fit(fused_sum(p, c.fields(), false), Some(mode))
     }
     /// Generate at least one guard digit for every nonterminating quotient.
     fn quotient(self, b: Self) -> Result<Value, ConversionError> {
@@ -320,9 +320,9 @@ const fn shrink(n: Aligned, mut e: i64, mut tail: bool) -> Value {
 /// The leading term has at most 154 digits. Keeping 157 positions
 /// makes it exact. Only the smaller term can have a fractional tail,
 /// in which case cancellation cannot consume the guard digits.
-pub(crate) const fn fused_sum(a: Value, b: Value) -> Value {
+pub(crate) const fn fused_sum(a: Value, b: Value, floor: bool) -> Value {
     if a.m.bit_len() <= 256 && b.m.bit_len() <= 256 {
-        return a.sum(b, false);
+        return a.sum(b, floor);
     }
     let x_top = if a.exact_zero() {
         i64::MIN
@@ -361,7 +361,11 @@ pub(crate) const fn fused_sum(a: Value, b: Value) -> Value {
         )
     };
     Value {
-        neg,
+        neg: if n.bit_len() == 0 && !tx && !ty && a.neg != b.neg {
+            floor
+        } else {
+            neg
+        },
         ..shrink(n, e, tx || ty)
     }
 }

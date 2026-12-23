@@ -1,8 +1,9 @@
 //! Exact division of finite decimal values with an integral quotient.
 
 use crate::{
-    Bid32, Bid64, Bid128, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32,
-    Fixed64, Fixed96, Fixed128, Fixed256, Scaled96, Scaled128, Scaled256,
+    Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64,
+    Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96,
+    Scaled128, Scaled256,
     bounded::{POWERS, Value, Wide, greater, product_256},
 };
 #[cfg(feature = "alloc")]
@@ -228,8 +229,8 @@ pub trait DecimalDivRem: Sized {
 
 /// Native entry points and borrowed generic dispatch share the same pair.
 macro_rules! api {
-    ($t:ident $(<$s:ident>)?, $($qual:ident)?; [$($ref:tt)?] [$($deref:tt)?]) => {
-        impl$(<const $s: i16>)? $t$(<$s>)? {
+    ($t:ident $(<$($s:ident),+>)?, $($qual:ident)?; [$($ref:tt)?] [$($deref:tt)?]) => {
+        impl$(<$(const $s: i16),+>)? $t$(<$($s),+>)? {
             /// Return the truncated quotient and signed remainder.
             ///
             /// # Errors
@@ -321,7 +322,7 @@ macro_rules! api {
             }
         }
 
-        impl$(<const $s: i16>)? DecimalDivRem for $t$(<$s>)? {
+        impl$(<$(const $s: i16),+>)? DecimalDivRem for $t$(<$($s),+>)? {
             fn try_div_rem(&self, rhs: &Self) -> Result<(Self, Self), ConversionError> {
                 self.checked_div_rem($($deref)? rhs)
             }
@@ -355,8 +356,8 @@ macro_rules! api {
 
 /// Unpack once and narrow the two results independently.
 macro_rules! bounded {
-    ($t:ident $(<$s:ident>)?, $kind:ident) => {
-        impl$(<const $s: i16>)? $t$(<$s>)? {
+    ($t:ident $(<$($s:ident),+>)?, $kind:ident) => {
+        impl$(<$(const $s: i16),+>)? $t$(<$($s),+>)? {
             /// Both signs of a zero coefficient are multiples.
             const fn integral_zero(self) -> bool {
                 bounded!(@term $kind, self).exact_zero()
@@ -375,7 +376,7 @@ macro_rules! bounded {
                 (Self::integer_output(q, true), Self::integer_output(r, false))
             }
         }
-        api!($t$(<$s>)?, const; [] [*]);
+        api!($t$(<$($s),+>)?, const; [] [*]);
     };
     (@term wide, $x:ident) => { $x.fields() };
     (@term runtime_wide, $x:ident) => { $x.fields() };
@@ -407,15 +408,20 @@ macro_rules! bounded {
 }
 bounded!(Bid32, ieee);
 bounded!(Bid64, ieee);
+bounded!(Bid96, ieee);
 bounded!(Bid128, ieee);
+bounded!(Bid256, ieee);
 bounded!(Dpd32, ieee);
 bounded!(Dpd64, ieee);
+bounded!(Dpd96, ieee);
 bounded!(Dpd128, ieee);
+bounded!(Dpd256, ieee);
 bounded!(Fixed32<S>, fixed);
 bounded!(Fixed64<S>, fixed);
 bounded!(Fixed96<S>, fixed);
 bounded!(Fixed128<S>, fixed);
 bounded!(Fixed256<S>, wide);
+bounded!(Numeric<P,S>, wide);
 bounded!(Compact64, runtime);
 bounded!(Scaled96, runtime);
 bounded!(Scaled128, runtime);

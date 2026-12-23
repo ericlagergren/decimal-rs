@@ -10,9 +10,9 @@ pub(crate) use bins::stream_mean;
 #[cfg(feature = "alloc")]
 use crate::Decimal;
 use crate::{
-    Bid32, Bid64, Bid128, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32,
-    Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Rounding, Scaled96, Scaled128,
-    Scaled256, Status, bounded::Value, decompose::formats,
+    Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64,
+    Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext,
+    Numeric, Rounding, Scaled96, Scaled128, Scaled256, Status, bounded::Value, decompose::formats,
 };
 
 /// Result with conditions from only the final rounding.
@@ -54,8 +54,8 @@ pub trait DecimalMean: Sized {
 
 /// Forward concrete methods to generic callers.
 macro_rules! forward {
-    ($t:ident $(<$s:ident>)?) => {
-        impl$(<const $s:i16>)? DecimalMean for $t$(<$s>)? {
+    ($t:ident $(<$($s:ident),+>)?) => {
+        impl$(<$(const $s:i16),+>)? DecimalMean for $t$(<$($s),+>)? {
             fn try_mean(xs:&[Self])->Result<Self,ConversionError>{Self::mean(xs)}
             fn try_mean_round(xs:&[Self],mode:Rounding)->Rounded<Self>{Self::mean_round(xs,mode)}
             fn try_mean_exact(xs:&[Self])->Result<Self,ConversionError>{Self::mean_exact(xs)}
@@ -65,8 +65,8 @@ macro_rules! forward {
 
 /// Validate once, then replay only occupied windows, even for signed i32 scales.
 macro_rules! bounded {
-    ($t:ident $(<$s:ident>)?, $kind:ident) => {
-        impl$(<const $s:i16>)? $t$(<$s>)? {
+    ($t:ident $(<$($s:ident),+>)?, $kind:ident) => {
+        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? {
             /// Use the same final narrowing as finite arithmetic.
             pub(crate) const fn finish_reduction(v:Value,mode:Rounding)->Rounded<Self>{
                 bounded!(@finish $kind,v,mode)
@@ -118,7 +118,7 @@ macro_rules! bounded {
                 Self::finish_reduction(head.divide(xs.len() as u64).value(neg,low),mode)
             }
         }
-        forward!($t$(<$s>)?);
+        forward!($t$(<$($s),+>)?);
     };
     (@finish ieee,$v:ident,$mode:ident)=>{ Ok(Self::reduction_round($v,$mode)) };
     (@finish $kind:ident,$v:ident,$mode:ident)=>{{
