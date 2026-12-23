@@ -691,6 +691,40 @@ macro_rules! fixed {
             }
         }
 
+        impl$(<const $s: i16>)? $t$(<$s>)? {
+            /// Square root, rounded to nearest with ties to even.
+            ///
+            /// # Errors
+            ///
+            /// Rejects negative values and unrepresentable results.
+            #[inline]
+            pub const fn try_sqrt(&self) -> Result<Self, ConversionError> {
+                self.try_sqrt_round(Rounding::HalfEven)
+            }
+
+            /// Square root in the requested rounding direction.
+            ///
+            /// # Errors
+            ///
+            /// Rejects negative values and unrepresentable results.
+            pub const fn try_sqrt_round(&self, mode: Rounding) -> Result<Self, ConversionError> {
+                let x = self.fields();
+                if x.neg && x.coeff != 0 {
+                    return Err(ConversionError::NonFinite);
+                }
+                // Only the const-scale types have a predetermined output quantum.
+                $(
+                    if $s >= 0
+                        && let Some(d) = 10u128.checked_pow($s as u32)
+                        && let Some(m) = x.coeff.checked_mul(d)
+                    {
+                        return Self::rounded_root(m, mode);
+                    }
+                )?
+                Self::fit(x.wide().sqrt(40), Some(mode))
+            }
+        }
+
         impl$(<const $s: i16>)? DecimalFixed for $t$(<$s>)? {
             fn scale(&self) -> i32 {
                 (-self.fields().exp) as i32
@@ -715,20 +749,7 @@ macro_rules! fixed {
             }
 
             fn try_sqrt_round(&self, mode: Rounding) -> Result<Self, ConversionError> {
-                let x = self.fields();
-                if x.neg && x.coeff != 0 {
-                    return Err(ConversionError::NonFinite);
-                }
-                // Only the const-scale types have a predetermined output quantum.
-                $(
-                    if $s >= 0
-                        && let Some(m) = 10u128.checked_pow($s as u32)
-                            .and_then(|d| x.coeff.checked_mul(d))
-                    {
-                        return Self::rounded_root(m, mode);
-                    }
-                )?
-                Self::fit(x.wide().sqrt(40), Some(mode))
+                Self::try_sqrt_round(self, mode)
             }
 
             fn try_mul_round(&self, b: &Self, mode: Rounding) -> Result<Self, ConversionError> {
@@ -889,6 +910,30 @@ macro_rules! wide_fixed {
             }
         }
 
+        impl$(<$(const $s: i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
+            /// Square root, rounded to nearest with ties to even.
+            ///
+            /// # Errors
+            ///
+            /// Rejects negative values and unrepresentable results.
+            #[inline]
+            pub const fn try_sqrt(&self) -> Result<Self, ConversionError> {
+                self.try_sqrt_round(Rounding::HalfEven)
+            }
+
+            /// Square root in the requested rounding direction.
+            ///
+            /// # Errors
+            ///
+            /// Rejects negative values and unrepresentable results.
+            pub const fn try_sqrt_round(&self, mode: Rounding) -> Result<Self, ConversionError> {
+                if Self::is_sign_negative(*self) {
+                    return Err(ConversionError::NonFinite);
+                }
+                Self::fit(self.fields().sqrt(77), Some(mode))
+            }
+        }
+
         impl$(<$(const $s: i16),+>)? DecimalFixed for $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn scale(&self) -> i32 {
                 (-self.fields().e) as i32
@@ -912,10 +957,7 @@ macro_rules! wide_fixed {
             }
 
             fn try_sqrt_round(&self, mode: Rounding) -> Result<Self, ConversionError> {
-                if self.is_sign_negative() {
-                    return Err(ConversionError::NonFinite);
-                }
-                Self::fit(self.fields().sqrt(77), Some(mode))
+                Self::try_sqrt_round(self, mode)
             }
         }
     };

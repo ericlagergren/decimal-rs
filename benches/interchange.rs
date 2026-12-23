@@ -130,8 +130,8 @@ macro_rules! width {
                 black_box(p).mul_add(black_box(q), black_box(p))
             );
             compare!("sqrt", black_box(x).sqrt(), black_box(p).sqrt());
-            let bid = || black_box(x).try_sqrt();
-            let dpd = || black_box(p).try_sqrt();
+            let bid = || DecimalRoots::try_sqrt(&black_box(x));
+            let dpd = || DecimalRoots::try_sqrt(&black_box(p));
             assert_eq!(bid()?.to_bid_bits(), dpd()?.to_bid_bits());
             paired(&format!("{bits},{case},generic_sqrt"), bid, dpd);
             let bid = || black_box(x).try_sin();

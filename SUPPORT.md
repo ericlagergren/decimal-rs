@@ -496,3 +496,17 @@ integer or bignum mantissa. A 42-byte buffer suffices. `read_cbor_decimal`
 accepts a single definite-length item with an exponent representable as
 a signed i32 scale and a signed 256-bit coefficient. Indefinite arrays
 and strings, wider bignums, special values and trailing items are rejected.
+
+## Square roots in constant expressions
+
+All 21 fixed-width types have an inherent `const fn try_sqrt(&self)`.
+For explicit rounding use `try_sqrt_round` on fixed-point numbers, and
+`sqrt_round` on BID and DPD to retain IEEE status flags. Their `sqrt`
+method is also const. Generic code can continue to use `DecimalRoots`.
+
+```rust
+use decimal::{ConversionError, Fixed64};
+type Cents = Fixed64<2>;
+const ROOT: Result<Cents, ConversionError> = Cents::from_raw(200).try_sqrt();
+assert_eq!(ROOT, Ok(Cents::from_raw(141)));
+```

@@ -494,13 +494,23 @@ macro_rules! numeric {
 
             /// Square root rounded to nearest, ties to even.
             #[inline]
-            pub fn sqrt(self) -> Self {
+            pub const fn sqrt(self) -> Self {
                 self.sqrt_round(Rounding::HalfEven).0
+            }
+
+            /// Square root with the same signature as [`crate::DecimalRoots::try_sqrt`].
+            ///
+            /// # Errors
+            ///
+            /// Invalid operands produce an IEEE NaN inside `Ok`.
+            #[inline]
+            pub const fn try_sqrt(&self) -> Result<Self, crate::ConversionError> {
+                Ok(self.sqrt())
             }
 
             /// Square root in the requested rounding direction, with conditions.
             #[inline]
-            pub fn sqrt_round(self, mode: Rounding) -> (Self, Status) {
+            pub const fn sqrt_round(self, mode: Rounding) -> (Self, Status) {
                 Self::result(Self::FORMAT.sqrt(self.fields(), mode))
             }
 
