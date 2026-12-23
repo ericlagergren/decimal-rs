@@ -45,6 +45,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("d128 add", || black_box(a) + black_box(b));
     measure("d128 generic add", || black_box(a).try_add(&black_box(b)));
     measure("d128 sqrt", || black_box(z).sqrt());
+    measure("d128 full sqrt", || black_box(a).sqrt());
+    let square = "15239.9025".parse::<d128>()?;
+    measure("d128 exact sqrt", || black_box(square).sqrt());
+    let tiny = "2e-6176".parse::<d128>()?;
+    measure("d128 tiny sqrt", || black_box(tiny).sqrt());
     measure("d128 fma", || {
         black_box(a).mul_add(black_box(b), black_box(z))
     });

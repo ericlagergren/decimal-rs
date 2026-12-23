@@ -21,6 +21,43 @@ const fn widening_mul(a: u128, b: u128) -> U256 {
     U256::from_limbs([ll as u64, mid2 as u64, hi as u64, (hi >> 64) as u64])
 }
 
+/// Integer root and remainder of N = m·10^(2·shift), normalized to
+/// 10^66 <= N < 10^68. Split the decimal scaling at 34 so each factor
+/// fits in u128. Only their product needs four limbs.
+///
+/// Use one divide-and-conquer square root step in radix B = 2^52.
+/// Write N = a·B² + b·B + c, h = floor(sqrt(a)), and
+/// (a - h²)·B + b = 2h·q + r. Then N - (h·B + q)² = r·B + c - q².
+/// Here 2^57 <= h < 2^61. Since a - h² <= 2h, q <= B. The estimate
+/// cannot be low (r·B + c < 2h·B), and a deficit of at most B² fits
+/// in one downward correction since 2h·B - 1 > B².
+#[inline]
+pub(super) fn sqrt128(m: u128, shift: usize) -> (u128, u128) {
+    const K: usize = 52;
+    const MASK: u128 = (1 << K) - 1;
+    let k = 2 * shift;
+    let n = widening_mul(
+        m * power(k.saturating_sub(34)).divisor,
+        power(k.min(34)).divisor,
+    );
+    let a = (n >> (2 * K)).wrapping_to::<u128>();
+    let low = n.wrapping_to::<u128>();
+    let b = (low >> K) & MASK;
+    let c = low & MASK;
+    let h = a.isqrt();
+    let t = ((a - h * h) << K) | b;
+    let q = t / (2 * h);
+    let r = t % (2 * h);
+    let x = (h << K) + q;
+    let residual = (r << K) | c;
+    let square = q * q;
+    if residual < square {
+        (x - 1, residual + 2 * x - 1 - square)
+    } else {
+        (x, residual - square)
+    }
+}
+
 /// Split off k digits, 1 <= k <= 34, with a quotient below 10^34.
 #[inline]
 fn split_wide(m: U256, k: usize) -> (u128, u128) {
@@ -222,6 +259,23 @@ mod tests {
     use ruint::aliases::U256;
 
     use super::{product_cut, split, split_wide};
+
+    /// Check the defining identity and floor bound across all input
+    /// widths. Include exact squares and the correction immediately
+    /// below the next power of ten.
+    #[test]
+    fn normalized_roots() {
+        for digits in 1..=35 {
+            let base = 10u128.pow(digits - 1);
+            let shift = 33 - (digits as usize - 1) / 2;
+            for m in [base, base + 1, 2 * base, 5 * base, 10 * base - 1] {
+                let (q, rem) = super::sqrt128(m, shift);
+                let n = U256::from(m) * U256::from(10).pow(U256::from(2 * shift));
+                assert_eq!(U256::from(q) * U256::from(q) + U256::from(rem), n);
+                assert!(rem <= 2 * q);
+            }
+        }
+    }
 
     /// Cross-products with a carry through one or both middle limbs.
     #[test]
