@@ -4,8 +4,7 @@ Results from Linux x86-64 on December 22, 2026. The standalone Rust sources
 were built with Rust 1.88.0 and 1.100.1. The full external comparison used
 1.100.1. Rustfmt, Clippy with warnings denied, rustdoc, and the amount example
 passed locally. The macOS AArch64 and bare WebAssembly targets passed
-`cargo check`. Neither target was executed. The included GitHub Actions workflow
-has not been run on GitHub.
+`cargo check`. Neither target was executed. The initial Rust workflow also passed on GitHub.
 
 ## Reproduce
 
@@ -33,7 +32,7 @@ directly, set `DEC_TEST_DIR` to its extracted directory and omit `PINNED_DEC_TES
 
 | Source | Comparisons | Observed result |
 | --- | ---: | --- |
-| [GDA test archive](https://speleotrove.com/decimal/dectest.zip) | 64,969 | All executed cases passed |
+| [GDA test archive](https://speleotrove.com/decimal/dectest.zip) | 65,127 | All executed cases passed |
 | Python decimal, generated operands | 19,855 | All text and Rounded/Inexact flags matched |
 | Python decimal, Go-generated operands | 12,500 | All text and Rounded/Inexact flags matched |
 | Go decimal, same operands as previous row | 12,500 | All values and tested flags agreed, two scale differences |
@@ -49,13 +48,13 @@ coverage, with no sampling claim about real applications.
 The runner reads all 144 files, applies per-file directives, tests string
 representations or requested interchange words, and checks conditions. The
 two detailed division errors also include the Go aggregate InvalidOperation
-bit. Restricted math limits are enabled for the test run. Of 65,127 cases,
-158 are excluded explicitly.
-
-- 141 null operands have no equivalent in the reference-based Rust interface.
-- 15 require context precision beyond 10,000,000.
-- `powx1183` and `powx1184` require an implementation-specific rejection
-  of large positive integer powers. The Rust implementation accepts them.
+bit. Restricted math limits are enabled for the test run. All 65,127 extended
+vectors ran without skips. This includes 141 absent-operand vectors checked
+at the `Context::require_operand` adapter boundary. Normal Rust references
+cannot represent null. Fifteen high-precision vectors use the opt-in
+`Context::new_gda` range. The restricted power path follows the signed
+integer range in decNumber 3.68's `decGetInt`. The default context retains
+the wider math policy.
 
 The runner fails on an unhandled operation or an unexpected count in the pinned
 archive. See the [arithmetic specification](https://speleotrove.com/decimal/daops.html)

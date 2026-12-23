@@ -32,12 +32,20 @@ fn run(c: &mut Context, op: &str, args: &[&str], want: &str) -> Option<String> {
             x.to_engineering_string()
         });
     }
-    let x = &operand(args[0])?;
-    let y = &if args.len() > 1 {
-        operand(args[1])?
-    } else {
-        D::ZERO
-    };
+    let mut operands = [D::ZERO, D::ZERO, D::ZERO];
+    assert!((1..=3).contains(&args.len()));
+    for (slot, &token) in operands.iter_mut().zip(args) {
+        let parsed = if token == "#" {
+            None
+        } else {
+            Some(operand(token)?)
+        };
+        if let Err(nan) = c.require_operand(parsed.as_ref()) {
+            return Some(nan.to_string());
+        }
+        *slot = parsed?;
+    }
+    let [x, y, third] = &operands;
     if matches!(op, "copy" | "copyabs" | "copynegate" | "copysign")
         && args[0].starts_with('#')
         && want.starts_with('#')
@@ -84,7 +92,7 @@ fn run(c: &mut Context, op: &str, args: &[&str], want: &str) -> Option<String> {
         "divideint" => c.div_int(x, y),
         "remainder" => c.rem(x, y),
         "remaindernear" => c.rem_near(x, y),
-        "fma" => c.fma(x, y, &operand(args[2])?),
+        "fma" => c.fma(x, y, third),
         "squareroot" => c.sqrt(x),
         "quantize" => c.quantize_like(x, y),
         "reduce" => c.reduce(x),
@@ -170,11 +178,12 @@ fn dectest() {
     files.sort();
     let mut tested = 0;
     let mut failed = BTreeMap::new();
-    let mut skipped = BTreeMap::new();
+    let mut file_count = 0;
     for path in files {
         if !path.to_string_lossy().ends_with(".decTest") {
             continue;
         }
+        file_count += 1;
         let (mut p, mut min, mut max, mut r, mut clamp, mut ext) =
             (9, -999999999, 999999999, R::HalfUp, false, true);
         for line in String::from_utf8_lossy(&fs::read(&path).unwrap()).lines() {
@@ -217,30 +226,13 @@ fn dectest() {
                 None
             };
             let want = normalized.as_deref().unwrap_or(expected);
-            let skip = if !ext {
-                Some("subset")
-            } else if v[2..i].contains(&"#") {
-                Some("null operand")
-            } else if p > decimal::MAX_PRECISION {
-                Some("context bounds")
-            } else if matches!(v[0], "powx1183" | "powx1184") {
-                Some("decNumber positive integer power limit")
-            } else if want == "?" {
-                Some("unspecified")
-            } else {
-                None
-            };
-            if let Some(label) = skip {
-                *skipped.entry(label.to_string()).or_insert(0) += 1;
-                continue;
-            }
-            let mut c = Context::new(p)
+            assert!(ext && want != "?", "unsupported vector: {line}");
+            let mut c = Context::new_gda(p)
                 .unwrap()
                 .with_exponents(min, max)
                 .unwrap()
                 .with_rounding(r)
-                .with_clamp(clamp)
-                .with_math_limits(true);
+                .with_clamp(clamp);
             let Some(got) = run(&mut c, &arg, &v[2..i], want) else {
                 panic!("unhandled case in {}: {line}", path.display());
             };
@@ -274,10 +266,10 @@ fn dectest() {
             }
         }
     }
-    eprintln!("Ran {tested}, skipped {skipped:?}, failed {failed:?}");
+    eprintln!("Ran {tested} in {file_count} files, failed {failed:?}");
     if env::var_os("PINNED_DEC_TEST").is_some() {
-        assert_eq!(tested, 64969);
-        assert_eq!(skipped.values().sum::<usize>(), 158);
+        assert_eq!(file_count, 144);
+        assert_eq!(tested, 65127);
     }
     assert!(tested > 0);
     assert!(failed.is_empty());

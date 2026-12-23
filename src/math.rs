@@ -283,7 +283,13 @@ impl Context {
             return if x.is_zero() { self.invalid() } else { D::ONE };
         }
         let integral = y.is_integer();
-        if (!integral || y.adjusted() > 9) && !self.check_math(&[x, y]) {
+        // decNumber's decGetInt reserves different sentinels at either end.
+        // Powers outside its integer path use the restricted math checks.
+        if self.restricted
+            && !(integral
+                && i64::try_from(y).is_ok_and(|n| (-1_999_999_997..=999_999_999).contains(&n)))
+            && !self.check_math(&[x, y])
+        {
             return D::NAN;
         }
         if x.neg && !x.is_zero() && !integral {

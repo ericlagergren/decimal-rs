@@ -39,7 +39,7 @@ use core::{cmp::Ordering, ops};
 
 /// Maximum absolute adjusted exponent for configurable contexts.
 pub const MAX_EXPONENT: i64 = 999_999_999_999_999_999;
-/// Maximum configurable precision, in decimal digits.
+/// Precision limit for [`Context::new`] and [`Context::UNLIMITED`], in decimal digits.
 pub const MAX_PRECISION: usize = 10_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

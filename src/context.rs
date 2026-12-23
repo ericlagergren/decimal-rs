@@ -161,6 +161,20 @@ impl Context {
             ..Self::DEFAULT
         })
     }
+    /// Creates a context using decNumber math limits and its extended precision range.
+    ///
+    /// Only use trusted precision values. A context is cheap to construct, but
+    /// operations such as division can allocate space for all requested digits.
+    pub fn new_gda(precision: usize) -> Result<Self, InvalidContext> {
+        if !(1..=999_999_999).contains(&precision) {
+            return Err(InvalidContext);
+        }
+        Ok(Self {
+            p: precision,
+            restricted: true,
+            ..Self::DEFAULT
+        })
+    }
     /// Sets minimum and maximum adjusted exponents, which must bracket zero.
     pub fn with_exponents(mut self, min: i64, max: i64) -> Result<Self, InvalidContext> {
         if !(-MAX_EXPONENT..=0).contains(&min) || !(0..=MAX_EXPONENT).contains(&max) {
@@ -250,6 +264,11 @@ impl Context {
             (_, true) => "-Normal",
             _ => "+Normal",
         }
+    }
+    /// Validates an optional operand at a nullable API boundary. A missing
+    /// operand signals InvalidOperation and returns the quiet NaN result.
+    pub fn require_operand<'a>(&mut self, operand: Option<&'a D>) -> Result<&'a D, D> {
+        operand.ok_or_else(|| self.invalid())
     }
     pub(crate) fn invalid(&mut self) -> D {
         self.flags |= S::INVALID_OPERATION;

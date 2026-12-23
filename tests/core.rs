@@ -332,3 +332,26 @@ fn large_power_is_exact_when_it_fits() {
     assert_eq!(x, D::from(BigUint::from(1u8) << 10001usize));
     assert_eq!(c.status(), S::EMPTY)
 }
+
+#[test]
+fn nullable_operand_and_gda_context() {
+    let mut c = Context::new_gda(999_999_999).unwrap();
+    assert!(Context::new_gda(1_000_000_000).is_err());
+    assert!(Context::new_gda(0).is_err());
+    assert!(Context::new(999_999_999).is_err());
+    c.raise(S::INEXACT);
+    assert_eq!(*c.require_operand(Some(&D::ONE)).unwrap(), D::ONE);
+    assert!(c.require_operand(None).unwrap_err().is_nan());
+    assert_eq!(c.status(), S::INEXACT | S::INVALID_OPERATION);
+    for (n, rejected) in [
+        ("999999999", false),
+        ("1000000000", true),
+        ("-1999999997", false),
+        ("-1999999998", true),
+    ] {
+        let mut c = Context::new_gda(9).unwrap();
+        let z = c.pow(&D::ONE, &d(n));
+        assert_eq!(z.is_nan(), rejected, "{n}");
+        assert_eq!(c.status().contains(S::INVALID_CONTEXT), rejected, "{n}");
+    }
+}

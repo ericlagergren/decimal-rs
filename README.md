@@ -120,8 +120,10 @@ helper returns validated text. Database I/O stays with the caller.
 
 ## Limits
 
-The arithmetic context accepts up to 10,000,000 significant digits and adjusted
-exponent bounds up to ±999,999,999,999,999,999. Transcendental calculations
+`Context::new` accepts up to 10,000,000 significant digits and adjusted
+exponent bounds up to ±999,999,999,999,999,999. For trusted workloads,
+`Context::new_gda` accepts precision through 999,999,999 and applies
+decNumber math restrictions. Large precisions can exhaust memory. Transcendental calculations
 use a separate integer workspace capped at 100,000 decimal places including
 guard digits and argument reduction. Exceeding that workspace raises
 `INSUFFICIENT_STORAGE`. Set narrower application limits for untrusted inputs.
