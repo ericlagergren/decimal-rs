@@ -251,6 +251,8 @@ fn division128() {
 }
 
 fn main() {
+    numeric();
+    scaled256();
     division128();
     width!(Bid32, Dpd32, 7, 32);
     width!(Bid64, Dpd64, 16, 64);
@@ -368,4 +370,165 @@ mod tests {
             }
         }
     }
+}
+
+/// Time prebuilt operands. Each revision reads its own native array stride.
+fn fixed_pair<A, B, R: Eq + std::fmt::Debug>(
+    name: &str,
+    left: &[A],
+    right: &[B],
+    a: impl Fn(&A) -> R,
+    b: impl Fn(&B) -> R,
+) {
+    fn measure<T, R>(src: &[T], reps: usize, f: &impl Fn(&T) -> R) -> u128 {
+        let start = Instant::now();
+        for _ in 0..reps {
+            for x in black_box(src) {
+                black_box(f(x));
+            }
+        }
+        start.elapsed().as_nanos()
+    }
+    assert_eq!(left.len(), right.len());
+    for (x, y) in left.iter().zip(right) {
+        assert_eq!(a(x), b(y), "{name}");
+    }
+    let l = |n| measure(left, n, &a);
+    let r = |n| measure(right, n, &b);
+    let reps = (6_000_000 / l(3).max(r(3)).max(1)).clamp(4, 2048) as usize;
+    for i in 0..24 {
+        let (x, y) = if i % 2 == 0 {
+            (l(reps), r(reps))
+        } else {
+            let y = r(reps);
+            (l(reps), y)
+        };
+        println!("PAIR,{name},{i},{},{x},{y}", reps * left.len());
+    }
+}
+
+fn scaled256() {
+    let mut rng = Stream(0x256);
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    for _ in 0..N * 16 {
+        let words = [rng.next(), rng.next(), rng.next(), rng.next()];
+        let scale = (rng.next() % 20) as i32;
+        left.push(base::Scaled256::new(words, scale));
+        right.push(trial::Scaled256::new(words, scale));
+    }
+    fixed_pair(
+        "256,full,Scaled256,read",
+        &left,
+        &right,
+        |x| (x.raw(), x.scale()),
+        |x| (x.raw(), x.scale()),
+    );
+    fixed_pair(
+        "256,full,Scaled256,neg",
+        &left,
+        &right,
+        |x| x.checked_neg().ok().map(|y| (y.raw(), y.scale())),
+        |x| x.checked_neg().ok().map(|y| (y.raw(), y.scale())),
+    );
+    fixed_pair(
+        "256,full,Scaled256,checked_add",
+        &left[..N],
+        &right[..N],
+        |x| {
+            x.checked_add(base::Scaled256::from_i128(17, 2))
+                .ok()
+                .map(|y| (y.raw(), y.scale()))
+        },
+        |x| {
+            x.checked_add(trial::Scaled256::from_i128(17, 2))
+                .ok()
+                .map(|y| (y.raw(), y.scale()))
+        },
+    );
+}
+
+/// Small prices times rates at scale 2, and fractions using the whole
+/// coefficient. For full precision |x| < 0.4 and 0.5 <= |y| < 1, so
+/// x*y+x and x/y both fit. Parsing and result validation are untimed.
+fn numeric() {
+    macro_rules! measure {
+        ($p:literal, $s:literal, $case:literal) => {{
+            type A = base::Numeric<$p, $s>;
+            type B = trial::Numeric<$p, $s>;
+            let mut rng = Stream(0xdec1);
+            let mut left = Vec::new();
+            let mut right = Vec::new();
+            for _ in 0..N {
+                let mut value = |min, range, digits| {
+                    let sign = if rng.next() & 1 == 0 { "" } else { "-" };
+                    let first = min + rng.next() % range;
+                    let mut s = format!("{sign}{first}");
+                    for _ in 1..digits {
+                        s.push(char::from(b'0' + (rng.next() % 10) as u8));
+                    }
+                    s.push_str(&format!("e-{}", $s));
+                    s
+                };
+                let (x, y) = if $s == 2 {
+                    (value(1u64, 9u64, 6), value(1, 9, 3))
+                } else {
+                    (value(1u64, 3u64, $p), value(5, 5, $p))
+                };
+                left.push((x.parse::<A>().unwrap(), y.parse::<A>().unwrap()));
+                right.push((x.parse::<B>().unwrap(), y.parse::<B>().unwrap()));
+            }
+            let label = concat!($p, ",", $case, ",Numeric", $p, ",");
+            fixed_pair(
+                &format!("{label}cmp"),
+                &left,
+                &right,
+                |(x, y)| x.cmp(y),
+                |(x, y)| x.cmp(y),
+            );
+            fixed_pair(
+                &format!("{label}checked_mul"),
+                &left,
+                &right,
+                |&(x, y)| x.checked_mul(y, base::Rounding::HalfEven).unwrap().raw(),
+                |&(x, y)| x.checked_mul(y, trial::Rounding::HalfEven).unwrap().raw(),
+            );
+            fixed_pair(
+                &format!("{label}checked_div"),
+                &left,
+                &right,
+                |&(x, y)| x.checked_div(y, base::Rounding::HalfEven).unwrap().raw(),
+                |&(x, y)| x.checked_div(y, trial::Rounding::HalfEven).unwrap().raw(),
+            );
+            fixed_pair(
+                &format!("{label}checked_mul_add"),
+                &left,
+                &right,
+                |&(x, y)| {
+                    x.checked_mul_add(y, x, base::Rounding::HalfEven)
+                        .unwrap()
+                        .raw()
+                },
+                |&(x, y)| {
+                    x.checked_mul_add(y, x, trial::Rounding::HalfEven)
+                        .unwrap()
+                        .raw()
+                },
+            );
+            fixed_pair(
+                &format!("{label}checked_rem"),
+                &left,
+                &right,
+                |&(x, y)| x.checked_rem(y).unwrap().raw(),
+                |&(x, y)| x.checked_rem(y).unwrap().raw(),
+            );
+        }};
+    }
+    measure!(9, 2, "price");
+    measure!(18, 2, "price");
+    measure!(19, 2, "price");
+    measure!(38, 2, "price");
+    measure!(38, 38, "full");
+    measure!(39, 2, "price");
+    measure!(76, 76, "full");
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # From the repository root, run with BASE CANDIDATE [--tables]. Use two
-# compatible default-feature revisions with the same ruint dependency.
+# compatible default-feature revisions with the same dependency versions.
 # --tables adds the large-dpd-tables feature only to the candidate.
 set -euo pipefail
 if [[ $# -lt 2 || $# -gt 3 || ( $# -eq 3 && $3 != --tables ) ]]; then
@@ -17,7 +17,7 @@ search=()
 # Cargo builds the locked dependency graph in a private directory.
 build_native_crate() {
     local revision=$1 crate=$2 dir="$scratch/$2"
-    local ruint dep
+    local ruint dep array
     local flags=()
     mkdir "$dir"
     git archive "$revision" | tar -xf - -C "$dir"
@@ -30,8 +30,13 @@ build_native_crate() {
     while IFS= read -r dep; do
         flags+=("-Ldependency=$dep")
         search+=("-Ldependency=$dep")
-    done < <(find "$dir/target/release" -type f \( -name 'libruint-*.rlib' -o -name 'libruint_macro-*.so' -o -name 'libruint_macro-*.dylib' \) -exec dirname {} \; | sort -u)
+    done < <(find "$dir/target/release" -type f \( -name 'lib*.rlib' -o -name 'libruint_macro-*.so' -o -name 'libruint_macro-*.dylib' \) -exec dirname {} \; | sort -u)
     ruint=$(find "$dir/target/release" -name 'libruint-*.rlib' -print -quit)
+    # Numeric uses hybrid-array in revisions with precision-sized storage.
+    array=$(find "$dir/target/release" -name 'libhybrid_array-*.rlib' -print -quit)
+    if [[ -n $array ]]; then
+        flags+=(--extern "hybrid_array=$array")
+    fi
     rustc --crate-type rlib --crate-name "$crate" --edition 2024 -Dwarnings -O \
         "${flags[@]}" --extern ruint="$ruint" "$dir/src/lib.rs" -o "$dir/lib$crate.rlib"
     search+=(--extern "$crate=$dir/lib$crate.rlib")

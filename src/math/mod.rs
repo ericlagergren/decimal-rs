@@ -547,7 +547,12 @@ impl Context {
         let aa = Decimal::raw(false, a.coeff.mul(&a.coeff), 2 * a.exp);
         let bb = Decimal::raw(false, b.coeff.mul(&b.coeff), 2 * b.exp);
         let e = aa.exp.min(bb.exp);
-        if aa.exp - e > 2 * (a.precision() + self.p) as i64 {
+        // Both the alignment and the magnitude must be out of reach. b may
+        // be comparable to a while carrying many more fractional digits.
+        let unit = a.exp.min(a.adjusted() - self.p as i64) - 4;
+        if aa.exp - e > 2 * (a.precision() + self.p) as i64
+            && 2 * (b.adjusted() + 1) - a.adjusted() <= unit
+        {
             if self.exact {
                 return self.limit();
             }

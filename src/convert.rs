@@ -196,7 +196,8 @@ impl Decimal {
         (v, Self::from(v) == *self)
     }
 
-    /// PostgreSQL NUMERIC text adapter with the bounds used by the Go adapter.
+    /// Format PostgreSQL NUMERIC text with up to 131,072 integral digits
+    /// and 16,383 fractional places.
     /// Optionally rounds excess fractional places before checking for a carry.
     ///
     /// # Errors
@@ -235,8 +236,8 @@ impl Context {
     }
 }
 
-/// Go database/sql decimal parts. The interface has a single NaN form
-/// and does not transport diagnostic digits.
+/// Decimal parts for database interchange. A single NaN form represents both
+/// signaling and quiet NaNs without diagnostic digits.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Parts {
     /// 0 for finite, 1 for infinity, 2 for NaN.
@@ -250,7 +251,7 @@ pub struct Parts {
 }
 
 impl Decimal {
-    /// Composes a value exactly from the Go database/sql representation.
+    /// Construct a value from its sign, form, coefficient bytes and exponent.
     ///
     /// # Errors
     ///
@@ -268,7 +269,7 @@ impl Decimal {
         }
     }
 
-    /// Decomposes a value for interoperability with Go database/sql.
+    /// Split a value into [`Parts`]. NaNs lose signaling state and payload.
     ///
     /// # Errors
     ///
