@@ -30,6 +30,61 @@ fn flags_at_transitions() {
     }
 }
 
+/// Use the wide product and sum as a reference even when the product
+/// fits in a u128. Compare the preferred quantum, zero sign and flags.
+#[test]
+fn fused_alignment() {
+    use super::{Bid64, Bid128, Decoded};
+    for f in [Bid32::FORMAT, Bid64::FORMAT, Bid128::FORMAT] {
+        let max = 10u128.pow(f.p as u32) - 1;
+        let leading = (max + 1) / 10;
+        let lo = f.etiny();
+        let hi = f.etop();
+        for (m, e, n, k, z, j) in [
+            // (10^p - 1)·2 - 2·10^p = -2. Rounding early gives zero.
+            (max, 0, 2, 0, 2 * leading, 1),
+            (max, -1, 5, 0, 1, -1),
+            (max, -1, max, -1, max, 0),
+            (max, 0, 1, 0, max, 0),
+            (0, -2, max, 1, 0, -3),
+            (1, 0, 1, 0, 1, 38),
+            (1, 0, 1, 0, 1, 39),
+            (max, 0, 2, 0, max, 38),
+            (max, hi, 10, 0, max, hi),
+            (max, hi, 1, 1, max, hi),
+            (1, lo, 1, 0, 2, lo),
+            (5, lo, 1, -1, 1, lo),
+            (1, lo, 2, 0, 1, hi),
+        ] {
+            for sign in [false, true] {
+                let a = Decoded::finite(sign, m, e);
+                let b = Decoded::finite(false, n, k);
+                for neg in [false, true] {
+                    let c = Decoded::finite(neg, z, j);
+                    for r in [
+                        Rounding::HalfEven,
+                        Rounding::HalfUp,
+                        Rounding::HalfDown,
+                        Rounding::Floor,
+                        Rounding::Ceiling,
+                        Rounding::Up,
+                        Rounding::Down,
+                        Rounding::ZeroFiveUp,
+                    ] {
+                        let (got, status) = f.product(a, b, Some(c), r);
+                        let (want, flags) = f.round_product(a, b, Some(c), r);
+                        assert_eq!(
+                            (f.encode(got, false), status),
+                            (f.encode(want, false), flags),
+                            "{a:?} * {b:?} + {c:?} {r:?}",
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Compare both the exact output word and the complete status set with
 /// the arbitrary-precision context. Represent a positive tail as 0.1 of
 /// one input unit, only when a guard digit will be discarded.

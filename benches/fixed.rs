@@ -32,6 +32,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("d64 add", || black_box(x) + black_box(y));
     measure("d64 generic add", || black_box(x).try_add(&black_box(y)));
     measure("d64 mul", || black_box(x) * black_box(y));
+    measure("d64 short fma", || {
+        black_box(x).mul_add(black_box(y), black_box(x))
+    });
+    let u = "9.876543210987654".parse::<d64>()?;
+    let v = "1.234567890123456".parse::<d64>()?;
+    measure("d64 full fma", || {
+        black_box(u).mul_add(black_box(v), black_box(u))
+    });
+    let price = "123.45".parse::<d128>()?;
+    let rate = "2.50".parse::<d128>()?;
+    measure("d128 short fma", || {
+        black_box(price).mul_add(black_box(rate), black_box(price))
+    });
     measure("d64 div", || black_box(x) / black_box(y));
     measure("d64 overflow", || {
         black_box(m).add_round(black_box(m), Rounding::Down)
