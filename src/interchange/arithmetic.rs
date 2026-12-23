@@ -283,15 +283,19 @@ impl Format {
     }
 
     /// Divide with the preferred exponent of an exact quotient.
-    #[inline]
+    /// Specialize the width before entering either coefficient kernel.
+    #[inline(always)]
     pub(super) fn divide(self, a: Word, b: Word, r: Rounding) -> (Word, Status) {
-        if let Some(z) = self.division_dispatch(
-            a,
-            b,
-            r,
-            cfg!(target_arch = "aarch64"),
-            &crate::bounded::compact::POW10,
-        ) {
+        if self.p == 34 {
+            return self.division_dispatch(
+                a,
+                b,
+                r,
+                cfg!(target_arch = "aarch64"),
+                &crate::bounded::compact::POW10,
+            );
+        }
+        if let Some(z) = self.division_special(a, b, r) {
             return z;
         }
         let neg = a.neg ^ b.neg;

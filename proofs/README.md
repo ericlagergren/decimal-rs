@@ -324,11 +324,11 @@ value. The extra wide quotient used to check a shortcut exists only in
 the harness. A range deferral goes through the production guarded
 quotient and rounding operations.
 
-For decimal32, decimal64, decimal96 and decimal128 the dispatcher
+For decimal32, decimal64, decimal96 and decimal128 the shared classifier
 handles signaling before quiet NaNs, preserves the selected payload
 and sign, and checks infinities, division by zero, signed zero and
 clamping against explicit field and mask specifications. Only two
-finite nonzero operands in a smaller format can fall through. The
+finite nonzero operands can pass this classifier. The outer width test,
 remaining smaller-format arithmetic and decimal256's separate dispatcher
 are outside this theorem.
 

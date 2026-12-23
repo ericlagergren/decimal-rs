@@ -12,7 +12,7 @@ use crate::{contract, dispatch, short_division};
 
 impl Format {
     /// Choose a coefficient path before testing the result exponent.
-    #[inline]
+    #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(z =>
         requires contract::format(self), self.p == 34, dispatch::regular(a,b),
             dispatch::valid(a), dispatch::valid(b), short_division::table(powers),
@@ -48,21 +48,18 @@ impl Format {
         z
     }
 
-    /// Handle special cases for every word format. Only smaller formats
-    /// with two nonzero finite operands continue to the small divider.
-    #[inline]
+    /// The remaining division paths require two nonzero finite operands.
+    #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(z =>
         requires contract::format(self), dispatch::valid(a), dispatch::valid(b),
-            short_division::table(powers),
-        ensures dispatch::selected(self,a,b,mode,z),
+        ensures z.is_none() == dispatch::regular(a,b),
+            z.is_some() ==> dispatch::special(self,a,b,z.unwrap()),
     ))]
-    pub(super) fn division_dispatch(
+    pub(super) fn division_special(
         self,
         a: Word,
         b: Word,
         mode: Rounding,
-        narrow: bool,
-        powers: &[u128; 39],
     ) -> Option<(Word, Status)> {
         #[cfg(verus_keep_ghost)]
         proof! { dispatch::masks(); }
@@ -102,12 +99,31 @@ impl Format {
         if a.coeff == 0 {
             return Some(self.round_exact(neg, 0, a.exp - b.exp, mode));
         }
-        if self.p != 34 {
-            return None;
+        None
+    }
+
+    /// Complete decimal128 division, deferring to the wide quotient only
+    /// when the result exponent requires an additional range decision.
+    #[inline]
+    #[cfg_attr(verus_keep_ghost, verus_spec(z =>
+        requires contract::format(self), self.p == 34, dispatch::valid(a), dispatch::valid(b),
+            short_division::table(powers),
+        ensures dispatch::selected(self,a,b,mode,z),
+    ))]
+    pub(super) fn division_dispatch(
+        self,
+        a: Word,
+        b: Word,
+        mode: Rounding,
+        narrow: bool,
+        powers: &[u128; 39],
+    ) -> (Word, Status) {
+        if let Some(z) = self.division_special(a, b, mode) {
+            return z;
         }
         if let Some(z) = self.divide128(a, b, mode, narrow, powers) {
-            return Some(z);
+            return z;
         }
-        Some(self.round_quotient(a, b, mode))
+        self.round_quotient(a, b, mode)
     }
 }

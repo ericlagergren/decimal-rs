@@ -307,9 +307,8 @@ fn divide128_rounding() {
                     let (z, flags) = f.round_quotient(a, b, r);
                     let want = (Bid128::encode(z).to_bits(), flags);
                     for narrow in [false, true] {
-                        let (v, s) = f
-                            .division_dispatch(a, b, r, narrow, &crate::bounded::compact::POW10)
-                            .unwrap();
+                        let (v, s) =
+                            f.division_dispatch(a, b, r, narrow, &crate::bounded::compact::POW10);
                         assert_eq!(
                             (Bid128::encode(v).to_bits(), s),
                             want,

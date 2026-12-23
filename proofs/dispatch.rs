@@ -92,15 +92,12 @@ verus! {
     }
 
     pub(super) open spec fn selected(f:Format,a:Decoded,b:Decoded,r:Rounding,
-                                     z:Option<(Decoded,Status)>) -> bool {
-        if !regular(a,b) { z.is_some() && special(f,a,b,z.unwrap()) }
-        else if f.p != 34 { z.is_none() }
-        else { z.is_some() && (direct(f,a,b,r,z) ||
-            (direct(f,a,b,r,None) && rounded(f,a,b,r,z.unwrap()))) }
+                                     z:(Decoded,Status)) -> bool {
+        if regular(a,b) {
+            direct(f,a,b,r,Some(z)) || (direct(f,a,b,r,None) && rounded(f,a,b,r,z))
+        } else { special(f,a,b,z) }
     }
-}
 
-verus! {
     pub(super) proof fn masks()
         ensures Status::CLAMPED.0 == 1, Status::INVALID_OPERATION.0 == 64,
             Status::DIVISION_BY_ZERO.0 == 4,
@@ -121,8 +118,8 @@ verus! {
         requires contract::format(f), f.p == 34, valid(a), valid(b), short_division::table(powers),
         ensures if regular(a,b) { rounded(f,a,b,r,out) } else { special(f,a,b,out) },
     {
-        let z = f.division_dispatch(a,b,r,narrow,powers);
-        let out = z.unwrap();
+        let out = f.division_dispatch(a,b,r,narrow,powers);
+        let z = Some(out);
         if matches!(a.kind,Kind::Finite) && matches!(b.kind,Kind::Finite)
             && a.coeff != 0 && b.coeff != 0 {
             let v = Value::quotient(a,b,34);
