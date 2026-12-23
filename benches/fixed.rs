@@ -111,6 +111,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let z = decimal::Interval::new(Fixed64::<2>::from_raw(-125), Fixed64::from_raw(150))?;
     measure("interval Fixed64 square", || black_box(z).try_square());
     let x = "123.45".parse::<d64>()?;
+    measure("d64 weighted mean", || {
+        d64::weighted_mean(black_box(&[x, d64::ONE]), black_box(&[x, x]))
+    });
+    measure("Fixed256 weighted mean", || {
+        Fixed256::<2>::weighted_mean(
+            black_box(&[Fixed256::MAX; 4]),
+            black_box(&[Fixed256::MAX; 4]),
+        )
+    });
+    measure("Scaled128 sparse weights", || {
+        Scaled128::weighted_mean(
+            black_box(&[Scaled128::new(3, 0); 2]),
+            black_box(&[Scaled128::MAX, Scaled128::new(1, i32::MAX)]),
+        )
+    });
     measure("d64 mean 32", || d64::mean(black_box(&[x; 32])));
     measure("Fixed256 mean 8", || {
         Fixed256::<2>::mean(black_box(&[Fixed256::MAX; 8]))
@@ -297,6 +312,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Rounding::HalfEven,
         )
     });
+    {
+        let mut buf = [0u8; 32];
+        let x = Numeric::<76, 2>::MIN;
+        let codec = decimal::ArrowDecimal::new(32, 76, 2, decimal::ByteOrder::Little)?;
+        codec.write(black_box(&x), &mut buf)?;
+        let original = buf;
+        measure("Arrow Decimal256 write", || {
+            codec
+                .write(black_box(&x), &mut buf)
+                .map(|()| black_box(buf))
+        });
+        measure("Arrow Decimal256 read", || codec.read(black_box(&original)));
+    }
+    {
+        let mut buf = [0; 32];
+        let codec = decimal::ParquetDecimal::new(decimal::ParquetStorage::Bytes, 76, 2)?;
+        let x = Numeric::<76, 2>::MIN;
+        let mut original = [0; 32];
+        let bytes = codec.write(&x, &mut original)?;
+        measure("Parquet bytes write", || {
+            codec
+                .write(black_box(&x), black_box(&mut buf))
+                .map(|b| black_box(b).len())
+        });
+        measure("Parquet bytes read", || codec.read(black_box(bytes)));
+    }
+    {
+        let mut buf = [0; 42];
+        let mut original = [0; 42];
+        let x = Scaled256::MIN;
+        let bytes = decimal::write_cbor_decimal(&x, &mut original)?;
+        measure("CBOR tag 4 write", || {
+            decimal::write_cbor_decimal(black_box(&x), black_box(&mut buf))
+                .map(|b| black_box(b).len())
+        });
+        measure("CBOR tag 4 read", || {
+            decimal::read_cbor_decimal(black_box(bytes))
+        });
+    }
     compare!(Compact64);
     compare!(Scaled96);
     compare!(Fixed64<2>);

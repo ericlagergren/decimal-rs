@@ -106,8 +106,9 @@ pub use errors::{ConversionError, ParseError};
 #[cfg(feature = "alloc")]
 pub use expression::Expression;
 pub use fixed::{
-    Compact64, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric,
-    PostgresNumeric, Scaled96, Scaled128, Scaled256,
+    ArrowDecimal, ByteOrder, Compact64, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128,
+    Fixed256, Numeric, ParquetDecimal, ParquetStorage, PostgresNumeric, Scaled96, Scaled128,
+    Scaled256, read_cbor_decimal, write_cbor_decimal,
 };
 pub use fused::DecimalFused;
 pub use inspect::{DecimalInspect, Digits};
@@ -122,7 +123,7 @@ pub use number::{
     DecimalArithmetic, DecimalConvert, DecimalExp, DecimalHyperbolic, DecimalMath, DecimalOperand,
     DecimalRoots, DecimalTrig,
 };
-pub use reduction::DecimalMean;
+pub use reduction::{DecimalMean, DecimalWeightedMean};
 #[cfg(feature = "alloc")]
 pub use series::{Factors, Term};
 #[cfg(feature = "alloc")]
@@ -141,9 +142,9 @@ pub mod prelude {
         DecimalExp, DecimalExpRound, DecimalFixed, DecimalFloat, DecimalFused, DecimalHyperbolic,
         DecimalHyperbolicRound, DecimalInspect, DecimalInterchange, DecimalMath, DecimalMean,
         DecimalOperand, DecimalRoots, DecimalRound, DecimalSpacing, DecimalTrig, DecimalTrigRound,
-        Digits, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96,
-        Fixed128, Fixed256, InterchangeContext, Interval, IntervalEndpoint, Numeric, Rounding,
-        Scaled96, Scaled128, Scaled256, Status, Ulps, d32, d64, d96, d128, d256,
+        DecimalWeightedMean, Digits, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32,
+        Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Interval, IntervalEndpoint,
+        Numeric, Rounding, Scaled96, Scaled128, Scaled256, Status, Ulps, d32, d64, d96, d128, d256,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};

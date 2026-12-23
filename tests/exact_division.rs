@@ -142,3 +142,17 @@ fn exact_at_smallest_exponent() {
         );
     }
 }
+
+#[test]
+fn denominator_beyond_precision_limit() {
+    let power = BigUint::from(1u8) << (decimal::MAX_PRECISION + 1);
+    // Check the residual factor before applying the precision limit.
+    assert_eq!(
+        Decimal::ONE.checked_div_exact(&Decimal::from(&power * 3u8)),
+        Err(ExactDivisionError::NonTerminating)
+    );
+    assert_eq!(
+        Decimal::ONE.checked_div_exact(&Decimal::from(power)),
+        Err(ExactDivisionError::Limit)
+    );
+}

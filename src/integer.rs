@@ -7,7 +7,7 @@ use crate::{
     bounded::{POWERS, Value, Wide, greater, product_256},
 };
 #[cfg(feature = "alloc")]
-use crate::{Context, Decimal};
+use crate::{BigUint, Context, Decimal, Status};
 
 /// How to choose the integer quotient when there is a remainder.
 #[derive(Clone, Copy)]
@@ -455,7 +455,25 @@ impl Decimal {
                 Err(ConversionError::Range)
             }
         };
-        let (mut q, mut r) = cx.quot_rem(self, b, matches!(rule, Rule::Near), false);
+        let near = matches!(rule, Rule::Near);
+        let (mut q, mut r) = cx.quot_rem(self, b, near, false);
+        if cx.status().contains(Status::DIVISION_IMPOSSIBLE) {
+            // Context division rejects both outputs when the quotient overflows.
+            // Reducing the dividend modulo 2|b| preserves the remainder and
+            // quotient parity, including ties in nearest-even division.
+            let e = self.exp.min(b.exp);
+            // A coarser divisor can only require as many places as the
+            // existing dividend has digits. The opposite gap is unbounded.
+            let Ok(places) = usize::try_from(b.exp - e) else {
+                return fail(ConversionError::Range);
+            };
+            let modulus = b.coeff.scale(places).big() << 1usize;
+            let shift = BigUint::from(self.exp.abs_diff(e));
+            let factor = BigUint::from(10u8).modpow(&shift, &modulus);
+            let m = (self.coefficient() % &modulus) * factor % modulus;
+            let reduced = Self::raw(self.neg, m.into(), e);
+            r = cx.quot_rem(&reduced, b, near, false).1;
+        }
         let neg = self.is_sign_negative() ^ b.is_sign_negative();
         if !r.is_zero()
             && match rule {
