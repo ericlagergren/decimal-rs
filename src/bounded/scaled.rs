@@ -10,7 +10,8 @@ use crate::{ConversionError, Rounding};
 
 impl Value {
     /// Convert to a fixed scale, rejecting discarded nonzero digits in exact mode.
-    /// A sticky input needs at least one explicit guard digit below that scale.
+    /// A sticky input needs an explicit guard digit below that scale unless
+    /// the coefficient or exponent already forces unsigned overflow.
     #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(result =>
         requires contract::scale_input(self, scale),
         ensures contract::scale_result(self, scale, mode, result),
@@ -119,5 +120,29 @@ mod tests {
             assert_eq!(small.scaled(s, even), Ok(0));
             assert_eq!(small.scaled(s, Some(Rounding::Up)), Ok(1));
         }
+    }
+
+    /// At these scales the repeating quotient has no guard digit left,
+    /// but its integer part already exceeds the entire unsigned word.
+    #[test]
+    fn sticky_overflow_without_a_guard_digit() {
+        use crate::Scaled128;
+
+        let a = Scaled128::new(1, 0);
+        let b = Scaled128::new(3, 0);
+        let v = Value::quotient(a.fields(), b.fields(), 39);
+        assert!(v.tail && v.m > Wide::from(u128::MAX));
+        assert_eq!(v.e, -40);
+        for s in [40, 41, i32::MAX] {
+            assert_eq!(v.scaled(s, None), Err(ConversionError::Range));
+            assert_eq!(
+                a.checked_div_to(b, s, Rounding::Down),
+                Err(ConversionError::Range)
+            );
+        }
+        assert!(a.checked_div_to(b, 38, Rounding::Down).is_ok());
+        let mut unit = Value::new(false, Wide::ONE, 0);
+        unit.tail = true;
+        assert_eq!(unit.scaled(39, None), Err(ConversionError::Range));
     }
 }

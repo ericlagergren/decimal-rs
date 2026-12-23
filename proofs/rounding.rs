@@ -202,7 +202,7 @@ mod contract {
         }
 
         pub(super) proof fn scale_product(v: Value, s: i32)
-            requires v.e + s >= 0, !v.tail, high(v.m.a,0) != 0,
+            requires v.e + s >= 0, high(v.m.a,0) != 0,
             ensures
                 pow(10,0) == 1,
                 high(v.m.a,0) / pow(10,0) == high(v.m.a,0),
@@ -389,7 +389,12 @@ mod contract {
         }
 
         pub(super) open spec fn scale_input(v: Value, s: i32) -> bool {
-            v.tail ==> (v.e as int + s as int) < 0
+            // A guard digit is only needed when rounding can affect the result.
+            // A large requested scale can exhaust all digits of a quotient
+            // that already exceeds the unsigned destination.
+            let k = v.e as int + s as int;
+            let m = high(v.m.a,0);
+            v.tail ==> (k < 0 || m > u128::MAX || (k > 38 && m > 0))
         }
 
         pub(super) open spec fn fits(m: int, z: Result<u128, ConversionError>) -> bool {

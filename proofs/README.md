@@ -38,7 +38,11 @@ The [Verus harness](rounding.rs) compiles the production methods, rounding
 modes, format limits, flag constants and error variants. The proof checks the
 requested shift against a separate specification. A shift of zero cannot
 resolve an implicit fraction, so an input with a sticky tail must have an
-explicit guard digit. Exact zeros take a separate path.
+explicit guard digit unless overflow is already certain. For fixed scales,
+when the sum of exponent and scale is nonnegative, the proof also accepts
+a sticky coefficient larger than `u128::MAX`, or a nonzero coefficient
+when the sum exceeds 38. The integer part alone then forces `Range`.
+Exact zeros take a separate path.
 
 For nonzero interchange inputs, the model admits 1 through 155 coefficient
 digits and exponents from `i64::MIN + 40` through `i64::MAX - 155` to leave room
@@ -62,8 +66,8 @@ signs, all modes and exact conversion. The specification forms the sum
 of the exponent and scale in mathematical integers. The code checks both
 bounds before addition, including extreme inputs whose sum would overflow
 i64 in either direction. This covers the sign-extended i16 fixed scales,
-the i32 runtime scales and the 0 through 28 scale of DotNetDecimal. An oversized quotient takes precedence
-over inexactness. If the quotient fits, exact conversion rejects a nonzero
+the i32 runtime scales and the 0 through 28 scale of DotNetDecimal.
+An oversized quotient takes precedence over inexactness. If the quotient fits, exact conversion rejects a nonzero
 remainder with `Inexact`. Rounded conversion checks for overflow again on the
 increment. `Value::scaled` returns an unsigned magnitude or a conversion error.
 It has no status register. The destination performs signed narrowing separately.
