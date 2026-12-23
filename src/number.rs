@@ -96,6 +96,40 @@ macro_rules! functions {
 /// # Ok::<(), ConversionError>(())
 /// ```
 pub trait DecimalMath: DecimalOperand + Clone + PartialOrd + Sized + Target {
+    /// Convert an operand without changing its numerical value.
+    ///
+    /// The destination may use a different scale. Signed fixed-point
+    /// coefficients have just one zero. IEEE conversions canonicalize
+    /// redundant encodings.
+    ///
+    /// # Errors
+    ///
+    /// Rejects overflow, inexact conversion, unsupported special values
+    /// and NaN payloads too wide for the destination.
+    ///
+    /// ```
+    /// use decimal::{ConversionError, DecimalMath, Fixed64, d32};
+    ///
+    /// let x = "1.25".parse::<d32>()?;
+    /// assert_eq!(Fixed64::<2>::try_from_exact(&x)?.raw(), 125);
+    /// assert_eq!(Fixed64::<1>::try_from_exact(&x), Err(ConversionError::Inexact));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    fn try_from_exact(x: &impl DecimalOperand) -> Result<Self, ConversionError>;
+
+    /// Return the magnitude without rounding or quieting signaling NaNs.
+    ///
+    /// # Errors
+    ///
+    /// Signed fixed-point types reject the minimum coefficient.
+    fn try_abs(&self) -> Result<Self, ConversionError> {
+        if self.as_decimal().is_sign_negative() {
+            self.try_neg()
+        } else {
+            Ok(self.clone())
+        }
+    }
+
     /// Reverses the sign.
     ///
     /// # Errors
@@ -209,8 +243,12 @@ impl Target for Decimal {
 
 /// Floating operators already select the correct format and rounding.
 macro_rules! floating {
-    ($t:ty) => {
+    ($t:ty, $convert:expr) => {
         impl DecimalMath for $t {
+            fn try_from_exact(x: &impl DecimalOperand) -> Result<Self, ConversionError> {
+                ($convert)(x.as_decimal())
+            }
+
             fn try_neg(&self) -> Result<Self, ConversionError> {
                 Ok(-self)
             }
@@ -255,11 +293,11 @@ macro_rules! interchange {
             }
         }
 
-        floating!($t);
+        floating!($t, |x: Cow<'_, Decimal>| Self::try_from(x.as_ref()));
     };
 }
 
-floating!(Decimal);
+floating!(Decimal, |x: Cow<'_, Decimal>| Ok(x.into_owned()));
 interchange!(Decimal32, DECIMAL32);
 interchange!(Decimal64, DECIMAL64);
 interchange!(Decimal128, DECIMAL128);
@@ -287,6 +325,10 @@ macro_rules! fixed {
         }
 
         impl$(<const $scale: u8>)? DecimalMath for $t$(<$scale>)? {
+            fn try_from_exact(x: &impl DecimalOperand) -> Result<Self, ConversionError> {
+                Self::try_from(x.as_decimal().as_ref())
+            }
+
             fn try_neg(&self) -> Result<Self, ConversionError> {
                 ($neg)(*self)
             }

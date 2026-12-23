@@ -107,38 +107,32 @@ impl Context {
 
     /// Sine of an angle in radians.
     pub fn sin(&mut self, x: &impl DecimalOperand) -> Decimal {
-        let x = &*x.as_decimal();
-        self.trig(x, Trig::Sin)
+        self.trig(&x.as_decimal(), Trig::Sin)
     }
 
     /// Cosine of an angle in radians.
     pub fn cos(&mut self, x: &impl DecimalOperand) -> Decimal {
-        let x = &*x.as_decimal();
-        self.trig(x, Trig::Cos)
+        self.trig(&x.as_decimal(), Trig::Cos)
     }
 
     /// Tangent of an angle in radians.
     pub fn tan(&mut self, x: &impl DecimalOperand) -> Decimal {
-        let x = &*x.as_decimal();
-        self.trig(x, Trig::Tan)
+        self.trig(&x.as_decimal(), Trig::Tan)
     }
 
     /// Inverse sine in radians.
     pub fn asin(&mut self, x: &impl DecimalOperand) -> Decimal {
-        let x = &*x.as_decimal();
-        self.trig(x, Trig::Asin)
+        self.trig(&x.as_decimal(), Trig::Asin)
     }
 
     /// Inverse cosine in radians.
     pub fn acos(&mut self, x: &impl DecimalOperand) -> Decimal {
-        let x = &*x.as_decimal();
-        self.trig(x, Trig::Acos)
+        self.trig(&x.as_decimal(), Trig::Acos)
     }
 
     /// Inverse tangent in radians.
     pub fn atan(&mut self, x: &impl DecimalOperand) -> Decimal {
-        let x = &*x.as_decimal();
-        self.trig(x, Trig::Atan)
+        self.trig(&x.as_decimal(), Trig::Atan)
     }
 
     /// Handle special values and choose enough places for argument reduction.
@@ -257,8 +251,11 @@ impl Context {
     /// of `y` distinguishes the two sides of the negative real
     /// axis, even when `y` is zero.
     pub fn atan2(&mut self, y: &impl DecimalOperand, x: &impl DecimalOperand) -> Decimal {
-        let y = &*y.as_decimal();
-        let x = &*x.as_decimal();
+        self.polar_angle(&y.as_decimal(), &x.as_decimal())
+    }
+
+    /// Choose a quadrant before reducing the ratio to a nonnegative argument.
+    fn polar_angle(&mut self, y: &Decimal, x: &Decimal) -> Decimal {
         if let Some(n) = self.nan(&[y, x]) {
             return n;
         }

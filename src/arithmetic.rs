@@ -50,16 +50,12 @@ impl Context {
     /// # Ok::<(), decimal::ParseError>(())
     /// ```
     pub fn add(&mut self, x: &impl DecimalOperand, y: &impl DecimalOperand) -> Decimal {
-        let x = &*x.as_decimal();
-        let y = &*y.as_decimal();
-        self.sum(x, y, false)
+        self.sum(&x.as_decimal(), &y.as_decimal(), false)
     }
 
     /// Subtracts the second operand.
     pub fn sub(&mut self, x: &impl DecimalOperand, y: &impl DecimalOperand) -> Decimal {
-        let x = &*x.as_decimal();
-        let y = &*y.as_decimal();
-        self.sum(x, y, true)
+        self.sum(&x.as_decimal(), &y.as_decimal(), true)
     }
 
     /// Combine signs before alignment so subtraction never negates a NaN.
@@ -152,8 +148,11 @@ impl Context {
 
     /// Multiplies two values.
     pub fn mul(&mut self, x: &impl DecimalOperand, y: &impl DecimalOperand) -> Decimal {
-        let x = &*x.as_decimal();
-        let y = &*y.as_decimal();
+        self.multiply(&x.as_decimal(), &y.as_decimal())
+    }
+
+    /// Round the exact product once, after handling NaN propagation.
+    fn multiply(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
         if let Some(n) = self.nan(&[x, y]) {
             return n;
         }
@@ -184,9 +183,11 @@ impl Context {
         y: &impl DecimalOperand,
         z: &impl DecimalOperand,
     ) -> Decimal {
-        let x = &*x.as_decimal();
-        let y = &*y.as_decimal();
-        let z = &*z.as_decimal();
+        self.fused(&x.as_decimal(), &y.as_decimal(), &z.as_decimal())
+    }
+
+    /// Give invalid products priority over a NaN addend.
+    fn fused(&mut self, x: &Decimal, y: &Decimal, z: &Decimal) -> Decimal {
         if (x.is_infinite() && y.is_zero()) || (x.is_zero() && y.is_infinite()) {
             return self.invalid();
         }
@@ -207,8 +208,11 @@ impl Context {
     /// infinity and raises [`Status::DIVISION_BY_ZERO`]. Zero divided
     /// by zero returns a quiet NaN and signals division undefined.
     pub fn div(&mut self, x: &impl DecimalOperand, y: &impl DecimalOperand) -> Decimal {
-        let x = &*x.as_decimal();
-        let y = &*y.as_decimal();
+        self.divide(&x.as_decimal(), &y.as_decimal())
+    }
+
+    /// Select the exact or guarded quotient path after operand conversion.
+    fn divide(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
         if let Some(n) = self.nan(&[x, y]) {
             return n;
         }
@@ -300,9 +304,8 @@ impl Context {
 
     /// Remainder with the sign of the dividend.
     pub fn rem(&mut self, x: &impl DecimalOperand, y: &impl DecimalOperand) -> Decimal {
-        let x = &*x.as_decimal();
-        let y = &*y.as_decimal();
-        self.quot_rem(x, y, false, false).1
+        self.quot_rem(&x.as_decimal(), &y.as_decimal(), false, false)
+            .1
     }
 
     /// Remainder after division rounded to nearest integer, ties to even.

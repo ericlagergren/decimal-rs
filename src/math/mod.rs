@@ -26,8 +26,7 @@ impl Context {
     /// # Ok::<(), decimal::InvalidContext>(())
     /// ```
     pub fn sqrt(&mut self, x: &impl DecimalOperand) -> Decimal {
-        let x = &*x.as_decimal();
-        self.sqrt_with(x, Rounding::HalfEven)
+        self.sqrt_with(&x.as_decimal(), Rounding::HalfEven)
     }
 
     /// Round the integer-root approximation in the requested direction.
@@ -264,7 +263,11 @@ impl Context {
 
     /// Natural exponential, rounded to nearest with even ties.
     pub fn exp(&mut self, x: &impl DecimalOperand) -> Decimal {
-        let x = &*x.as_decimal();
+        self.exponential(&x.as_decimal())
+    }
+
+    /// Handle exact and out-of-range cases before constructing the workspace.
+    fn exponential(&mut self, x: &Decimal) -> Decimal {
         if !self.check_math(&[x]) {
             return Decimal::NAN;
         }
@@ -306,14 +309,12 @@ impl Context {
     /// nonzero operand signals [`Status::INVALID_OPERATION`].
     /// The result for one is exactly zero.
     pub fn ln(&mut self, x: &impl DecimalOperand) -> Decimal {
-        let x = &*x.as_decimal();
-        self.logarithm(x, false)
+        self.logarithm(&x.as_decimal(), false)
     }
 
     /// Logarithm to base ten, exact for powers of ten when representable.
     pub fn log10(&mut self, x: &impl DecimalOperand) -> Decimal {
-        let x = &*x.as_decimal();
-        self.logarithm(x, true)
+        self.logarithm(&x.as_decimal(), true)
     }
 
     /// Handle logarithm domains and exact powers before series evaluation.
@@ -368,8 +369,11 @@ impl Context {
     /// Zero to the power zero and a negative finite nonzero base
     /// with a fractional exponent signal [`Status::INVALID_OPERATION`].
     pub fn pow(&mut self, x: &impl DecimalOperand, y: &impl DecimalOperand) -> Decimal {
-        let x = &*x.as_decimal();
-        let y = &*y.as_decimal();
+        self.power(&x.as_decimal(), &y.as_decimal())
+    }
+
+    /// Separate integer powers and square roots from logarithmic evaluation.
+    fn power(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
         if let Some(n) = self.nan(&[x, y]) {
             return n;
         }
@@ -517,8 +521,11 @@ impl Context {
 impl Context {
     /// Euclidean norm computed from the sum of squared coefficients.
     pub fn hypot(&mut self, x: &impl DecimalOperand, y: &impl DecimalOperand) -> Decimal {
-        let x = &*x.as_decimal();
-        let y = &*y.as_decimal();
+        self.norm(&x.as_decimal(), &y.as_decimal())
+    }
+
+    /// Align exact squares or bound the contribution of a distant operand.
+    fn norm(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
         if x.is_signaling() || y.is_signaling() {
             return self.nan(&[x, y]).unwrap_or(Decimal::NAN);
         }

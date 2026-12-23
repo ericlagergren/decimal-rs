@@ -14,6 +14,8 @@ where
 {
     let n = |s: &str| s.parse::<T>().unwrap();
     let (zero, one, two) = (n("0"), n("1"), n("2"));
+    assert_eq!(T::try_from_exact(&d32::ONE), Ok(n("1")));
+    assert_eq!(n("-1").try_abs(), Ok(n("1")));
     assert_eq!(one.try_neg(), Ok(n("-1")));
     assert_eq!(one.try_add(&one), Ok(n("2")));
     assert_eq!(one.try_sub(&two), Ok(n("-1")));
@@ -169,4 +171,30 @@ fn const_interchange_and_fixed() {
     let mut ctx = Context::DEFAULT.with_rounding(Rounding::Floor);
     ctx.raise(Status::ROUNDED);
     assert_eq!(ctx.clear_status(), Status::ROUNDED);
+}
+
+#[test]
+fn cross_format_conversion() {
+    type Cents = Fixed96<2>;
+    let x = Cents::from_raw(123456789).unwrap();
+    assert_eq!(d32::try_from_exact(&x), Err(ConversionError::Inexact));
+    let y = d64::try_from_exact(&x).unwrap();
+    let bits = Dpd::<u64>::from_bid(y);
+    assert_eq!(
+        Decimal::try_from_exact(&bits).unwrap().to_string(),
+        "1234567.89"
+    );
+    let z = DotNetDecimal::try_from_exact(&bits).unwrap();
+    assert_eq!(Cents::try_from_exact(&z), Ok(x));
+    assert_eq!(
+        Cents::try_from_exact(&d32::INFINITY),
+        Err(ConversionError::NonFinite)
+    );
+    assert_eq!(
+        Fixed128::<0>::from_raw(i128::MIN).try_abs(),
+        Err(ConversionError::Range)
+    );
+    let nan = "-sNaN123".parse::<d32>().unwrap();
+    assert_eq!(d128::try_from_exact(&nan).unwrap().to_string(), "-sNaN123");
+    assert_eq!(nan.try_abs().unwrap().to_string(), "sNaN123");
 }

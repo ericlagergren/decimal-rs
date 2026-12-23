@@ -96,6 +96,7 @@ assert_eq!(ctx.add(&a, &b), Decimal::new(375, 2));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+Use `T::try_from_exact(&x)` to change representations without numerical rounding.
 For mixed operands, `Context` accepts `DecimalOperand` for add, sub, mul, div,
 rem, fma and the mathematical functions. Inputs expand exactly. A borrowed
 `Decimal` keeps its existing coefficient. Results are `Decimal` at the
