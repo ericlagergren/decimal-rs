@@ -211,6 +211,63 @@ fn normal_shortcuts() {
     }
 }
 
+/// Compare signs, preferred exponents and all status bits at both
+/// decimal shifts, at exact quotients and near the exponent limits.
+#[test]
+fn divide128_rounding() {
+    use super::{Bid128, Decoded, Dpd128};
+
+    let f = Bid128::FORMAT;
+    let low = 10u128.pow(33);
+    let max = low * 10 - 1;
+    for (x, y) in [
+        (max, max),
+        (low, max),
+        (max, low),
+        (low + 1, low),
+        (max, max - 1),
+        (max - 1, max),
+        (low, 2 * low),
+        (3 * low, 2 * low),
+        (low - 1, low),
+        (low, low - 1),
+        (low, 3 * low),
+        (2 * low + 1, 4 * low),
+    ] {
+        for (e, k) in [
+            (0, 0),
+            (13, -4),
+            (f.etiny(), 0),
+            (f.etiny() + 33, 0),
+            (f.etiny(), 1),
+            (f.etop(), -33),
+            (f.etop(), -34),
+        ] {
+            for sign in [false, true] {
+                let a = Decoded::finite(false, x, e);
+                let b = Decoded::finite(sign, y, k);
+                for r in [
+                    Rounding::HalfEven,
+                    Rounding::HalfUp,
+                    Rounding::HalfDown,
+                    Rounding::Floor,
+                    Rounding::Ceiling,
+                    Rounding::Down,
+                    Rounding::Up,
+                    Rounding::ZeroFiveUp,
+                ] {
+                    let (z, flags) = f.round_quotient(a, b, r);
+                    let want = (Bid128::encode(z).to_bits(), flags);
+                    let (v, s) = Bid128::encode(a).div_round(Bid128::encode(b), r);
+                    assert_eq!((v.to_bits(), s), want, "{a:?} / {b:?} {r:?}");
+                    let (v, s) = Dpd128::encode(a).div_round(Dpd128::encode(b), r);
+                    assert_eq!((v.to_bid_bits(), s), want);
+                }
+            }
+        }
+    }
+}
+
 /// The coefficient and exponent of exact roots must retain their
 /// preferred quantum. Inexact roots must match every wide rounding flag.
 #[test]
