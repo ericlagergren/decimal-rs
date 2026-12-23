@@ -1,0 +1,27 @@
+name: Interchange benchmarks
+on:
+  workflow_dispatch:
+  push:
+    branches: [perf/interchange-native]
+permissions:
+  contents: read
+jobs:
+  compare:
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Identify architecture and compiler
+        run: |
+          uname -sm
+          if [ "$(uname)" = Darwin ]; then sysctl -n machdep.cpu.brand_string; else lscpu; fi
+          rustc -Vv
+      - name: Measure interchange operations
+        run: cargo bench --locked --bench interchange
