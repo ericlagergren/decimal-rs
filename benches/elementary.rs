@@ -60,6 +60,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             black_box(x).try_gamma()
         });
     }
+    // Measure early returns separately from the continued fraction.
+    for input in ["0", "inf", "-18", "100000", "1e7"] {
+        let x = input.parse::<Bid128>()?;
+        sample(&format!("Bid128 erfc {input}"), || black_box(x).try_erfc());
+    }
     // Same inputs and guard precision, with each divider forced at runtime.
     for input in [
         "7.999969482421875",

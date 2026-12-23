@@ -1,6 +1,4 @@
 //! Gaussian error functions. Preserve the exponential separately in the tail.
-use core::ops::ControlFlow::{self, Break, Continue};
-
 use super::{
     Input, Int, Kind, ONE, Output, PI,
     arith::{by_word, extend, lt, product, quotient, word},
@@ -123,20 +121,62 @@ fn denominator(a: Int, trial: Option<u64>) -> Int {
     fraction(a, full_depth(a))
 }
 
-/// Runtime and const evaluation share reduction and reconstruction.
+/// Share the reduction while returning special values directly. Packing
+/// early results into ControlFlow alongside a pair of 1024-bit integers
+/// introduced stack copies even for infinity and zero.
+macro_rules! gaussian {
+    ($input:ident, $complement:ident, $denominator:path) => {{
+        let x = $input;
+        let complement = $complement;
+        if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
+            return quiet(x);
+        }
+        let direct_tail = complement && !x.neg;
+        let limit = if complement {
+            integer(false, if x.neg { 2 } else { 0 })
+        } else {
+            integer(x.neg, 1)
+        };
+        if matches!(x.kind, Kind::Infinite) {
+            return limit;
+        }
+        if x.coeff.const_is_zero() {
+            return if complement {
+                integer(false, 1)
+            } else {
+                integer(x.neg, 0)
+            };
+        }
+        let adj = x.wide().adjusted();
+        if !direct_tail && adj >= 2 {
+            return limit;
+        }
+        if adj >= 5 {
+            return extreme(false, true);
+        }
+        let a = scaled(extend(x.coeff), x.exp);
+        // A saturated result needs neither a square nor a continued fraction.
+        const EIGHTEEN: Int = product(ONE, word(18));
+        if !direct_tail && adj == 1 && !lt(a, EIGHTEEN) {
+            return limit;
+        }
+        let z = mul(a, a);
+        if lt(a, ONE.wrapping_shl(3)) {
+            central(x, complement, adj, a, z)
+        } else {
+            finish(x.neg, complement, z, $denominator(a))
+        }
+    }};
+}
+
+/// Evaluate the Gaussian functions with the runtime divider.
 fn gaussian(x: Input, complement: bool) -> Output {
-    match prepare(x, complement) {
-        Break(v) => v,
-        Continue((a, square)) => finish(x.neg, complement, square, runtime_denominator(a)),
-    }
+    gaussian!(x, complement, runtime_denominator)
 }
 
 /// Evaluate with the portable const divider.
 const fn const_gaussian(x: Input, complement: bool) -> Output {
-    match prepare(x, complement) {
-        Break(v) => v,
-        Continue((a, square)) => finish(x.neg, complement, square, const_denominator(a)),
-    }
+    gaussian!(x, complement, const_denominator)
 }
 
 /// Twice the integral of exp(-t²) from zero to x, divided by sqrt(pi).
@@ -159,62 +199,25 @@ pub(crate) const fn const_erfc(x: Input) -> Output {
     const_gaussian(x, true)
 }
 
-/// Reduce to a positive argument, preserving signed zero and NaN payloads.
-#[inline(always)]
-const fn prepare(x: Input, complement: bool) -> ControlFlow<Output, (Int, Int)> {
-    if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
-        return Break(quiet(x));
+/// Evaluate for |x| < 8, retaining tiny arguments before scaling.
+const fn central(x: Input, complement: bool, adj: i64, a: Int, z: Int) -> Output {
+    let factor = center(z, ROOT_PI);
+    if complement {
+        let y = mul(a, factor);
+        return result(
+            false,
+            if x.neg {
+                ONE.wrapping_add(y)
+            } else {
+                ONE.wrapping_sub(y)
+            },
+            0,
+        );
     }
-    let direct_tail = complement && !x.neg;
-    let limit = if complement {
-        integer(false, if x.neg { 2 } else { 0 })
-    } else {
-        integer(x.neg, 1)
-    };
-    if matches!(x.kind, Kind::Infinite) {
-        return Break(limit);
-    }
-    if x.coeff.const_is_zero() {
-        return Break(if complement {
-            integer(false, 1)
-        } else {
-            integer(x.neg, 0)
-        });
-    }
-    let adj = x.wide().adjusted();
-    if !direct_tail && adj >= 2 {
-        return Break(limit);
-    }
-    if adj >= 5 {
-        return Break(extreme(false, true));
-    }
-    let a = scaled(extend(x.coeff), x.exp);
-    // A saturated result needs neither a square nor a continued fraction.
-    const EIGHTEEN: Int = product(ONE, word(18));
-    if !direct_tail && adj == 1 && !lt(a, EIGHTEEN) {
-        return Break(limit);
-    }
-    let z = mul(a, a);
-    if lt(a, ONE.wrapping_shl(3)) {
-        let factor = center(z, ROOT_PI);
-        if complement {
-            let y = mul(a, factor);
-            return Break(result(
-                false,
-                if x.neg {
-                    ONE.wrapping_add(y)
-                } else {
-                    ONE.wrapping_sub(y)
-                },
-                0,
-            ));
-        }
-        // The fixed-point x may be zero for tiny inputs. Normalize the
-        // exact operand before multiplying by the regular factor.
-        let mantissa = scaled(extend(x.coeff), x.exp - adj);
-        return Break(result(x.neg, mul(mantissa, factor), adj));
-    }
-    Continue((a, z))
+    // The fixed-point x may be zero for tiny inputs. Normalize the
+    // exact operand before multiplying by the regular factor.
+    let mantissa = scaled(extend(x.coeff), x.exp - adj);
+    result(x.neg, mul(mantissa, factor), adj)
 }
 
 /// Apply the common exponential factor and restore the sign.
