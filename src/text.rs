@@ -57,14 +57,20 @@ impl FromStr for Decimal {
         let coeff = if let Some(n) = value {
             Small(n)
         } else {
-            let digits = s
-                .as_bytes()
-                .iter()
-                .copied()
-                .take_while(|c| !matches!(c, b'e' | b'E'))
-                .filter(u8::is_ascii_digit)
-                .collect::<Vec<_>>();
-            BigUint::parse_bytes(&digits, 10).ok_or(ParseError)?.into()
+            // The scan validated every byte. Feed numeric digits directly
+            // to BigUint instead of allocating a second ASCII copy inside
+            // parse_bytes. The exponent is outside the significand.
+            let mut digits = Vec::with_capacity(count);
+            for b in s.bytes() {
+                match b {
+                    b'e' | b'E' => break,
+                    b'.' => continue,
+                    _ => digits.push(b - b'0'),
+                }
+            }
+            BigUint::from_radix_be(&digits, 10)
+                .ok_or(ParseError)?
+                .into()
         };
         Ok(Self {
             neg,
@@ -92,33 +98,39 @@ impl Decimal {
                 _ => "sNaN",
             });
             if self.coeff != Small(0) {
-                write!(s, "{}", self.coefficient())?;
+                write!(s, "{}", self.coeff.as_big())?;
             }
             return Ok(s);
         }
-        let mut x = self.abs();
-        if let Some(p) = precision {
+        // The formatter supplies the sign. Only explicit precision needs
+        // a mutable, unsigned copy for rounding.
+        let mut rounded;
+        let x = if let Some(p) = precision {
             if p >= MAX_PRECISION {
                 return Err(fmt::Error);
             }
+            rounded = self.abs();
             if scientific.is_some() {
                 // Literals can carry exponents outside an arithmetic
                 // context. Round only the significand, then restore the
                 // original exponent plus any carry from rounding.
-                let exp = x.exp;
-                x.exp = 0;
-                x = Context::new(p + 1).map_err(|_| fmt::Error)?.round(&x);
-                x.exp += exp;
+                let exp = rounded.exp;
+                rounded.exp = 0;
+                rounded = Context::new(p + 1).map_err(|_| fmt::Error)?.round(&rounded);
+                rounded.exp += exp;
             } else {
                 let mut c = Context::UNLIMITED;
                 c.exact = false;
-                x = c.quantize(&x, p as i64);
-                if !x.is_finite() {
+                rounded = c.quantize(&rounded, p as i64);
+                if !rounded.is_finite() {
                     // A fixed-point expansion would exceed the coefficient limit.
                     return self.render(None, None, false);
                 }
             }
-        }
+            &rounded
+        } else {
+            self
+        };
         let digits = match &x.coeff {
             Small(n) => n.to_string(),
             crate::Coeff::Large(n) => n.to_str_radix(10),
@@ -141,22 +153,24 @@ impl Decimal {
         } else {
             adjusted - e + 1
         };
+        let count = digits.len();
         if pos <= 0 {
+            s.reserve_exact(2 + (-pos) as usize + count);
             s.push_str("0.");
             s.extend(core::iter::repeat_n('0', (-pos) as usize));
             s.push_str(&digits);
-        } else if pos as usize >= digits.len() {
-            s.push_str(&digits);
-            s.extend(core::iter::repeat_n('0', pos as usize - digits.len()));
         } else {
-            let (a, b) = digits.split_at(pos as usize);
-            s.push_str(a);
-            s.push('.');
-            s.push_str(b);
+            s = digits;
+            if pos as usize >= count {
+                s.extend(core::iter::repeat_n('0', pos as usize - count));
+            } else {
+                // Significand digits are ASCII so every offset is a boundary.
+                s.insert(pos as usize, '.');
+            }
         }
         if let Some(marker) = scientific {
             if let Some(p) = precision {
-                let existing = digits.len() - 1;
+                let existing = count - 1;
                 if p > existing {
                     if existing == 0 {
                         s.push('.');

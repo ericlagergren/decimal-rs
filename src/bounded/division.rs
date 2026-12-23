@@ -245,7 +245,7 @@ impl Value {
         ensures crate::term_math::guarded(z,precision as nat),
             math::quotient(a,b,z),
     ))]
-    pub(crate) fn quotient(a: Decoded, b: Decoded, precision: i64) -> Self {
+    pub(crate) const fn quotient(a: Decoded, b: Decoded, precision: i64) -> Self {
         // No shift or trailing-zero scan is needed at the preferred exponent.
         if a.coeff == b.coeff {
             #[cfg(verus_keep_ghost)]
@@ -262,7 +262,8 @@ impl Value {
         }
         let da = digits(a.wide().m);
         let db = digits(b.wide().m);
-        let k = (precision + 1 + db - da).max(0) as u32;
+        let gap = precision + 1 + db - da;
+        let k = if gap > 0 { gap as u32 } else { 0 };
         #[cfg(verus_keep_ghost)]
         proof! { math::guard(a.coeff as int,b.coeff as int,da as int,db as int,precision as nat,k as nat); }
         let (q, remainder) = scaled_div(a.coeff, b.coeff, k);

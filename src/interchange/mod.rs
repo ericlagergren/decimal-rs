@@ -85,8 +85,13 @@ macro_rules! numeric {
     ($name:ident,$storage:ident,$fields:ident,$p:literal,$ctx:ident) => {
         impl $name {
             /// Compares representations using the decimal total order.
-            pub fn total_cmp(&self, b: &Self) -> Ordering {
+            pub const fn total_cmp(&self, b: &Self) -> Ordering {
                 self.fields().total_cmp(b.fields())
+            }
+
+            /// Order representations ignoring their signs.
+            pub const fn total_cmp_abs(&self, b: &Self) -> Ordering {
+                self.abs().total_cmp(&b.abs())
             }
 
             /// Fused multiply-add, rounded once to nearest with ties to even.
@@ -205,6 +210,70 @@ macro_rules! numeric {
                 }
             }
 
+            /// Same-encoding `add_round` with ties to even in constant expressions.
+            pub const fn const_add(self, b: Self) -> Self {
+                self.const_add_round(b, Rounding::HalfEven).0
+            }
+            /// Same-encoding `add_round` with explicit rounding and flags.
+            pub const fn const_add_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.const_sum(self.fields(), b.fields(), false, mode))
+            }
+
+            /// Same-encoding `sub_round` with ties to even in constant expressions.
+            pub const fn const_sub(self, b: Self) -> Self {
+                self.const_sub_round(b, Rounding::HalfEven).0
+            }
+            /// Same-encoding `sub_round` with explicit rounding and flags.
+            pub const fn const_sub_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.const_sum(self.fields(), b.fields(), true, mode))
+            }
+
+            /// Same-encoding `mul_round` with ties to even in constant expressions.
+            pub const fn const_mul(self, b: Self) -> Self {
+                self.const_mul_round(b, Rounding::HalfEven).0
+            }
+            /// Same-encoding `mul_round` with explicit rounding and flags.
+            pub const fn const_mul_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.const_product(self.fields(), b.fields(), None, mode))
+            }
+
+            /// Same-encoding `mul_add_round` with ties to even in constant expressions.
+            pub const fn const_mul_add(self, b: Self, c: Self) -> Self {
+                self.const_mul_add_round(b, c, Rounding::HalfEven).0
+            }
+            /// Same-encoding `mul_add_round` with explicit rounding and flags.
+            pub const fn const_mul_add_round(
+                self,
+                b: Self,
+                c: Self,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.const_product(
+                    self.fields(),
+                    b.fields(),
+                    Some(c.fields()),
+                    mode,
+                ))
+            }
+
+            /// Same-encoding `div_round` with ties to even in constant expressions.
+            pub const fn const_div(self, b: Self) -> Self {
+                self.const_div_round(b, Rounding::HalfEven).0
+            }
+            /// Same-encoding `div_round` with explicit rounding and flags.
+            pub const fn const_div_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.const_divide(self.fields(), b.fields(), mode))
+            }
+
+            /// Same-encoding `rem_round` with ties to even in constant expressions.
+            pub const fn const_rem(self, b: Self) -> Self {
+                self.const_rem_round(b, Rounding::HalfEven).0
+            }
+            /// Same-encoding `rem_round` with explicit rounding and flags.
+            pub const fn const_rem_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.const_remainder(self.fields(), b.fields(), $p, mode))
+            }
+
             /// Adds with explicit rounding and flags.
             pub fn add_round(
                 self,
@@ -258,6 +327,19 @@ macro_rules! numeric {
             /// Round a bounded result to nearest with ties to even.
             pub(crate) const fn rounded(v: crate::bounded::Value) -> Self {
                 Self::result(Self::FORMAT.round(v, Rounding::HalfEven)).0
+            }
+
+            /// Convert a bounded operand with IEEE status in a constant expression.
+            /// Preserve signaling state and keep low diagnostic digits.
+            pub const fn const_from_with_status(
+                x: crate::ConstOperand,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                if matches!(x.0.kind, Kind::Finite) {
+                    return Self::reduction_round(x.0.wide(), mode);
+                }
+                let payload = x.diagnostic($p - 1);
+                (Self::encode($fields::diagnostic(payload)), Status::EMPTY)
             }
 
             /// Check that a cross-format conversion is numerically exact.
@@ -316,21 +398,27 @@ macro_rules! numeric {
             /// # Errors
             ///
             /// Rejects invalid syntax, unsupported exponents and oversized NaN payloads.
-            pub fn parse_round(s: &str, mode: Rounding) -> Result<(Self, Status), ParseError> {
-                let (kind, v) = literal::parse(s)?;
-                if kind == Kind::Finite {
+            pub const fn parse_round(
+                s: &str,
+                mode: Rounding,
+            ) -> Result<(Self, Status), ParseError> {
+                let Ok((kind, v)) = literal::parse(s) else {
+                    return Err(ParseError);
+                };
+                if matches!(kind, Kind::Finite) {
                     return Ok(Self::result(Self::FORMAT.round(v, mode)));
                 }
-                if v.m >= crate::bounded::ten($p - 1) {
+                if !crate::bounded::greater(crate::bounded::POWERS[$p - 1], v.m) {
                     return Err(ParseError);
                 }
-                let x = $fields {
+                let [a, b, c, d, ..] = v.m.into_limbs();
+                let x = Fields {
                     kind,
                     neg: v.neg,
                     exp: 0,
-                    coeff: v.m.wrapping_to(),
+                    coeff: Bits256::from_limbs([a, b, c, d]),
                 };
-                Ok(Self::result((x, Status::EMPTY)))
+                Ok((Self::encode($fields::diagnostic(x)), Status::EMPTY))
             }
 
             /// Parse without changing the value. The exponent may change
@@ -339,9 +427,10 @@ macro_rules! numeric {
             /// # Errors
             ///
             /// Rejects invalid input, overflow and any numerical rounding.
-            pub fn parse_exact(s: &str) -> Result<Self, ConversionError> {
-                let result = Self::parse_round(s, Rounding::HalfEven)
-                    .map_err(|_| ConversionError::Invalid)?;
+            pub const fn parse_exact(s: &str) -> Result<Self, ConversionError> {
+                let Ok(result) = Self::parse_round(s, Rounding::HalfEven) else {
+                    return Err(ConversionError::Invalid);
+                };
                 Self::exact_result(result, false)
             }
 
@@ -351,9 +440,10 @@ macro_rules! numeric {
             /// # Errors
             ///
             /// Also rejects exact clamping and discarded trailing zeros.
-            pub fn parse_quantum(s: &str) -> Result<Self, ConversionError> {
-                let result = Self::parse_round(s, Rounding::HalfEven)
-                    .map_err(|_| ConversionError::Invalid)?;
+            pub const fn parse_quantum(s: &str) -> Result<Self, ConversionError> {
+                let Ok(result) = Self::parse_round(s, Rounding::HalfEven) else {
+                    return Err(ConversionError::Invalid);
+                };
                 Self::exact_result(result, true)
             }
 
@@ -578,17 +668,17 @@ macro_rules! numeric {
             }
 
             /// Adjacent number toward positive infinity.
-            pub fn next_up(self) -> Self {
+            pub const fn next_up(self) -> Self {
                 Self::encode(Self::FORMAT.next(self.fields(), false))
             }
 
             /// Adjacent number toward negative infinity.
-            pub fn next_down(self) -> Self {
+            pub const fn next_down(self) -> Self {
                 Self::encode(Self::FORMAT.next(self.fields(), true))
             }
 
             /// Adjacent number toward the target.
-            pub fn next_toward(self, target: Self) -> Self {
+            pub const fn next_toward(self, target: Self) -> Self {
                 Self::encode(Self::FORMAT.toward(self.fields(), target.fields()))
             }
         }

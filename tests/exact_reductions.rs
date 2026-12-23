@@ -225,3 +225,43 @@ fn arbitrary_precision_oracle() {
     compare!(Bid128, DECIMAL128);
     compare!(Dpd128, DECIMAL128);
 }
+
+#[test]
+fn exact_window_edges() -> Result<(), ConversionError> {
+    macro_rules! check {
+        ($t:ty) => {{
+            type T = $t;
+            #[cfg(feature = "alloc")]
+            {
+                assert!(size_of::<ExactSum<T>>() <= 264);
+                assert!(size_of::<ExactDot<T>>() <= 264);
+            }
+            let tiny = T::MIN_POSITIVE_SUBNORMAL;
+            let mut lo = ExactSum::<T>::new();
+            lo.push(tiny)?;
+            let mut hi = ExactSum::<T>::new();
+            hi.push(T::MAX)?;
+            hi.push(T::MIN)?;
+            for (mut lhs, rhs) in [(lo.clone(), &hi), (hi.clone(), &lo)] {
+                lhs.merge(rhs)?;
+                assert_eq!(
+                    lhs.mean_round(Rounding::HalfEven)?,
+                    T::mean_round(&[T::MAX, tiny, T::MIN], Rounding::HalfEven)?
+                );
+                assert_eq!(lhs.finish_round(Rounding::HalfEven).0, tiny);
+            }
+            let mut products = ExactDot::<T>::new();
+            products.add_product(T::MAX, T::MAX)?;
+            products.add_product(tiny, tiny)?;
+            products.add_product(T::MIN, T::MAX)?;
+            let (rounded, flags) = products.finish_round(Rounding::Ceiling);
+            assert_eq!(rounded, tiny);
+            assert!(flags.contains(Status::UNDERFLOW | Status::INEXACT));
+        }};
+    }
+    check!(decimal::Bid96);
+    check!(decimal::Dpd96);
+    check!(Bid128);
+    check!(Dpd128);
+    Ok(())
+}

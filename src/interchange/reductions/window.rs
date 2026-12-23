@@ -1,4 +1,4 @@
-//! Adaptive decimal256 bins. Indices are relative to the same exponent
+//! Adaptive decimal96, decimal128 and decimal256 bins. Indices are relative to the same exponent
 //! origin as the full array, so independent chunks can grow in either
 //! direction and still merge without rescaling.
 
@@ -135,7 +135,7 @@ impl<const N: usize> Bins for Window<N> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Bins, Window};
+    use super::Window;
     use crate::{
         Rounding,
         bounded::{Value, Wide, ten},
@@ -156,11 +156,11 @@ mod tests {
         };
         let max = ten(140) - Wide::ONE;
         for _ in 0..64 {
-            let mut sum = State::new(Adaptive::EMPTY);
-            let mut dense = State::new([0; 512]);
+            let mut sum = State::<Adaptive>::EMPTY;
+            let mut dense = State::<[i64; 512]>::EMPTY;
             for _ in 0..8 {
-                let mut chunk = State::new(Adaptive::EMPTY);
-                let mut reference = State::new([0; 512]);
+                let mut chunk = State::<Adaptive>::EMPTY;
+                let mut reference = State::<[i64; 512]>::EMPTY;
                 for _ in 0..(next() % 10) {
                     let e = (next() % 9000) as i64;
                     let m = match next() % 4 {
@@ -178,8 +178,8 @@ mod tests {
                 }
                 sum.merge(&chunk).unwrap();
                 dense.merge(&reference).unwrap();
-                let a = sum.clone().finish(0, Rounding::Floor);
-                let b = dense.clone().finish(0, Rounding::Floor);
+                let a = sum.finish(0, Rounding::Floor);
+                let b = dense.finish(0, Rounding::Floor);
                 assert_eq!((a.neg, a.m, a.e, a.tail), (b.neg, b.m, b.e, b.tail));
             }
         }

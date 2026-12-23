@@ -2,19 +2,21 @@
 
 ## Cargo features
 
-The default build uses `core` and fixed-size integer storage. The two opt-ins
-`alloc` and `std` are independent.
+The default build uses `core` and fixed-size integer storage. Enabling
+`std` also enables `alloc`. Enabling `alloc` alone keeps the crate `no_std`.
 
 | Features | Available API |
 |---|---|
 | None | All twenty-one fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
-| `std` | Same numeric types with standard library support |
+| `std` | All of `alloc` plus standard library support in the crate and its arbitrary-precision dependencies |
 | `alloc` | Adds `Decimal`, `Context`, arbitrary-precision conversions and series, and adaptive decimal256 exact reductions. Works with `no_std` |
-| `alloc, std` | Also enables standard library support in the arbitrary-precision integer dependencies |
 | `alloc, serde` | String serialization for all twenty-two numeric types |
 | `serde` without `alloc` | String serialization for all twenty-one fixed-width numeric types |
 | `large-dpd-tables` | Use 8 KiB of additional read-only lookup tables when decoding DPD64, DPD96 and DPD128 |
 | `num-traits` | `Bounded` on fixed-width types. `Zero`, `One` and `MulAdd` on floating types |
+
+With `alloc`, streaming sums and dot products for decimal96 and decimal128
+also use [adaptive storage](#decimal256-resource-bounds).
 
 Cargo unifies features across dependents. The benchmark comparison package
 requests `alloc`. Use the [standalone client](tools/noalloc) to check the
@@ -238,7 +240,9 @@ rounding rules. General `pow`, arbitrary-base `log`, fixed-point math
 and arbitrary precision remain outside these interval checks.
 
 The [rounding code](src/interchange/transcendental.rs) tests error bounds
-against the destination's rounding boundaries. For an unresolved interval
+against the destination's rounding boundaries. Next to a zero, an extremum
+or a pole, [short series](src/elementary/small.rs) and a 260-digit radian
+reduction keep relative precision instead. For an unresolved interval
 it returns a quiet NaN with `INSUFFICIENT_STORAGE`. The corresponding
 nearest-even `try_*` call returns `ConversionError::Range`. These bounds
 have not been formally verified. The [reference suite](tools/transcendental.py)
@@ -404,19 +408,41 @@ byte-order methods for wire data. The stored quantum ranges from −1572932
 through 1572795. Use `alloc` to enable [radian reduction](#large-radian-arguments)
 across the entire exponent range.
 
-For `ExactSum` and `ExactDot` on either decimal256 encoding, the
-`alloc` feature selects a 24-bin inline buffer. The first nonzero input
+For `ExactSum` and `ExactDot` on both encodings of decimal96, decimal128
+and decimal256, `alloc` selects a 24-bin inline buffer. The first nonzero input
 positions that buffer anywhere in the exponent range. A wider span
 grows the buffer on the heap. Empty inputs, zeros and repeated terms
 at one exponent need no allocation. Cloning a heap-backed accumulator
 also copies its buffer. A failed reservation during insertion or merge
 returns `ConversionError::Range` before changing the accumulator.
 
-Without `alloc`, decimal256 keeps the full capacity inline. Allow space
-for 174,768 eight-byte bins for sums (1.33 MiB) or 349,535 for dot
-products (2.67 MiB), plus metadata and any compiler-generated copies.
+Without `alloc`, decimal256 keeps the full capacity inline: 174,768
+eight-byte bins for sums (1.33 MiB) or 349,535 for dot products (2.67 MiB).
+A local accumulator needs one copy on the stack. Construction, insertion,
+merging and finishing add none, while each clone or move can add another.
+Since `new` is `const`, a small stack can use a `static` instead.
+`finish_round` and `mean_round` only borrow the accumulator.
+
+```rust
+use std::sync::Mutex;
+
+use decimal::{Bid256, ExactDot, Rounding};
+
+static DOT: Mutex<ExactDot<Bid256>> = Mutex::new(ExactDot::new());
+
+let mut dot = DOT.lock()?;
+dot.add_product(Bid256::MAX, Bid256::MAX)?;
+dot.add_product(Bid256::ONE, Bid256::ONE)?;
+dot.add_product(Bid256::MIN, Bid256::MAX)?;
+assert_eq!(dot.finish_round(Rounding::HalfEven).0, Bid256::ONE);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
 Those bin counts also bound the length of each heap buffer with `alloc`.
-Scalar arithmetic and all smaller reduction layouts remain inline.
+The corresponding sum and dot limits for decimal96 are 175 and 347 bins.
+For decimal128 they are 686 and 1,371 bins. During growth, the old and
+new buffers can coexist. Scalar arithmetic and all other streaming
+reduction layouts remain inline.
 
 ## Closed intervals
 
@@ -470,7 +496,23 @@ trait calls return `ConversionError::Range`.
 Run `cargo bench --locked --features alloc --bench fixed` for the adjacent
 windows, maximum inputs, a near-pole retry and a sweep of 64 exponents.
 
-## Auditing IEEE input
+## Auditing decimal input
+
+All 21 bounded types support `parse_exact`, `parse_quantum` and
+`parse_round` in constant expressions. On fixed-point types, `FromStr`
+and `parse_exact` require the value to fit exactly. `parse_quantum`
+also requires the stored exponent and sign of zero to survive.
+`parse_round` returns the rounded value or a conversion error.
+
+```rust
+use decimal::{ConversionError, Fixed64, Rounding};
+type Cents = Fixed64<2>;
+const PRICE: Result<Cents, ConversionError> = Cents::parse_exact("12.340");
+const TIE: Result<Cents, ConversionError> =
+    Cents::parse_round("12.345", Rounding::HalfEven);
+assert_eq!(PRICE, TIE);
+assert_eq!(Cents::parse_quantum("12.340"), Err(ConversionError::Inexact));
+```
 
 All ten IEEE types and `DecimalInterchange` expose `parse_round(text, mode)`
 with flags, `parse_exact` for an unchanged numerical value, and

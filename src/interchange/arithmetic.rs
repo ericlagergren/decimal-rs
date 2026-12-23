@@ -106,6 +106,108 @@ macro_rules! product_ops {
                 Some(self.product_sum(a, b, c, d, false).compare_zero())
             }
 
+            /// Evaluate exact operands without relying on runtime fast paths.
+            pub(super) const fn const_sum(
+                self,
+                a: $word,
+                mut b: $word,
+                sub: bool,
+                r: Rounding,
+            ) -> ($word, Status) {
+                if !matches!((a.kind, b.kind), (Kind::Finite, Kind::Finite)) {
+                    if let Some(z) = nan(&[a, b]) {
+                        return z;
+                    }
+                    return infinite_sum(a, b, sub);
+                }
+                b.neg ^= sub;
+                self.round(a.wide().sum(b.wide(), matches!(r, Rounding::Floor)), r)
+            }
+
+            /// Preserve invalid-product and signaling-NaN precedence for both widths.
+            pub(super) const fn const_product(
+                self,
+                a: $word,
+                b: $word,
+                c: Option<$word>,
+                r: Rounding,
+            ) -> ($word, Status) {
+                if invalid_pair(a, b) || invalid_pair(b, a) {
+                    return INVALID;
+                }
+                let third = match c {
+                    Some(z) => z,
+                    None => a,
+                };
+                if let Some(z) = nan(&[a, b, third]) {
+                    return z;
+                }
+                if matches!(a.kind, Kind::Infinite) || matches!(b.kind, Kind::Infinite) {
+                    let neg = a.neg ^ b.neg;
+                    if let Some(z) = c
+                        && matches!(z.kind, Kind::Infinite)
+                        && z.neg != neg
+                    {
+                        return INVALID;
+                    }
+                    return ($word::special(neg, Kind::Infinite), Status::EMPTY);
+                }
+                if let Some(z) = c
+                    && matches!(z.kind, Kind::Infinite)
+                {
+                    return (z, Status::EMPTY);
+                }
+                self.round_product(a, b, c, r)
+            }
+
+            /// Truncating remainder with the IEEE integral-quotient precision bound.
+            pub(super) const fn const_remainder(
+                self,
+                a: $word,
+                b: $word,
+                p: usize,
+                r: Rounding,
+            ) -> ($word, Status) {
+                if let Some(z) = nan(&[a, b]) {
+                    return z;
+                }
+                if matches!(a.kind, Kind::Infinite) {
+                    return INVALID;
+                }
+                if matches!(b.kind, Kind::Infinite) {
+                    return self.round(a.wide(), r);
+                }
+                let (x, y) = (a.wide(), b.wide());
+                if y.exact_zero() {
+                    return if x.exact_zero() {
+                        (
+                            INVALID.0,
+                            Status(INVALID.1.0 | Status::DIVISION_UNDEFINED.0),
+                        )
+                    } else {
+                        INVALID
+                    };
+                }
+                let e = if x.e < y.e { x.e } else { y.e };
+                if x.exact_zero() {
+                    return ($word::finite(x.neg, 0, e), Status::EMPTY);
+                }
+                let delta = x.adjusted() - y.adjusted();
+                if delta < 0 {
+                    return self.round(x.sum($word::finite(x.neg, 0, e).wide(), false), r);
+                }
+                if delta <= p as i64
+                    && let (Ok(q), Ok(m)) = crate::integer::truncating(x, y)
+                    && crate::bounded::digits(q.m) <= p as i64
+                {
+                    return self.round(m, r);
+                }
+                (
+                    INVALID.0,
+                    Status(INVALID.1.0 | Status::DIVISION_IMPOSSIBLE.0),
+                )
+            }
+
             /// Handle both products' special cases before changing a sign.
             pub(super) const fn products(
                 self,
@@ -231,7 +333,7 @@ impl Format {
                     }
                     return self.round_product(a, b, c, r);
                 }
-                return self.special_or_fused(a, b, c, r);
+                return self.const_product(a, b, c, r);
             }
             // Keep the exact path inline. Once the width is known, pass only
             // the operands needed for that reduction across the call boundary.
@@ -243,7 +345,7 @@ impl Format {
             }
             return self.compact_product(neg, m, e, r);
         }
-        self.special_or_fused(a, b, c, r)
+        self.const_product(a, b, c, r)
     }
 
     /// Reduce a compact product outside the exact return bounds.
@@ -255,31 +357,12 @@ impl Format {
         self.round_exact(neg, m, e, r)
     }
 
-    /// Preserve special-value handling and the single rounding of FMA.
-    fn special_or_fused(self, a: Word, b: Word, c: Option<Word>, r: Rounding) -> (Word, Status) {
-        let inf = a.kind == Kind::Infinite || b.kind == Kind::Infinite;
-        if inf
-            && ((a.kind == Kind::Finite && a.coeff == 0)
-                || (b.kind == Kind::Finite && b.coeff == 0))
-        {
-            return INVALID;
-        }
-        if let Some(z) = nan(&[a, b, c.unwrap_or(a)]) {
+    /// Guarded division for constant expressions, without runtime dispatch.
+    pub(super) const fn const_divide(self, a: Word, b: Word, r: Rounding) -> (Word, Status) {
+        if let Some(z) = self.division_special(a, b, r) {
             return z;
         }
-        if inf {
-            let neg = a.neg ^ b.neg;
-            if c.is_some_and(|c| c.kind == Kind::Infinite && c.neg != neg) {
-                return INVALID;
-            }
-            return (Word::special(neg, Kind::Infinite), Status::EMPTY);
-        }
-        if let Some(c) = c
-            && c.kind == Kind::Infinite
-        {
-            return (c, Status::EMPTY);
-        }
-        self.round_product(a, b, c, r)
+        self.round_quotient(a, b, r)
     }
 
     /// Divide with the preferred exponent of an exact quotient.
@@ -522,15 +605,15 @@ impl Format {
     }
 
     /// At a power of ten the predecessor can have an extra fractional place.
-    pub(super) fn next(self, x: Word, down: bool) -> Word {
-        if x.kind >= Kind::Quiet {
+    pub(super) const fn next(self, x: Word, down: bool) -> Word {
+        if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
             return Word {
                 kind: Kind::Quiet,
                 ..x
             };
         }
         let limit = 10u128.pow(self.p as u32);
-        if x.kind == Kind::Infinite {
+        if matches!(x.kind, Kind::Infinite) {
             return if x.neg == down {
                 x
             } else {
@@ -540,7 +623,9 @@ impl Format {
         if x.coeff == 0 {
             return Word::finite(down, 1, self.etiny());
         }
-        let shift = (self.p as i64 - 1 - i64::from(x.coeff.ilog10())).min(x.exp - self.etiny());
+        let room = self.p as i64 - 1 - x.coeff.ilog10() as i64;
+        let available = x.exp - self.etiny();
+        let shift = if room < available { room } else { available };
         let mut e = x.exp - shift;
         let mut m = x.coeff * 10u128.pow(shift as u32);
         if x.neg == down {
@@ -562,13 +647,13 @@ impl Format {
     }
 
     /// Equal numbers retain the source quantum and take the target sign.
-    pub(super) fn toward(self, x: Word, y: Word) -> Word {
+    pub(super) const fn toward(self, x: Word, y: Word) -> Word {
         if let Some((z, _)) = nan(&[x, y]) {
             return z;
         }
-        match x.compare(y) {
-            Some(Ordering::Equal) => Word { neg: y.neg, ..x },
-            order => self.next(x, order == Some(Ordering::Greater)),
+        match crate::order::compare(x.wide(), x.kind, y.wide(), y.kind, false) {
+            Ordering::Equal => Word { neg: y.neg, ..x },
+            order => self.next(x, matches!(order, Ordering::Greater)),
         }
     }
 }
