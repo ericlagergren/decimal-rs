@@ -24,11 +24,7 @@ const fn widening_mul(a: u128, b: u128) -> U256 {
 /// Split off k digits, 1 <= k <= 34, with a quotient below 10^34.
 #[inline]
 fn split_wide(m: U256, k: usize) -> (u128, u128) {
-    let Reciprocal {
-        divisor,
-        shift,
-        multiplier,
-    } = power(k);
+    let params = power(k);
     // Two full decimal128 coefficients need a cut of 33 or 34 digits.
     // Both shifts can start at 109 bits. Even (10^68 - 1) >> 109
     // fits in 117 bits, so the last three bits can be shifted in u128.
@@ -42,12 +38,22 @@ fn split_wide(m: U256, k: usize) -> (u128, u128) {
             high
         }
     } else {
-        (m >> shift).wrapping_to::<u128>()
+        (m >> params.shift).wrapping_to::<u128>()
     };
+    split_normalized(m.wrapping_to::<u128>(), n, params)
+}
+
+/// Given the low word and the shifted dividend, apply the same exact
+/// reciprocal correction for compact and wide decimal128 products.
+#[inline]
+fn split_normalized(low: u128, n: u128, params: Reciprocal) -> (u128, u128) {
+    let Reciprocal {
+        divisor,
+        multiplier,
+        ..
+    } = params;
     let q = (widening_mul(n, multiplier) >> 128usize).wrapping_to::<u128>();
-    let r = m
-        .wrapping_to::<u128>()
-        .wrapping_sub(q.wrapping_mul(divisor));
+    let r = low.wrapping_sub(q.wrapping_mul(divisor));
     if r >= divisor {
         (q + 1, r - divisor)
     } else {
@@ -181,8 +187,16 @@ impl Format {
             return None;
         }
         if self.p > 16 {
-            // A u128 holds at most five excess decimal128 digits.
-            return self.reduce_sum(neg, m, e, mode);
+            // Here 10^34 <= m < 10^39. Find the cut without a general
+            // digit count, then normalize entirely in u128.
+            let k = 1
+                + usize::from(m >= 10u128.pow(35))
+                + usize::from(m >= 10u128.pow(36))
+                + usize::from(m >= 10u128.pow(37))
+                + usize::from(m >= 10u128.pow(38));
+            let params = power(k);
+            let (q, rem) = split_normalized(m, m >> params.shift, params);
+            return self.round_reduced(neg, e + k as i64, q, rem, params.divisor, mode);
         }
         let k = if m >= (limit / 10) * (limit / 10) {
             self.p - usize::from(m < limit * (limit / 10))
