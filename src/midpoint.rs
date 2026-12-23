@@ -169,3 +169,47 @@ pub(crate) const fn round_parts(
 pub(crate) const fn rounded_div(a: u128, b: u128, negative: bool, mode: Rounding) -> Option<u128> {
     round_parts(a / b, a % b, b, negative, mode)
 }
+
+/// Combine the integer remainder comparison with any lower discarded
+/// fraction. For an even divisor, only an exact midpoint can change sides.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures ({
+        let (lost, side) = result;
+        (lost == (nonzero || tail))
+        && ((side == Ordering::Less) == (half == Ordering::Less))
+        && ((side == Ordering::Equal) == (half == Ordering::Equal && !tail))
+        && ((side == Ordering::Greater) ==
+            (half == Ordering::Greater || (half == Ordering::Equal && tail)))
+    }),
+))]
+pub(crate) const fn with_tail(nonzero: bool, half: Ordering, tail: bool) -> (bool, Ordering) {
+    let side = if tail && matches!(half, Ordering::Equal) {
+        Ordering::Greater
+    } else {
+        half
+    };
+    (nonzero || tail, side)
+}
+
+/// Discard a block of decimal digits. A positive fraction below the
+/// least digit can break a tie but cannot bridge a gap of one whole unit.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires d > 0, d % 2 == 0,
+    ensures ({
+        let (q, lost, side) = result;
+        let r = (m as int) % (d as int);
+        q as int == (m as int) / (d as int)
+        && (lost == (r != 0 || tail))
+        && ((side == Ordering::Less) == (2*r < d as int))
+        && ((side == Ordering::Equal) == (2*r == d as int && !tail))
+        && ((side == Ordering::Greater) ==
+            (2*r > d as int || (2*r == d as int && tail)))
+    }),
+))]
+pub(crate) const fn cut_compact(m: u128, d: u128, tail: bool) -> (u128, bool, Ordering) {
+    let r = m % d;
+    let (lost, side) = with_tail(r != 0, compare_half(r, d), tail);
+    (m / d, lost, side)
+}

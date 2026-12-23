@@ -21,7 +21,7 @@ pub(crate) struct Value {
     pub(crate) tail: bool,
 }
 
-/// Power of ten for a bounded intermediate. Callers use at most 153 digits.
+/// Power of ten for a bounded intermediate. The largest fitting exponent is 154.
 pub(crate) fn ten(n: usize) -> Wide {
     if n <= 38 {
         Wide::from(10u128.pow(n as u32))
@@ -142,31 +142,37 @@ impl Value {
         self.e + digits(self.m) - 1
     }
 
+    /// Resolve shifts outside the range of nontrivial power-of-ten divisors.
+    /// A zero shift passes the sticky bit through. Its midpoint comparison
+    /// is a placeholder, so rounding a tail requires a positive shift.
+    #[inline]
+    pub(crate) fn cut_boundary(self, n: i64) -> Option<(Wide, bool, Ordering)> {
+        if n <= 0 {
+            return Some((self.m, self.tail, Ordering::Less));
+        }
+        // 10^154 fits in 512 bits. Even twice Wide::MAX is below 10^155.
+        if n > 154 {
+            return Some((Wide::ZERO, self.tail || !self.m.is_zero(), Ordering::Less));
+        }
+        None
+    }
+
     /// Drop low places with a sticky bit and the relation to a midpoint.
     pub(crate) fn cut(self, n: i64) -> (Wide, bool, Ordering) {
-        if n <= 0 {
-            return (self.m, self.tail, Ordering::Less);
-        }
-        if n > 153 {
-            return (Wide::ZERO, self.tail || !self.m.is_zero(), Ordering::Less);
+        if let Some(result) = self.cut_boundary(n) {
+            return result;
         }
         if n <= 38 && self.m.bit_len() <= 128 {
             let m = self.m.wrapping_to::<u128>();
             let d = 10u128.pow(n as u32);
-            let r = m % d;
-            return (
-                Wide::from(m / d),
-                self.tail || r != 0,
-                r.cmp(&(d / 2)).then(self.tail.cmp(&false)),
-            );
+            let (q, lost, side) = crate::midpoint::cut_compact(m, d, self.tail);
+            return (Wide::from(q), lost, side);
         }
         let d = ten(n as usize);
         let (q, r) = self.m.div_rem(d);
-        (
-            q,
-            self.tail || !r.is_zero(),
-            r.cmp(&(d >> 1usize)).then(self.tail.cmp(&false)),
-        )
+        let (lost, side) =
+            crate::midpoint::with_tail(!r.is_zero(), r.cmp(&(d >> 1usize)), self.tail);
+        (q, lost, side)
     }
 
     /// Convert to a fixed scale, rejecting discarded nonzero digits in exact mode.
@@ -317,5 +323,80 @@ impl Value {
             z.strip(shift);
         }
         z
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Ordering, Value, Wide, ten};
+
+    /// Exercise both sides of the last representable power-of-ten divisor.
+    #[test]
+    fn cut_at_capacity() {
+        let d = ten(154);
+        let half = d >> 1usize;
+        let zero = Wide::ZERO;
+        let one = Wide::ONE;
+        assert!(d.checked_mul(Wide::from(10)).is_none());
+        let cut = |m, tail, n| {
+            Value {
+                tail,
+                ..Value::new(false, m, 0)
+            }
+            .cut(n)
+        };
+        assert_eq!(cut(half - one, true, 154), (zero, true, Ordering::Less));
+        assert_eq!(cut(half, false, 154), (zero, true, Ordering::Equal));
+        assert_eq!(cut(half, true, 154), (zero, true, Ordering::Greater));
+        assert_eq!(cut(d, false, 154), (one, false, Ordering::Less));
+        assert_eq!(cut(Wide::MAX, true, 154), (one, true, Ordering::Less));
+        assert_eq!(cut(Wide::MAX, true, 155), (zero, true, Ordering::Less));
+    }
+
+    /// Cross-check the Rust dispatch, power table boundaries and wide
+    /// division against exact integers with an explicit third of a unit.
+    #[cfg(feature = "alloc")]
+    #[test]
+    fn cut_against_rationals() {
+        use crate::BigUint;
+
+        let big = |x: Wide| BigUint::from_bytes_le(&x.to_le_bytes::<64>());
+        for n in 1..=154 {
+            let d = ten(n);
+            let divisor = BigUint::from(10u8).pow(n as u32);
+            assert_eq!(big(d), divisor);
+            let half = d >> 1usize;
+            let one = Wide::ONE;
+            for m in [
+                Wide::ZERO,
+                half - one,
+                half,
+                half + one,
+                d - one,
+                d,
+                d + one,
+                Wide::MAX,
+            ] {
+                let digits = if m.is_zero() {
+                    1
+                } else {
+                    big(m).to_str_radix(10).len()
+                };
+                assert_eq!(super::digits(m) as usize, digits);
+                for tail in [false, true] {
+                    let v = Value {
+                        tail,
+                        ..Value::new(false, m, 0)
+                    };
+                    let (q, lost, side) = v.cut(n as i64);
+                    let num = big(m) * 3u8 + u8::from(tail);
+                    let den = &divisor * 3u8;
+                    let rem = &num % &den;
+                    assert_eq!(big(q), &num / &den);
+                    assert_eq!(lost, rem != BigUint::ZERO);
+                    assert_eq!(side, (rem * 2u8).cmp(&den));
+                }
+            }
+        }
     }
 }
