@@ -7,7 +7,7 @@ The default build uses `core` and fixed-size integer storage. The two opt-ins
 
 | Features | Available API |
 |---|---|
-| None | All ten fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
+| None | All eleven fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
 | `std` | Same numeric types with standard library support |
 | `alloc` | Adds `Decimal`, `Context`, arbitrary-precision conversions and series, still usable with `no_std` |
 | `alloc, std` | Also enables standard library support in the arbitrary-precision integer dependencies |
@@ -25,15 +25,16 @@ default dependency independently of other workspace packages.
 | `Bid32` (`Decimal32`, `d32`), `Dpd32` | BID or DPD, 7 digits, normal adjusted exponent −95…96 | Operators, explicit rounding, generic math | Partial, `total_cmp` |
 | `Bid64` (`Decimal64`, `d64`), `Dpd64` | BID or DPD, 16 digits, −383…384 | Same as d32 | Partial, `total_cmp` |
 | `Bid128` (`Decimal128`, `d128`), `Dpd128` | BID or DPD, 34 digits, −6143…6144 | Same as d32 | Partial, `total_cmp` |
+| `Fixed32<S>` | Signed 32-bit coefficient × 10⁻ˢ | Checked methods, generic math | `Eq`, `Ord`, `Hash` |
 | `Fixed64<S>` | Signed 64-bit coefficient × 10⁻ˢ | Checked methods, generic math | `Eq`, `Ord`, `Hash` |
 | `Fixed96<S>` | Signed 96-bit coefficient × 10⁻ˢ | Same as Fixed64 | `Eq`, `Ord`, `Hash` |
 | `Fixed128<S>` | Signed 128-bit coefficient × 10⁻ˢ | Same as Fixed64 | `Eq`, `Ord`, `Hash` |
 | `DotNetDecimal` | 96-bit magnitude, separate sign, scale 0…28 in four words | Checked methods, unary `-`, generic math | Numeric `Eq` and `Ord`, no `Hash` |
 | `Decimal` (alloc) | Inline `u128` or `BigUint`, signed exponent | Operators, generic math, configurable `Context` | Partial, `total_cmp`, `total_cmp_abs` |
 
-All eleven implement `Clone`, `Debug`, `Default`, `PartialEq`, `PartialOrd`,
+All twelve implement `Clone`, `Debug`, `Default`, `PartialEq`, `PartialOrd`,
 `FromStr`, `Display`, [`DecimalOperand` and `DecimalMath`](src/number.rs).
-The ten fixed-width numeric types are also `Copy`. Only `Decimal` implements
+The eleven fixed-width numeric types are also `Copy`. Only `Decimal` implements
 `LowerExp` and `UpperExp`.
 
 ## Shared arithmetic
@@ -149,7 +150,7 @@ exact `From<f32>` and `From<f64>`, `to_f64` with an exactness indicator,
 `compose` and `decompose` with `Parts`, `to_engineering_string`, `from_json`
 and `postgres_text`. The JSON reader is independent of Serde.
 
-All ten fixed-width numeric types support `From<T> for Decimal`,
+All eleven fixed-width numeric types support `From<T> for Decimal`,
 `TryFrom<&Decimal>` and `round_from` with a rounding mode. BID and DPD types
 also provide `to_decimal` and return flags from `round_from`.
 

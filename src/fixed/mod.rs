@@ -103,6 +103,11 @@ fn rescale(x: &Decimal, scale: i32, r: Option<Rounding>) -> Result<u128, Convers
     q.checked_add(u128::from(inc)).ok_or(ConversionError::Range)
 }
 
+/// Signed 32-bit integer in units of 10^(-S).
+#[repr(transparent)]
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
+pub struct Fixed32<const S: i16>(i32);
+
 /// Signed 64-bit integer in units of 10^(-S).
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
@@ -122,10 +127,32 @@ pub struct Fixed96<const S: i16>([u32; 3]);
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
 pub struct Fixed128<const S: i16>(i128);
 const _: () = {
+    assert!(size_of::<Fixed32<0>>() == 4);
     assert!(size_of::<Fixed64<0>>() == 8);
     assert!(size_of::<Fixed96<0>>() == 12);
     assert!(size_of::<Fixed128<0>>() == 16);
 };
+
+impl<const S: i16> Fixed32<S> {
+    /// Constructs from a scaled integer, without rounding.
+    pub const fn from_raw(x: i32) -> Self {
+        Self(x)
+    }
+
+    /// Scaled signed coefficient.
+    pub const fn raw(self) -> i32 {
+        self.0
+    }
+
+    /// Check the coefficient against the signed 32-bit range.
+    const fn narrow(v: i128) -> Result<Self, ConversionError> {
+        if v < i32::MIN as i128 || v > i32::MAX as i128 {
+            Err(ConversionError::Range)
+        } else {
+            Ok(Self(v as i32))
+        }
+    }
+}
 
 impl<const S: i16> Fixed64<S> {
     /// Constructs from a scaled integer, without rounding.
@@ -194,7 +221,7 @@ impl<const S: i16> Fixed128<S> {
     }
 }
 
-/// Define the arithmetic common to all three fixed scales.
+/// Define the arithmetic common to signed fixed scales.
 macro_rules! fixed {
     ($name:ident) => {
         impl<const S: i16> $name<S> {
@@ -399,6 +426,7 @@ macro_rules! fixed {
     };
 }
 
+fixed!(Fixed32);
 fixed!(Fixed64);
 fixed!(Fixed96);
 fixed!(Fixed128);

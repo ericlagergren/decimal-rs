@@ -12,6 +12,7 @@ The crate forbids unsafe code.
 | `Bid32`, `Dpd32` | 4 bytes | 7 significant digits, adjusted Emax 96 |
 | `Bid64`, `Dpd64` | 8 bytes | 16 significant digits, adjusted Emax 384 |
 | `Bid128`, `Dpd128` | 16 bytes | 34 significant digits, adjusted Emax 6144 |
+| `Fixed32<S>` | 4 bytes | Signed 32-bit coefficient, scale S |
 | `Fixed64<S>` | 8 bytes | Signed 64-bit coefficient, scale S |
 | `Fixed96<S>` | 12 bytes | Signed 96-bit coefficient, scale S |
 | `Fixed128<S>` | 16 bytes | Signed 128-bit coefficient, scale S |

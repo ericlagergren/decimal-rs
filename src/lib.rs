@@ -2,7 +2,7 @@
 //!
 //! The default build uses only `core`. [`DecimalMath`] works
 //! on [`Bid32`], [`Bid64`], [`Bid128`], [`Dpd32`], [`Dpd64`], [`Dpd128`],
-//! [`Fixed64`], [`Fixed96`], [`Fixed128`] and
+//! [`Fixed32`], [`Fixed64`], [`Fixed96`], [`Fixed128`] and
 //! [`DotNetDecimal`]. Use [`Dpd`] to preserve raw densely packed encodings.
 //! Enable `alloc` for arbitrary precision and contexts. Enable `std` separately
 //! for standard library support. Enable `serde` for string serialization
@@ -76,7 +76,7 @@ pub use convert::Parts;
 #[doc(inline)]
 pub use dpd::{Dpd, Dpd32, Dpd64, Dpd128};
 pub use errors::{ConversionError, ParseError};
-pub use fixed::{DotNetDecimal, Fixed64, Fixed96, Fixed128};
+pub use fixed::{DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128};
 pub use midpoint::Rounding;
 #[cfg(feature = "alloc")]
 pub use num_bigint::{BigInt, BigUint};

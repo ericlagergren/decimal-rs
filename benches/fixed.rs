@@ -2,7 +2,9 @@
 
 use std::{hint::black_box, time::Instant};
 
-use decimal::{DecimalMath, DotNetDecimal, Fixed64, Fixed96, Fixed128, Rounding, d32, d64, d128};
+use decimal::{
+    DecimalMath, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Rounding, d32, d64, d128,
+};
 
 fn measure<T: core::fmt::Debug>(name: &str, mut f: impl FnMut() -> T) {
     let result = f();
@@ -50,6 +52,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("DotNetDecimal add", || {
         black_box(a).checked_add(black_box(b))
     });
+    let x = Fixed32::<2>::from_raw(12345);
+    let y = Fixed32::<2>::from_raw(250);
+    measure("Fixed32 add", || black_box(x).try_add(&black_box(y)));
+    measure("Fixed32 mul", || black_box(x).try_mul(&black_box(y)));
+    measure("Fixed32 div", || black_box(x).try_div(&black_box(y)));
     let x = Fixed64::<2>::from_raw(12345);
     measure("Fixed64 add", || black_box(x).try_add(&black_box(x)));
     let k = Fixed64::<-3>::from_raw(12345);
