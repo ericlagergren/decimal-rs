@@ -179,7 +179,23 @@ const fn split128(lo: u128, hi: u128, t: Reciprocal) -> (u128, u128) {
                       10000000000000000000000000000000000int,math::double());
         math::join(lo,hi,t.shift);
     }
-    let n = (lo >> t.shift) + (hi << (128 - t.shift));
+    // The cuts at 33 and 34 decimal places use 109 and 112 bits.
+    // Shift by the common 109 bits first. The remaining three bits
+    // fit within the single resulting word.
+    let n = if t.shift == 109 || t.shift == 112 {
+        #[cfg(verus_keep_ghost)]
+        proof! { math::full_shift(lo,hi,t.shift); }
+        let high = (lo >> 109) + (hi << 19);
+        if t.shift == 112 {
+            #[cfg(verus_keep_ghost)]
+            proof! { math::shift(high,3); }
+            high >> 3
+        } else {
+            high
+        }
+    } else {
+        (lo >> t.shift) + (hi << (128 - t.shift))
+    };
     let (_, q) = full_mul(n, t.multiplier);
     #[cfg(verus_keep_ghost)]
     proof! {

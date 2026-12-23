@@ -21,6 +21,8 @@ mod reductions;
 pub use reductions::{Accumulate, ExactDot, ExactSum};
 mod rounding;
 mod terms;
+mod transcendental;
+pub use transcendental::{DecimalExpRound, DecimalHyperbolicRound, DecimalTrigRound};
 
 /// Only the six IEEE word types may feed decoded fields directly to the
 /// format kernels. They must satisfy the coefficient and exponent bounds.
@@ -537,6 +539,24 @@ macro_rules! interchange {
                     return (Self::encode(x), Status::EMPTY);
                 }
                 Self::result(Self::FORMAT.quantize(x, 0, mode))
+            }
+
+            /// Compute sine and cosine in radians with one reduction.
+            /// Each result carries its own conditions, including
+            /// [`Status::INSUFFICIENT_STORAGE`] if rounding was undecidable.
+            pub fn sin_cos_round(self, mode: Rounding) -> ((Self, Status), (Self, Status)) {
+                let (s, c) = Self::FORMAT.sin_cos(self.fields(), mode);
+                (Self::result(s), Self::result(c))
+            }
+
+            /// Polar angle of (x, self) in radians, preserving signed axes.
+            /// An undecidable rounding signals [`Status::INSUFFICIENT_STORAGE`].
+            pub fn atan2_round(
+                self,
+                x: impl DecimalEncoding<Bits = $storage>,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.polar(self.fields(), x.decode(), mode))
             }
 
             /// Adjacent number toward positive infinity.

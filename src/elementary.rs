@@ -5,7 +5,7 @@ mod compact;
 pub(crate) use compact::{try_sin_cos, try_trig};
 
 /// Precomputed range reduction constants.
-mod constants;
+pub(crate) mod constants;
 
 use ruint::aliases::U1024 as Int;
 
@@ -178,7 +178,7 @@ fn scaled(m: Int, e: i64) -> Int {
 
 /// Evaluate log(m) by reducing to [1, 2) and summing the odd
 /// powers of (m-1)/(m+1). Each term shrinks by at least a factor of nine.
-fn log_mantissa(mut m: Int) -> Int {
+pub(crate) fn log_mantissa(mut m: Int) -> Int {
     let mut z = Int::ZERO;
     while m >= ONE + ONE {
         z += LN2;
@@ -228,6 +228,17 @@ fn exponential(neg: bool, inverse: bool, x: Int) -> Output {
     if x > ONE * Int::from(6_000_000_000u64) {
         return extreme(neg, inverse);
     }
+    let (z, e) = exp_parts(x);
+    if inverse {
+        result(neg, div(ONE, z), -e)
+    } else {
+        result(neg, z, e)
+    }
+}
+
+/// Positive exponential as a significand and an integer power of ten.
+/// Keep the full working scale until any subtraction or reciprocal.
+pub(crate) fn exp_parts(x: Int) -> (Int, i64) {
     let (q, r) = x.div_rem(LN10);
     let e = q.wrapping_to::<i64>();
     let r = r >> 8usize;
@@ -242,11 +253,7 @@ fn exponential(neg: bool, inverse: bool, x: Int) -> Output {
     for _ in 0..8 {
         z = mul(z, z);
     }
-    if inverse {
-        result(neg, div(ONE, z), -e)
-    } else {
-        result(neg, z, e)
-    }
+    (z, e)
 }
 
 /// Determine parity without expanding a large exponent. Return a small
@@ -346,7 +353,7 @@ pub(crate) fn pow(x: Input, y: Input) -> Output {
 /// Reduce |x| to a quadrant and a residual in [0, pi/2). Only digits
 /// after the decimal point of 10^exp / (2 pi) affect the answer. The
 /// coefficient has at most 77 digits, leaving 83 places for reduction.
-fn reduce(x: Input) -> (u8, Int) {
+pub(crate) fn reduce(x: Input) -> (u8, Int) {
     // A tiny argument already lies in the first octant.
     if x.wide().adjusted() < -1 {
         return (0, scaled(Int::from(x.coeff), x.exp));
@@ -402,7 +409,7 @@ fn trig(op: Trig, x: Input) -> Output {
 
 /// Compute atan(a/b) from nonnegative magnitudes. Taking reciprocals
 /// and applying the half-angle identity keeps the series below 1/256.
-fn angle(a: Int, b: Int) -> Int {
+pub(crate) fn angle(a: Int, b: Int) -> Int {
     if a.is_zero() {
         return Int::ZERO;
     }
@@ -911,7 +918,7 @@ pub(crate) fn atanh(x: Input) -> Output {
 
 /// Sine and cosine of a reduced angle, retaining both signs. Reflect
 /// about pi/4 to avoid cancellation near the quadrant boundaries.
-fn series(negative: bool, q: u8, mut a: Int) -> (bool, Int, bool, Int) {
+pub(crate) fn series(negative: bool, q: u8, mut a: Int) -> (bool, Int, bool, Int) {
     let reflect = a > PI >> 2usize;
     if reflect {
         a = (PI >> 1usize) - a;

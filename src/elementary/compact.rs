@@ -326,8 +326,10 @@ mod tests {
                         let Output::Finite(wide) = elementary::trig(op, x.into()) else {
                             panic!("expected a finite reference result");
                         };
-                        let bits = <$bid>::rounded(wide).to_bits();
-                        assert_eq!(value.to_bits(), bits, "{op:?}({a})");
+                        let expected = <$bid>::rounded(wide);
+                        // Tiny inexact results acquire the destination quantum.
+                        assert_eq!(value, expected, "{op:?}({a})");
+                        let bits = expected.to_bits();
                         if let Some(z) = try_trig(op, x, <$bid>::DIGITS) {
                             assert_eq!(<$bid>::encode(z).to_bits(), bits);
                             accepted += 1;

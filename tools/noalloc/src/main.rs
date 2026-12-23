@@ -141,6 +141,15 @@ pub extern "C" fn exercise_decimals() {
     ));
     let x = black_box(d64::ONE);
     let y = black_box(Dpd64::ONE);
+    let mut cx = decimal::InterchangeContext::new(decimal::Rounding::Floor);
+    let _ = black_box(cx.checked(|c| {
+        let _ = c.record(x.atan2_round(y, c.rounding));
+        let _ = c.record(y.ln_1p_round(c.rounding));
+        let _ = c.record(x.exp_round(c.rounding));
+        let _ = c.record(x.asinh_round(c.rounding));
+        let (s, t) = y.sin_cos_round(c.rounding);
+        (c.record(s), c.record(t))
+    }));
     let _ = black_box((x + y, y - x, x * y, y / x, x % y));
     let _ = black_box(y.mul_add_round(x, y, decimal::Rounding::HalfEven));
     let _ = black_box(x.next_up().next_down().next_toward(d64::ZERO));
@@ -154,6 +163,13 @@ pub extern "C" fn exercise_decimals() {
     exercise::<Dpd32>();
     exercise::<Dpd64>();
     exercise::<Dpd128>();
+    {
+        use decimal::PostgresNumeric;
+        let mut buf = [0; 48];
+        if let Ok(bytes) = black_box(Fixed256::<2>::MAX).write_pg_numeric(&mut buf) {
+            let _ = black_box(Fixed256::<2>::from_pg_numeric(black_box(bytes)));
+        }
+    }
     exercise::<Fixed32<4>>();
     exercise::<Fixed64<2>>();
     exercise::<Fixed96<6>>();

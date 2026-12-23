@@ -14,6 +14,10 @@ use crate::{
 #[cfg(feature = "alloc")]
 use crate::{Context, Decimal};
 
+/// The number module is private. Only representations with a complete
+/// conversion path in every supported feature set implement this trait.
+pub trait SealedOperand {}
+
 /// A decimal operand that can be expanded exactly, without rounding.
 ///
 /// Borrowing a `Decimal` leaves even a heap-backed coefficient in
@@ -35,7 +39,23 @@ use crate::{Context, Decimal};
 /// # }
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub trait DecimalOperand {
+///
+/// This trait is sealed. Downstream code can use it as a generic bound.
+/// Convert a custom type into a supported representation before passing
+/// it to decimal operations. An external implementation would have to
+/// support both the core-only and allocating conversion paths.
+///
+/// ```compile_fail,E0277
+/// # extern crate alloc;
+/// struct External;
+/// impl decimal::DecimalOperand for External {
+///     # #[cfg(feature = "alloc")]
+///     # fn as_decimal(&self) -> alloc::borrow::Cow<'_, decimal::Decimal> {
+///     #     alloc::borrow::Cow::Owned(decimal::Decimal::ZERO)
+///     # }
+/// }
+/// ```
+pub trait DecimalOperand: SealedOperand {
     /// Full-width finite coefficient when the compact representation is too small.
     #[doc(hidden)]
     fn extended(&self) -> Option<([u64; 4], i16)> {
@@ -52,6 +72,9 @@ pub trait DecimalOperand {
     /// Borrows or expands an operand, preserving its sign and exponent.
     fn as_decimal(&self) -> Cow<'_, Decimal>;
 }
+
+#[cfg(feature = "alloc")]
+impl SealedOperand for Decimal {}
 
 #[cfg(feature = "alloc")]
 impl DecimalOperand for Decimal {
@@ -398,26 +421,41 @@ macro_rules! math {
         Ok(ctx.$op($($arg),*))
     }};
     (ieee, sin_cos, $x:ident) => {{
-        let x = $x.fields();
-        if Self::DIGITS <= 16
-            && let Some((s, c)) = elementary::try_sin_cos(x, Self::DIGITS)
-        {
-            Ok((Self::encode(s), Self::encode(c)))
+        let ((s, sf), (c, cf)) = $x.sin_cos_round(Rounding::HalfEven);
+        if (sf | cf).contains(crate::Status::INSUFFICIENT_STORAGE) {
+            Err(ConversionError::Range)
         } else {
-            math!(bounded, sin_cos, $x)
+            Ok((s, c))
         }
     }};
-    (ieee, sin, $x:ident) => { math!(@trig $x, Sin, sin) };
-    (ieee, cos, $x:ident) => { math!(@trig $x, Cos, cos) };
-    (ieee, tan, $x:ident) => { math!(@trig $x, Tan, tan) };
-    (@trig $x:ident, $kind:ident, $op:ident) => {{
-        let x = $x.fields();
-        if Self::DIGITS <= 16
-            && let Some(v) = elementary::try_trig(elementary::Trig::$kind, x, Self::DIGITS)
-        {
-            Ok(Self::encode(v))
+    (ieee, exp, $x:ident) => { math!(@rounded $x, exp_round) };
+    (ieee, exp2, $x:ident) => { math!(@rounded $x, exp2_round) };
+    (ieee, exp_m1, $x:ident) => { math!(@rounded $x, exp_m1_round) };
+    (ieee, ln, $x:ident) => { math!(@rounded $x, ln_round) };
+    (ieee, ln_1p, $x:ident) => { math!(@rounded $x, ln_1p_round) };
+    (ieee, log2, $x:ident) => { math!(@rounded $x, log2_round) };
+    (ieee, log10, $x:ident) => { math!(@rounded $x, log10_round) };
+    (ieee, sin, $x:ident) => { math!(@rounded $x, sin_round) };
+    (ieee, cos, $x:ident) => { math!(@rounded $x, cos_round) };
+    (ieee, tan, $x:ident) => { math!(@rounded $x, tan_round) };
+    (ieee, sin_pi, $x:ident) => { math!(@rounded $x, sin_pi_round) };
+    (ieee, cos_pi, $x:ident) => { math!(@rounded $x, cos_pi_round) };
+    (ieee, asin, $x:ident) => { math!(@rounded $x, asin_round) };
+    (ieee, acos, $x:ident) => { math!(@rounded $x, acos_round) };
+    (ieee, atan, $x:ident) => { math!(@rounded $x, atan_round) };
+    (ieee, sinh, $x:ident) => { math!(@rounded $x, sinh_round) };
+    (ieee, cosh, $x:ident) => { math!(@rounded $x, cosh_round) };
+    (ieee, tanh, $x:ident) => { math!(@rounded $x, tanh_round) };
+    (ieee, asinh, $x:ident) => { math!(@rounded $x, asinh_round) };
+    (ieee, acosh, $x:ident) => { math!(@rounded $x, acosh_round) };
+    (ieee, atanh, $x:ident) => { math!(@rounded $x, atanh_round) };
+    (ieee, atan2, $y:ident, $x:ident) => { math!(@rounded $y, atan2_round, $x) };
+    (@rounded $x:ident, $op:ident $(, $other:ident)?) => {{
+        let (value, flags) = $x.$op($(*$other,)? Rounding::HalfEven);
+        if flags.contains(crate::Status::INSUFFICIENT_STORAGE) {
+            Err(ConversionError::Range)
         } else {
-            Self::finish_math(elementary::$op(elementary::Input::from(x)))
+            Ok(value)
         }
     }};
     (ieee, $op:ident $(, $arg:ident)*) => {
@@ -570,6 +608,8 @@ macro_rules! floating {
 /// regular arithmetic, fused products and roots use their own word format.
 macro_rules! interchange {
     ($t:ident) => {
+        impl SealedOperand for $t {}
+
         impl DecimalOperand for $t {
             fn bounded(&self) -> Option<Decoded> {
                 Some(self.fields())
@@ -649,6 +689,8 @@ interchange!(Dpd32);
 interchange!(Dpd64);
 interchange!(Dpd128);
 
+impl<const S: i16> SealedOperand for Fixed256<S> {}
+
 impl<const S: i16> DecimalOperand for Fixed256<S> {
     fn extended(&self) -> Option<([u64; 4], i16)> {
         Some((self.raw(), S))
@@ -669,6 +711,8 @@ macro_rules! fixed {
     };
     (@operand Fixed256<S>) => {};
     (@operand $t:ident $(<$scale:ident>)?) => {
+        impl$(<const $scale: i16>)? SealedOperand for $t$(<$scale>)? {}
+
         impl$(<const $scale: i16>)? DecimalOperand for $t$(<$scale>)? {
             fn bounded(&self) -> Option<Decoded> {
                 Some(self.fields())

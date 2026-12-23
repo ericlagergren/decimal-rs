@@ -123,7 +123,7 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   rounding. Inherent `sqrt` and `mul_add` return the same type.
   `add_round`, `sub_round`, `mul_round`, `div_round`, `mul_add_round`,
   `rem_round`, `sqrt_round`, `scaleb_round`, `quantize_round` and `round_to_int` return
-  `(Self, Status)`. Transcendentals have no per-operation flag interface.
+  `(Self, Status)`. Directed elementary functions are listed below.
   Parsing rounds to nearest even. Raw access includes `from_bits`, `to_bits`,
   big- and little-endian bytes, `from_bid_bits`, `to_bid_bits`,
   `from_dpd_bits`, `to_dpd_bits`, `canonical` and `is_canonical`.
@@ -165,6 +165,36 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
 [Status](src/status.rs) represents 14 conditions. It supports `contains`,
 `intersects`, `is_empty`, union, intersection and complement.
 
+## Directed elementary functions
+
+All six IEEE word types support the following methods without an allocator.
+Append `_round` to each name and supply the rounding mode as the final
+argument. Each returns `(Self, Status)`. The paired `sin_cos_round`
+returns one such pair per component. Use `InterchangeContext::record`
+to accumulate flags from a call or `checked` to check a block's traps.
+
+| Generic bound | Operations |
+| --- | --- |
+| `DecimalExpRound` | `exp`, `exp2`, `exp_m1`, `ln`, `ln_1p`, `log2`, `log10` |
+| `DecimalTrigRound` | `sin`, `cos`, `tan`, `sin_pi`, `cos_pi`, `sin_cos`, `asin`, `acos`, `atan`, `atan2` |
+| `DecimalHyperbolicRound` | `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` |
+
+The IEEE methods signal division by zero at logarithmic poles, including
+both signs of zero for ordinary logarithms. A domain violation or a
+signaling NaN raises invalid operation. Exact powers and special cases
+bypass approximation. The GDA context retains its own logarithm and
+rounding rules. General `pow`, arbitrary-base `log`, fixed-point math
+and arbitrary precision remain outside these interval checks.
+
+The [rounding code](src/interchange/transcendental.rs) tests error bounds
+against the destination's rounding boundaries. For an unresolved interval
+it returns a quiet NaN with `INSUFFICIENT_STORAGE`. The corresponding
+nearest-even `try_*` call returns `ConversionError::Range`. These bounds
+have not been formally verified. The [reference suite](tools/transcendental.py)
+compares both encodings in eight modes against directed MPFR evaluations
+and independent decimal rounding. Run `tools/check.sh` on Linux with
+GNU MPFR 4.2, Python, mpmath, GCC and Rust installed.
+
 ## Arbitrary precision and Context
 
 Enable `alloc` to use this section. `Decimal` parses exactly. The operators
@@ -176,10 +206,18 @@ For allocation-free sticky status and deferred traps on the six native
 IEEE types, use `InterchangeContext`. Its `scope` method also reports
 conditions raised again while the parent already holds those flags.
 
+`Context::eval` binds an operator expression to a context and returns
+`Result<Decimal, Status>`. Both context types provide `checked` for a
+block returning any type. Both forms isolate the block's flags, merge
+them into the parent and report the intersection with the parent's trap
+mask. Earlier flags cannot fail a later evaluation. The low-level
+methods return the arithmetic result and accumulate conditions until
+`clear_status`. The method `check` examines the full accumulated set.
+
 | Area | API |
 |---|---|
-| Configuration | `DEFAULT`, `UNLIMITED`, `DECIMAL32`, `DECIMAL64`, `DECIMAL128`, `new`, `new_gda`, `with_exponents`, `with_math_limits`, `with_rounding`, `with_clamp`, `precision`, `exponents`, `etiny`, `rounding`, `traps` |
-| Conditions and input | `raise`, `status`, `clear_status`, `check`, `class`, `require_operand`, `parse`, `from_ratio` |
+| Configuration | `DEFAULT`, `UNLIMITED`, `DECIMAL32`, `DECIMAL64`, `DECIMAL128`, `new`, `new_gda`, `with_exponents`, `with_math_limits`, `with_rounding`, `with_traps`, `with_clamp`, `precision`, `exponents`, `etiny`, `rounding`, `traps` |
+| Conditions and input | `eval`, `checked`, `raise`, `status`, `clear_status`, `check`, `class`, `require_operand`, `parse`, `from_ratio` |
 | Mixed decimal operands | `add`, `sub`, `mul`, `div`, `rem`, `fma` and the math functions and constants above without the `try_` prefix. `try_log` maps to `log_base`. `sqrt_round` accepts a rounding mode |
 | Decimal operands | `plus`, `minus`, `abs`, `div_int`, `div_rem`, `rem_near` |
 | Rounding and scale | `round`, `quantize`, `quantize_like`, `rescale`, `reduce`, `round_to_int`, `integral_value`, `floor`, `ceil` |

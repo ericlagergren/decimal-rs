@@ -21,43 +21,36 @@ fn year_days(issue: Date) -> i32 {
 }
 
 fn quote(days: i32, year: i32, discount_pct: Fixed64<6>) -> Result<(Decimal, Decimal)> {
-    let mut cx = Context::new(50)?.with_rounding(Rounding::HalfUp);
-    cx.traps = !(Status::INEXACT | Status::ROUNDED);
+    let mut cx = Context::new(50)?
+        .with_rounding(Rounding::HalfUp)
+        .with_traps(!(Status::INEXACT | Status::ROUNDED));
     let par = Decimal::from(100);
     let term = Decimal::from(days);
 
     // With discount expressed in percentage points, P = 100 - d*r/360.
     // The published six-place price is the input to the yield calculation.
-    let discount = cx.mul(&discount_pct, &term);
-    let reduction = cx.div(&discount, &Decimal::from(360));
-    let price = cx.sub(&par, &reduction);
-    let price = cx.quantize(&price, 6);
-    cx.check()?;
+    let price = cx.eval(|d| (d(&par) - d(&discount_pct) * days / 360).quantize(6))?;
     if price <= Decimal::ZERO {
         return Err("nonpositive price".into());
     }
 
     // Appendix B, part VI. Let t = days/year and g = (100 - P)/P.
-    let t = cx.div(&term, &Decimal::from(year));
-    let gain = cx.sub(&par, &price);
-    let g = cx.div(&gain, &price);
-    let yield_rate = if days <= 183 {
-        cx.div(&g, &t)
-    } else {
-        // Solve (2t - 1)i²/4 + t*i - g = 0. Rationalize the positive
-        // root to avoid subtracting nearly equal numbers at small rates.
-        let two = Decimal::from(2);
-        let factor = cx.fma(&two, &t, &Decimal::from(-1));
-        let square = cx.mul(&t, &t);
-        let discriminant = cx.fma(&factor, &g, &square);
-        let root = cx.sqrt(&discriminant);
-        let denominator = cx.add(&t, &root);
-        let numerator = cx.mul(&two, &g);
-        cx.div(&numerator, &denominator)
-    };
-    let percent = cx.mul(&yield_rate, &par);
-    let investment = cx.quantize(&percent, 3);
-    cx.check()?;
+    let two = Decimal::from(2);
+    let minus_one = Decimal::from(-1);
+    let investment = cx.eval(|d| {
+        let t = d(&term) / year;
+        let g = (d(&par) - &price) / &price;
+        let yield_rate = if days <= 183 {
+            g / t
+        } else {
+            // Rationalize the positive root of (2t - 1)i²/4 + t*i - g = 0
+            // to avoid subtracting nearly equal numbers at small rates.
+            let factor = d(&two).mul_add(&t, &d(&minus_one));
+            let root = factor.mul_add(&g, &t.square()).sqrt();
+            g * 2 / (t + root)
+        };
+        (yield_rate * &par).quantize(3)
+    })?;
     Ok((price, investment))
 }
 

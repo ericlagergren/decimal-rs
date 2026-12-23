@@ -40,6 +40,9 @@ per build. Ratios use unrounded medians.
 
 ## Control check
 
+A [randomized follow-up](bid32/README.md) repeated this measurement with
+the retained binaries and six workloads on fresh builds.
+
 The same-encoding Bid32 addition control moved from 19.03 to 21.33
 ns/op. Its interquartile ranges overlapped (18.24–21.45 and 17.79–24.84).
 A second check used a separate process per control, CPU time from

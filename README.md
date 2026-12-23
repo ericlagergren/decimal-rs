@@ -138,6 +138,32 @@ cargo run --features alloc --example json_import
 cargo test --features alloc --examples
 ```
 
+## Checked expressions
+
+With `alloc`, use `Context::eval` to apply the same precision and rounding
+to each operator and check the trap mask on return. In this example the
+discount rate is in percentage points. The price is per 100 of face value.
+
+```rust
+use decimal::{Context, Decimal, Fixed64, Rounding, Status};
+
+let mut cx = Context::new(50)?
+    .with_rounding(Rounding::HalfUp)
+    .with_traps(!(Status::INEXACT | Status::ROUNDED));
+let par = Decimal::from(100);
+let discount_pct = Fixed64::<6>::from_raw(4_250_000);
+let days = 91;
+let price = cx.eval(|d| (d(&par) - d(&discount_pct) * days / 360).quantize(6))?;
+assert_eq!(price.to_string(), "98.925694");
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+The closure binds borrowed operands to this evaluation. The `?` propagates
+only traps raised in that expression. All conditions remain available
+through `cx.status()`. A fresh `Context::new` has no traps enabled. For
+multi-result blocks, both `Context` and `InterchangeContext` provide
+`checked`. The latter runs without an allocator.
+
 ## Generic arithmetic
 
 Choose a bound for the operations the algorithm needs. For example,
