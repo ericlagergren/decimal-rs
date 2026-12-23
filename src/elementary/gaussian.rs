@@ -79,8 +79,47 @@ fn runtime_quotient(x: Int, y: Int) -> Int {
     }
 }
 
-/// Evaluate the continued fraction with the selected runtime divider.
+/// A shorter adjacent pair can certify the full continued fraction.
+/// These are trial depths only. Every mismatch uses the original depth.
+const fn trial_depth(a: Int) -> Option<u64> {
+    const TEN: Int = product(ONE, word(10));
+    const TWELVE: Int = product(ONE, word(12));
+    const TWENTY_FOUR: Int = product(ONE, word(24));
+    if lt(a, TEN) {
+        None
+    } else if lt(a, TWELVE) {
+        Some(224)
+    } else if lt(a, ONE.wrapping_shl(4)) {
+        Some(176)
+    } else if lt(a, TWENTY_FOUR) {
+        Some(136)
+    } else if lt(a, ONE.wrapping_shl(5)) {
+        Some(96)
+    } else if lt(a, ONE.wrapping_shl(6)) {
+        Some(80)
+    } else {
+        None
+    }
+}
+
+/// Each update is nonincreasing in d, even after integer division.
+/// At level k the full denominator is between a and a + floor(k U² / 2a).
+/// Applying the same remaining steps puts the final result between the
+/// depth k-1 and k results, regardless of the parity of k.
 fn runtime_denominator(a: Int) -> Int {
+    denominator(a, trial_depth(a))
+}
+
+/// Use the full depth if the adjacent denominators differ, even by one unit.
+#[inline]
+fn denominator(a: Int, trial: Option<u64>) -> Int {
+    if let Some(k) = trial {
+        debug_assert!(k != 0 && k <= full_depth(a));
+        let left = fraction(a, k - 1);
+        if left == fraction(a, k) {
+            return left;
+        }
+    }
     fraction(a, full_depth(a))
 }
 
@@ -195,5 +234,40 @@ const fn finish(neg: bool, complement: bool, square: Int, d: Int) -> Output {
         result(false, ONE.wrapping_add(ONE).wrapping_sub(y), 0)
     } else {
         result(neg, ONE.wrapping_sub(y), 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Int, ONE, const_denominator, denominator, fraction, full_depth, runtime_denominator,
+        trial_depth,
+    };
+
+    #[test]
+    fn adjacent_depths() {
+        for (x, next) in [(10, 224), (12, 176), (16, 136), (24, 96), (32, 80)] {
+            let a = Int::from(x) * ONE;
+            assert_eq!(trial_depth(a), Some(next));
+            assert_eq!(fraction(a, next - 1), fraction(a, next));
+            for value in [a - Int::ONE, a, a + Int::ONE] {
+                assert_eq!(runtime_denominator(value), const_denominator(value));
+            }
+        }
+        for x in [8, 9, 64, 99999] {
+            let a = Int::from(x) * ONE;
+            assert_eq!(trial_depth(a), None);
+            assert_eq!(runtime_denominator(a), const_denominator(a));
+        }
+    }
+
+    #[test]
+    fn disagreeing_pair_uses_full_depth() {
+        // Deliberately try two insufficient levels to exercise the fallback.
+        let a = Int::from(10) * ONE;
+        assert_ne!(fraction(a, 1), fraction(a, 2));
+        let full = fraction(a, full_depth(a));
+        assert_ne!(full, fraction(a, 1));
+        assert_eq!(denominator(a, Some(2)), full);
     }
 }

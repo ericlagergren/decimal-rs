@@ -271,9 +271,11 @@ Cargo feature unification can enable this path through another dependency.
 
 For constant evaluation on bounded types use `const_try_erf`,
 `const_try_erfc` and `try_gamma`. At runtime, `try_erf` and `try_erfc` use
-a faster integer divider for Gaussian tails. Both paths evaluate the same
-continued fraction with up to 512 levels. Large constant tables can be
-expensive to compile.
+a specialized Gaussian tail divider. For magnitudes in `[10, 64)`, the
+runtime path tries two shorter continued fractions. It accepts the result
+only when their integer denominators agree exactly. Otherwise it uses the
+same full depth as const evaluation. Large constant tables can be expensive
+to compile.
 Trait calls and arbitrary-precision operations run at runtime.
 
 ```rust
