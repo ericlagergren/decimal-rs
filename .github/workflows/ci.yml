@@ -49,6 +49,12 @@ jobs:
             cargo test --locked --features "$features"
             cargo test --locked --features "${features:+$features,}num-traits"
           done
+      - name: Test each integration alone
+        if: matrix.tables == ''
+        run: |
+          for feature in arbitrary bytemuck ctutils postgres-types proptest rand zeroize; do
+            cargo test --locked --features "$feature"
+          done
   # Keep the exhaustive feature and MSRV matrix on x86-64 Linux.
   runtime:
     name: Runtime (${{ matrix.target }})
@@ -102,9 +108,9 @@ jobs:
       - name: Check core, alloc and std feature boundaries
         run: |
           active_features() {
-            cargo tree --locked -p decimal --features "$1" --depth 0 --format '{f}'
+            cargo tree --locked -p decimal -e no-dev --features "$1" --depth 0 --format '{f}'
           }
-          other=serde,num-traits,large-dpd-tables
+          other=serde,num-traits,large-dpd-tables,arbitrary,bytemuck,ctutils,proptest,rand,zeroize
           for features in "" "$other"; do
             active=$(active_features "$features")
             [[ ",$active," != *,alloc,* && ",$active," != *,std,* ]]

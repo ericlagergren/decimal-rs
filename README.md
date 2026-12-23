@@ -60,9 +60,11 @@ decimal = { git = "https://github.com/ericlagergren/decimal-rs" }
 
 Enable `alloc` to use `Decimal` and `Context` in a `no_std` build with an
 allocator. Enable `std` for the standard library and everything in `alloc`.
-Use `serde` for string serialization of any numeric type. The optional
-`num-traits` feature supplies floating identities and fused multiply-add,
-plus bounds for each fixed-width format.
+Use `serde` to serialize any numeric type as a string or, in binary formats, as bytes. The optional
+`num-traits` feature supplies floating identities, signs and fused
+multiply-add, bounds for each fixed-width format and primitive conversions.
+Each other integration has a feature named after its package.
+[SUPPORT.md](SUPPORT.md#integrations) lists them.
 Cargo combines features across dependencies. Check `cargo tree -e features`
 if another dependency enables `alloc` in an embedded build.
 
@@ -251,7 +253,9 @@ The generic API dispatches to the implementation for each type.
 IEEE arithmetic decodes the interchange
 fields and rounds directly to the destination format. Fixed-point products
 and fused sums use bounded integer intermediates. The elementary functions
-use a workspace with 128 fractional digits and a separate decimal exponent.
+start with a [narrow binary kernel](comparison/elementary.md) and an error bound. If
+the bound leaves the rounding open, they continue in
+a workspace with 128 fractional digits and a separate decimal exponent.
 Guard digits do not guarantee correct rounding for transcendental functions.
 `Dpd<T>` compares raw bits. Use `.numeric()` for arithmetic in DPD.
 
@@ -398,7 +402,8 @@ workspace grows quadratically. Correct rounding is not guaranteed.
   [Decimal.GetBits](https://learn.microsoft.com/dotnet/api/System.Decimal.GetBits).
 - `From<f64>` preserves the exact binary value. Parse `"0.1"` to express
   one tenth. `to_f64()` returns a binary64 and an exactness bit.
-- The optional `serde` feature reads and writes decimal values as strings.
+- The optional `serde` feature reads and writes decimal values as strings in
+  human-readable formats and as [bytes](SUPPORT.md#serde-representation) elsewhere.
   `Decimal::from_json` reads a raw JSON number, quoted decimal or null exactly.
   The `std` feature enables standard-library support in integer dependencies.
 
@@ -477,13 +482,15 @@ cargo test --locked --all-features
 cargo test --locked
 cargo test --locked --features alloc
 cargo bench --bench fixed
+cargo bench --features alloc --bench fast_elementary
 cargo bench --bench interchange
 cargo run --features alloc --example amount
 cargo bench --features alloc --bench decimal
 cargo doc --no-deps --all-features --open
 ```
 
-See the [before and after measurements](comparison/traits.md) and
+See the [before and after measurements](comparison/traits.md),
+[elementary function timings](comparison/elementary.md) and
 [fixed-width allocation checks](comparison/fixed.md).
 The [verification guide](VERIFICATION.md) covers external vectors, reference
 comparisons and [benchmarks](comparison/README.md). The [proof guide](proofs/README.md) describes

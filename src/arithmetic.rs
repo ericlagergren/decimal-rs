@@ -6,7 +6,7 @@ use num_integer::Integer;
 
 use crate::{
     BigUint, Context, Decimal, DecimalOperand, ExactDivisionError, MAX_PRECISION, Rounding, Small,
-    Status, coeff::fives as factors,
+    Status, bounded::Value, coeff::fives as factors, interchange::Decoded,
 };
 
 /// Exponent gap below which aligning a dividend always beats reducing the
@@ -117,6 +117,20 @@ impl Context {
         self.sum(&x.as_decimal(), &y.as_decimal(), true)
     }
 
+    /// Round an exact or sticky sum or product of compact operands without
+    /// allocating. Keep 37 digits and a sticky bit, at least one digit more
+    /// than the precision, so that the final rounding is the only one.
+    fn compact(&mut self, v: Value) -> Option<Decimal> {
+        const KEPT: i64 = 37;
+        let cut = crate::bounded::digits(v.m) - KEPT;
+        if self.p as i64 >= KEPT || self.exact || cut <= 0 {
+            return None;
+        }
+        let (q, lost, _) = v.cut(cut);
+        let coeff = Small(q.wrapping_to());
+        Some(self.finish(Decimal::raw(v.neg, coeff, v.e + cut), lost))
+    }
+
     /// Combine signs before alignment so subtraction never negates a NaN.
     fn sum(&mut self, x: &Decimal, y: &Decimal, subtract: bool) -> Decimal {
         if let Some(n) = self.nan(&[x, y]) {
@@ -167,6 +181,22 @@ impl Context {
             );
         }
 
+        // Align in a bounded intermediate when an inline coefficient would
+        // overflow.
+        if let (Small(m), Small(n)) = (&a.coeff, &b.coeff)
+            && *n != 0
+            && self.p <= 36
+            && a.adjusted() - e >= 37
+        {
+            let left = Decoded::finite(false, *m, a.exp).wide();
+            let right = Decoded::finite(opposite, *n, b.exp).wide();
+            let mut v = left.sum(right, false);
+            v.neg = sign;
+            if let Some(z) = self.compact(v) {
+                return z;
+            }
+        }
+
         // Beyond the last significant digit plus two guard positions the
         // smaller operand only contributes its sign and whether it is zero.
         let guard = a.exp.min(a.adjusted() - self.p as i64 - 1) - 1;
@@ -214,6 +244,18 @@ impl Context {
     fn multiply(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
         if let Some(n) = self.nan(&[x, y]) {
             return n;
+        }
+        if let (Small(a), Small(b)) = (&x.coeff, &y.coeff)
+            && self.p <= 36
+            && x.is_finite()
+            && y.is_finite()
+            && a.checked_mul(*b).is_none()
+        {
+            let a = Decoded::finite(x.neg, *a, x.exp);
+            let b = Decoded::finite(y.neg, *b, y.exp);
+            if let Some(z) = self.compact(Value::product(a, b)) {
+                return z;
+            }
         }
         let p = self.product(x, y);
         self.finish(p, false)

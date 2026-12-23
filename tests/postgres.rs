@@ -2,8 +2,8 @@
 //! SELECT encode(numeric_send(value::numeric), 'hex').
 
 use decimal::{
-    ConversionError, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, PostgresNumeric,
-    Scaled96, Scaled128,
+    Bid32, Bid64, Bid128, Bid256, ConversionError, DotNetDecimal, Dpd64, Dpd128, Dpd256, Fixed32,
+    Fixed64, Fixed96, Fixed128, Fixed256, PostgresNumeric, Scaled96, Scaled128,
 };
 
 fn bytes(s: &str) -> Vec<u8> {
@@ -120,6 +120,121 @@ fn column_scale() {
         assert_eq!(
             Fixed64::<2>::from_pg_numeric(&full),
             Err(ConversionError::Inexact)
+        );
+    }
+}
+
+/// Nonfinite and extreme values from PostgreSQL 19.0.
+const IEEE: [(&str, &str); 8] = [
+    ("NaN", "00000000c0000000"),
+    ("Infinity", "00000000d0000020"),
+    ("-Infinity", "00000000f0000020"),
+    ("0.00", "0000000000000002"),
+    ("1.10", "0002000000000002000103e8"),
+    ("1E+6111", "000105f70000000003e8"),
+    ("1E-6176", "0001f9f8000018200001"),
+    (
+        "-9.999999999999999999999999999999999E-100",
+        "000affe7400000850009270f270f270f270f270f270f270f270f2328",
+    ),
+];
+
+#[test]
+fn ieee_from_server() {
+    for (s, hex) in IEEE {
+        let b = bytes(hex);
+        let x: Bid128 = s.parse().unwrap();
+        assert_eq!(x.write_pg_numeric(&mut [0; 48]).unwrap(), b);
+        let y = Bid128::from_pg_numeric(&b).unwrap();
+        assert!(y == x || y.is_nan() && x.is_nan(), "{s} {y}");
+        let x: Dpd128 = s.parse().unwrap();
+        assert_eq!(x.write_pg_numeric(&mut [0; 48]).unwrap(), b);
+        let y = Dpd128::from_pg_numeric(&b).unwrap();
+        assert!(y == x || y.is_nan() && x.is_nan(), "{s} {y}");
+    }
+}
+
+#[test]
+fn ieee_limits() {
+    // PostgreSQL has one NaN and no negative zero.
+    for s in ["-NaN", "sNaN", "NaN42"] {
+        let x: Dpd64 = s.parse().unwrap();
+        assert_eq!(
+            x.write_pg_numeric(&mut [0; 8]).unwrap(),
+            bytes("00000000c0000000")
+        );
+    }
+    assert_eq!(
+        (-Bid64::ZERO).write_pg_numeric(&mut [0; 8]).unwrap(),
+        bytes("0000000000000000")
+    );
+    assert_eq!(
+        Bid64::NAN.write_pg_numeric(&mut [0; 7]),
+        Err(ConversionError::Range)
+    );
+    // Only excess display zeros can go.
+    let mut buf = [0; 48];
+    let field = Fixed64::<9>::from_raw(1_500_000_000)
+        .write_pg_numeric(&mut buf)
+        .unwrap();
+    assert_eq!(
+        Bid32::from_pg_numeric(field).unwrap().to_string(),
+        "1.500000"
+    );
+    let field = Fixed64::<9>::from_raw(1_500_000_001)
+        .write_pg_numeric(&mut buf)
+        .unwrap();
+    assert_eq!(Bid32::from_pg_numeric(field), Err(ConversionError::Inexact));
+    // Decimal256 exceeds both exponent limits of the format.
+    for x in [Bid256::MAX, Bid256::MIN_POSITIVE] {
+        assert_eq!(x.write_pg_numeric(&mut buf), Err(ConversionError::Range));
+    }
+    let x: Dpd256 = format!("-{}E-16383", "9".repeat(70)).parse().unwrap();
+    assert_eq!(
+        Dpd256::from_pg_numeric(x.write_pg_numeric(&mut buf).unwrap()).unwrap(),
+        x
+    );
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn arbitrary_precision() {
+    use decimal::Decimal;
+
+    for (s, hex) in IEEE {
+        let x: Decimal = s.parse().unwrap();
+        assert_eq!(x.to_pg_numeric().unwrap(), bytes(hex));
+        let y = Decimal::from_pg_numeric(&bytes(hex)).unwrap();
+        // The server expands positive exponents.
+        assert_eq!(x.partial_cmp(&y), y.partial_cmp(&x));
+        assert_eq!(
+            (y.is_nan(), y.exponent()),
+            (x.is_nan(), x.exponent().min(0))
+        );
+    }
+    let full = format!("-{}.{}", "9".repeat(131_072), "1".repeat(16383));
+    let x: Decimal = full.parse().unwrap();
+    let y = Decimal::from_pg_numeric(&x.to_pg_numeric().unwrap()).unwrap();
+    assert!(x.total_cmp(&y).is_eq());
+    for s in ["1E+131072", "1E-16384", "0E-16384"] {
+        let x: Decimal = s.parse().unwrap();
+        assert_eq!(x.to_pg_numeric(), Err(ConversionError::Range));
+    }
+    for s in [
+        "",
+        "00000000c000",
+        "ffff000000000000",
+        "00010000000000002710",
+        "00010000000000000000",
+        "0000000000004000",
+        "0001ffff000000020001",
+        "0001000000000000000101",
+        "00018000000000000001",
+    ] {
+        assert_eq!(
+            Decimal::from_pg_numeric(&bytes(s)).map(|x| x.to_string()),
+            Err(ConversionError::Invalid),
+            "{s}"
         );
     }
 }
