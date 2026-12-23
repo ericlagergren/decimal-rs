@@ -96,6 +96,29 @@ fn rescale(x: &Decimal, scale: i32, r: Option<Rounding>) -> Result<u128, Convers
     q.checked_add(u128::from(inc)).ok_or(ConversionError::Range)
 }
 
+/// Compute (a·b + c·d)/d with a single rounding when an intermediate
+/// overflows i128. Each product has magnitude at most 2^254, so even
+/// their sum fits in U256. Only narrow after allowing cancellation.
+fn wide_fma(a: i128, b: i128, c: i128, d: u128, mode: Rounding) -> Result<i128, ConversionError> {
+    use ruint::aliases::U256;
+
+    let product = U256::from(a.unsigned_abs()) * U256::from(b.unsigned_abs());
+    let add = U256::from(c.unsigned_abs()) * U256::from(d);
+    let neg = (a < 0) ^ (b < 0);
+    let (sum, neg) = if neg == (c < 0) {
+        (product + add, neg)
+    } else if product >= add {
+        (product - add, neg)
+    } else {
+        (add - product, !neg)
+    };
+    let (q, rem) = sum.div_rem(U256::from(d));
+    let q = u128::try_from(q).map_err(|_| ConversionError::Range)?;
+    let m = crate::midpoint::round_parts(q, rem.wrapping_to(), d, neg, mode)
+        .ok_or(ConversionError::Range)?;
+    signed(m, neg)
+}
+
 /// Signed 32-bit integer in units of 10^(-S).
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
@@ -281,6 +304,29 @@ macro_rules! fixed {
                     Some(n) => Self::narrow(n),
                     None => Err(ConversionError::Range),
                 }
+            }
+
+            /// Align both terms at scale 2S and round the final sum once.
+            #[inline]
+            pub(crate) fn scaled_fma(
+                self,
+                b: Self,
+                c: Self,
+                d: i128,
+                mode: Rounding,
+            ) -> Result<Self, ConversionError> {
+                let a = i128::from(self.raw());
+                let b = i128::from(b.raw());
+                let c = i128::from(c.raw());
+                if let Some(sum) = a
+                    .checked_mul(b)
+                    .and_then(|p| p.checked_add(c.checked_mul(d)?))
+                {
+                    let neg = sum < 0;
+                    let m = quick(sum.unsigned_abs(), d as u128, neg, mode)?;
+                    return Self::narrow(signed(m, neg)?);
+                }
+                Self::narrow(wide_fma(a, b, c, d as u128, mode)?)
             }
 
             /// Exact checked addition.
