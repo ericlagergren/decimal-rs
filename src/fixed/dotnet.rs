@@ -138,7 +138,7 @@ impl DotNetDecimal {
         // could turn an inexact result into a false midpoint.
         let start = x.scale().clamp(0, 28) as u8;
         for s in (0..=start).rev() {
-            match rescale(x, s, r) {
+            match rescale(x, i32::from(s), r) {
                 Ok(m) if m <= Self::MAX_COEFFICIENT => return Self::new(x.neg, m, s),
                 Err(ConversionError::Inexact) => return Err(ConversionError::Inexact),
                 _ => {}

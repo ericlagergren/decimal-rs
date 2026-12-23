@@ -92,7 +92,7 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   `from_bits`, `to_bits`, big- and little-endian bytes,
   `from_bid_bits`, `to_bid_bits`, `from_dpd_bits`,
   `to_dpd_bits`, `canonical` and `is_canonical`.
-- [Signed fixed point](src/fixed/mod.rs) uses `S: u8`, `SCALE`, `from_raw`
+- [Signed fixed point](src/fixed/mod.rs) uses `S: i16` (negative scales represent multiples of ten) and, `SCALE`, `from_raw`
   and `raw`. Fixed96 checks that the supplied `i128` fits. All three have
   `checked_neg`, `checked_add`, `checked_sub`, `checked_mul`, `checked_div`
   and `checked_rem`. Multiply and divide take a rounding mode. Their

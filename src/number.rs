@@ -414,7 +414,7 @@ interchange!(Dpd128);
 /// a fixed product must be rounded directly to the requested scale.
 macro_rules! fixed {
     ($t:ident $(<$scale:ident>)?, $neg:expr $(, $round:expr)?) => {
-        impl$(<const $scale: u8>)? DecimalOperand for $t$(<$scale>)? {
+        impl$(<const $scale: i16>)? DecimalOperand for $t$(<$scale>)? {
             fn bounded(&self) -> Option<Decoded> {
                 Some(self.fields())
             }
@@ -425,7 +425,7 @@ macro_rules! fixed {
             }
         }
 
-        impl$(<const $scale: u8>)? $t$(<$scale>)? {
+        impl$(<const $scale: i16>)? $t$(<$scale>)? {
             /// Apply the destination scale once and reject special values.
             fn finish_math(z: Output) -> Result<Self, ConversionError> {
                 match z {
@@ -435,7 +435,7 @@ macro_rules! fixed {
             }
         }
 
-        impl$(<const $scale: u8>)? DecimalMath for $t$(<$scale>)? {
+        impl$(<const $scale: i16>)? DecimalMath for $t$(<$scale>)? {
             math!(bounded);
 
             fn try_sqrt(&self) -> Result<Self, ConversionError> {

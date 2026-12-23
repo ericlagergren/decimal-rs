@@ -125,14 +125,14 @@ const fn extreme(neg: bool, tiny: bool) -> Output {
     Output::Finite(Value::new(
         neg,
         Wide::ONE,
-        if tiny { -20000 } else { 20000 },
+        if tiny { -100000 } else { 100000 },
     ))
 }
 
 /// Reduce modulo ln(10), sum exp(r/256), and undo the eight halvings.
 /// Only the decade is adjusted for large arguments.
 fn exponential(neg: bool, inverse: bool, x: Int) -> Output {
-    if x > ONE * Int::from(20000) {
+    if x > ONE * Int::from(100000) {
         return extreme(neg, inverse);
     }
     let (q, r) = x.div_rem(LN10);
