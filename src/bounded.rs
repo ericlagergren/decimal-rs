@@ -166,16 +166,8 @@ impl Decoded {
     }
 
     /// Orders all representations, including signed zeros and NaN diagnostics.
-    pub(crate) fn total_cmp(self, b: Self) -> Ordering {
-        if self.neg != b.neg {
-            return b.neg.cmp(&self.neg);
-        }
-        let c = match (self.kind >= Kind::Quiet, b.kind >= Kind::Quiet) {
-            (true, true) => b.kind.cmp(&self.kind).then(self.coeff.cmp(&b.coeff)),
-            (false, false) => self.magnitude(b).then(self.exp.cmp(&b.exp)),
-            (x, y) => x.cmp(&y),
-        };
-        if self.neg { c.reverse() } else { c }
+    pub(crate) const fn total_cmp(self, b: Self) -> Ordering {
+        crate::order::compare(self.wide(), self.kind, b.wide(), b.kind, true)
     }
 
     /// Numerical order collapses zeros and ignores different quantum exponents.

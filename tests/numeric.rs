@@ -155,7 +155,7 @@ fn compare_kernels<const P: i16, const S: i16>()
 where
     (): decimal::NumericPrecision<P>,
 {
-    use decimal::{DecimalClassify, Rounding};
+    use decimal::Rounding;
     let limit = Numeric::<P, S>::MAX;
     let mut values = vec![limit, Numeric::MIN, Numeric::ZERO];
     for i in [
