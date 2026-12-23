@@ -101,7 +101,16 @@ assert_eq!(y.to_bits(), [12340, 0, 0, 0x8003_0000]);
 
 ## Runnable examples
 
-For programs that accept a file or stdin, see the [batch reports](examples/README.md).
+[Check U.S. Treasury bill auctions](examples/README.md#audit-treasury-bill-auctions)
+or [revalue foreign invoices using ECB rates](examples/README.md#close-foreign-receivables-in-euros).
+Both examples include public data and run offline.
+
+```sh
+cargo run --features alloc --example treasury_bills
+cargo run --example fx_close
+```
+
+For metered billing and clock drift, see the [other batch reports](examples/README.md#other-batch-reports).
 Run these from the repository root with the included sample data.
 
 ```sh

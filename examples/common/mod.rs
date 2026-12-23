@@ -1,4 +1,4 @@
-//! Input handling for the two batch reports.
+//! Input handling for the batch reports.
 use std::{
     env,
     error::Error,

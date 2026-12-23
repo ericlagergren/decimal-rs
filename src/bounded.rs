@@ -69,6 +69,7 @@ pub(crate) fn ten(n: usize) -> Wide {
     clippy::indexing_slicing,
     reason = "a top bit at most 511 gives n + 1 <= 154"
 )]
+#[inline]
 pub(crate) fn digits(m: Wide) -> i64 {
     if m.bit_len() <= 128 {
         return i64::from(m.wrapping_to::<u128>().max(1).ilog10()) + 1;
