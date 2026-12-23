@@ -3,6 +3,8 @@
 
 #[cfg(feature = "ctutils")]
 mod ctutils;
+#[cfg(feature = "num-traits")]
+mod num_traits;
 #[cfg(feature = "postgres-types")]
 mod postgres_types;
 #[cfg(feature = "zeroize")]
