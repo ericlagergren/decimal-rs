@@ -70,6 +70,17 @@ macro_rules! width {
                 black_box(x) * black_box(y),
                 black_box(p) * black_box(q)
             );
+            // For full inputs these products have 2p and 2p-1 digits.
+            compare!(
+                "square_high",
+                black_box(x) * black_box(x),
+                black_box(p) * black_box(p)
+            );
+            compare!(
+                "square_low",
+                black_box(y) * black_box(y),
+                black_box(q) * black_box(q)
+            );
             compare!(
                 "div",
                 black_box(x) / black_box(y),
