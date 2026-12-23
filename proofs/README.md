@@ -38,6 +38,7 @@ cancel in a round trip. These checks cover BID encoding through canonicalization
 Whole-word DPD packing and cross-declet composition remain open.
 
 The [proof script](../tools/prove.sh) runs Kani with and without alloc.
+Pull requests pass `--alloc-only`, which skips the run without it.
 Each run lists the harnesses and reports the verified total. The bounds
 are three for the narrow arithmetic loops, six for four-limb product cuts,
 nine for BID (including integer powers), ten for the eight-limb digit
