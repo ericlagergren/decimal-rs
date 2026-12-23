@@ -57,7 +57,7 @@ with open(sys.argv[1]) as pairs:
     for tag, bits, case, kind, op, trial, count, a, b in csv.reader(pairs):
         assert tag == 'PAIR' and int(trial) == len(rows[kind, case, op])
         rows[kind, case, op].append((int(a) / int(count), int(b) / int(count)))
-assert len(rows) == 30
+assert len(rows) == 33
 for (kind, case, op), values in rows.items():
     assert len(values) == 24
     left, right = map(statistics.median, zip(*values))

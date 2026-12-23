@@ -15,6 +15,9 @@ impl Stream {
     fn value(&mut self, p: u32, case: &str) -> String {
         let (digits, e, neg) = match case {
             "short" => (1 + (self.next() % 3) as u32, -2, false),
+            // Two 19-digit operands always require decimal128 rounding
+            // but their 37- or 38-digit product fits in a u128.
+            "compact" => (19, 0, false),
             "full" => (p, 0, false),
             _ => (
                 1 + (self.next() % u64::from(p)) as u32,
@@ -101,7 +104,12 @@ fn pressure<T: Copy, R: Eq + std::fmt::Debug>(
 
 macro_rules! width {
     ($bid:ident,$dpd:ident,$p:literal,$bits:literal) => {{
-        for case in ["short", "full", "mixed"] {
+        let cases: &[&str] = if $bits == 128 {
+            &["short", "full", "mixed", "compact"]
+        } else {
+            &["short", "full", "mixed"]
+        };
+        for &case in cases {
             let mut rng = Stream(0x2f23000000001 + $bits);
             let mut bid = Vec::with_capacity(N);
             let mut dpd = Vec::with_capacity(N);
@@ -163,6 +171,19 @@ mod tests {
                 x.mul_round(y, trial::Rounding::HalfEven).1,
                 trial::Status::EMPTY
             );
+        }
+    }
+
+    #[test]
+    fn compact_inputs_need_rounding_but_fit_u128() {
+        let mut rng = Stream(0x2f23000000001 + 128);
+        let mut coeff = || {
+            let s = rng.value(34, "compact");
+            s.strip_suffix("e0").unwrap().parse::<u128>().unwrap()
+        };
+        for _ in 0..N {
+            let m = coeff().checked_mul(coeff()).unwrap();
+            assert!((37..=38).contains(&(m.ilog10() + 1)));
         }
     }
 
