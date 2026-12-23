@@ -111,11 +111,12 @@ impl Format {
     #[inline(always)]
     pub(super) fn product(self, a: Word, b: Word, c: Option<Word>, r: Rounding) -> (Word, Status) {
         if c.is_none() && a.kind == Kind::Finite && b.kind == Kind::Finite {
-            // In decimal32 and decimal64 both coefficients fit in u64.
-            // Conversely, two coefficients at least 2^64 always overflow
-            // u128. Skip the checked multiply in both cases.
-            let small = if self.p <= 16 {
-                Some(a.coeff * b.coeff)
+            // Two u64 coefficients always fit after widening. This covers
+            // all decimal32 and decimal64 products and short decimal128.
+            // Two nonzero high limbs always overflow u128. Only the
+            // remaining case needs a checked multiplication.
+            let small = if self.p <= 16 || (a.coeff | b.coeff) <= u128::from(u64::MAX) {
+                Some(u128::from(a.coeff as u64) * u128::from(b.coeff as u64))
             } else if a.coeff > u128::from(u64::MAX) && b.coeff > u128::from(u64::MAX) {
                 None
             } else {
