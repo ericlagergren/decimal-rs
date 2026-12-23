@@ -399,3 +399,27 @@ with flags, `parse_exact` for an unchanged numerical value, and
 accepted by both strict methods. Both allow explicit infinities and NaNs.
 Use `is_finite()` for a finite-only field. With Serde, opt into exact input
 with `#[serde(deserialize_with = "decimal::deserialize_exact")]`.
+
+### Arrow decimal scalars
+
+`ArrowDecimal::new(width, precision, scale, order)` uses widths in bytes.
+The precision limits for 4, 8, 16 and 32 bytes are 9, 18, 38 and 76 digits.
+Use `write` for exact conversion to a caller-owned slice and `read` to
+recover a `Scaled256`. Both byte orders and negative scales are supported.
+Supply the schema metadata and handle nulls outside the scalar codec.
+
+### Parquet DECIMAL scalars
+
+`ParquetDecimal` handles PLAIN INT32 and INT64 payloads, fixed-length
+byte arrays and minimally encoded variable-length byte arrays. Supply
+the payload without a length prefix or page metadata. Precision is
+limited to 76 digits and physical width to 32 bytes. Scale must be
+between zero and precision. All conversions are exact.
+
+### CBOR decimal fractions
+
+`write_cbor_decimal` encodes a finite operand as tag 4 with a preferred
+integer or bignum mantissa. A 42-byte buffer suffices. `read_cbor_decimal`
+accepts a single definite-length item with an exponent representable as
+a signed i32 scale and a signed 256-bit coefficient. Indefinite arrays
+and strings, wider bignums, special values and trailing items are rejected.

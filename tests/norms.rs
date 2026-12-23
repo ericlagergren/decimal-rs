@@ -132,7 +132,10 @@ fn wide_rms_against_integer_inequalities() -> Result {
             F::from_raw([a, b, c, d >> 1])
         });
         for x in xs {
-            let n = x.to_string().parse::<BigUint>()?;
+            let n = x
+                .to_string()
+                .parse::<BigUint>()
+                .map_err(|e| e.to_string())?;
             total += &n * &n;
         }
         let q = (&total / 9u8).sqrt();
