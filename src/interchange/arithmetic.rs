@@ -31,8 +31,7 @@ fn nan(args: &[Word]) -> Option<(Word, Status)> {
 }
 
 impl Format {
-    /// Align small coefficients in a single word. Only a carry, a large
-    /// scale difference or cancellation across many places needs more work.
+    /// Align coefficients in one word when the exponent gap permits it.
     #[inline]
     pub(super) fn add(self, a: Word, mut b: Word, sub: bool, r: Rounding) -> (Word, Status) {
         if a.kind != Kind::Finite || b.kind != Kind::Finite {
@@ -53,7 +52,9 @@ impl Format {
         let (x, y) = if a.exp >= b.exp { (a, b) } else { (b, a) };
         let gap = x.exp - y.exp;
         if gap <= 38
-            && let Some(m) = x.coeff.checked_mul(10u128.pow(gap as u32))
+            && let Some(m) = x
+                .coeff
+                .checked_mul(super::coefficient::align_power(gap as usize))
         {
             let (neg, z) = if x.neg == y.neg {
                 (x.neg, m.checked_add(y.coeff))
@@ -66,6 +67,9 @@ impl Format {
             };
             if let Some(m) = z {
                 if m >= 10u128.pow(self.p as u32) {
+                    if let Some(result) = self.reduce_sum(neg, m, y.exp, r) {
+                        return result;
+                    }
                     return self.round(Value::new(neg, Wide::from(m), y.exp), r);
                 }
                 let tiny = m != 0

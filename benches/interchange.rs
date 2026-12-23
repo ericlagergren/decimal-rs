@@ -66,6 +66,16 @@ macro_rules! width {
                 black_box(p) + black_box(q)
             );
             compare!(
+                "add_carry",
+                black_box(x) + black_box(x),
+                black_box(p) + black_box(p)
+            );
+            compare!(
+                "sub_aligned",
+                black_box(x) - black_box(<$bid>::ONE),
+                black_box(p) - black_box(<$dpd>::ONE)
+            );
+            compare!(
                 "mul",
                 black_box(x) * black_box(y),
                 black_box(p) * black_box(q)

@@ -84,11 +84,11 @@ const POWERS: [Reciprocal; 35] = {
     t
 };
 
-/// All product cuts and input precisions are in 0..=34.
+/// All table-backed shifts and input precisions are in 0..=34.
 #[inline]
 #[expect(
     clippy::indexing_slicing,
-    reason = "a product has at most twice the format precision"
+    reason = "product cuts are at most 34 and longer alignment shifts use pow"
 )]
 const fn power(k: usize) -> Reciprocal {
     POWERS[k]
@@ -260,6 +260,48 @@ impl Format {
             power(k).divisor,
             mode,
         )
+    }
+}
+
+/// Exponent gaps through 38 can fit in a single u128.
+#[inline]
+pub(super) const fn align_power(k: usize) -> u128 {
+    if k <= 34 {
+        power(k).divisor
+    } else {
+        10u128.pow(k as u32)
+    }
+}
+
+impl Format {
+    /// Reduce a nonzero aligned sum with more than p digits. Most
+    /// carries cost one division by ten. Longer alignments can use
+    /// the same reciprocal as products when the residual fits in u64.
+    #[inline]
+    pub(super) fn reduce_sum(
+        self,
+        neg: bool,
+        m: u128,
+        e: i64,
+        mode: Rounding,
+    ) -> Option<(Word, Status)> {
+        let (q, rem, d, k) = if m < 10 * power(self.p).divisor {
+            (m / 10, m % 10, 10, 1)
+        } else {
+            let k = m.ilog10() as usize + 1 - self.p;
+            if self.p <= 16 {
+                if k > 18 {
+                    return None;
+                }
+                let (q, rem) = split(m, k);
+                (u128::from(q), u128::from(rem), power(k).divisor, k)
+            } else {
+                // A u128 holds at most 39 decimal digits, so k <= 5.
+                let d = power(k).divisor;
+                (m / d, m % d, d, k)
+            }
+        };
+        self.round_reduced(neg, e + k as i64, q, rem, d, mode)
     }
 }
 
