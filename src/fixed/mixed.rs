@@ -84,17 +84,28 @@ macro_rules! mixed {
                 $ty::fit(self.mixed_term(), None)
             }
 
+            /// Evaluate a mixed-scale product in constant expressions.
+            ///
+            /// # Errors
+            ///
+            /// Rejects overflow after rounding at the output scale.
+            pub const fn const_mul_to<const B:i16, const OUT:i16>(
+                self, rhs: $ty<$($p,)?B>, mode: Rounding,
+            ) -> Result<$ty<$($p,)?OUT>,ConversionError> {
+                $ty::fit(super::products::product(self.mixed_term(),rhs.mixed_term()),Some(mode))
+            }
+
             /// Multiply at full width, then round directly to the output scale.
             ///
             /// # Errors
             ///
             /// Rejects overflow of the final coefficient.
-            pub const fn checked_mul_to<const B: i16, const OUT: i16>(
+            pub fn checked_mul_to<const B: i16, const OUT: i16>(
                 self,
                 rhs: $ty<$($p,)?B>,
                 mode: Rounding,
             ) -> Result<$ty<$($p,)?OUT>, ConversionError> {
-                $ty::fit(super::products::product(self.mixed_term(), rhs.mixed_term()), Some(mode))
+                $ty::fit(product(self.mixed_term(), rhs.mixed_term()), Some(mode))
             }
 
             /// Divide and round once to the output scale.

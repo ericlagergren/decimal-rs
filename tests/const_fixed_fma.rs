@@ -40,7 +40,7 @@ fn cancellation_and_mixed_products() -> Result<(), ConversionError> {
     const A: Result<N, ConversionError> = N::MAX.const_mul_add(N::MAX, N::MIN, Rounding::Down);
     assert_eq!(A, Err(ConversionError::Range));
     const M: Result<Fixed64<1>, ConversionError> =
-        Fixed64::<2>::from_raw(-125).checked_mul_to(Fixed64::<0>::from_raw(1), Rounding::HalfEven);
+        Fixed64::<2>::from_raw(-125).const_mul_to(Fixed64::<0>::from_raw(1), Rounding::HalfEven);
     assert_eq!(M?.raw(), -12);
     const W: Result<Scaled256, ConversionError> =
         Scaled128::new(i128::MIN, -2).checked_widening_mul(Scaled128::new(i128::MIN, 2));
