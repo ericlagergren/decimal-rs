@@ -1,43 +1,7 @@
 use crate::{coeff::ten, Decimal, Kind, Small, MAX_EXPONENT, MAX_PRECISION};
 use core::{cmp::Ordering, fmt, ops};
 
-/// Rounding direction for discarded nonzero digits.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Rounding {
-    /// Choose nearest, breaking ties toward an even last digit.
-    #[default]
-    HalfEven,
-    /// Choose nearest, breaking ties away from zero.
-    HalfUp,
-    /// Choose nearest, breaking ties toward zero.
-    HalfDown,
-    /// Toward zero.
-    Down,
-    /// Away from zero.
-    Up,
-    /// Toward positive infinity.
-    Ceiling,
-    /// Toward negative infinity.
-    Floor,
-    /// Away from zero if truncation leaves 0 or 5 as the last digit.
-    ZeroFiveUp,
-}
-impl Rounding {
-    pub(crate) fn increment(self, negative: bool, last: u8, half: Ordering) -> bool {
-        match self {
-            Self::HalfEven => {
-                half == Ordering::Greater || (half == Ordering::Equal && last % 2 == 1)
-            }
-            Self::HalfUp => half != Ordering::Less,
-            Self::HalfDown => half == Ordering::Greater,
-            Self::Up => true,
-            Self::Down => false,
-            Self::Floor => negative,
-            Self::Ceiling => !negative,
-            Self::ZeroFiveUp => matches!(last, 0 | 5),
-        }
-    }
-}
+pub use crate::midpoint::Rounding;
 /// Accumulated arithmetic conditions. Combine masks with `|`.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct Status(pub(crate) u16);

@@ -1,0 +1,142 @@
+//! Decisions shared by compact fixed-point operations. The same source
+//! is verified independently of the allocation-backed arithmetic.
+use core::cmp::Ordering;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+/// Compare the remainder to half without doubling a possibly full-width integer.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires r < divisor,
+    ensures
+        (result == Ordering::Less) == (2 * (r as int) < divisor as int),
+        (result == Ordering::Equal) == (2 * (r as int) == divisor as int),
+        (result == Ordering::Greater) == (2 * (r as int) > divisor as int),
+))]
+pub(crate) fn compare_half(r: u128, divisor: u128) -> Ordering {
+    let complement = divisor - r;
+    if r < complement {
+        Ordering::Less
+    } else if r == complement {
+        Ordering::Equal
+    } else {
+        Ordering::Greater
+    }
+}
+
+/// Rounding direction for discarded nonzero digits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum Rounding {
+    /// Choose nearest, breaking ties toward an even last digit.
+    #[default]
+    HalfEven,
+    /// Choose nearest, breaking ties away from zero.
+    HalfUp,
+    /// Choose nearest, breaking ties toward zero.
+    HalfDown,
+    /// Toward zero.
+    Down,
+    /// Away from zero.
+    Up,
+    /// Toward positive infinity.
+    Ceiling,
+    /// Toward negative infinity.
+    Floor,
+    /// Away from zero if truncation leaves 0 or 5 as the last digit.
+    ZeroFiveUp,
+}
+impl Rounding {
+    #[cfg_attr(verus_keep_ghost, verus_spec(inc =>
+        requires last < 10,
+        ensures inc == match self {
+            Rounding::HalfEven => half == Ordering::Greater ||
+                (half == Ordering::Equal && (last == 1 || last == 3 || last == 5 || last == 7 || last == 9)),
+            Rounding::HalfUp => half == Ordering::Greater || half == Ordering::Equal,
+            Rounding::HalfDown => half == Ordering::Greater,
+            Rounding::Up => true, Rounding::Down => false,
+            Rounding::Ceiling => !negative, Rounding::Floor => negative,
+            Rounding::ZeroFiveUp => last % 5 == 0,
+        },
+    ))]
+    pub(crate) fn increment(self, negative: bool, last: u8, half: Ordering) -> bool {
+        match self {
+            Self::HalfEven => {
+                matches!(half, Ordering::Greater)
+                    || (matches!(half, Ordering::Equal) && last % 2 == 1)
+            }
+            Self::HalfUp => !matches!(half, Ordering::Less),
+            Self::HalfDown => matches!(half, Ordering::Greater),
+            Self::Up => true,
+            Self::Down => false,
+            Self::Floor => negative,
+            Self::Ceiling => !negative,
+            Self::ZeroFiveUp => matches!(last, 0 | 5),
+        }
+    }
+}
+
+/// Return the rounded magnitude or None when the rounded integer overflows.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires r < divisor,
+    ensures ({
+        let twice = 2 * (r as int);
+        let d = divisor as int;
+        let round_up = r != 0 && match mode {
+            Rounding::HalfEven => twice > d || (twice == d && q % 2 == 1),
+            Rounding::HalfUp => twice >= d,
+            Rounding::HalfDown => twice > d,
+            Rounding::Down => false, Rounding::Up => true,
+            Rounding::Floor => negative, Rounding::Ceiling => !negative,
+            Rounding::ZeroFiveUp => q % 5 == 0,
+        };
+        let exact = (q as int) + if round_up { 1int } else { 0int };
+        match result {
+            Some(n) => n as int == exact,
+            None => exact > u128::MAX as int,
+        }
+    }),
+))]
+pub(crate) fn round_parts(
+    q: u128,
+    r: u128,
+    divisor: u128,
+    negative: bool,
+    mode: Rounding,
+) -> Option<u128> {
+    let inc = r != 0 && mode.increment(negative, (q % 10) as u8, compare_half(r, divisor));
+    if inc {
+        q.checked_add(1)
+    } else {
+        Some(q)
+    }
+}
+
+/// Division of a nonnegative magnitude with a nonzero divisor.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires b > 0,
+    ensures ({
+        let q = (a as int) / (b as int);
+        let r = (a as int) % (b as int);
+        let d = b as int;
+        let round_up = r != 0 && match mode {
+            Rounding::HalfEven => 2*r > d || (2*r == d && q % 2 == 1),
+            Rounding::HalfUp => 2*r >= d,
+            Rounding::HalfDown => 2*r > d,
+            Rounding::Down => false, Rounding::Up => true,
+            Rounding::Floor => negative, Rounding::Ceiling => !negative,
+            Rounding::ZeroFiveUp => q % 5 == 0,
+        };
+        let exact = q + if round_up { 1int } else { 0int };
+        match result {
+            Some(n) => n as int == exact,
+            None => exact > u128::MAX as int,
+        }
+    }),
+))]
+pub(crate) fn rounded_div(a: u128, b: u128, negative: bool, mode: Rounding) -> Option<u128> {
+    round_parts(a / b, a % b, b, negative, mode)
+}

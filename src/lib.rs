@@ -22,6 +22,7 @@ mod fixed;
 mod ieee;
 mod logical;
 mod math;
+mod midpoint;
 mod series;
 mod text;
 
@@ -307,3 +308,6 @@ op!(Rem, rem, RemAssign, rem_assign);
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
 mod readme {}
+
+#[cfg(kani)]
+mod proofs;

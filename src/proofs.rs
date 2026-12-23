@@ -1,0 +1,146 @@
+//! Bit-precise checks on the implementation. Run with cargo kani.
+use crate::{ConversionError as E, DotNetDecimal as Net, Fixed96, Rounding};
+use core::cmp::Ordering;
+
+#[kani::proof]
+fn fixed96_all_signed_inputs() {
+    let n: i128 = kani::any();
+    let z = Fixed96::<2>::from_raw(n);
+    // A signed 96-bit integer has 33 equal leading bits in an i128.
+    let fits = n.leading_ones() >= 33 || n.leading_zeros() >= 33;
+    match z {
+        Ok(v) => {
+            assert!(fits);
+            assert_eq!(v.raw(), n);
+        }
+        Err(e) => {
+            assert!(!fits);
+            assert!(matches!(e, E::Range));
+        }
+    }
+}
+
+#[kani::proof]
+fn net_all_bit_patterns() {
+    let words: [u32; 4] = kani::any();
+    let flags = words[3];
+    let sign = flags >= 1 << 31;
+    let scale = (flags >> 16) as u8;
+    let valid = scale <= 28 && flags == ((u32::from(sign) << 31) + (u32::from(scale) << 16));
+    let decoded = Net::from_bits(words);
+    assert_eq!(decoded.is_ok(), valid);
+    if let Ok(n) = decoded {
+        assert_eq!(n.is_sign_negative(), sign);
+        assert_eq!(n.scale(), scale);
+        let m = u128::from(words[0]) + (u128::from(words[1]) << 32) + (u128::from(words[2]) << 64);
+        assert_eq!(n.coefficient(), m);
+        assert_eq!(Net::new(sign, m, scale).unwrap().to_bits(), words);
+    }
+}
+
+#[kani::proof]
+fn increment_all_modes() {
+    let neg: bool = kani::any();
+    let last: u8 = kani::any();
+    kani::assume(last < 10);
+    let cmp: i8 = kani::any();
+    let side = cmp.cmp(&0);
+    let odd = matches!(last, 1 | 3 | 5 | 7 | 9);
+    // Preconditions of increment: a nonzero tail and its relation to half.
+    let expected = match side {
+        Ordering::Less => false,
+        Ordering::Greater => true,
+        Ordering::Equal => odd,
+    };
+    assert_eq!(Rounding::HalfEven.increment(neg, last, side), expected);
+    assert_eq!(Rounding::HalfUp.increment(neg, last, side), cmp >= 0);
+    assert_eq!(Rounding::HalfDown.increment(neg, last, side), cmp > 0);
+    assert_eq!(Rounding::Ceiling.increment(neg, last, side), !neg);
+    assert_eq!(Rounding::Floor.increment(neg, last, side), neg);
+    assert!(Rounding::Up.increment(neg, last, side));
+    assert!(!Rounding::Down.increment(neg, last, side));
+    assert_eq!(
+        Rounding::ZeroFiveUp.increment(neg, last, side),
+        last % 5 == 0
+    );
+}
+
+// Fixed64 and Fixed96 additions and differences fit inside an i128.
+// Check both directions of the contract, including rejecting every overflow.
+macro_rules! narrow_arithmetic {
+    ($proof:ident, $ty:ty, $bits:literal, $construct:expr) => {
+        #[kani::proof]
+        #[kani::unwind(3)]
+        fn $proof() {
+            let a: $ty = ($construct)();
+            let b: $ty = ($construct)();
+            let (x, y) = (i128::from(a.raw()), i128::from(b.raw()));
+            for (got, exact) in [(a.checked_add(b), x + y), (a.checked_sub(b), x - y)] {
+                let fits = (-(1i128 << ($bits - 1))..(1i128 << ($bits - 1))).contains(&exact);
+                match got {
+                    Ok(z) => {
+                        assert!(fits);
+                        assert_eq!(i128::from(z.raw()), exact)
+                    }
+                    Err(e) => {
+                        assert!(!fits);
+                        assert!(matches!(e, E::Range))
+                    }
+                }
+            }
+        }
+    };
+}
+narrow_arithmetic!(add_sub_64, crate::Fixed64<2>, 64, || {
+    crate::Fixed64::<2>::from_raw(kani::any())
+});
+narrow_arithmetic!(add_sub_96, Fixed96<2>, 96, || Fixed96::<2>::from_raw(
+    kani::any::<i128>() >> 32
+)
+.unwrap());
+
+#[kani::proof]
+fn add_sub_128() {
+    use crate::Fixed128;
+    let (x, y): (i128, i128) = kani::any();
+    let (a, b) = (Fixed128::<2>::from_raw(x), Fixed128::<2>::from_raw(y));
+    let (sum, diff) = (x.wrapping_add(y), x.wrapping_sub(y));
+    // Independent sign-bit specification of signed two's complement overflow.
+    let plus_overflow = ((x ^ sum) & (y ^ sum)) < 0;
+    let minus_overflow = ((x ^ y) & (x ^ diff)) < 0;
+    let plus = a.checked_add(b).map(Fixed128::raw);
+    let minus = a.checked_sub(b).map(Fixed128::raw);
+    assert_eq!(
+        plus,
+        if plus_overflow {
+            Err(E::Range)
+        } else {
+            Ok(sum)
+        }
+    );
+    assert_eq!(
+        minus,
+        if minus_overflow {
+            Err(E::Range)
+        } else {
+            Ok(diff)
+        }
+    );
+}
+
+#[kani::proof]
+fn signed_magnitudes() {
+    let n: u128 = kani::any();
+    let neg: bool = kani::any();
+    let z = crate::fixed::signed(n, neg);
+    let fits = if neg {
+        n <= i128::MIN.unsigned_abs()
+    } else {
+        n <= i128::MAX as u128
+    };
+    assert_eq!(z.is_ok(), fits);
+    if let Ok(m) = z {
+        assert_eq!(m.unsigned_abs(), n);
+        assert_eq!(m < 0, neg && n != 0);
+    }
+}

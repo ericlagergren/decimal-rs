@@ -139,4 +139,5 @@ cargo doc --no-deps --all-features --open
 ```
 
 The [verification guide](VERIFICATION.md) covers external vectors, reference
-comparisons and benchmark results. License is BSD-3-Clause. See [LICENSE](LICENSE).
+comparisons and benchmark results. The [proof guide](proofs/README.md) describes
+the Kani, Verus and Lean checks and their limits. License is BSD-3-Clause. See [LICENSE](LICENSE).

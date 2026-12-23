@@ -4,7 +4,7 @@
 use crate::{Coeff, Context, ConversionError as E, Decimal as D, Rounding, Small};
 use core::{cmp::Ordering, fmt, str::FromStr};
 
-fn signed(n: u128, neg: bool) -> Result<i128, E> {
+pub(crate) fn signed(n: u128, neg: bool) -> Result<i128, E> {
     if neg && n == 1 << 127 {
         return Ok(i128::MIN);
     }
@@ -16,10 +16,7 @@ fn quick(a: u128, b: u128, neg: bool, mode: Rounding) -> Result<u128, E> {
     if b == 0 {
         return Err(E::DivisionByZero);
     }
-    let q = a / b;
-    let r = a % b;
-    let inc = r != 0 && mode.increment(neg, (q % 10) as u8, r.cmp(&(b - r)));
-    q.checked_add(u128::from(inc)).ok_or(E::Range)
+    crate::midpoint::rounded_div(a, b, neg, mode).ok_or(E::Range)
 }
 fn rounded(a: Coeff, b: Coeff, neg: bool, mode: Rounding) -> Result<u128, E> {
     if b == Small(0) {

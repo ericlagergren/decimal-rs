@@ -1,0 +1,39 @@
+name: Proofs
+on:
+  workflow_dispatch:
+  push:
+    paths: ['src/**', 'proofs/**', 'Cargo.*', 'tools/prove.sh', '.github/workflows/proofs.yml']
+  pull_request:
+    paths: ['src/**', 'proofs/**', 'Cargo.*', 'tools/prove.sh', '.github/workflows/proofs.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned verifiers
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/model-checking/kani/releases/download/kani-0.69.0/kani-0.69.0-x86_64-unknown-linux-gnu.tar.gz -o kani.tgz
+          curl -fsSL --retry 3 https://github.com/verus-lang/verus/releases/download/release/0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-x86-linux.zip -o verus.zip
+          curl -fsSL --retry 3 https://github.com/leanprover/lean4/releases/download/v4.19.0/lean-4.19.0-linux.tar.zst -o lean.tar.zst
+          sha256sum -c <<'HASHES'
+          1e1085ea784c153027bc0160b37fc530efbebad31751158f2a8063684de23e35  kani.tgz
+          eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365  verus.zip
+          6fe3ce97a58f44e2b3567d455b994eacec5bfe9ae7774f2a573444480ba813fe  lean.tar.zst
+          HASHES
+          tar xzf kani.tgz
+          tar --zstd -xf lean.tar.zst
+          unzip -q verus.zip
+          beta=$(cat kani-0.69.0/rust-toolchain-version)
+          rustup toolchain install "$beta" 1.100.1 --profile minimal
+          ln -s "$(rustup run "$beta" rustc --print sysroot)" kani-0.69.0/toolchain
+          ln -s kani-driver kani-0.69.0/bin/cargo-kani
+          echo "$PWD/kani-0.69.0/bin" >> "$GITHUB_PATH"
+          echo "$PWD/verus-x86-linux" >> "$GITHUB_PATH"
+          echo "$PWD/lean-4.19.0-linux/bin" >> "$GITHUB_PATH"
+      - run: tools/prove.sh
+        env:
+          RUSTUP_TOOLCHAIN: 1.100.1
