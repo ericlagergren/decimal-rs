@@ -86,6 +86,38 @@ impl Work {
     }
 }
 
+impl Work {
+    /// Evaluate an inverse function of a finite operand in its domain, or
+    /// the arctangent of an infinity.
+    pub(super) fn arc(&self, x: &Decimal, kind: Trig) -> BigInt {
+        let pi = self.pi();
+        let half = &pi / 2u8;
+        let mut angle = if kind == Trig::Atan {
+            if x.is_infinite() || x.adjusted() > self.places as i64 {
+                half.clone()
+            } else {
+                self.atan_pos(self.fixed(&x.abs()), &pi)
+            }
+        } else {
+            let t = self.fixed(&x.abs());
+            let b = self.sqrt(&(&self.unit - self.mul(&t, &t)));
+            if b == BigInt::ZERO {
+                half.clone()
+            } else {
+                self.atan_pos(self.div(&t, &b), &pi)
+            }
+        };
+        if x.neg {
+            angle = -angle;
+        }
+        if kind == Trig::Acos {
+            half - angle
+        } else {
+            angle
+        }
+    }
+}
+
 /// A large radian argument reduced once for all three functions.
 pub(crate) struct Reduced {
     /// Fixed-point scale independent of the argument's exponent.
@@ -97,9 +129,14 @@ pub(crate) struct Reduced {
 }
 
 impl Reduced {
+    /// Fractional digits of the workspace for a target precision.
+    pub(super) fn places(precision: usize) -> Option<usize> {
+        Some(precision.checked_add(160)?.max(256))
+    }
+
     /// Preserve ample relative precision even after cancellation near an axis.
     pub(crate) fn new(neg: bool, coeff: &BigUint, exp: i64, precision: usize) -> Option<Self> {
-        let places = precision.checked_add(160)?.max(256);
+        let places = Self::places(precision)?;
         let (q, offset) = super::phase::reduce(coeff, exp, places)?;
         let work = Work::new(places);
         let r = offset * work.pi() / (&work.unit * 2u8);
@@ -145,30 +182,19 @@ impl Reduced {
     /// Round both endpoints with fresh flags. Reject any uncertainty in
     /// sign, last digit, quantum or status. Never leak speculative flags.
     pub(crate) fn round(&self, ctx: &mut Context, op: Component) -> Decimal {
-        let Some((lo, hi)) = self.bounds(op) else {
-            return ctx.limit();
-        };
-        let mut a = *ctx;
-        a.clear_status();
-        let mut b = a;
-        let lo = a.approximate(self.work.decimal(lo), false);
-        let hi = b.approximate(self.work.decimal(hi), false);
-        if lo.neg != hi.neg
-            || lo.kind != hi.kind
-            || lo.exp != hi.exp
-            || lo.coeff != hi.coeff
-            || a.flags != b.flags
-        {
-            return ctx.limit();
-        }
-        ctx.flags |= a.flags;
-        lo
+        self.decide(ctx, op).unwrap_or_else(|| ctx.limit())
+    }
+
+    /// As `round`, leaving the context untouched on any uncertainty.
+    pub(super) fn decide(&self, ctx: &mut Context, op: Component) -> Option<Decimal> {
+        let (lo, hi) = self.bounds(op)?;
+        ctx.enclosed(self.work.decimal(lo), self.work.decimal(hi), false)
     }
 }
 
 /// Dispatch shared argument checks and reduction by function.
 #[derive(Copy, Clone, Debug, PartialEq)]
-enum Trig {
+pub(super) enum Trig {
     /// Sine.
     Sin,
     /// Cosine.
@@ -306,6 +332,9 @@ impl Context {
             );
             return self.add(&base, &eps);
         }
+        if let Some(z) = self.long_trig(x, kind) {
+            return z;
+        }
         let extra = match kind {
             Trig::Sin | Trig::Cos | Trig::Tan => {
                 adj.unsigned_abs().saturating_add(x.precision() as u64)
@@ -338,33 +367,7 @@ impl Context {
                     w.div(&s, &c)
                 }
             }
-            Trig::Asin | Trig::Acos | Trig::Atan => {
-                let pi = w.pi();
-                let half = &pi / 2u8;
-                let mut angle = if kind == Trig::Atan {
-                    if x.is_infinite() || adj > w.places as i64 {
-                        half.clone()
-                    } else {
-                        w.atan_pos(w.fixed(&x.abs()), &pi)
-                    }
-                } else {
-                    let t = w.fixed(&x.abs());
-                    let b = w.sqrt(&(&w.unit - w.mul(&t, &t)));
-                    if b == BigInt::ZERO {
-                        half.clone()
-                    } else {
-                        w.atan_pos(w.div(&t, &b), &pi)
-                    }
-                };
-                if x.neg {
-                    angle = -angle;
-                }
-                if kind == Trig::Acos {
-                    half - angle
-                } else {
-                    angle
-                }
-            }
+            Trig::Asin | Trig::Acos | Trig::Atan => w.arc(x, kind),
         };
         self.approximate(w.decimal(v), false)
     }

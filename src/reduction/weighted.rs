@@ -296,7 +296,8 @@ impl Context {
             ))?;
         }
         let divisor = d.finish(self.rounding);
-        ratio(self, n.finish(self.rounding), divisor)
+        let sum = self.dividend(n, &divisor);
+        ratio(self, sum, divisor)
     }
 }
 

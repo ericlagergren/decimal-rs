@@ -20,7 +20,7 @@ jobs:
         env:
           TABLES: ${{ matrix.tables }}
         run: |
-          for features in "" alloc std serde alloc,std alloc,serde std,serde alloc,std,serde; do
+          for features in "" alloc std serde alloc,serde std,serde; do
             if [[ -n "$TABLES" ]]; then
               features="${features:+$features,}$TABLES"
             fi
@@ -76,20 +76,20 @@ jobs:
           if git grep -nE '::[[:space:]]*\*' -- '*.rs' 'README.md' 'SUPPORT.md'; then
             exit 1
           fi
-      - name: Require explicit opt-in to alloc and std
+      - name: Check core, alloc and std feature boundaries
         run: |
-          for optional in alloc std; do
-            if [[ "$optional" == alloc ]]; then
-              others=std,serde,num-traits,large-dpd-tables
-            else
-              others=alloc,serde,num-traits,large-dpd-tables
-            fi
-            active=$(cargo tree --locked -p decimal --features "$others" --depth 0 --format '{f}')
-            if [[ ",$active," == *",$optional,"* ]]; then
-              echo "Enabling $others unexpectedly enabled $optional"
-              exit 1
-            fi
+          active_features() {
+            cargo tree --locked -p decimal --features "$1" --depth 0 --format '{f}'
+          }
+          other=serde,num-traits,large-dpd-tables
+          for features in "" "$other"; do
+            active=$(active_features "$features")
+            [[ ",$active," != *,alloc,* && ",$active," != *,std,* ]]
           done
+          active=$(active_features "alloc,$other")
+          [[ ",$active," == *,alloc,* && ",$active," != *,std,* ]]
+          active=$(active_features std)
+          [[ ",$active," == *,std,* && ",$active," == *,alloc,* ]]
       - name: Deny lint warnings across all feature combinations and standalone clients
         run: tools/lint.sh
       - name: Link the default build without std or an allocator

@@ -57,18 +57,36 @@ const fn mul(x: u128, y: u128) -> u128 {
 /// Maximum turn distance for the small-angle approximation in near_axis.
 const AXIS_LIMIT: u128 = 1 << 86;
 
+/// Stop the fast path if the rounding interval is ambiguous.
+macro_rules! known {
+    ($v:expr) => {
+        match $v {
+            Some(v) => v,
+            None => return None,
+        }
+    };
+}
+
 /// Fractional turns modulo one, keeping the high 128 bits of the
 /// 192-bit fraction after multiplication. Error <2 units at bit 128
 /// since the coefficient is below 10^16. Round to the nearest quadrant.
 #[inline]
-fn reduce(x: Decoded) -> Option<(u8, bool, u128)> {
-    let &[a, b, c] = PHASE.get((x.exp - FIRST) as usize)?;
+const fn reduce(x: Decoded) -> Option<(u8, bool, u128)> {
+    let i = (x.exp - FIRST) as usize;
+    if i >= PHASE.len() {
+        return None;
+    }
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "checked against the phase table length"
+    )]
+    let [a, b, c] = PHASE[i];
     let k = x.coeff;
-    let phase = ((u128::from(a) << 64) | u128::from(b))
+    let phase = (((a as u128) << 64) | (b as u128))
         .wrapping_mul(k)
-        .wrapping_add((u128::from(c) * k) >> 64);
+        .wrapping_add(((c as u128) * k) >> 64);
     let q = (phase.wrapping_add(1 << 125) >> 126) as u8;
-    let r = phase.wrapping_sub(u128::from(q) << 126) as i128;
+    let r = phase.wrapping_sub((q as u128) << 126) as i128;
     Some((q, r < 0, r.unsigned_abs()))
 }
 
@@ -87,13 +105,13 @@ const fn radians(phase: u128) -> u128 {
 /// and radians() costs less than 4 more. This fits rounded()'s budget
 /// of 64, also when the small tangent is the denominator of a cotangent.
 #[inline]
-fn near_axis(neg: bool, phase: u128, p: usize, reciprocal: bool) -> Option<Decoded> {
+const fn near_axis(neg: bool, phase: u128, p: usize, reciprocal: bool) -> Option<Decoded> {
     const SHIFT: i64 = 11;
     let a = radians(phase * 10u128.pow(SHIFT as u32));
     let mut z = if reciprocal {
-        rounded(neg, ONE, a, p)?
+        known!(rounded(neg, ONE, a, p))
     } else {
-        rounded(neg, a, ONE, p)?
+        known!(rounded(neg, a, ONE, p))
     };
     // The 2^30 minimum in rounded() keeps the unscaled magnitude
     // above 10^-28 (or its reciprocal below 10^28) in either format.
@@ -204,13 +222,13 @@ const fn rounded(neg: bool, mut v: u128, mut w: u128, p: usize) -> Option<Decode
 /// Small arguments have a known rounding before range reduction.
 /// Keep the existing quantum for the very smallest inputs.
 #[inline]
-fn small(x: Decoded, p: usize) -> Option<(Decoded, Decoded)> {
-    let order = i64::from(x.coeff.ilog10());
+const fn small(x: Decoded, p: usize) -> Option<(Decoded, Decoded)> {
+    let order = x.coeff.ilog10() as i64;
     let adj = x.exp + order;
     if adj < -45 {
         return Some((x, Decoded::finite(false, 1, 0)));
     }
-    if !(-40..-9).contains(&adj) {
+    if adj < -40 || adj >= -9 {
         // The wide workspace can affect the quantum at -45..-41.
         return None;
     }
@@ -224,8 +242,8 @@ fn small(x: Decoded, p: usize) -> Option<(Decoded, Decoded)> {
 /// Return the sine and cosine signs, whether to exchange the two
 /// components and distance to the nearest axis in units of 2^-128 turns.
 #[inline]
-fn octant(x: Decoded) -> Option<(bool, bool, bool, u128)> {
-    let (q, negative, phase) = reduce(x)?;
+const fn octant(x: Decoded) -> Option<(bool, bool, bool, u128)> {
+    let (q, negative, phase) = known!(reduce(x));
     let swap = q & 1 != 0;
     let sn = x.neg ^ (q >= 2) ^ (!swap && negative);
     let cn = (q == 1 || q == 2) ^ (swap && negative);
@@ -235,16 +253,16 @@ fn octant(x: Decoded) -> Option<(bool, bool, bool, u128)> {
 /// Shared by the BID and DPD encoders. Only evaluate the requested
 /// component unless the quotient needs both.
 #[inline]
-pub(crate) fn try_trig(op: Trig, x: Decoded, p: usize) -> Option<Decoded> {
-    if x.kind != Kind::Finite || x.coeff == 0 {
+pub(crate) const fn try_trig(op: Trig, x: Decoded, p: usize) -> Option<Decoded> {
+    if !matches!(x.kind, Kind::Finite) || x.coeff == 0 {
         return None;
     }
     if x.exp < -9
         && let Some((s, c)) = small(x, p)
     {
-        return Some(if op == Trig::Cos { c } else { s });
+        return Some(if matches!(op, Trig::Cos) { c } else { s });
     }
-    let (sn, cn, swap, phase) = octant(x)?;
+    let (sn, cn, swap, phase) = known!(octant(x));
     if phase <= AXIS_LIMIT {
         return match op {
             Trig::Sin if swap => Some(unit(sn, p)),
@@ -270,8 +288,8 @@ pub(crate) fn try_trig(op: Trig, x: Decoded, p: usize) -> Option<Decoded> {
 
 /// One range reduction and one square for both components.
 #[inline]
-pub(crate) fn try_sin_cos(x: Decoded, p: usize) -> Option<(Decoded, Decoded)> {
-    if x.kind != Kind::Finite || x.coeff == 0 {
+pub(crate) const fn try_sin_cos(x: Decoded, p: usize) -> Option<(Decoded, Decoded)> {
+    if !matches!(x.kind, Kind::Finite) || x.coeff == 0 {
         return None;
     }
     if x.exp < -9
@@ -279,18 +297,18 @@ pub(crate) fn try_sin_cos(x: Decoded, p: usize) -> Option<(Decoded, Decoded)> {
     {
         return Some(pair);
     }
-    let (sn, cn, swap, phase) = octant(x)?;
+    let (sn, cn, swap, phase) = known!(octant(x));
     if phase <= AXIS_LIMIT {
         return if swap {
-            Some((unit(sn, p), near_axis(cn, phase, p, false)?))
+            Some((unit(sn, p), known!(near_axis(cn, phase, p, false))))
         } else {
-            Some((near_axis(sn, phase, p, false)?, unit(cn, p)))
+            Some((known!(near_axis(sn, phase, p, false)), unit(cn, p)))
         };
     }
     let a = radians(phase);
     let square = mul(a, a);
-    let s = rounded(sn, component(a, square, !swap), ONE, p)?;
-    let c = rounded(cn, component(a, square, swap), ONE, p)?;
+    let s = known!(rounded(sn, component(a, square, !swap), ONE, p));
+    let c = known!(rounded(cn, component(a, square, swap), ONE, p));
     Some((s, c))
 }
 
@@ -323,7 +341,7 @@ mod tests {
                         (Trig::Cos, c),
                         (Trig::Tan, a.try_tan().unwrap()),
                     ] {
-                        let Output::Finite(wide) = elementary::trig::<false>(op, x.into()) else {
+                        let Output::Finite(wide) = elementary::trig(op, x.into()) else {
                             panic!("expected a finite reference result");
                         };
                         let expected = <$bid>::rounded(wide);
@@ -369,8 +387,7 @@ mod tests {
                     (Trig::Cos, a.try_cos().unwrap()),
                     (Trig::Tan, a.try_tan().unwrap()),
                 ] {
-                    let Output::Finite(wide) = elementary::trig::<false>(op, a.fields().into())
-                    else {
+                    let Output::Finite(wide) = elementary::trig(op, a.fields().into()) else {
                         panic!("expected a finite result");
                     };
                     assert_eq!(value.to_bits(), d64::rounded(wide).to_bits(), "{op:?}({a})");

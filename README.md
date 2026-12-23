@@ -57,9 +57,9 @@ include the inline sizes for builds without an allocator.
 decimal = { git = "https://github.com/ericlagergren/decimal-rs" }
 ```
 
-The features are independent. Add `features = ["alloc"]` to use the examples
-that mention `Decimal` or `Context`. Use `serde` for string serialization
-of any numeric type. Enable `std` to use the standard library. The optional
+Enable `alloc` to use `Decimal` and `Context` in a `no_std` build with an
+allocator. Enable `std` for the standard library and everything in `alloc`.
+Use `serde` for string serialization of any numeric type. The optional
 `num-traits` feature supplies floating identities and fused multiply-add,
 plus bounds for each fixed-width format.
 Cargo combines features across dependencies. Check `cargo tree -e features`
@@ -254,6 +254,35 @@ use a workspace with 128 fractional digits and a separate decimal exponent.
 Guard digits do not guarantee correct rounding for transcendental functions.
 `Dpd<T>` compares raw bits. Use `.numeric()` for arithmetic in DPD.
 
+Concrete bounded types support `try_pow`, `try_powi` and `try_log` in constant
+expressions, including their directed variants. All bounded types also support
+`try_exp`, `try_exp2`, `try_exp_m1`, `try_ln`, `try_ln_1p`, `try_log2` and
+`try_log10`, the six hyperbolic functions, and inverse trig. IEEE methods
+such as `exp_round` and `asin_round` keep their interval checks and status
+flags. The two-argument `atan2` and `try_atan2` accept the same type in
+constant expressions. Mixed-encoding `atan2_round` uses a runtime trait.
+The half-turn methods `try_sin_pi` and `try_cos_pi` are const on all bounded
+formats. The same holds for `try_sin`, `try_cos`, `try_tan`, `try_sin_cos`
+and their IEEE and directed counterparts in the default build. With `alloc`
+enabled, `Bid256`, `Dpd256`, `Scaled96`, `Scaled128` and `Scaled256` use
+runtime radian methods to preserve adaptive reduction for large exponents.
+Cargo feature unification can enable this path through another dependency.
+
+`try_erf`, `try_erfc` and `try_gamma` also support constant evaluation on
+all bounded types. The complementary error function uses up to 512
+continued-fraction levels. Large constant tables can be expensive to compile.
+Trait calls and arbitrary-precision operations run at runtime.
+
+```rust
+use decimal::{ConversionError, Fixed64, Rounding};
+
+type F = Fixed64<4>;
+const TWO: F = F::from_raw(20_000);
+const LN2: Result<F, ConversionError> = TWO.try_ln_round(Rounding::Ceiling);
+assert_eq!(LN2?.raw(), 6_932);
+# Ok::<(), ConversionError>(())
+```
+
 ## Rational approximations
 
 Recover a short ratio from a measured decimal, for example when choosing
@@ -403,9 +432,21 @@ decNumber math restrictions. Large precisions can exhaust memory. Transcendental
 use a separate integer workspace capped at 100,000 decimal places including
 guard digits and argument reduction. Exceeding that workspace raises
 `INSUFFICIENT_STORAGE`. Set narrower application limits for untrusted inputs.
+
+The work of a rounded operation follows its precision and the digits supplied,
+not the distance between exponents. An exact result has to hold every digit in
+between. The operator `+` turns `1e9999990 + 1` into ten million digits, so
+bound the exponents of untrusted operands or use a `Context`. A weighted mean
+still expands the exact sum of its weights.
+
 The guard-digit algorithms for exponentials, logarithms, powers and trig have
 no general proof of correct rounding. Supply a term limit for continued fractions
 whose convergence is uncertain.
+
+`Context` implements every operation of the [General Decimal Arithmetic
+specification](SUPPORT.md#general-decimal-arithmetic), as does
+`InterchangeContext` for the IEEE words with a few listed exceptions. The
+fixed-point types, including `DotNetDecimal`, are outside that specification.
 
 The default operations use extended arithmetic. For the older simplified
 dialect use `Context::parse_simplified` and `Context::simplified`. For example,

@@ -81,8 +81,9 @@ num-traits = ["dep:num-traits"]
 # Serialize decimal values as strings.
 serde = ["dep:serde"]
 
-# Forward std only to dependencies already enabled by other features.
+# Standard-library builds include the allocation-backed API.
 std = [
+	"alloc",
 	"num-bigint?/std",
 	"num-integer?/std",
 	"num-traits?/std",
@@ -200,6 +201,22 @@ required-features = ["alloc"]
 name = "differential"
 required-features = ["alloc"]
 
+[[test]]
+name = "gda_model"
+required-features = ["alloc"]
+
+[[test]]
+name = "gda_native"
+required-features = ["alloc"]
+
+[[test]]
+name = "gda_spec"
+required-features = ["alloc"]
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+
+[[bench]]
+name = "elementary"
+harness = false
