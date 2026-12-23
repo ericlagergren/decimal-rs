@@ -7,7 +7,7 @@ use alloc::borrow::Cow;
 use crate::{Context, Decimal};
 use crate::{
     ConversionError, Decimal32, Decimal64, Decimal128, DotNetDecimal, Dpd32, Dpd64, Dpd128,
-    Fixed32, Fixed64, Fixed96, Fixed128, Kind, Rounding,
+    Fixed32, Fixed64, Fixed96, Fixed128, Kind, Rounding, Scaled96,
     bounded::Value,
     elementary::{self, Output},
     interchange::Decoded,
@@ -352,6 +352,7 @@ macro_rules! interchange {
             /// Round a bounded result or preserve the diagnostic payload.
             fn finish_math(z: Output) -> Result<Self, ConversionError> {
                 match z {
+                    Output::Range => Err(ConversionError::Range),
                     Output::Finite(v) => Ok(Self::rounded(v)),
                     Output::Special(s) => Self::exact(s),
                 }
@@ -429,6 +430,7 @@ macro_rules! fixed {
             /// Apply the destination scale once and reject special values.
             fn finish_math(z: Output) -> Result<Self, ConversionError> {
                 match z {
+                    Output::Range => Err(ConversionError::Range),
                     Output::Finite(v) => Self::fit(v, Some(Rounding::HalfEven)),
                     Output::Special(_) => Err(ConversionError::NonFinite),
                 }
@@ -496,4 +498,5 @@ fixed!(Fixed32<S>, Self::checked_neg, Rounding::HalfEven);
 fixed!(Fixed64<S>, Self::checked_neg, Rounding::HalfEven);
 fixed!(Fixed96<S>, Self::checked_neg, Rounding::HalfEven);
 fixed!(Fixed128<S>, Self::checked_neg, Rounding::HalfEven);
+fixed!(Scaled96, Self::checked_neg, Rounding::HalfEven);
 fixed!(DotNetDecimal, |v: Self| Ok(-v));

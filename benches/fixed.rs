@@ -3,7 +3,8 @@
 use std::{hint::black_box, time::Instant};
 
 use decimal::{
-    DecimalMath, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Rounding, d32, d64, d128,
+    DecimalMath, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Rounding, Scaled96, d32, d64,
+    d128,
 };
 
 fn measure<T: core::fmt::Debug>(name: &str, mut f: impl FnMut() -> T) {
@@ -51,6 +52,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let b = DotNetDecimal::new(false, 1, 28)?;
     measure("DotNetDecimal add", || {
         black_box(a).checked_add(black_box(b))
+    });
+    let a = "123.450".parse::<Scaled96>()?;
+    let b = "3.25".parse::<Scaled96>()?;
+    measure("Scaled96 add", || black_box(a).try_add(&black_box(b)));
+    measure("Scaled96 mul", || black_box(a).try_mul(&black_box(b)));
+    measure("Scaled96 div", || black_box(a).try_div(&black_box(b)));
+    measure("Scaled96 fma", || {
+        black_box(a).try_mul_add(&black_box(b), &black_box(a))
     });
     let x = Fixed32::<2>::from_raw(12345);
     let y = Fixed32::<2>::from_raw(250);
