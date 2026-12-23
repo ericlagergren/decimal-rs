@@ -20,4 +20,12 @@ theorem cancellation (m : Int) (h : 0 < m) :
     m < m * 2 ∧ m * 2 + (-m - 1) = m - 1 := by
   omega
 
+-- Bound the sum of absolute products on the i128 fast path for
+-- precisions through 19 digits and nonnegative scales through 18.
+theorem small (a b c d : Nat) (ha : a ≤ 10^19) (hb : b ≤ 10^19)
+    (hc : c ≤ 10^19) (hd : d ≤ 10^18) :
+    a*b + c*d < 2^127 := by
+  have h := Nat.add_le_add (Nat.mul_le_mul ha hb) (Nat.mul_le_mul hc hd)
+  exact Nat.lt_of_le_of_lt h (by decide)
+
 end Decimal.FixedFma

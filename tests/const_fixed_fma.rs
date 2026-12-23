@@ -47,3 +47,49 @@ fn cancellation_and_mixed_products() -> Result<(), ConversionError> {
     assert_eq!(W?.raw(), [0, 0, 0, 1 << 62]);
     Ok(())
 }
+
+#[test]
+fn numeric_fast_path_against_full_width() -> Result<(), ConversionError> {
+    macro_rules! check {
+        ($p:literal, $s:expr) => {{
+            type T = Numeric<$p, $s>;
+            const END: Result<T, ConversionError> =
+                T::MAX.const_mul_add(T::MAX, T::MAX, Rounding::Up);
+            assert_eq!(END, Err(ConversionError::Range));
+            for r in [
+                Rounding::HalfEven,
+                Rounding::HalfDown,
+                Rounding::HalfUp,
+                Rounding::Down,
+                Rounding::Up,
+                Rounding::Floor,
+                Rounding::Ceiling,
+                Rounding::ZeroFiveUp,
+            ] {
+                let unit = T::from_i128(1)?;
+                let half = T::from_i128(10i128.pow($s) / 2)?;
+                for (a, b, c) in [
+                    (T::MAX, T::MIN, T::MIN),
+                    (unit, half, unit),
+                    (T::MIN, half, T::MAX),
+                    (T::MAX, half, T::MIN),
+                    (T::MAX, T::MAX, T::MIN),
+                    (unit, unit, T::MIN),
+                ] {
+                    let reference = a
+                        .into_fixed()
+                        .checked_mul_add(b.into_fixed(), c.into_fixed(), r)
+                        .and_then(|z| T::from_raw(z.raw()));
+                    assert_eq!(a.const_mul_add(b, c, r), reference);
+                    assert_eq!(a.checked_mul_add(b, c, r), reference);
+                }
+            }
+        }};
+    }
+    check!(19, 0);
+    check!(19, 2);
+    check!(19, 18);
+    check!(19, 19);
+    check!(20, 18);
+    Ok(())
+}

@@ -311,6 +311,25 @@ where
         }
         Self::checked(self.into_fixed().checked_mul(b.into_fixed(), mode)?)
     }
+    /// The aligned numerator always fits in a signed native intermediate.
+    pub(super) const SMALL_FMA: bool = P <= 19 && S >= 0 && S <= 18;
+    /// At most 10^38 + 10^37 in magnitude, strictly below i128::MAX.
+    /// Check precision after cancellation and rounding, never on either term.
+    #[inline]
+    pub(super) const fn small_fma(
+        self,
+        b: Self,
+        c: Self,
+        mode: Rounding,
+    ) -> Result<Self, ConversionError> {
+        let d = 10i128.pow(S as u32);
+        let n = self.compact() * b.compact() + c.compact() * d;
+        let Some(m) = crate::midpoint::rounded_div(n.unsigned_abs(), d as u128, n < 0, mode) else {
+            return Err(ConversionError::Range);
+        };
+        // Division by a positive integer cannot increase the input magnitude.
+        Self::from_i128(if n < 0 { -(m as i128) } else { m as i128 })
+    }
     /// Apply the precision check only to the final fused result.
     ///
     /// # Errors
@@ -322,6 +341,9 @@ where
         c: Self,
         mode: Rounding,
     ) -> Result<Self, ConversionError> {
+        if Self::SMALL_FMA {
+            return self.small_fma(b, c, mode);
+        }
         if P <= 38 {
             let z = self
                 .fixed128()

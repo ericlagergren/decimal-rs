@@ -144,6 +144,9 @@ where
         c: Self,
         mode: Rounding,
     ) -> Result<Self, ConversionError> {
+        if Self::SMALL_FMA {
+            return self.small_fma(b, c, mode);
+        }
         if P <= 38 {
             return match self
                 .fixed128()
