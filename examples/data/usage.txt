@@ -1,0 +1,11 @@
+# One customer's vCPU-hours for one billing month.
+# event_id       project       vcpu_hours
+meter-0417       search         996.125
+meter-0420       reports        148.325
+meter-0418       ingest         311.450
+meter-0421       search          38.610
+meter-0422       staging          2.000
+# The collector retried after a timeout.
+meter-0418       ingest         311.45
+meter-0423       reports         19.675
+meter-0424       sandbox          2.000
