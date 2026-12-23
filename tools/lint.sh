@@ -21,7 +21,7 @@ lint --workspace --all-features --all-targets
 
 # The comparison package enables alloc through feature unification.
 # Build the library separately to check each combination on its own.
-for features in "" alloc std serde alloc,std alloc,serde std,serde alloc,std,serde; do
+for features in "" alloc std serde alloc,serde std,serde; do
   for tables in "" large-dpd-tables; do
     flags="$features"
     if [[ -n "$tables" ]]; then

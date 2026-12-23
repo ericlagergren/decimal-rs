@@ -1,7 +1,10 @@
 //! Series for small distances. These retain relative precision where
 //! an absolute error in the 128-place workspace would cancel digits.
 
-use super::Int;
+use super::{
+    Int,
+    arith::{extend, narrow, product, quotient, word},
+};
 use crate::bounded::Wide;
 
 /// Fractional digits of the fine scale. A product of two values below
@@ -17,30 +20,38 @@ pub(crate) const EXTRA: i64 = PLACES - super::PLACES;
 pub(crate) const ERROR: u64 = 64;
 
 /// Unit of the fine scale.
-pub(crate) fn one() -> Int {
+pub(crate) const fn one() -> Int {
     super::ten(PLACES)
 }
 
 /// Convert to the fine scale, truncating a tail below 10^-150.
-pub(crate) fn fixed(m: Wide, e: i64) -> Int {
-    super::scaled(Int::from(m), e + EXTRA)
+pub(crate) const fn fixed(m: Wide, e: i64) -> Int {
+    super::scaled(extend(m), e + EXTRA)
 }
 
 /// Exact significand of a nonzero coefficient, in [1, 10).
-pub(crate) fn significand(m: Wide) -> Int {
+pub(crate) const fn significand(m: Wide) -> Int {
     fixed(m, 1 - crate::bounded::digits(m))
 }
 
 /// Distance of m * 10^e from one, if it is nonzero and below 10^-16.
 /// The coefficient keeps the exponent. The flag marks a value below one.
-pub(crate) fn near_one(m: Wide, e: i64) -> Option<(bool, Wide)> {
-    if !(-80..0).contains(&e) {
+pub(crate) const fn near_one(m: Wide, e: i64) -> Option<(bool, Wide)> {
+    if e < -80 || e >= 0 {
         return None;
     }
-    let unit = crate::bounded::ten((-e) as usize);
-    let below = m < unit;
-    let d = if below { unit - m } else { m - unit };
-    (!d.is_zero() && crate::bounded::digits(d) + e <= -16).then_some((below, d))
+    let unit = narrow(super::ten(-e));
+    let below = crate::bounded::greater(unit, m);
+    let d = if below {
+        unit.wrapping_sub(m)
+    } else {
+        m.wrapping_sub(unit)
+    };
+    if !d.const_is_zero() && crate::bounded::digits(d) + e <= -16 {
+        Some((below, d))
+    } else {
+        None
+    }
 }
 
 /// Even power series in the argument, normalized to a leading one.
@@ -107,65 +118,69 @@ impl Even {
     }
 
     /// Evaluate at a square given on the fine scale.
-    pub(crate) fn at(self, square: Int) -> Int {
-        let (terms, alternating) = self.terms();
+    pub(crate) const fn at(self, square: Int) -> Int {
+        let (mut terms, alternating) = self.terms();
         let unit = one();
         let (mut power, mut up, mut down) = (unit, unit, Int::ZERO);
         let mut minus = alternating;
-        for &(n, d) in terms {
-            power = power * square / unit;
-            if power.is_zero() {
+        while let [(n, d), rest @ ..] = terms {
+            let (n, d) = (*n, *d);
+            terms = rest;
+            power = quotient(product(power, square), unit);
+            if power.const_is_zero() {
                 break;
             }
-            let term = power * Int::from(n) / Int::from(d);
+            let term = quotient(product(power, word(n as u64)), word(d as u64));
             if minus {
-                down += term;
+                down = down.wrapping_add(term);
             } else {
-                up += term;
+                up = up.wrapping_add(term);
             }
             minus ^= alternating;
         }
         // The first omitted term has the sign of the whole tail.
-        up - down - Int::from(minus)
+        up.wrapping_sub(down).wrapping_sub(word(minus as u64))
     }
 }
 
 /// (exp(x)-1)/x or ln(1+x)/x for |x| below 10^-16 on the fine scale.
-pub(crate) fn growth(x: Int, neg: bool, log: bool) -> Int {
+pub(crate) const fn growth(x: Int, neg: bool, log: bool) -> Int {
     let unit = one();
     let (mut power, mut up, mut down) = (unit, unit, Int::ZERO);
     let mut minus = false;
-    for k in 2u32.. {
-        power = power * x / unit;
+    let mut k = 1;
+    loop {
+        k += 1;
+        power = quotient(product(power, x), unit);
         if !log {
-            power /= Int::from(k);
+            power = quotient(power, word(k));
         }
         minus ^= log != neg;
-        if power.is_zero() {
+        if power.const_is_zero() {
             break;
         }
-        let term = if log { power / Int::from(k) } else { power };
+        let term = if log { quotient(power, word(k)) } else { power };
         if minus {
-            down += term;
+            down = down.wrapping_add(term);
         } else {
-            up += term;
+            up = up.wrapping_add(term);
         }
     }
-    up - down - Int::from(minus)
+    up.wrapping_sub(down).wrapping_sub(word(minus as u64))
 }
 
 /// Multiply a fine value by a factor and restore the scale.
-pub(crate) fn mul(x: Int, factor: Int) -> Int {
-    x * factor / one()
+pub(crate) const fn mul(x: Int, factor: Int) -> Int {
+    quotient(product(x, factor), one())
 }
 
 /// Square of a * 10^e on the fine scale, for a on the regular scale.
-pub(crate) fn square(a: Int, e: i64) -> Int {
+pub(crate) const fn square(a: Int, e: i64) -> Int {
     let shift = 2 * (super::PLACES - e) - PLACES;
     if shift > 300 {
         Int::ZERO
     } else {
-        a * a / super::ten(shift)
+        quotient(product(a, a), super::ten(shift))
     }
 }
 
