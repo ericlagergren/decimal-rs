@@ -51,6 +51,8 @@ mod number;
 mod operators;
 #[cfg(feature = "serde")]
 mod serialization;
+#[cfg(feature = "serde")]
+pub use serialization::deserialize_exact;
 #[cfg(feature = "alloc")]
 mod series;
 #[cfg(feature = "alloc")]

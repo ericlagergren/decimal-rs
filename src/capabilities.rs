@@ -141,6 +141,24 @@ pub trait DecimalInterchange: DecimalFloat + DecimalArithmetic + Copy {
     fn from_bits(bits: Self::Bits) -> Self;
     /// Return the original native word.
     fn to_bits(self) -> Self::Bits;
+    /// Parse with an explicit rounding mode and observable flags.
+    ///
+    /// # Errors
+    ///
+    /// Rejects malformed input and unsupported exponents or payloads.
+    fn parse_round(s: &str, mode: Rounding) -> Result<(Self, Status), crate::ParseError>;
+    /// Parse an exact numerical value.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid input, overflow and inexact values.
+    fn parse_exact(s: &str) -> Result<Self, ConversionError>;
+    /// Parse while preserving both value and exponent.
+    ///
+    /// # Errors
+    ///
+    /// Also rejects exact adjustments to the exponent.
+    fn parse_quantum(s: &str) -> Result<Self, ConversionError>;
     /// Addition with rounding and flags.
     fn add_round(self, b: Self, mode: Rounding) -> (Self, Status);
     /// Subtraction with rounding and flags.
@@ -292,6 +310,15 @@ macro_rules! floating {
                 self.to_bits()
             }
 
+            fn parse_round(s: &str, mode: Rounding) -> Result<(Self, Status), crate::ParseError> {
+                Self::parse_round(s, mode)
+            }
+            fn parse_exact(s: &str) -> Result<Self, ConversionError> {
+                Self::parse_exact(s)
+            }
+            fn parse_quantum(s: &str) -> Result<Self, ConversionError> {
+                Self::parse_quantum(s)
+            }
             fn add_round(self, b: Self, mode: Rounding) -> (Self, Status) {
                 self.add_round(b, mode)
             }

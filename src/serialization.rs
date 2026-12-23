@@ -63,3 +63,30 @@ decimal_string!(DotNetDecimal);
 use crate::Decimal;
 #[cfg(feature = "alloc")]
 decimal_string!(Decimal);
+
+/// Use `#[serde(deserialize_with = "decimal::deserialize_exact")]` on
+/// a BID or DPD field to reject loss of numerical precision. The default
+/// string deserializer continues to round to nearest, ties to even.
+///
+/// # Errors
+///
+/// Rejects malformed strings, overflow and inexact results.
+pub fn deserialize_exact<'de, D: Deserializer<'de>, T: crate::DecimalInterchange>(
+    d: D,
+) -> Result<T, D::Error> {
+    /// Borrow the input from the deserializer for the duration of parsing.
+    struct Exact<T>(PhantomData<T>);
+
+    impl<'de, T: crate::DecimalInterchange> de::Visitor<'de> for Exact<T> {
+        type Value = T;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("an exactly representable decimal string")
+        }
+
+        fn visit_str<E: de::Error>(self, s: &str) -> Result<T, E> {
+            T::parse_exact(s).map_err(E::custom)
+        }
+    }
+    d.deserialize_str(Exact(PhantomData))
+}

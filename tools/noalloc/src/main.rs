@@ -120,11 +120,18 @@ pub extern "C" fn exercise_decimals() {
         };
 
         let s = StrDeserializer::<Error>::new(black_box("-123.4500"));
+        let _ = black_box(decimal::deserialize_exact::<_, d64>(s));
         let _ = black_box(d64::deserialize(s));
         let _ = black_box(Dpd64::deserialize(s));
         let _ = black_box(Fixed96::<4>::deserialize(s));
         let _ = black_box(DotNetDecimal::deserialize(s));
     }
+    let _ = black_box(d64::parse_exact(black_box("123.4500")));
+    let _ = black_box(Dpd128::parse_quantum(black_box("0e-9000")));
+    let _ = black_box(Dpd32::parse_round(
+        black_box("-1.23456789"),
+        decimal::Rounding::Floor,
+    ));
     let x = black_box(d64::ONE);
     let _ = black_box(x.next_up().next_down().next_toward(d64::ZERO));
     let _ = black_box(x.sqrt_round(decimal::Rounding::Down));
