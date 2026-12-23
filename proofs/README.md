@@ -23,6 +23,7 @@ mathematical models.
 | Verus | [Wide shifts](../src/bounded/limbs.rs) | For every eight-limb input and tail, division by any positive u64 gives the exact long division identity and a proper remainder. For every nonnegative i64 shift, the decimal cut gives the floor quotient, lost bit and midpoint relation. Nonpositive shifts pass through unchanged. |
 | Verus | [Value cuts](../src/bounded/cut.rs) | Check adjusted exponent, exact zero, the significand extraction given the derived precision bound, and checked narrowing of the quotient. |
 | Verus | [Format::round](../src/interchange/rounding.rs) | For decimal32, decimal64 and decimal128 in both encodings, checks the selected quantum, carry, signed zero, clamping, directed overflow and complete status mask under the cut contract below. |
+| Verus | [Full decimal128 division](newton.rs) | Given two 34-digit coefficients, the production Newton step and single correction yield the exact scaled quotient, remainder and decimal shift. |
 | Verus | [Reciprocal division](../src/interchange/reciprocal.rs) | Exact 128 × 128 product and four-limb layout. Both word sizes recover the Euclidean quotient and remainder with one correction given the table and dividend bounds. |
 | Rust const evaluation (unit tests) | [Reciprocal table](../src/interchange/reciprocal.rs) | Each of the 34 wide and 18 narrow multipliers satisfies its defining inequalities. |
 | Verus | [Normal shortcuts](../src/interchange/fast.rs) | Given a full-precision quotient and a proper remainder, the reduced paths match the wide result relation, including exponent carry and the entire mask. Also checks directed overflow for an addition carry at Etop. |
@@ -232,6 +233,35 @@ limb comparison checks both ends of the resulting decimal interval. The
 proof includes magnitudes that cannot be factored into two decimal128
 coefficients. The connection to the Verus harness, table lookup and caller
 dispatch remain manual.
+
+### Division of two 34-digit coefficients
+
+The [production divider](../src/interchange/reciprocal.rs) chooses
+`k = 34` if `a < b` and 33 otherwise. Verus proves that the returned
+`(q, r, k)` satisfies `a * 10^k = q * b + r`, `r < b` and
+`10^33 <= q < 10^34`. This includes the shifts, both wrapping
+subtractions and the final correction.
+
+The [integer proof](newton.rs) starts with a lower reciprocal estimate
+`s` and bounds `E = 2^172 - s*b` below 2^114. With `X = 2^108`,
+`W = 2^128` and refined reciprocal `c`, the key identity is
+
+```text
+X * (W*X - c*b) = E^2 + b * (s*E mod X)
+```
+
+The right side is nonnegative and below 2^229. Truncating the dividend
+and approximating the reciprocal each lose less than half a quotient
+unit. The provisional quotient is therefore exact or one low.
+
+The composition harness calls `Value::quotient` and `full_division`
+on the same inputs. When the latter has a nonzero remainder, the
+wide quotient must have at least one more decimal place. The proof
+derives the guard digits and sticky bit from that remainder and checks
+`round_reduced` against the wide result relation, including all status
+bits for either sign and every rounding mode. It also checks the exponent
+bounds for deferral. Exact quotient trimming, division with shorter
+coefficients and the choice of division path remain outside this harness.
 
 **Proof boundary.** Verus models the U512 limb accessors, zero test and
 input digit count. Kani checks those operations against the actual Rust
