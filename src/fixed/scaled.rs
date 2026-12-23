@@ -1,0 +1,343 @@
+//! Signed coefficients with a runtime decimal scale.
+
+use core::{
+    cmp::Ordering,
+    fmt,
+    hash::{Hash, Hasher},
+    str::FromStr,
+};
+
+use super::{Fixed96, at_scale, signed};
+#[cfg(feature = "alloc")]
+use crate::Decimal;
+use crate::{
+    ConversionError, Kind, Rounding,
+    bounded::{Value, Wide, ten},
+    interchange::Decoded,
+    literal,
+};
+
+/// A signed 96-bit coefficient and a signed 32-bit decimal scale.
+///
+/// The value is `coefficient × 10^(-scale)`. Equality, ordering and hashing
+/// ignore redundant zeros. Addition and subtraction are exact. Multiplication
+/// and division take a rounding mode, with exact alternatives available.
+///
+/// ```
+/// use decimal::{Scaled96, Rounding};
+/// let a: Scaled96 = "1.20".parse()?;
+/// let b = Scaled96::new(3, 0)?;
+/// assert_eq!(a.checked_div_to(b, 2, Rounding::HalfEven)?.to_string(), "0.40");
+/// # Ok::<(), decimal::ConversionError>(())
+/// ```
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Scaled96 {
+    /// The scale is stored separately, so use a scale-zero integer here.
+    coefficient: Fixed96<0>,
+    /// Decimal places, including negative scales.
+    scale: i32,
+}
+
+const _: () = assert!(size_of::<Scaled96>() == 16);
+
+impl Scaled96 {
+    /// Constructs a value with the specified scale.
+    ///
+    /// # Errors
+    ///
+    /// Rejects coefficients outside the signed 96-bit range.
+    pub const fn new(coefficient: i128, scale: i32) -> Result<Self, ConversionError> {
+        match Fixed96::from_raw(coefficient) {
+            Ok(coefficient) => Ok(Self { coefficient, scale }),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The sign-extended coefficient without rescaling.
+    pub const fn coefficient(self) -> i128 {
+        self.coefficient.raw()
+    }
+}
+
+/// Largest candidate scale preserving the input quantum and digit budget.
+/// The signed binary boundary may require one more digit to be removed.
+fn candidate(preferred: i64, adjusted: i64, digits: i64) -> Result<i32, ConversionError> {
+    let scale = preferred.clamp(i64::from(i32::MIN), i64::from(i32::MAX));
+    i32::try_from(scale.min(digits - 1 - adjusted)).map_err(|_| ConversionError::Range)
+}
+
+/// Take a remainder at the finer scale without constructing a huge power of ten.
+fn remainder(a: Decoded, b: Decoded) -> Result<Value, ConversionError> {
+    if b.coeff == 0 {
+        return Err(ConversionError::DivisionByZero);
+    }
+    let m = Wide::from(a.coeff);
+    let d = Wide::from(b.coeff);
+    let shift = a.exp - b.exp;
+    let rem = if shift > 0 {
+        m.mul_mod(Wide::from(10).pow_mod(Wide::from(shift as u64), d), d)
+    } else if shift < -38 {
+        return Ok(a.wide());
+    } else {
+        m % (d * ten((-shift) as usize))
+    };
+    Ok(Value::new(a.neg, rem, a.exp.min(b.exp)))
+}
+
+/// Preserve the preferred scale of exact quotients, with guard digits
+/// for the largest coefficient when the expansion does not terminate.
+fn quotient(a: Decoded, b: Decoded) -> Result<Value, ConversionError> {
+    if b.coeff == 0 {
+        Err(ConversionError::DivisionByZero)
+    } else if a.coeff == 0 {
+        Ok(Value::new(false, Wide::ZERO, a.exp - b.exp))
+    } else {
+        Ok(Value::quotient(a, b, 39))
+    }
+}
+
+/// Arithmetic and conversions shared by the runtime coefficient widths.
+macro_rules! scaled {
+    ($name:ident, $digits:literal) => {
+        impl $name {
+            /// Signed number of decimal places.
+            pub const fn scale(self) -> i32 {
+                self.scale
+            }
+
+            /// Raw signed integer, before applying the scale.
+            pub const fn raw(self) -> i128 {
+                self.coefficient()
+            }
+
+            /// Expand without losing trailing zeros.
+            pub(crate) const fn fields(self) -> Decoded {
+                let c = self.coefficient();
+                Decoded::finite(c < 0, c.unsigned_abs(), -(self.scale as i64))
+            }
+
+            /// Narrow directly from the original value, avoiding double rounding.
+            fn at(v: Value, scale: i32, r: Option<Rounding>) -> Result<Self, ConversionError> {
+                Self::new(signed(at_scale(v, scale, r)?, v.neg)?, scale)
+            }
+
+            /// Reduce scale only as far as required by the signed range.
+            pub(crate) fn fit(v: Value, r: Option<Rounding>) -> Result<Self, ConversionError> {
+                if v.exact_zero() {
+                    return Self::new(
+                        0,
+                        (-v.e).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+                    );
+                }
+                let s = candidate(-v.e, v.adjusted(), $digits)?;
+                match Self::at(v, s, r) {
+                    Err(ConversionError::Range) if s > i32::MIN => Self::at(v, s - 1, r),
+                    result => result,
+                }
+            }
+
+            /// Change scale with one rounding step.
+            ///
+            /// # Errors
+            ///
+            /// Returns a range error if the new coefficient does not fit.
+            pub fn rescale(self, scale: i32, mode: Rounding) -> Result<Self, ConversionError> {
+                Self::at(self.fields().wide(), scale, Some(mode))
+            }
+
+            /// Change scale without rounding.
+            ///
+            /// # Errors
+            ///
+            /// Rejects overflow or discarded nonzero digits.
+            pub fn rescale_exact(self, scale: i32) -> Result<Self, ConversionError> {
+                Self::at(self.fields().wide(), scale, None)
+            }
+
+            /// Negate without changing the scale.
+            ///
+            /// # Errors
+            ///
+            /// Rejects the most negative coefficient.
+            pub const fn checked_neg(self) -> Result<Self, ConversionError> {
+                match self.coefficient().checked_neg() {
+                    Some(c) => Self::new(c, self.scale),
+                    None => Err(ConversionError::Range),
+                }
+            }
+
+            /// Add at the finer scale, removing only redundant zeros if necessary.
+            ///
+            /// # Errors
+            ///
+            /// Rejects an unrepresentable exact sum.
+            pub fn checked_add(self, rhs: Self) -> Result<Self, ConversionError> {
+                Self::fit(self.fields().wide().sum(rhs.fields().wide(), false), None)
+            }
+
+            /// Subtract exactly, including a minimum coefficient on the right.
+            ///
+            /// # Errors
+            ///
+            /// Rejects an unrepresentable exact difference.
+            pub fn checked_sub(self, rhs: Self) -> Result<Self, ConversionError> {
+                let mut b = rhs.fields().wide();
+                b.neg = !b.neg;
+                Self::fit(self.fields().wide().sum(b, false), None)
+            }
+
+            /// Multiply, rounding only when the full product does not fit.
+            ///
+            /// # Errors
+            ///
+            /// Rejects results outside the exponent and coefficient range.
+            pub fn checked_mul(self, rhs: Self, mode: Rounding) -> Result<Self, ConversionError> {
+                Self::fit(Value::product(self.fields(), rhs.fields()), Some(mode))
+            }
+
+            /// Multiply without rounding, preferring the sum of the scales.
+            ///
+            /// # Errors
+            ///
+            /// Rejects an unrepresentable exact product.
+            pub fn checked_mul_exact(self, rhs: Self) -> Result<Self, ConversionError> {
+                Self::fit(Value::product(self.fields(), rhs.fields()), None)
+            }
+
+            /// Divide with as many significant digits as fit for inexact results.
+            ///
+            /// # Errors
+            ///
+            /// Rejects a zero divisor or overflow.
+            pub fn checked_div(self, rhs: Self, mode: Rounding) -> Result<Self, ConversionError> {
+                Self::fit(quotient(self.fields(), rhs.fields())?, Some(mode))
+            }
+
+            /// Divide directly to a chosen output scale with one rounding step.
+            ///
+            /// # Errors
+            ///
+            /// Rejects a zero divisor or overflow.
+            pub fn checked_div_to(
+                self,
+                rhs: Self,
+                scale: i32,
+                mode: Rounding,
+            ) -> Result<Self, ConversionError> {
+                Self::at(quotient(self.fields(), rhs.fields())?, scale, Some(mode))
+            }
+
+            /// Divide without rounding.
+            ///
+            /// # Errors
+            ///
+            /// Rejects a zero divisor, a repeating expansion or an unrepresentable quotient.
+            pub fn checked_div_exact(self, rhs: Self) -> Result<Self, ConversionError> {
+                Self::fit(quotient(self.fields(), rhs.fields())?, None)
+            }
+
+            /// Exact remainder with the dividend's sign.
+            ///
+            /// # Errors
+            ///
+            /// Rejects a zero divisor.
+            pub fn checked_rem(self, rhs: Self) -> Result<Self, ConversionError> {
+                Self::fit(remainder(self.fields(), rhs.fields())?, None)
+            }
+
+            #[cfg(feature = "alloc")]
+            /// Convert directly from an arbitrary coefficient at the best fitting scale.
+            fn convert(x: &Decimal, r: Option<Rounding>) -> Result<Self, ConversionError> {
+                if !x.is_finite() {
+                    return Err(ConversionError::NonFinite);
+                }
+                if x.is_zero() {
+                    return Self::new(
+                        0,
+                        x.scale().clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+                    );
+                }
+                let s = candidate(x.scale(), x.adjusted(), $digits)?;
+                let at = |s| Self::new(signed(super::rescale(x, s, r)?, x.neg)?, s);
+                match at(s) {
+                    Err(ConversionError::Range) if s > i32::MIN => at(s - 1),
+                    result => result,
+                }
+            }
+
+            #[cfg(feature = "alloc")]
+            /// Round an arbitrary decimal once to the finest fitting scale.
+            ///
+            /// # Errors
+            ///
+            /// Rejects nonfinite values and overflow.
+            pub fn round_from(x: &Decimal, mode: Rounding) -> Result<Self, ConversionError> {
+                Self::convert(x, Some(mode))
+            }
+        }
+
+        impl FromStr for $name {
+            type Err = ConversionError;
+            fn from_str(s: &str) -> Result<Self, ConversionError> {
+                let (kind, v) = literal::parse(s).map_err(|_| ConversionError::Invalid)?;
+                if kind != Kind::Finite {
+                    return Err(ConversionError::NonFinite);
+                }
+                Self::fit(v, None)
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                literal::display(self.fields(), f, false)
+            }
+        }
+
+        impl PartialEq for $name {
+            fn eq(&self, other: &Self) -> bool {
+                self.cmp(other).is_eq()
+            }
+        }
+        impl Eq for $name {}
+        impl PartialOrd for $name {
+            fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+                Some(self.cmp(other))
+            }
+        }
+        impl Ord for $name {
+            fn cmp(&self, other: &Self) -> Ordering {
+                self.fields()
+                    .compare(other.fields())
+                    .unwrap_or(Ordering::Equal)
+            }
+        }
+        impl Hash for $name {
+            fn hash<H: Hasher>(&self, state: &mut H) {
+                let mut c = self.coefficient();
+                let mut s = if c == 0 { 0 } else { self.scale };
+                while c != 0 && s > i32::MIN && c % 10 == 0 {
+                    c /= 10;
+                    s -= 1;
+                }
+                (c, s).hash(state);
+            }
+        }
+
+        #[cfg(feature = "alloc")]
+        impl From<$name> for Decimal {
+            fn from(x: $name) -> Self {
+                Self::new(x.coefficient(), x.scale)
+            }
+        }
+
+        #[cfg(feature = "alloc")]
+        impl TryFrom<&Decimal> for $name {
+            type Error = ConversionError;
+            fn try_from(x: &Decimal) -> Result<Self, ConversionError> {
+                Self::convert(x, None)
+            }
+        }
+    };
+}
+
+scaled!(Scaled96, 29);
