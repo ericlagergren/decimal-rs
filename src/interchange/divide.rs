@@ -55,7 +55,7 @@ impl Format {
         ensures z.is_none() == dispatch::regular(a,b),
             z.is_some() ==> dispatch::special(self,a,b,z.unwrap()),
     ))]
-    pub(super) fn division_special(
+    pub(super) const fn division_special(
         self,
         a: Word,
         b: Word,
