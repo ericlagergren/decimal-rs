@@ -112,6 +112,7 @@ impl Status {
     }
 
     /// No conditions.
+    #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_verify)]
     pub const EMPTY: Self = Self(0);
 
     /// Every defined condition.

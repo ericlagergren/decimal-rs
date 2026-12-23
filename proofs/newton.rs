@@ -188,35 +188,48 @@ verus! {
         }
     }
 
-    // Compose the production quotient paths for an inexact division.
-    // Exact quotients go through a separate preferred-exponent step.
-    pub(super) fn inexact(f:Format,a:Decoded,b:Decoded,mode:Rounding)
+    pub(super) open spec fn finished(f:Format,a:Decoded,b:Decoded,parts:(u128,u128,usize),
+                                    mode:Rounding,z:Option<(Decoded,Status)>) -> bool {
+        let (q,r,k) = parts;
+        let neg = a.neg != b.neg;
+        let preferred = a.exp-b.exp;
+        let e = preferred-k;
+        if r == 0 {
+            crate::preferred::direct(f,neg,preferred as i64,q,k,z)
+        } else {
+            z.is_some() == (contract::bottom(f) <= e < contract::top(f)) &&
+            (z.is_some() ==> fast_math::result(f,neg,e as i64,q,r,b.coeff,mode,z.unwrap()))
+        }
+    }
+
+    // Shorter inputs can also use this result once the scaled divider
+    // supplies the Euclidean identity and coefficient bounds.
+    pub(super) fn compare(f:Format,a:Decoded,b:Decoded,parts:(u128,u128,usize),mode:Rounding)
         -> (out:(Value,Option<(Decoded,Status)>))
-        requires contract::format(f), f.p == 34, input(a.coeff as int), input(b.coeff as int),
+        requires contract::format(f), f.p == 34, a.coeff > 0, b.coeff > 0,
             term_math::operand(a), term_math::operand(b),
+            parts.2 <= 67, 0 < parts.0 < limit(), parts.1 < b.coeff,
+            parts.1 > 0 ==> input(parts.0 as int),
+            a.coeff as int*pow(10,parts.2 as nat) == parts.0 as int*b.coeff+parts.1,
         ensures ({
-            let k = if a.coeff < b.coeff { 34nat } else { 33nat };
-            let e = a.exp-b.exp-k;
+            let e = a.exp-b.exp-parts.2;
             let z = out.1;
             quotient_math::quotient(a,b,out.0) && contract::round_input(f,out.0) &&
-            z.is_some() == (a.coeff as int*pow(10,k)%(b.coeff as int) != 0 &&
-                            contract::bottom(f) <= e < contract::top(f)) &&
+            z.is_some() == (if parts.1 == 0 { 1-f.emax <= out.0.e <= contract::top(f) }
+                            else { contract::bottom(f) <= e < contract::top(f) }) &&
             (z.is_some() ==> contract::round_result(f,out.0,mode,z.unwrap()))
         }),
     {
         let v = Value::quotient(a,b,34);
-        let (q,r,k) = full_division(a.coeff,b.coeff);
+        let (q,r,k) = parts;
+        let z = f.finish_division128(a,b,parts,mode);
         proof {
             term_math::ready(f,v,34);
-            lemma_fundamental_div_mod_converse(a.coeff as int*pow(10,k as nat),
-                                               b.coeff as int,q as int,r as int);
-        }
-        if r == 0 { return (v,None); }
-        let e = a.exp-b.exp-k as i64;
-        proof { fast_math::limits(); }
-        let z = f.round_reduced(a.neg ^ b.neg,e,q,r,b.coeff,mode);
-        proof {
-            if z.is_some() {
+            if r == 0 {
+                crate::preferred::agree(f,a,b,q,k,v,mode,z);
+            } else if z.is_some() {
+                fast_math::limits();
+                let e = (a.exp-b.exp-k) as i64;
                 let j = (a.exp-b.exp-v.e) as nat;
                 extra(a.coeff as int,b.coeff as int,k as nat,q as int,r as int,j);
                 let g = (j-k) as nat;
@@ -225,5 +238,29 @@ verus! {
             }
         }
         (v,z)
+    }
+
+    // Discharge the input contract for the production Newton divider.
+    pub(super) fn full(f:Format,a:Decoded,b:Decoded,mode:Rounding)
+        -> (out:(Value,Option<(Decoded,Status)>))
+        requires contract::format(f), f.p == 34, input(a.coeff as int), input(b.coeff as int),
+            term_math::operand(a), term_math::operand(b),
+        ensures ({
+            let k = if a.coeff < b.coeff { 34nat } else { 33nat };
+            let e = a.exp-b.exp-k;
+            let exact = a.coeff as int*pow(10,k)%(b.coeff as int) == 0;
+            let z = out.1;
+            quotient_math::quotient(a,b,out.0) && contract::round_input(f,out.0) &&
+            z.is_some() == (if exact { 1-f.emax <= out.0.e <= contract::top(f) }
+                            else { contract::bottom(f) <= e < contract::top(f) }) &&
+            (z.is_some() ==> contract::round_result(f,out.0,mode,z.unwrap()))
+        }),
+    {
+        let (q,r,k) = full_division(a.coeff,b.coeff);
+        proof {
+            lemma_fundamental_div_mod_converse(a.coeff as int*pow(10,k as nat),
+                                               b.coeff as int,q as int,r as int);
+        }
+        compare(f,a,b,(q,r,k),mode)
     }
 }

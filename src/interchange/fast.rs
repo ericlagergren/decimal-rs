@@ -4,13 +4,13 @@ use core::cmp::Ordering;
 #[cfg(verus_keep_ghost)]
 use vstd::{
     arithmetic::power::pow,
-    prelude::{SpecOrd, nat, proof, verus_spec},
+    prelude::{SpecAdd, SpecEuclideanMod, SpecMul, SpecOrd, SpecSub, int, nat, proof, verus_spec},
 };
 
 use super::encoding::{Decoded as Word, Format};
 use crate::{Kind, Rounding, Status, midpoint::round_parts};
 #[cfg(verus_keep_ghost)]
-use crate::{contract, fast_math as math};
+use crate::{contract, fast_math as math, newton, preferred, term_math};
 
 impl Format {
     /// First coefficient that requires a carry.
@@ -119,5 +119,83 @@ impl Format {
             Word::finite(neg, q as u128, e),
             Status(Status::ROUNDED.0 | Status::INEXACT.0),
         )
+    }
+}
+
+/// Remove at most the places introduced by division. A nonzero
+/// decimal128 coefficient has at most 33 trailing zeros.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(z =>
+    requires 0 < a < newton::limit(),
+    ensures 0 < z.0 <= a, z.1 <= shift,
+        a == z.0 as int*pow(10,(shift-z.1) as nat),
+        z.1 > 0 ==> z.0 as int%10 != 0,
+))]
+const fn trim_quotient(a: u128, shift: usize) -> (u128, usize) {
+    let mut q = a;
+    let mut k = shift;
+    let mut n = 32usize;
+    #[cfg(verus_keep_ghost)]
+    proof! { preferred::start(a as int,shift as nat); vstd::arithmetic::power::lemma_pow0(10); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == 32 || n == 16 || n == 8 || n == 4 || n == 2 || n == 1,
+            0 < q <= a < newton::limit(), k <= shift,
+            a == q as int*pow(10,(shift-k) as nat),
+            preferred::stopped(q as int,k as nat,n as nat+n as nat),
+        decreases n,
+    ))]
+    loop {
+        let d = crate::midpoint::power_of_ten(n as u32);
+        if k >= n && q.is_multiple_of(d) {
+            #[cfg(verus_keep_ghost)]
+            proof! { preferred::remove(a as int,shift as nat,q as int,k as nat,n as nat); }
+            q /= d;
+            k -= n;
+        }
+        if n == 1 {
+            #[cfg(verus_keep_ghost)]
+            proof! { vstd::arithmetic::power::lemma_pow1(10); }
+            return (q, k);
+        }
+        n /= 2;
+    }
+}
+
+impl Format {
+    /// Round once from a proper remainder. An exact quotient can
+    /// return directly when no exponent adjustment is necessary.
+    #[inline]
+    #[cfg_attr(verus_keep_ghost, verus_spec(z =>
+        requires contract::format(self), self.p == 34,
+            term_math::operand(a), term_math::operand(b),
+            parts.2 <= 67, 0 < parts.0 < newton::limit(), parts.1 < b.coeff,
+            parts.1 > 0 ==> newton::input(parts.0 as int),
+        ensures newton::finished(self,a,b,parts,mode,z),
+    ))]
+    pub(super) fn finish_division128(
+        self,
+        a: Word,
+        b: Word,
+        parts: (u128, u128, usize),
+        mode: Rounding,
+    ) -> Option<(Word, Status)> {
+        let (q, rem, k) = parts;
+        let neg = a.neg ^ b.neg;
+        let e = a.exp - b.exp;
+        if rem != 0 {
+            #[cfg(verus_keep_ghost)]
+            proof! { math::limits(); }
+            return self.round_reduced(neg, e - k as i64, q, rem, b.coeff, mode);
+        }
+        let (coeff, shift) = trim_quotient(q, k);
+        let exp = e - shift as i64;
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(preferred::trimmed(q,k,coeff as int,shift as nat)); }
+        if exp >= 1 - self.emax && exp <= self.etop() {
+            Some((Word::finite(neg, coeff, exp), Status::EMPTY))
+        } else {
+            None
+        }
     }
 }
