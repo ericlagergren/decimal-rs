@@ -208,7 +208,7 @@ mod contract {
             lemma_mul_increases(m, pow(10, k));
         }
 
-        pub(super) proof fn scale_product(v: Value, s: u8)
+        pub(super) proof fn scale_product(v: Value, s: i32)
             requires v.e + s >= 0, high(v.m.a,0) != 0,
             ensures
                 pow(10,0) == 1,
@@ -231,15 +231,15 @@ mod contract {
             }
         }
 
-        pub(super) open spec fn scale_view(v: Value, s: u8) -> Summary {
+        pub(super) open spec fn scale_view(v: Value, s: i32) -> Summary {
             let k = v.e as int + s as int;
             let n = if k >= 0 { 0int } else { -k };
             summary(high(v.m.a,0),v.tail,v.neg,v.e,v.m.digits,n)
         }
 
-        // The unbounded shift can even be 2^63. Connect the implementation's
+        // The unbounded shift can exceed 2^63. Connect the implementation's
         // cap to the actual requested power, including loss and tie handling.
-        pub(super) proof fn scale_cut(v: Value, s: u8, n: i64)
+        pub(super) proof fn scale_cut(v: Value, s: i32, n: i64)
             requires
                 n == (if v.e + s >= 0 { 0int } else if v.e + s < -154 { 155int } else { -(v.e+s) }),
             ensures
@@ -395,8 +395,13 @@ mod contract {
             }
         }
 
-        pub(super) open spec fn scale_input(v: Value, s: u8) -> bool {
-            v.tail ==> (v.e as int + s as int) < 0 || high(v.m.a,0) > u128::MAX
+        pub(super) open spec fn scale_input(v: Value, s: i32) -> bool {
+            // A guard digit is only needed when rounding can affect the result.
+            // A large requested scale can exhaust all digits of a quotient
+            // that already exceeds the unsigned destination.
+            let k = v.e as int + s as int;
+            let m = high(v.m.a,0);
+            v.tail ==> (k < 0 || m > u128::MAX || (k > 38 && m > 0))
         }
 
         pub(super) open spec fn fits(m: int, z: Result<u128, ConversionError>) -> bool {
@@ -404,7 +409,7 @@ mod contract {
             else { z == Ok(m as u128) }
         }
 
-        pub(super) open spec fn scale_result(v: Value, s: u8, mode: Option<Rounding>,
+        pub(super) open spec fn scale_result(v: Value, s: i32, mode: Option<Rounding>,
                                               z: Result<u128, ConversionError>) -> bool {
             let k = v.e as int + s as int;
             let m = high(v.m.a,0);

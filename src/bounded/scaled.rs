@@ -10,13 +10,17 @@ use crate::{ConversionError, Rounding};
 
 impl Value {
     /// Convert to a fixed scale, rejecting discarded nonzero digits in exact mode.
-    /// A sticky input needs a guard digit unless the unshifted coefficient
-    /// is already too large to narrow and the scale cannot reduce it.
+    /// A sticky input needs an explicit guard digit below that scale unless
+    /// the coefficient or exponent already forces unsigned overflow.
     #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(result =>
         requires contract::scale_input(self, scale),
         ensures contract::scale_result(self, scale, mode, result),
     ))]
-    pub(crate) fn scaled(self, scale: u8, mode: Option<Rounding>) -> Result<u128, ConversionError> {
+    pub(crate) fn scaled(
+        self,
+        scale: i32,
+        mode: Option<Rounding>,
+    ) -> Result<u128, ConversionError> {
         if self.exact_zero() {
             return Ok(0);
         }
@@ -28,15 +32,14 @@ impl Value {
         if self.e > 38 - scale as i64 {
             return Err(ConversionError::Range);
         }
-        let k = self.e + scale as i64;
-        // Every larger cut has the same zero quotient and sticky bit.
-        let n = if k < -154 {
-            155
-        } else if k < 0 {
-            -k
+        // Below -154 every U512 is strictly below half a quantum.
+        // Compare before adding so i64::MIN and negative scales are safe.
+        let k = if self.e < -154 - scale as i64 {
+            -155
         } else {
-            0
+            self.e + scale as i64
         };
+        let n = if k < 0 { -k } else { 0 };
         let (q, lost, half) = self.cut_word(n);
         #[cfg(verus_keep_ghost)]
         vstd::prelude::proof! {
@@ -80,7 +83,7 @@ mod tests {
     fn scale_boundaries() {
         let max = Wide::from(u128::MAX);
         let ten = ten(1);
-        for s in [0, 1, 38, 39, 255] {
+        for s in [i32::MIN, -32768, -1, 0, 1, 38, 39, 255, 32767, i32::MAX] {
             let e = -i64::from(s);
             let even = Some(Rounding::HalfEven);
             let below = Value::new(false, max * ten + Wide::ONE, e - 1);
@@ -117,5 +120,29 @@ mod tests {
             assert_eq!(small.scaled(s, even), Ok(0));
             assert_eq!(small.scaled(s, Some(Rounding::Up)), Ok(1));
         }
+    }
+
+    /// At these scales the repeating quotient has no guard digit left,
+    /// but its integer part already exceeds the entire unsigned word.
+    #[test]
+    fn sticky_overflow_without_a_guard_digit() {
+        use crate::Scaled128;
+
+        let a = Scaled128::new(1, 0);
+        let b = Scaled128::new(3, 0);
+        let v = Value::quotient(a.fields(), b.fields(), 39);
+        assert!(v.tail && v.m > Wide::from(u128::MAX));
+        assert_eq!(v.e, -40);
+        for s in [40, 41, i32::MAX] {
+            assert_eq!(v.scaled(s, None), Err(ConversionError::Range));
+            assert_eq!(
+                a.checked_div_to(b, s, Rounding::Down),
+                Err(ConversionError::Range)
+            );
+        }
+        assert!(a.checked_div_to(b, 38, Rounding::Down).is_ok());
+        let mut unit = Value::new(false, Wide::ONE, 0);
+        unit.tail = true;
+        assert_eq!(unit.scaled(39, None), Err(ConversionError::Range));
     }
 }
