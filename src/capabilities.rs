@@ -344,6 +344,11 @@ impl crate::interchange::Fields {
     }
 }
 impl Decoded {
+    /// Guarded fixed-point FMA before the destination scale is chosen.
+    pub(crate) const fn product_plus(self, b: Self, c: Self, mode: Rounding) -> Value {
+        Value::product(self, b).sum(c.wide(), matches!(mode, Rounding::Floor))
+    }
+
     /// Test the coefficient alone.
     const fn zero_coefficient(self) -> bool {
         self.coeff == 0
@@ -686,9 +691,7 @@ macro_rules! fixed {
                         return self.scaled_fma(*b, *c, d, mode);
                     }
                 )?
-                let v = Value::product(self.fields(), b.fields())
-                    .sum(c.fields().wide(), mode == Rounding::Floor);
-                Self::fit(v, Some(mode))
+                self.const_mul_add(*b, *c, mode)
             }
 
             fn try_sqrt_round(&self, mode: Rounding) -> Result<Self, ConversionError> {

@@ -58,6 +58,7 @@ mod parquet;
 pub use numeric::{Numeric, NumericPrecision};
 pub use parquet::{ParquetDecimal, ParquetStorage};
 mod postgres;
+mod products;
 mod scaled;
 mod scaled256;
 mod sign;
