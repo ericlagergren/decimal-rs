@@ -39,6 +39,13 @@ fn numeric_layout() -> Result<(), decimal::ConversionError> {
                 })
             });
             let a = Cell::from_i128(49)?;
+            measure(concat!("Numeric ", stringify!($p), " exact dot"), || {
+                let mut dot = decimal::ExactDot::<Cell>::new();
+                for _ in 0..5 {
+                    dot.add_product(black_box(a), black_box(a))?;
+                }
+                dot.finish_round::<2>(Rounding::HalfEven)
+            });
             measure(concat!("Numeric ", stringify!($p), " add"), || {
                 black_box(a).checked_add(black_box(a))
             });
@@ -143,27 +150,36 @@ fn radian_reduction() -> Result<(), decimal::ConversionError> {
 /// Measure initialization, accumulation and final rounding together.
 /// Include both nearby exponents and a span covering the entire format.
 #[cfg(feature = "alloc")]
-fn decimal256_reductions() {
-    use decimal::{Bid256 as B, ExactDot, ExactSum};
-    for (name, x, y) in [
-        ("near", B::ONE, B::ONE),
-        ("full", B::MAX, B::MIN_POSITIVE_SUBNORMAL),
-    ] {
-        measure(&format!("decimal256 exact sum {name}"), || {
-            let mut sum = ExactSum::<B>::new();
-            for term in black_box([x, y, -x]) {
-                sum.push(term)?;
+fn adaptive_reductions() {
+    use decimal::{ExactDot, ExactSum};
+    macro_rules! check {
+        ($ty:ty) => {{
+            type B = $ty;
+            let format = stringify!($ty);
+            for (name, x, y) in [
+                ("near", B::ONE, B::ONE),
+                ("full", B::MAX, B::MIN_POSITIVE_SUBNORMAL),
+            ] {
+                measure(&format!("{format} exact sum {name}"), || {
+                    let mut sum = ExactSum::<B>::new();
+                    for term in black_box([x, y, -x]) {
+                        sum.push(term)?;
+                    }
+                    Ok::<_, decimal::ConversionError>(sum.finish_round(Rounding::HalfEven))
+                });
+                measure(&format!("{format} exact dot {name}"), || {
+                    let mut dot = ExactDot::<B>::new();
+                    for term in black_box([x, y, -x]) {
+                        dot.add_product(term, term.try_abs()?)?;
+                    }
+                    Ok::<_, decimal::ConversionError>(dot.finish_round(Rounding::HalfEven))
+                });
             }
-            Ok::<_, decimal::ConversionError>(sum.finish_round(Rounding::HalfEven))
-        });
-        measure(&format!("decimal256 exact dot {name}"), || {
-            let mut dot = ExactDot::<B>::new();
-            for term in black_box([x, y, -x]) {
-                dot.add_product(term, term.try_abs()?)?;
-            }
-            Ok::<_, decimal::ConversionError>(dot.finish_round(Rounding::HalfEven))
-        });
+        }};
     }
+    check!(decimal::Bid96);
+    check!(decimal::Bid128);
+    check!(decimal::Bid256);
 }
 
 /// Scan a working set larger than the inner caches. Report one batch per iteration.
@@ -184,9 +200,15 @@ fn scaled128_layout() {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     scaled128_layout();
+    let signed = Scaled128::new(-125, 2);
+    measure("Scaled128 checked_abs", || black_box(signed).checked_abs());
+    measure("Scaled128 integer", || black_box(signed).is_integer());
+    measure("Numeric precision", || {
+        black_box(Numeric::<19, 2>::MAX).precision()
+    });
     radian_reduction()?;
     #[cfg(feature = "alloc")]
-    decimal256_reductions();
+    adaptive_reductions();
     scaled_division();
     let x = decimal::Interval::new("-1.25".parse::<d64>()?, "1.5".parse()?)?;
     let y = decimal::Interval::new("2.75".parse::<d64>()?, "3.0".parse()?)?;
@@ -540,6 +562,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .map(|b| black_box(b).len())
         });
     }
+    measure("Fixed64 parse rounded", || {
+        Fixed64::<2>::parse_round(black_box("-1234.567"), Rounding::HalfEven)
+    });
+    let literal = "9".repeat(76);
+    measure("Numeric parse 76 digits", || {
+        Numeric::<76, 0>::parse_exact(black_box(literal.as_str()))
+    });
     let cost = Fixed64::<2>::from_raw(12345);
     let qty = Fixed64::<2>::from_raw(325);
     measure("Fixed64 cents fma", || {
@@ -575,6 +604,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("Fixed64 exact sqrt", || black_box(exact).try_sqrt());
     let wide = Fixed128::<18>::from_raw(10i128.pow(18) + 1);
     measure("Fixed128 compact sqrt", || black_box(wide).try_sqrt());
+    let operand = "12345.675".parse::<d128>()?;
+    measure("Numeric from BID128 const", || {
+        Numeric::<19, 2>::const_from_rounded(black_box(operand).const_operand(), Rounding::HalfEven)
+    });
+    measure("Numeric from BID128 trait", || {
+        <Numeric<19, 2> as decimal::DecimalConvert>::try_from_rounded(
+            &black_box(operand),
+            Rounding::HalfEven,
+        )
+    });
     let price = Fixed64::<4>::from_raw(12300);
     let units = Fixed64::<3>::from_raw(1004);
     measure("Fixed64 mixed product", || {
@@ -606,6 +645,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     measure("Fixed64 negative div recurring", || {
         black_box(k).try_div(&black_box(Fixed64::from_raw(7)))
+    });
+    let lhs = Fixed128::<2>::from_raw(12345);
+    let rhs = Fixed128::<2>::from_raw(79);
+    measure("Fixed128 const division", || {
+        black_box(lhs).const_div(black_box(rhs), Rounding::HalfEven)
+    });
+    measure("Fixed128 runtime division", || {
+        black_box(lhs).checked_div(black_box(rhs), Rounding::HalfEven)
+    });
+    measure("Fixed128 const ratio", || {
+        black_box(lhs).const_mul_div_to::<2, 2, 2>(
+            black_box(rhs),
+            black_box(lhs),
+            Rounding::HalfEven,
+        )
     });
     let large = Fixed128::<-1>::from_raw(i128::MIN);
     measure("Fixed128 negative div large divisor", || {

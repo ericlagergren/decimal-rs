@@ -1,7 +1,8 @@
 """Generate IEEE rounding cases with directed GNU MPFR 4.2 evaluations.
 
-The runner uses the GNU/Linux libmpfr6 ABI. Inputs are exactly representable
-in both radices. Decimal rounding is performed independently by libmpdec.
+The runner uses the GNU/Linux libmpfr6 ABI. Inputs that are not exactly
+representable in binary are enclosed to 22000 bits. Decimal rounding is
+performed independently by libmpdec.
 """
 
 import ctypes as c
@@ -63,15 +64,22 @@ def finish(ctx, value):
 
 
 def vector(ctx, op, value):
-    x = Real()
-    # The largest input, 10^6144, occupies fewer than 21000 bits.
-    lib.mpfr_init2(c.byref(x), 22000)
-    try:
-        assert lib.mpfr_set_str(c.byref(x), str(value).encode(), 10, DOWN) == 0
-        lo = endpoint(op, x, DOWN)
-        hi = endpoint(op, x, UP)
-    finally:
-        lib.mpfr_clear(c.byref(x))
+    bounds = []
+    for rounding in (DOWN, UP):
+        x = Real()
+        # The largest input, 10^6144, occupies fewer than 21000 bits.
+        lib.mpfr_init2(c.byref(x), 22000)
+        try:
+            assert lib.mpfr_set_str(c.byref(x), str(value).encode(), 10, rounding) == 0
+            bounds += [endpoint(op, x, DOWN), endpoint(op, x, UP)]
+        finally:
+            lib.mpfr_clear(c.byref(x))
+    # Every function here is monotone across the tiny input enclosure.
+    lo, hi = min(bounds), max(bounds)
+    if op == "log10" and value == d.Decimal((0, (1,), value.adjusted())):
+        # A negative power of ten is exact in decimal but not in binary.
+        assert lo <= value.adjusted() <= hi
+        lo = hi = d.Decimal(value.adjusted())
     if lo == hi:
         # Remove conversion padding from exact dyadic results.
         with d.localcontext(prec=160):
@@ -85,13 +93,56 @@ def vector(ctx, op, value):
     print(ctx.prec, op, value, *fields)
 
 
+PI = d.Decimal(
+    "3.141592653589793238462643383279502884197169399375105820974944592307816406286208998628"
+)
+
+
+def cancellation(op, p):
+    """Exact inputs at small distances from a zero, an extremum or a pole."""
+    distances = [
+        d.Decimal(f"{m}e{e}")
+        for m in ("1", "2", "6", "1.8", "7.3")
+        for e in (-13, -17, -25, -34, -36, -44, -50, -60, -p + 1, -p - 2)
+    ]
+    with d.localcontext(prec=p, Emin=-999999, Emax=999999):
+        yield from distances
+        yield from (-x for x in distances)
+        if op in ("log", "log2", "log10", "acosh", "asin", "acos", "atanh"):
+            yield from (1 + x for x in distances)
+            yield from (1 - x for x in distances)
+        if op in ("sinpi", "cospi"):
+            for n in ("0.5", "1", "1.5", "2", "1024"):
+                yield from (d.Decimal(n) + x for x in distances)
+                yield from (d.Decimal(n) - x for x in distances)
+        if op in ("sin", "cos", "tan"):
+            # The nearest inputs to an axis at this precision.
+            yield from (PI * k / 2 for k in (1, 2, 3, 4, 5, -7, 12345, 10**20 + 1))
+            yield from ((PI / 2).next_plus(), PI.next_minus())
+
+
+def defined(op, x):
+    if op in ("log", "log2", "log10"):
+        return x > 0 and x != 1
+    if op == "acosh":
+        return x > 1
+    if op in ("asin", "acos", "atanh"):
+        return 0 < abs(x) < 1
+    return x != 0
+
+
 def cases():
     rng = random.Random(7219)
-    for p, emax in [(7, 96), (16, 384), (34, 6144)]:
+    for p, emax in [(7, 96), (16, 384), (34, 6144), (70, 1572864)]:
         ctx = d.Context(prec=p, Emin=1-emax, Emax=emax, clamp=1, traps=[])
-        for y in ("-0.125", "0.125", "-10", "10", f"1e{emax}"):
+        # The input precision admits exact powers of ten up to 10^6144.
+        huge = f"1e{min(emax, 6144)}"
+        for y in ("-0.125", "0.125", "-10", "10", huge):
             for x in ("-3", "3", "-0.25", "0.25"):
                 vector(ctx, "atan2/" + x, d.Decimal(y))
+        for x in ("3", "8", "1024"):
+            for y in cancellation("atan2", p):
+                vector(ctx, "atan2/" + x, y)
         for op in (
             "exp exp2 expm1 log log2 log10 log1p sin cos tan sinpi cospi "
             "asin acos atan sinh cosh tanh asinh acosh atanh"
@@ -107,9 +158,10 @@ def cases():
             if op == "log1p":
                 values = {v for v in values if v > -1}
             if op in ("sin", "cos", "tan", "atan", "asinh", "acosh", "log", "log2"):
-                values.add(d.Decimal(f"1e{emax}"))
+                values.add(d.Decimal(huge))
             if op in ("exp", "exp2", "sinh", "cosh"):
                 values.update(map(d.Decimal, [-25000, -1000, -233, -220, 224, 1000, 25000]))
+            values.update(x for x in cancellation(op, p) if defined(op, x))
             for value in sorted(values):
                 if value:
                     vector(ctx, op, value)

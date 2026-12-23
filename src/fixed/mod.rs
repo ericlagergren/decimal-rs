@@ -39,7 +39,7 @@
 use core::{cmp::Ordering, fmt, str::FromStr};
 
 use crate::{
-    ConversionError, Kind, Rounding,
+    ConversionError, Rounding,
     bounded::{Value, Wide, ten},
     interchange::Decoded,
     literal,
@@ -55,11 +55,14 @@ mod dotnet;
 mod mixed;
 mod numeric;
 mod parquet;
+pub(crate) use numeric::BinCount;
 pub use numeric::{Numeric, NumericPrecision};
 pub use parquet::{ParquetDecimal, ParquetStorage};
 mod postgres;
+mod products;
 mod scaled;
 mod scaled256;
+mod sign;
 mod wide;
 #[doc(inline)]
 pub use dotnet::DotNetDecimal;
@@ -565,11 +568,7 @@ macro_rules! fixed {
             type Err = ConversionError;
 
             fn from_str(s: &str) -> Result<Self, ConversionError> {
-                let (kind, v) = literal::parse(s).map_err(|_| ConversionError::Invalid)?;
-                if kind != Kind::Finite {
-                    return Err(ConversionError::NonFinite);
-                }
-                Self::fit(v, None)
+                Self::parse_exact(s)
             }
         }
 

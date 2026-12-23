@@ -12,6 +12,17 @@ use crate::{
     bounded::{POWERS, Value, Wide},
 };
 
+/// Supported base-10^18 array lengths for exact reductions.
+#[doc(hidden)]
+pub trait BinCount: ArraySize<ArrayType<i64>: Copy + Send + Sync> {
+    /// Empty bins, available during constant evaluation.
+    const EMPTY: Array<i64, Self>;
+}
+
+impl<const N: usize, Size: ArraySize<ArrayType<i64> = [i64; N]>> BinCount for Size {
+    const EMPTY: Array<i64, Self> = Array([0; N]);
+}
+
 /// A supported decimal precision. Generic callers use `where (): NumericPrecision<P>`.
 /// The crate provides exactly the implementations for 1 through 76.
 ///
@@ -30,6 +41,12 @@ pub trait NumericPrecision<const P: i16> {
     /// Minimum number of bytes that hold the signed coefficient.
     #[doc(hidden)]
     type Width: ArraySize<ArrayType<u8>: Copy + Send + Sync>;
+    /// Capacity for an exact sum at this precision.
+    #[doc(hidden)]
+    type SumBins: BinCount;
+    /// Capacity for an exact sum of products at this precision.
+    #[doc(hidden)]
+    type DotBins: BinCount;
     /// Inline storage initialized to zero for constant evaluation.
     #[doc(hidden)]
     const ZERO: Array<u8, Self::Width>;
@@ -50,6 +67,11 @@ macro_rules! precisions {
     ($($p:literal),+ $(,)?) => {$(
         impl NumericPrecision<$p> for () {
             type Width = U<{width($p)}>;
+            // Equal scales require no alignment. Each accepted sum of
+            // absolute values is < 10^20 * 10^P (10^(2P) for products)
+            // since the checked count is at most u64::MAX < 10^20.
+            type SumBins = U<{($p + 20_usize).div_ceil(18)}>;
+            type DotBins = U<{(2 * $p + 20_usize).div_ceil(18)}>;
             const ZERO: Array<u8, Self::Width> = Array([0; width($p)]);
         }
     )+};
@@ -231,7 +253,7 @@ where
     /// Every valid coefficient for P <= 38 fits in i128. Fixed128 rounds
     /// wide intermediates before narrowing, so a signed overflow there
     /// also exceeds the decimal bound. Check the tighter bound on success.
-    const fn fixed128(self) -> Fixed128<S> {
+    pub(super) const fn fixed128(self) -> Fixed128<S> {
         Fixed128::from_raw(self.compact())
     }
     /// Check a result from the wide coefficient kernel.
@@ -311,6 +333,34 @@ where
         }
         Self::checked(self.into_fixed().checked_mul(b.into_fixed(), mode)?)
     }
+    /// The aligned numerator always fits in a signed native intermediate.
+    pub(super) const SMALL_FMA: bool = P <= 19 && S >= 0 && S <= 18;
+    /// At most 10^38 + 10^37 in magnitude, strictly below i128::MAX.
+    /// Check precision after cancellation and rounding, never on either term.
+    #[inline]
+    pub(super) const fn small_fma(
+        self,
+        b: Self,
+        c: Self,
+        mode: Rounding,
+    ) -> Result<Self, ConversionError> {
+        let d = 10u64.pow(S as u32);
+        let n = self.compact() * b.compact() + c.compact() * d as i128;
+        // A 19-digit column needs nine bytes even for small prices. Use
+        // the actual aligned magnitude to select the division width.
+        let a = n.unsigned_abs();
+        let rounded = if a <= u64::MAX as u128 {
+            let a = a as u64;
+            crate::midpoint::round_parts((a / d) as u128, (a % d) as u128, d as u128, n < 0, mode)
+        } else {
+            crate::midpoint::rounded_div(a, d as u128, n < 0, mode)
+        };
+        let Some(m) = rounded else {
+            return Err(ConversionError::Range);
+        };
+        // Division by a positive integer cannot increase the input magnitude.
+        Self::from_i128(if n < 0 { -(m as i128) } else { m as i128 })
+    }
     /// Apply the precision check only to the final fused result.
     ///
     /// # Errors
@@ -322,6 +372,9 @@ where
         c: Self,
         mode: Rounding,
     ) -> Result<Self, ConversionError> {
+        if Self::SMALL_FMA {
+            return self.small_fma(b, c, mode);
+        }
         if P <= 38 {
             let z = self
                 .fixed128()
@@ -384,7 +437,7 @@ where
 {
     type Err = ConversionError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::checked(s.parse()?)
+        Self::parse_exact(s)
     }
 }
 impl<const P: i16, const S: i16> fmt::Display for Numeric<P, S>
