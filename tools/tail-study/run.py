@@ -16,25 +16,13 @@ def capture(path):
 
 
 def main(tmp):
-    variants=['base','adaptive','separate','quick']
+    variants=['base','dispatch','adaptive','direct']
     work = tmp / 'work'
     shutil.copytree(ROOT, work, ignore=shutil.ignore_patterns('.git','target'))
     shutil.copyfile(HERE/'calls.rs',work/'examples/gaussian_time.rs')
     for name in variants:
-        if name == 'adaptive':
-            for part in ['dispatch', 'adaptive']:
-                subprocess.run(['git','apply',str(HERE/(part+'.patch'))],cwd=work,check=True)
-        p=work/'src/elementary/gaussian.rs'
-        if name=='separate':
-            p.write_text(p.read_text().replace('fn runtime_denominator(a:', '#[inline(never)]\nfn runtime_denominator(a:'))
-        if name=='quick':
-            p.write_text(p.read_text().replace('    let adj = x.wide().adjusted();',"""    if x.exp >= 0 {
-        let cutoff = if direct_tail { 100_000 } else { 18 };
-        if x.coeff.bit_len() > 64 || x.coeff.as_limbs()[0] >= cutoff {
-            return Break(if direct_tail { extreme(false, true) } else { limit });
-        }
-    }
-    let adj = x.wide().adjusted();"""))
+        if name != 'base':
+            subprocess.run(['git','apply',str(HERE/(name+'.patch'))],cwd=work,check=True)
         subprocess.run(['cargo','build','--release','--locked','--no-default-features','--example','gaussian_time'], cwd=work, check=True)
         shutil.copy2(work/'target/release/examples/gaussian_time',tmp/name)
         print('built',name, (tmp/name).stat().st_size, flush=True)
