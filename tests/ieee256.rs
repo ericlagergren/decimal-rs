@@ -355,3 +355,32 @@ fn growth_and_zero_quantum() {
     assert_eq!(z.to_bits(), one.to_bits());
     assert_eq!(f, flags);
 }
+
+#[cfg(feature = "alloc")]
+#[test]
+fn streaming_mean_tracks_window_origin() {
+    macro_rules! check {
+        ($t:ty) => {{
+            let zero = <$t>::parse_quantum("-0e-1500000").unwrap();
+            let x = <$t>::ONE.scaleb_round(12000, HalfEven).0;
+            for xs in [
+                [zero, zero, zero],
+                [x, x, zero],
+                [x, -x, <$t>::ONE],
+                [<$t>::MAX, <$t>::MIN, <$t>::MIN_POSITIVE_SUBNORMAL],
+            ] {
+                let mut sum = ExactSum::<$t>::new();
+                for value in xs {
+                    sum.push(value).unwrap();
+                }
+                for mode in [HalfEven, Floor, Ceiling] {
+                    let (got, flags) = sum.mean_round(mode).unwrap();
+                    let (want, expected) = <$t>::mean_round(&xs, mode).unwrap();
+                    assert_eq!((got.to_bits(), flags), (want.to_bits(), expected));
+                }
+            }
+        }};
+    }
+    check!(B);
+    check!(D);
+}

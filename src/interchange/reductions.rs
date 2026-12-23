@@ -100,6 +100,13 @@ struct State<B> {
     signs: u8,
 }
 
+impl<const N: usize> State<[i64; N]> {
+    /// Dense storage starts at the format's minimum exponent.
+    const fn mean_bins(&self) -> (&[i64], i64) {
+        (&self.bins, 0)
+    }
+}
+
 impl<B: Bins> State<B> {
     /// Start with all bins zero.
     const fn new(bins: B) -> Self {
@@ -311,6 +318,30 @@ macro_rules! ieee {
     ($t:ident,$n:literal,$m:literal $(,$storage:ident)?) => {
         layout!($t, $n, $m, $t::FORMAT.etiny() $(,$storage)?);
         impl ExactSum<$t> {
+            /// Divide the exact sum by its count and round only the result.
+            ///
+            /// # Errors
+            ///
+            /// An empty accumulator has no mean.
+            pub const fn mean_round(
+                &self,
+                mode: Rounding,
+            ) -> Result<($t, Status), ConversionError> {
+                if self.0.len == 0 {
+                    return Err(ConversionError::Invalid);
+                }
+                let (words, offset) = self.0.mean_bins();
+                let v = crate::reduction::stream_mean(
+                    words,
+                    self.0.len,
+                    $t::LOW + offset,
+                    self.0.quantum,
+                    self.0.signs,
+                    mode,
+                );
+                $t::finish_reduction(v, mode)
+            }
+
             /// Accumulate a finite term.
             ///
             /// # Errors
@@ -362,6 +393,18 @@ macro_rules! fixed {
     ($t:ident $(<$p:ident>)?, $n:literal, $m:literal $(,$expand:ident)?) => {
         layout!($t<$($p,)?S>,$n,$m,-(S as i64));
         impl<$(const $p:i16,)? const S:i16> ExactSum<$t<$($p,)?S>> {
+            /// Divide the exact sum by its count and round only the result.
+            ///
+            /// # Errors
+            ///
+            /// An empty accumulator has no mean.
+            pub const fn mean_round(&self,mode:Rounding)->Result<($t<$($p,)?S>, Status), ConversionError>{
+                if self.0.len==0 {return Err(ConversionError::Invalid);}
+                let v=crate::reduction::stream_mean(&self.0.bins,self.0.len,<$t<$($p,)?S>>::LOW,
+                   self.0.quantum,self.0.signs,mode);
+                <$t<$($p,)?S>>::finish_reduction(v,mode)
+            }
+
             /// Accumulate a term without narrowing.
             ///
             /// # Errors

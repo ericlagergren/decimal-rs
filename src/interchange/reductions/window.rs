@@ -28,14 +28,29 @@ pub struct Window<const N: usize> {
     heap: Vec<i64>,
 }
 
+impl<const N: usize> super::State<Window<N>> {
+    /// The first stored bin is relative to the full layout. Its weight
+    /// must travel with the slice, even when only inline bins are used.
+    pub(super) const fn mean_bins(&self) -> (&[i64], i64) {
+        (self.bins.words(), 18 * self.bins.start as i64)
+    }
+}
+
 impl<const N: usize> AsRef<[i64]> for Window<N> {
     fn as_ref(&self) -> &[i64] {
+        self.words()
+    }
+}
+
+impl<const N: usize> Window<N> {
+    /// Borrow the same storage for const means and runtime reductions.
+    const fn words(&self) -> &[i64] {
         if self.start == N {
             &[]
         } else if self.heap.is_empty() {
             &self.local
         } else {
-            &self.heap
+            self.heap.as_slice()
         }
     }
 }

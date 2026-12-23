@@ -58,8 +58,8 @@ with open(sys.argv[1]) as pairs:
         assert tag == 'PAIR' and int(trial) == len(rows[kind, case, op])
         rows[kind, case, op].append((int(a) / int(count), int(b) / int(count)))
 assert sum(op in ("mul", "decode") for _, _, op in rows) == 39
+assert sum(op == "div" for _, _, op in rows) == 14
 assert sum(op == "fma" for _, _, op in rows) == 12
-assert sum(op == "div" for _, _, op in rows) == 12
 for (kind, case, op), values in rows.items():
     assert len(values) == 24
     left, right = map(statistics.median, zip(*values))
