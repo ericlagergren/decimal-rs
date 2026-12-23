@@ -160,12 +160,20 @@ macro_rules! interchange {
 
             /// Read DPD bits and canonicalize redundant encodings.
             pub const fn from_dpd_bits(bits: $storage) -> Self {
-                Self::encode(Self::FORMAT.decode(bits as u128, true))
+                if $dpd {
+                    Self::from_bits(bits).canonical()
+                } else {
+                    Self::encode(Self::FORMAT.decode(bits as u128, true))
+                }
             }
 
             /// Canonical densely packed decimal encoding.
             pub const fn to_dpd_bits(self) -> $storage {
-                Self::FORMAT.encode(self.fields(), true) as $storage
+                if $dpd {
+                    self.canonical().0
+                } else {
+                    Self::FORMAT.encode(self.fields(), true) as $storage
+                }
             }
 
             /// Pack fields that already fit this format.
@@ -185,9 +193,31 @@ macro_rules! interchange {
                 Self::FORMAT.decode(self.0 as u128, $dpd)
             }
 
-            /// Re-encodes the value, clearing reserved bits and noncanonical coefficients.
+            /// Returns the canonical encoding, preserving the value and quantum.
             pub const fn canonical(self) -> Self {
-                Self::encode(self.fields())
+                if $dpd {
+                    // The continuation holds 2, 5 or 11 ten-bit declets.
+                    const TAIL: $storage = (1 << (10 * (($p - 1) / 3))) - 1;
+                    const LANES: $storage = (TAIL / 1023) << 1;
+                    // Count bits from the right. A declet with bits 1, 2, 3,
+                    // 5 and 6 set encodes three large digits (8 or 9).
+                    // Mark bit 1 in each such lane and clear its ignored
+                    // bits 8 and 9. No other declet has redundant bits.
+                    let x = self.0;
+                    let pairs = x & (x >> 1);
+                    let hits = LANES & pairs & (pairs >> 1) & (pairs >> 4);
+                    let repaired = x & !((hits << 7) | (hits << 8));
+                    if self.is_finite() {
+                        Self(repaired)
+                    } else if self.is_infinite() {
+                        Self(x & (Self::SIGN_MASK | Self::INFINITY.0))
+                    } else {
+                        // Keep the NaN selector and the canonical payload.
+                        Self(repaired & (Self::SIGN_MASK | Self::SNAN.0 | TAIL))
+                    }
+                } else {
+                    Self::encode(self.fields())
+                }
             }
 
             /// Whether the raw native encoding is canonical.
