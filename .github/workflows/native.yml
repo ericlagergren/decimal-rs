@@ -24,4 +24,4 @@ jobs:
           if [ "$(uname)" = Darwin ]; then sysctl -n machdep.cpu.brand_string; else lscpu; fi
           rustc -Vv
       - name: Measure interchange operations
-        run: cargo bench --locked --bench interchange
+        run: bash tools/compare-native.sh 50a97dbce97aaaeedef6de0ea3ad1642bb47c925 1867f1b177e872133295c601baa99e5ca320faf6
