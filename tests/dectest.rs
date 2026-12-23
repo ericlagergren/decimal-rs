@@ -23,9 +23,13 @@ fn operand(v: &str) -> Option<D> {
     }
     v.parse().ok()
 }
-fn run(c: &mut Context, op: &str, args: &[&str], want: &str) -> Option<String> {
+fn run(c: &mut Context, op: &str, args: &[&str], want: &str, ext: bool) -> Option<String> {
     if op == "tosci" || op == "toeng" {
-        let x = c.parse(args[0]);
+        let x = if ext {
+            c.parse(args[0])
+        } else {
+            c.parse_simplified(args[0])
+        };
         return Some(if op == "tosci" {
             x.to_string()
         } else {
@@ -35,7 +39,7 @@ fn run(c: &mut Context, op: &str, args: &[&str], want: &str) -> Option<String> {
     let mut operands = [D::ZERO, D::ZERO, D::ZERO];
     assert!((1..=3).contains(&args.len()));
     for (slot, &token) in operands.iter_mut().zip(args) {
-        let parsed = if token == "#" {
+        let parsed = if token == "#" || (!ext && token == "?") {
             None
         } else {
             Some(operand(token)?)
@@ -46,6 +50,39 @@ fn run(c: &mut Context, op: &str, args: &[&str], want: &str) -> Option<String> {
         *slot = parsed?;
     }
     let [x, y, third] = &operands;
+    if !ext {
+        use decimal::Simplified::*;
+        let operation = match op {
+            "add" => Add(x, y),
+            "subtract" => Sub(x, y),
+            "multiply" => Mul(x, y),
+            "divide" => Div(x, y),
+            "abs" => Abs(x),
+            "plus" => Plus(x),
+            "minus" => Minus(x),
+            "divideint" => DivInt(x, y),
+            "remainder" => Rem(x, y),
+            "remaindernear" => RemNear(x, y),
+            "power" => Pow(x, y),
+            "exp" => Exp(x),
+            "ln" => Ln(x),
+            "log10" => Log10(x),
+            "squareroot" => Sqrt(x),
+            "max" => Max(x, y),
+            "min" => Min(x, y),
+            "compare" => Compare(x, y),
+            "comparetotal" => CompareTotal(x, y),
+            "quantize" => Quantize(x, y),
+            "rescale" => Rescale(x, y),
+            "tointegral" => Integral(x),
+            "reduce" => Reduce(x),
+            "trim" => Trim(x),
+            "samequantum" => SameQuantum(x, y),
+            "fma" => Fma(x, y, third),
+            _ => return None,
+        };
+        return Some(c.simplified(operation).to_string());
+    }
     if matches!(op, "copy" | "copyabs" | "copynegate" | "copysign")
         && args[0].starts_with('#')
         && want.starts_with('#')
@@ -177,6 +214,8 @@ fn dectest() {
         .collect::<Vec<_>>();
     files.sort();
     let mut tested = 0;
+    let mut conditions_only = 0;
+    let mut errata = 0;
     let mut failed = BTreeMap::new();
     let mut file_count = 0;
     for path in files {
@@ -226,14 +265,14 @@ fn dectest() {
                 None
             };
             let want = normalized.as_deref().unwrap_or(expected);
-            assert!(ext && want != "?", "unsupported vector: {line}");
+            assert!(!ext || want != "?", "unsupported vector: {line}");
             let mut c = Context::new_gda(p)
                 .unwrap()
                 .with_exponents(min, max)
                 .unwrap()
                 .with_rounding(r)
                 .with_clamp(clamp);
-            let Some(got) = run(&mut c, &arg, &v[2..i], want) else {
+            let Some(got) = run(&mut c, &arg, &v[2..i], want, ext) else {
                 panic!("unhandled case in {}: {line}", path.display());
             };
             let mut flags = S::EMPTY;
@@ -246,6 +285,7 @@ fn dectest() {
                     "division_impossible" => S::DIVISION_IMPOSSIBLE | S::INVALID_OPERATION,
                     "division_undefined" => S::DIVISION_UNDEFINED | S::INVALID_OPERATION,
                     "inexact" => S::INEXACT,
+                    "lost_digits" => S::LOST_DIGITS,
                     "invalid_operation" => S::INVALID_OPERATION,
                     "overflow" => S::OVERFLOW,
                     "rounded" => S::ROUNDED,
@@ -255,7 +295,26 @@ fn dectest() {
                 }
             }
             tested += 1;
-            if !(got == want || want.starts_with('#') && got.eq_ignore_ascii_case(want))
+            conditions_only += usize::from(want == "?");
+            // The two archives disagree. Only accept the corrected reference
+            // on the hash-pinned subset suite, after checking the full input.
+            let want = if env::var_os("PINNED_SUBSET").is_some()
+                && !ext
+                && v[0] == "ln116"
+                && arg == "ln"
+                && p == 17
+                && v[2..i] == ["0.99999991000000405"]
+                && want == "-8.9999999999999879E-8"
+            {
+                errata += 1;
+                eprintln!("ln116: subset reference {want}, extended lnx116 -8.9999999999999878E-8");
+                "-8.9999999999999878E-8"
+            } else {
+                want
+            };
+            if !(want == "?"
+                || got == want
+                || want.starts_with('#') && got.eq_ignore_ascii_case(want))
                 || flags != c.status()
             {
                 let n = failed.entry(arg).or_insert(0);
@@ -266,10 +325,16 @@ fn dectest() {
             }
         }
     }
-    eprintln!("Ran {tested} in {file_count} files, failed {failed:?}");
+    eprintln!("Ran {tested} in {file_count} files ({conditions_only} flags only, {errata} errata), failed {failed:?}");
     if env::var_os("PINNED_DEC_TEST").is_some() {
         assert_eq!(file_count, 144);
         assert_eq!(tested, 65127);
+    }
+    if env::var_os("PINNED_SUBSET").is_some() {
+        assert_eq!(
+            (file_count, tested, conditions_only, errata),
+            (32, 16164, 1361, 1)
+        );
     }
     assert!(tested > 0);
     assert!(failed.is_empty());

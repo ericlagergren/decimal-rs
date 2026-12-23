@@ -143,3 +143,10 @@ cargo doc --no-deps --all-features --open
 The [verification guide](VERIFICATION.md) covers external vectors, reference
 comparisons and benchmark results. The [proof guide](proofs/README.md) describes
 the Kani, Verus and Lean checks and their limits. License is BSD-3-Clause. See [LICENSE](LICENSE).
+
+The default operations use extended arithmetic. For the older simplified
+dialect use `Context::parse_simplified` and `Context::simplified`. For example,
+`ctx.simplified(Simplified::Sub(&x, &y))` rounds operands first and measures
+precision from their original leading position, including after cancellation.
+See the [GDA results](VERIFICATION.md#simplified-arithmetic) for one conflicting
+reference value and its exact rounding check.

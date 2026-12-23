@@ -355,3 +355,20 @@ fn nullable_operand_and_gda_context() {
         assert_eq!(c.status().contains(S::INVALID_CONTEXT), rejected, "{n}");
     }
 }
+
+#[test]
+fn simplified_dialect() {
+    use decimal::Simplified::*;
+    let mut c = Context::new_gda(9).unwrap().with_rounding(R::HalfUp);
+    let delta = d("77e-9");
+    assert_eq!(c.simplified(Sub(&D::ONE, &delta)).to_string(), "0.99999992");
+    assert_eq!(c.clear_status(), S::ROUNDED | S::INEXACT);
+    assert_eq!(c.sub(&D::ONE, &delta).to_string(), "0.999999923");
+    assert_eq!(c.simplified(Div(&d("2.40"), &D::ONE)).to_string(), "2.4");
+    assert_eq!(c.simplified(Pow(&D::ZERO, &D::ZERO)), D::ONE);
+    assert_eq!(c.simplified(Plus(&d("1.111111111"))), d("1.11111111"));
+    assert!(c.clear_status().contains(S::LOST_DIGITS));
+    assert_eq!(c.parse_simplified("-0E+6").to_string(), "0");
+    assert!(c.parse_simplified("NaN").is_nan());
+    assert_eq!(c.clear_status(), S::CONVERSION_SYNTAX);
+}

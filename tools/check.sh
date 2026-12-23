@@ -17,6 +17,19 @@ fi
 )
 DEC_TEST_DIR="$dir/cases" PINNED_DEC_TEST=1 cargo test --locked --release --test dectest -- --ignored --nocapture
 
+if [[ -z "${DEC_SUBSET_ARCHIVE:-}" ]]; then
+  curl --fail --location --retry 3 https://speleotrove.com/decimal/dectest0.zip -o "$dir/dectest0.zip"
+else
+  cp "$DEC_SUBSET_ARCHIVE" "$dir/dectest0.zip"
+fi
+(
+  cd "$dir"
+  echo 'f74c6657ba2b934110ff4729c4394e5bd4c8848e7c82716f0f9016484a23a655  dectest0.zip' | sha256sum -c -
+  unzip -q dectest0.zip -d subset
+)
+python3 tools/check_ln.py
+DEC_TEST_DIR="$dir/subset" PINNED_SUBSET=1 cargo test --locked --release --test dectest -- --ignored --nocapture
+
 python3 tools/oracle.py > "$dir/arithmetic"
 python3 tools/oracle.py trig > "$dir/trig"
 python3 tools/fixed.py > "$dir/fixed"

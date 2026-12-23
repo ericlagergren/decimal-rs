@@ -122,3 +122,27 @@ speed comparison. Re-run on the intended target before drawing workload-level
 conclusions. The IEEE arithmetic methods currently decode to the shared kernel
 and repack. Large coefficients can benefit from future work on power-of-ten
 reuse and allocation costs.
+
+### Simplified arithmetic
+
+The separate [subset archive](https://speleotrove.com/decimal/dectest0.zip)
+contains 16,164 cases in 32 files. Together the archives have 81,291 cases.
+All execute. Of the subset cases, 1,361 specify conditions only (`?`).
+The raw reference has **one disagreement**. At 17 digits `ln0.decTest` case
+`ln116` expects −8.9999999999999879E−8. Extended case `lnx116` and this crate
+return −8.9999999999999878E−8. Both have Inexact and Rounded set.
+
+[An exact check](tools/check_ln.py) bounds −ln(1−t) for
+t = 1 − 0.99999991000000405. The sum of the first six terms is a lower
+bound. Adding t⁷/(7(1−t)) gives an upper bound. Both lie strictly inside
+the same rounding cell. The hash-pinned run explicitly reports and checks
+this correction. The original archives remain unchanged. For a strict run
+against raw data, extract both into a single directory and run
+
+```sh
+DEC_TEST_DIR=/path/to/both cargo test --release --test dectest -- --ignored --nocapture
+```
+
+Set `DEC_SUBSET_ARCHIVE` alongside `DEC_TEST_ARCHIVE` for offline runs of
+`tools/check.sh`. Coverage here means executing the published test vectors.
+It does not measure Rust branch coverage or prove the whole specification.

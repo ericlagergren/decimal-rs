@@ -24,6 +24,8 @@ mod logical;
 mod math;
 mod midpoint;
 mod series;
+mod simplified;
+pub use simplified::Simplified;
 mod text;
 
 pub use context::{Context, InvalidContext, Rounding, Status};

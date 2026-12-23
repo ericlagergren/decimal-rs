@@ -33,13 +33,14 @@ flags!(
     SUBNORMAL = 9 => "The adjusted exponent before rounding was below Emin.",
     UNDERFLOW = 10 => "A tiny result was rounded inexactly.",
     INSUFFICIENT_STORAGE = 11 => "A calculation exceeded a configured resource bound.",
-    INVALID_CONTEXT = 12 => "A restricted mathematical function rejected the context."
+    INVALID_CONTEXT = 12 => "A restricted mathematical function rejected the context.",
+    LOST_DIGITS = 13 => "Simplified arithmetic rounded an operand inexactly."
 );
 impl Status {
     /// No conditions.
     pub const EMPTY: Self = Self(0);
     /// Every defined condition.
-    pub const ALL: Self = Self(8191);
+    pub const ALL: Self = Self(16383);
     /// Whether all bits in the mask are present.
     pub const fn contains(self, mask: Self) -> bool {
         self.0 & mask.0 == mask.0
