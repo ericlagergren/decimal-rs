@@ -174,3 +174,46 @@ fn limb_boundary_products() {
     check!(Bid128);
     check!(Dpd128);
 }
+
+/// Exercise all one-to-five digit cuts of a compact decimal128 product,
+/// then step over the u128 limit with just one operand larger than u64.
+/// A product at the top quantum must also take the exact range fallback.
+#[test]
+fn compact_and_overflowing_products() {
+    macro_rules! check {
+        ($t:ty) => {{
+            let a = <$t>::MAX_COEFFICIENT;
+            let last = u128::MAX / a;
+            let etop = <$t>::EMAX + 1 - <$t>::DIGITS as i64;
+            for e in [0, etop] {
+                let x = format!("{a}e{e}").parse::<$t>().unwrap();
+                let zero = format!("0e{e}").parse::<$t>().unwrap();
+                for b in [2, 15, 101, 1001, 10001, last, last + 1] {
+                    let y = b.to_string().parse::<$t>().unwrap();
+                    for (x, y) in [(x, y), (-x, y), (y, x), (y, -x)] {
+                        for mode in [
+                            Rounding::HalfEven,
+                            Rounding::HalfUp,
+                            Rounding::HalfDown,
+                            Rounding::Floor,
+                            Rounding::Ceiling,
+                            Rounding::Down,
+                            Rounding::Up,
+                            Rounding::ZeroFiveUp,
+                        ] {
+                            let (z, flags) = x.mul_round(y, mode);
+                            let (want, expected) = x.mul_add_round(y, zero, mode);
+                            assert_eq!(
+                                (z.to_bits(), flags),
+                                (want.to_bits(), expected),
+                                "{x} * {y} {mode:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }};
+    }
+    check!(Bid128);
+    check!(Dpd128);
+}

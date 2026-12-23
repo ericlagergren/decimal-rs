@@ -123,30 +123,26 @@ impl Format {
             };
             let e = a.exp + b.exp;
             let neg = a.neg ^ b.neg;
-            if let Some(m) = small
-                && e >= 1 - self.emax
-                && e <= self.etop()
-                && m < 10u128.pow(self.p as u32)
-            {
+            // Keep the exact path inline. Once the width is known, pass only
+            // the operands needed for that reduction across the call boundary.
+            let Some(m) = small else {
+                return self.wide_product(a, b, r);
+            };
+            if e >= 1 - self.emax && e <= self.etop() && m < 10u128.pow(self.p as u32) {
                 return (Word::finite(neg, m, e), Status::EMPTY);
             }
-            return self.finish_product(a, b, small, r);
+            return self.compact_product(neg, m, e, r);
         }
         self.special_or_fused(a, b, c, r)
     }
 
-    /// Round a finite, non-fused product that exceeded the fast path's
-    /// coefficient or exponent bounds. Keep its wide temporaries out of
-    /// the caller's stack frame.
+    /// Reduce a compact product outside the exact return bounds.
     #[inline(never)]
-    fn finish_product(self, a: Word, b: Word, small: Option<u128>, r: Rounding) -> (Word, Status) {
-        if let Some(z) = self.reduce_product(a, b, small, r) {
+    fn compact_product(self, neg: bool, m: u128, e: i64, r: Rounding) -> (Word, Status) {
+        if let Some(z) = self.reduce_compact(neg, m, e, r) {
             return z;
         }
-        if let Some(m) = small {
-            return self.round_exact(a.neg ^ b.neg, m, a.exp + b.exp, r);
-        }
-        self.round_product(a, b, None, r)
+        self.round_exact(neg, m, e, r)
     }
 
     /// Preserve special-value handling and the single rounding of FMA.
