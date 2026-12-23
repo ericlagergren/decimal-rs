@@ -86,6 +86,19 @@ fn numeric_fast_path_against_full_width() -> Result<(), ConversionError> {
             }
         }};
     }
+    // Numerators immediately around the native division boundary.
+    type C = Numeric<19, 2>;
+    for n in [1_844_674_407_370_955_161i128, 1_844_674_407_370_955_162] {
+        for a in [n, -n] {
+            let x = C::from_i128(a)?;
+            let y = C::from_i128(10)?;
+            let expected = C::from_i128(a / 10)?;
+            for r in [Rounding::HalfEven, Rounding::Down] {
+                assert_eq!(x.const_mul_add(y, C::ZERO, r)?, expected);
+                assert_eq!(x.checked_mul_add(y, C::ZERO, r)?, expected);
+            }
+        }
+    }
     check!(19, 0);
     check!(19, 2);
     check!(19, 18);

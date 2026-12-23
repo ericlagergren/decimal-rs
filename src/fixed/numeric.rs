@@ -322,9 +322,18 @@ where
         c: Self,
         mode: Rounding,
     ) -> Result<Self, ConversionError> {
-        let d = 10i128.pow(S as u32);
-        let n = self.compact() * b.compact() + c.compact() * d;
-        let Some(m) = crate::midpoint::rounded_div(n.unsigned_abs(), d as u128, n < 0, mode) else {
+        let d = 10u64.pow(S as u32);
+        let n = self.compact() * b.compact() + c.compact() * d as i128;
+        // A 19-digit column needs nine bytes even for small prices. Use
+        // the actual aligned magnitude to select the division width.
+        let a = n.unsigned_abs();
+        let rounded = if a <= u64::MAX as u128 {
+            let a = a as u64;
+            crate::midpoint::round_parts((a / d) as u128, (a % d) as u128, d as u128, n < 0, mode)
+        } else {
+            crate::midpoint::rounded_div(a, d as u128, n < 0, mode)
+        };
+        let Some(m) = rounded else {
             return Err(ConversionError::Range);
         };
         // Division by a positive integer cannot increase the input magnitude.

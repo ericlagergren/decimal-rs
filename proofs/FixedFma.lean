@@ -28,4 +28,12 @@ theorem small (a b c d : Nat) (ha : a ≤ 10^19) (hb : b ≤ 10^19)
   have h := Nat.add_le_add (Nat.mul_le_mul ha hb) (Nat.mul_le_mul hc hd)
   exact Nat.lt_of_le_of_lt h (by decide)
 
+-- The fast path's divisor fits one limb. On the narrow branch
+-- quotient and remainder also fit one limb before widening.
+theorem narrow (n s : Nat) (hn : n < 2^64) (hs : s ≤ 18) :
+    10^s < 2^64 ∧ n / 10^s < 2^64 ∧ n % 10^s < 2^64 := by
+  have h : 10^s < 2^64 := Nat.lt_of_le_of_lt (Nat.pow_le_pow_right (by decide) hs) (by decide)
+  exact ⟨h, Nat.lt_of_le_of_lt (Nat.div_le_self _ _) hn,
+    Nat.lt_trans (Nat.mod_lt _ (Nat.pow_pos (by decide))) h⟩
+
 end Decimal.FixedFma
