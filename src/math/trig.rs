@@ -26,7 +26,7 @@ impl Work {
     }
 
     /// Evaluate Machin's formula at the working scale.
-    fn pi(&self) -> BigInt {
+    pub(super) fn pi(&self) -> BigInt {
         self.atan_series(&self.unit / 5) * 16 - self.atan_series(&self.unit / 239) * 4
     }
 
