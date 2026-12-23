@@ -1,6 +1,6 @@
 //! Streaming input and output for bounded decimal representations.
 
-use core::{fmt, fmt::Write};
+use core::{fmt, fmt::Write, num::IntErrorKind};
 
 use crate::{
     ConversionError, Kind, ParseError, Rounding,
@@ -58,9 +58,37 @@ const fn append(m: Wide, word: u64, len: u32) -> Wide {
     }
 }
 
+/// Exponents saturate here, far outside every format and context. Leave
+/// room in an i64 to subtract the bounds of the widest context.
+const EXPONENT_LIMIT: i64 = 4_000_000_000_000_000_000;
+
+/// Read the digits after an exponent indicator. A valid integer of any
+/// length saturates, so that rounding can overflow or underflow.
+pub(crate) const fn exponent(s: &str) -> Result<i64, ParseError> {
+    match i64::from_str_radix(s, 10) {
+        Ok(e) if e > EXPONENT_LIMIT => Ok(EXPONENT_LIMIT),
+        Ok(e) if e < -EXPONENT_LIMIT => Ok(-EXPONENT_LIMIT),
+        Ok(e) => Ok(e),
+        Err(e) => match e.kind() {
+            IntErrorKind::PosOverflow => Ok(EXPONENT_LIMIT),
+            IntErrorKind::NegOverflow => Ok(-EXPONENT_LIMIT),
+            _ => Err(ParseError),
+        },
+    }
+}
+
+/// Parse for a destination with an error channel. Reject exponents beyond
+/// the supported range, even for zero.
+pub(crate) const fn parse(s: &str) -> Result<(Kind, Value), ParseError> {
+    match scan(s) {
+        Ok((_, v)) if v.e.unsigned_abs() > 1_000_000_000_009_999_999 => Err(ParseError),
+        result => result,
+    }
+}
+
 /// Scan every byte, keeping only enough leading digits for any destination.
 /// Trailing discarded zeros still contribute to the preferred exponent.
-pub(crate) const fn parse(s: &str) -> Result<(Kind, Value), ParseError> {
+pub(crate) const fn scan(s: &str) -> Result<(Kind, Value), ParseError> {
     let (neg, kind, s) = prefix(s);
     if matches!(kind, Kind::Infinite) {
         return Ok((kind, Value::new(neg, Wide::ZERO, 0)));
@@ -94,19 +122,16 @@ pub(crate) const fn parse(s: &str) -> Result<(Kind, Value), ParseError> {
             b'e' | b'E' if finite => {
                 // The accepted exponent marker is a one-byte ASCII character.
                 let suffix = s.split_at(s.len() - rest.len()).1;
-                let Ok(e) = i64::from_str_radix(suffix, 10) else {
-                    return Err(ParseError);
-                };
-                let Some(sum) = exp.checked_add(e) else {
-                    return Err(ParseError);
-                };
-                exp = sum;
+                match exponent(suffix) {
+                    Ok(e) => exp += e,
+                    Err(e) => return Err(e),
+                }
                 break;
             }
             _ => return Err(ParseError),
         }
     }
-    if (!any && finite) || exp.unsigned_abs() > 1_000_000_000_009_999_999 {
+    if !any && finite {
         return Err(ParseError);
     }
     if len != 0 {

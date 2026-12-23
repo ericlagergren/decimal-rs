@@ -285,17 +285,77 @@ pub(crate) const fn stream_mean(
     signs: u8,
     mode: Rounding,
 ) -> Value {
-    let mut bins = Bins::new(0);
+    // Streaming digits are already strictly between -BASE and BASE.
+    // The lower i digits together have magnitude at most BASE^i - 1,
+    // so the last nonzero digit determines the sign before normalization.
     let mut rest = words;
+    while let [lower @ .., 0] = rest {
+        rest = lower;
+    }
+    let Some(&high) = rest.last() else {
+        let neg = signs == 2 || (signs == 3 && matches!(mode, Rounding::Floor));
+        return Value::new(neg, Wide::ZERO, quantum);
+    };
+    let neg = high < 0;
+    let mut head = Head::EMPTY;
+    let mut borrow = 0;
     let mut k = 0;
     while let [word, tail @ ..] = rest {
-        bins.positive.push(*word as i128, k);
-        bins.negative.push(-(*word as i128), k);
+        // After the borrow the digit lies in [-BASE, BASE). A single
+        // radix correction suffices, including across runs of zeros.
+        let digit = (if neg { -*word } else { *word }) - borrow;
+        borrow = (digit < 0) as i64;
+        head.put((digit + borrow * BASE as i64) as u64, k);
         k += 1;
         rest = tail;
     }
-    let (head, neg) = bins.finish(signs, mode);
+    debug_assert!(borrow == 0);
     let mut v = head.divide(count).value(neg, quantum - low);
     v.e += low;
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BASE, Bins, stream_mean};
+    use crate::Rounding;
+
+    /// Compare the single-sign reader with the independent slice kernel.
+    #[test]
+    fn streaming_borrows() {
+        let mut seed = 17u64;
+        let mut words = [0; 80];
+        for i in 0..2000 {
+            let mut reference = Bins::new(0);
+            for (k, word) in words.iter_mut().enumerate() {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                *word = match seed % 12 {
+                    0 => BASE as i64 - 1,
+                    1 => 1 - BASE as i64,
+                    2 => seed as i64 % BASE as i64,
+                    _ => 0,
+                };
+                reference.positive.push(*word as i128, k as i64);
+                reference.negative.push(-(*word as i128), k as i64);
+            }
+            let count = if i % 2 == 0 { u64::MAX } else { i + 1 };
+            let (head, neg) = reference.finish(3, Rounding::Floor);
+            let expected = head.divide(count).value(neg, 0);
+            let actual = stream_mean(&words, count, 0, 0, 3, Rounding::Floor);
+            assert_eq!(
+                (actual.m, actual.e, actual.neg, actual.tail),
+                (expected.m, expected.e, expected.neg, expected.tail)
+            );
+        }
+        for (signs, mode, negative) in [
+            (2, Rounding::HalfEven, true),
+            (3, Rounding::Floor, true),
+            (3, Rounding::Ceiling, false),
+        ] {
+            let zero = stream_mean(&[0; 32], 9, -70, -15, signs, mode);
+            assert_eq!((zero.neg, zero.e), (negative, -15));
+        }
+    }
 }
