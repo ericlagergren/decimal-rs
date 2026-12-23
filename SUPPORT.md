@@ -160,9 +160,8 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   Use `checked_mul_exact`, `checked_div_exact` or `rescale_exact` to forbid
   rounding. `checked_mul` and `checked_div` require a mode and preserve the
   preferred scale for exact results when possible. `checked_div_to` rounds
-  once at the requested output scale. Generic math uses half-even. Sine,
-  cosine and tangent return a range error for nonzero inputs with stored
-  exponents above 32840.
+  once at the requested output scale. Generic math uses half-even. See
+  [large radian arguments](#large-radian-arguments) for reduction limits.
 - [DotNetDecimal](src/fixed/dotnet.rs) exposes `new`, `from_bits`, `to_bits`,
   `coefficient`, `scale` and `is_sign_negative`. It supports signed zero and
   the five checked binary methods. It rounds to nearest even when needed
@@ -198,7 +197,10 @@ precedence over quiet NaNs, without changing its sign for subtraction.
 
 ## Directed elementary functions
 
-All ten IEEE word types support the following methods without an allocator.
+All ten IEEE word types support these methods in the core-only build.
+For [large radian arguments](#large-radian-arguments) beyond the table,
+decimal256 uses temporary heap storage when `alloc` is enabled and
+signals `INSUFFICIENT_STORAGE` otherwise.
 Append `_round` to each name and supply the rounding mode as the final
 argument. Each returns `(Self, Status)`. The paired `sin_cos_round`
 returns one such pair per component. Use `InterchangeContext::record`
@@ -357,9 +359,8 @@ can return `Range` when the span exceeds `MAX_PRECISION`.
 Both encodings use the general interchange layout with 23 declets or 233
 coefficient bits. `Bits256` is an unsigned four-limb integer. Use the explicit
 byte-order methods for wire data. The stored quantum ranges from −1572932
-through 1572795. The fixed-size trigonometric reduction table cannot cover
-that entire range. Radian methods report `INSUFFICIENT_STORAGE` if the
-required reciprocal digits are unavailable or the rounding is undecidable.
+through 1572795. Use `alloc` to enable [radian reduction](#large-radian-arguments)
+across the entire exponent range.
 
 For `ExactSum` and `ExactDot` on either decimal256 encoding, the
 `alloc` feature selects a 24-bin inline buffer. The first nonzero input
@@ -390,6 +391,36 @@ lower bound of zero when the input straddles zero. `try_sqrt` requires a
 nonnegative domain. IEEE endpoints also support `try_exp` and `try_ln` with
 directed rounding. Unrepresentable finite bounds or undecidable elementary
 rounding produce an error. No operation silently clips the domain.
+
+## Large radian arguments
+
+For `sin`, `cos`, `tan` and `sin_cos`, fixed-width types use a 33,000-digit
+reciprocal table. The last supported **stored exponent** is 32840 for
+coefficients of at most 128 bits and 32790 for wider coefficients.
+This covers every input to the smaller IEEE formats, `Fixed*`, `Numeric`,
+`Compact64` and `DotNetDecimal`. The `sin_pi` and `cos_pi` methods reduce
+half-turns directly and do not need extra storage for huge integers.
+
+Beyond the table, `alloc` enables on-demand reduction for both decimal256
+encodings and `Scaled96`, `Scaled128` and `Scaled256`. Temporary integers
+grow with the argument's digit count. There is no persistent cache.
+Prefer `sin_cos` when both components are needed. It performs one reduction.
+The **adjusted exponent** limit is 1572864, enough for all finite decimal256
+values. This bounds memory use for untrusted runtime scales. Check the
+input size before using this path with a tight memory or latency budget.
+
+Arbitrary-precision `Context` uses the same reducer from adjusted exponent
+1024. The large path permits at most 100000 fractional input places and
+100000 working places, including 160 guard places. It keeps exponent-sized
+integers out of the series evaluation. If the required workspace is
+unavailable, the reduction is ambiguous, or rounding cannot be decided,
+IEEE and context operations signal `INSUFFICIENT_STORAGE`. Checked fixed-width
+trait calls return `ConversionError::Range`. The same errors apply beyond
+the table without `alloc`.
+
+Run `cargo bench --features alloc --bench fixed` to compare the adjacent
+table and dynamic cases. Set `DECIMAL_BENCH_EXTREME=1` to also time one
+paired reduction of `Dpd256::MAX`.
 
 ## Auditing IEEE input
 

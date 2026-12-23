@@ -19,6 +19,26 @@ use crate::{
 /// One operation's result and conditions, before choosing BID or DPD.
 type Answer = (Word, Status);
 
+/// Only decimal256 can exceed the table. Round each component separately
+/// so that an ambiguous component cannot contaminate its partner's status.
+#[cfg(feature = "alloc")]
+fn large_answer(pair: &crate::math::Reduced, op: Trig, r: Rounding) -> Answer {
+    let mut ctx = crate::Context::DECIMAL256.with_rounding(r);
+    let value = pair.round(&mut ctx, op);
+    Word::from_rounded(&value).map_or(UNCERTAIN, |v| (v, ctx.status()))
+}
+
+/// The 160-digit window also admits 35 to 39 digit coefficients.
+/// For these, 2*pi * 2^128 * 10^-32 < 22 million workspace units.
+/// Wider inputs use 210 digits, leaving at least 140 after multiplication.
+fn trig_error(x: Word) -> Int {
+    Int::from(if (113..=128).contains(&x.coeff.bit_len()) {
+        1u32 << 25
+    } else {
+        4096
+    })
+}
+
 /// Exact integer of magnitude at most 6144, or a signed zero.
 const fn integer(neg: bool, n: u128) -> Answer {
     (Word::finite(neg, n, 0), Status::EMPTY)
@@ -516,7 +536,7 @@ impl Format {
     /// each Taylor recurrence contracts by <1/3 and introduces <3
     /// units of error for its fixed argument. Fewer than 64 terms
     /// survive. Bound the final absolute error of either component by
-    /// 4096 units, using the unit Lipschitz bound for argument error.
+    /// 4096 units in this case. See trig_error for larger coefficients.
     fn trig(self, x: Word, op: Trig, pi: bool, r: Rounding) -> Answer {
         if x.kind >= Kind::Quiet {
             return quiet(x);
@@ -582,13 +602,18 @@ impl Format {
                 return (v.into(), Status::INEXACT | Status::ROUNDED);
             }
             if !elementary::can_reduce(x.into()) {
+                #[cfg(feature = "alloc")]
+                if let Some(pair) = elementary::Input::from(x).large(self.p) {
+                    return large_answer(&pair, op, r);
+                }
                 return UNCERTAIN;
             }
             elementary::reduce(x.into())
         };
         let (sn, s, cn, c) = elementary::series(x.neg, q, a);
-        let s = Bounds::around(s, Int::from(4096));
-        let mut c = Bounds::around(c, Int::from(4096));
+        let err = trig_error(x);
+        let s = Bounds::around(s, err);
+        let mut c = Bounds::around(c, err);
         match op {
             Trig::Sin => self.decide(sn, s, 0, r),
             Trig::Cos => self.decide(cn, c, 0, r),
@@ -622,11 +647,18 @@ impl Format {
             return ((s.into(), flags), (c.into(), flags));
         }
         if !elementary::can_reduce(x.into()) {
+            #[cfg(feature = "alloc")]
+            if let Some(pair) = elementary::Input::from(x).large(self.p) {
+                return (
+                    large_answer(&pair, Trig::Sin, r),
+                    large_answer(&pair, Trig::Cos, r),
+                );
+            }
             return (UNCERTAIN, UNCERTAIN);
         }
         let (q, a) = elementary::reduce(x.into());
         let (sn, s, cn, c) = elementary::series(x.neg, q, a);
-        let err = Int::from(4096);
+        let err = trig_error(x);
         (
             self.decide(sn, Bounds::around(s, err), 0, r),
             self.decide(cn, Bounds::around(c, err), 0, r),

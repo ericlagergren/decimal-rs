@@ -67,6 +67,17 @@ impl From<Value> for Input {
 }
 
 impl Input {
+    /// Only reached beyond the reciprocal table. Keep fixed operands in
+    /// their native representation until the large integer multiply.
+    #[cfg(feature = "alloc")]
+    pub(crate) fn large(self, precision: usize) -> Option<crate::math::Reduced> {
+        if self.wide().adjusted() > crate::Bid256::EMAX {
+            return None;
+        }
+        let m = crate::BigUint::from_bytes_le(&self.coeff.to_le_bytes::<64>());
+        crate::math::Reduced::new(self.neg, &m, self.exp, precision)
+    }
+
     /// Return the exact signed input.
     const fn wide(self) -> Value {
         Value::new(self.neg, self.coeff, self.exp)
@@ -396,6 +407,28 @@ pub(crate) fn reduce(x: Input) -> (u8, Int) {
     (q.wrapping_to(), (r * PI) / (unit << 1usize))
 }
 
+/// Scaled formats take at most 77 digits. Preserve 100 truncated digits
+/// and a sticky bit for their existing coefficient and scale rounding.
+#[cfg(feature = "alloc")]
+fn large_output(pair: &crate::math::Reduced, op: Trig) -> Output {
+    let Ok(cx) = crate::Context::new(100) else {
+        return Output::Range;
+    };
+    let v = pair.round(&mut cx.with_rounding(crate::Rounding::Down), op);
+    if !v.is_finite() || v.is_zero() {
+        return Output::Range;
+    }
+    let Some(m) = Wide::try_from_le_slice(&v.coefficient().to_bytes_le()) else {
+        return Output::Range;
+    };
+    Output::Finite(Value {
+        neg: v.neg,
+        m,
+        e: v.exp,
+        tail: true,
+    })
+}
+
 /// Simultaneous sine and cosine. Reflect about pi/4 to avoid cancellation
 /// at odd multiples of pi/2.
 fn trig(op: Trig, x: Input) -> Output {
@@ -407,6 +440,10 @@ fn trig(op: Trig, x: Input) -> Output {
     }
     // A runtime scale can exceed the stored range reduction digits.
     if !x.coeff.is_zero() && !can_reduce(x) {
+        #[cfg(feature = "alloc")]
+        if let Some(pair) = x.large(100) {
+            return large_output(&pair, op);
+        }
         return Output::Range;
     }
     if x.coeff.is_zero() || x.wide().adjusted() < -45 {
@@ -1018,6 +1055,13 @@ pub(crate) fn series(negative: bool, q: u8, mut a: Int) -> (bool, Int, bool, Int
 /// One reduction and one series evaluation supply both results.
 pub(crate) fn sin_cos(x: Input) -> (Output, Output) {
     if x.kind == Kind::Finite && !x.coeff.is_zero() && !can_reduce(x) {
+        #[cfg(feature = "alloc")]
+        if let Some(pair) = x.large(100) {
+            return (
+                large_output(&pair, Trig::Sin),
+                large_output(&pair, Trig::Cos),
+            );
+        }
         return (Output::Range, Output::Range);
     }
     if x.kind != Kind::Finite || x.coeff.is_zero() || x.wide().adjusted() < -45 {

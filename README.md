@@ -28,9 +28,11 @@ The crate forbids unsafe code.
 
 Use `Fixed96<2>` for a twelve-byte integer number of cents. For data exchanged
 as four words with C# use `DotNetDecimal`. For IEEE decimal interchange use
-the numbered BID or DPD types. All fixed-width types use bounded storage for
-arithmetic, math, parsing and writing to a formatter. A caller that collects
-the output into a `String` still needs an allocator.
+the numbered BID or DPD types. The default build uses bounded storage for
+arithmetic, math, parsing and writing to a formatter. With `alloc`, radian
+sine, cosine and tangent can use temporary heap storage for arguments
+[beyond the reduction table](SUPPORT.md#large-radian-arguments). A caller
+that collects the output into a `String` also needs an allocator.
 
 For fixed-width arithmetic, use the default build. When using decimal256
 exact sums or dot products on a small stack, enable `alloc`. These two

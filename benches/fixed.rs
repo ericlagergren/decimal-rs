@@ -71,6 +71,31 @@ fn scaled_division() {
     }
 }
 
+/// Time the last narrow table window and the first dynamic one separately.
+/// One sample suffices for the optional million-digit benchmark.
+fn radian_reduction() -> Result<(), decimal::ConversionError> {
+    let last = decimal::Bid256::parse_exact("1e32840")?;
+    measure("Bid256 sin_cos table", || {
+        black_box(last).sin_cos_round(Rounding::HalfEven)
+    });
+    #[cfg(feature = "alloc")]
+    {
+        let next = decimal::Bid256::parse_exact("1e32841")?;
+        measure("Bid256 sin_cos dynamic", || {
+            black_box(next).sin_cos_round(Rounding::HalfEven)
+        });
+        let scaled = Scaled128::new(1, -33000);
+        measure("Scaled128 tan dynamic", || black_box(scaled).try_tan());
+        if std::env::var_os("DECIMAL_BENCH_EXTREME").is_some() {
+            let start = Instant::now();
+            let result = black_box(decimal::Dpd256::MAX).sin_cos_round(Rounding::HalfEven);
+            let elapsed = start.elapsed().as_nanos();
+            println!("Dpd256 sin_cos MAX\t1\t{elapsed}\t{result:?}");
+        }
+    }
+    Ok(())
+}
+
 /// Measure initialization, accumulation and final rounding together.
 /// Include both nearby exponents and a span covering the entire format.
 #[cfg(feature = "alloc")]
@@ -98,6 +123,7 @@ fn decimal256_reductions() {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    radian_reduction()?;
     #[cfg(feature = "alloc")]
     decimal256_reductions();
     scaled_division();

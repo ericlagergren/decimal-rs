@@ -213,6 +213,11 @@ pub extern "C" fn exercise_decimals() {
         let _ = black_box(x.try_square());
         let _ = black_box(x.try_sqrt());
     }
+    // Exercise the very last narrow window with and without alloc.
+    if let Ok(edge) = decimal::Bid256::parse_exact(black_box("1e32840")) {
+        let _ = black_box(edge.sin_cos_round(decimal::Rounding::HalfEven));
+    }
+    let _ = black_box(decimal::Dpd256::MAX.cos_pi_round(decimal::Rounding::Floor));
     {
         use decimal::PostgresNumeric;
         let mut buf = [0; 48];

@@ -428,3 +428,19 @@ union of the two ranges, copying preserves each bin's decimal weight,
 and the alignment, count and rounding guard digits fit. The model assumes
 successful memory reservation. The Rust tests compare adaptive storage
 with dense arrays and exercise full-span merges on a 128 KiB stack.
+
+## Large radian reduction
+
+[TrigReduction.lean](TrigReduction.lean) checks integer models of the
+[reducer](../src/math/phase.rs) and [rounding bounds](../src/math/trig.rs).
+The square residual implies a linear bound after clearing denominators.
+The restored error budget fits 32 reciprocal units. Given a valid enclosure,
+agreement of the shifted endpoints fixes the entire quotient. Centering
+preserves that value, keeps the residual within half a quadrant and wraps
+the index modulo four. Further lemmas cover the split count, leaf products,
+the 128-bit table window and tangent magnitude bounds.
+
+The Chudnovsky and Machin identities, alternating tail estimate, analytic
+series error estimates, big integer implementation and Rust translation
+remain outside the Lean model. The release regression checks the maximum
+finite argument on a 256 KiB thread stack against MPFR reference digits.

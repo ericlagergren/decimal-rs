@@ -8,7 +8,9 @@ use crate::{
 };
 
 mod extended;
+mod phase;
 mod trig;
+pub(crate) use trig::Reduced;
 
 impl Context {
     /// Computes the square root, rounded to nearest with ties

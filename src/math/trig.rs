@@ -1,10 +1,12 @@
 //! Trigonometric functions and argument reduction in radians.
 
 use num_integer::Integer;
-use num_traits::ToPrimitive;
+use num_traits::{Signed, ToPrimitive};
 
 use super::Work;
-use crate::{BigInt, Context, Decimal, DecimalOperand, Small, Status};
+use crate::{
+    BigInt, BigUint, Context, Decimal, DecimalOperand, Small, Status, elementary::Trig as Component,
+};
 
 impl Work {
     /// atan(z) after reduction to |z| < 1. For pi use Machin's identity.
@@ -57,6 +59,11 @@ impl Work {
         // quadrant is known, even for very large arguments.
         let q = (x + &pi / 4u8).div_floor(&half);
         let r = x - &q * &half;
+        self.series(r, q.mod_floor(&BigInt::from(4)).to_u8().unwrap_or(3))
+    }
+
+    /// Evaluate both functions at the reduced angle and restore the quadrant.
+    fn series(&self, r: BigInt, quadrant: u8) -> (BigInt, BigInt) {
         let step = -self.mul(&r, &r);
         let (mut s, mut c) = (r, self.unit.clone());
         let (mut a, mut b) = (s.clone(), c.clone());
@@ -70,12 +77,92 @@ impl Work {
             s += &a;
             c += &b;
         }
-        match q.mod_floor(&BigInt::from(4)).to_u8() {
-            Some(0) => (s, c),
-            Some(1) => (c, -s),
-            Some(2) => (-s, -c),
+        match quadrant {
+            0 => (s, c),
+            1 => (c, -s),
+            2 => (-s, -c),
             _ => (-c, s),
         }
+    }
+}
+
+/// A large radian argument reduced once for all three functions.
+pub(crate) struct Reduced {
+    /// Fixed-point scale independent of the argument's exponent.
+    work: Work,
+    /// Signed sine in working units.
+    sin: BigInt,
+    /// Signed cosine in working units.
+    cos: BigInt,
+}
+
+impl Reduced {
+    /// Preserve ample relative precision even after cancellation near an axis.
+    pub(crate) fn new(neg: bool, coeff: &BigUint, exp: i64, precision: usize) -> Option<Self> {
+        let places = precision.checked_add(160)?.max(256);
+        let (q, offset) = super::phase::reduce(coeff, exp, places)?;
+        let work = Work::new(places);
+        let r = offset * work.pi() / (&work.unit * 2u8);
+        let (sin, cos) = work.series(r, q);
+        Some(Self {
+            work,
+            sin: if neg { -sin } else { sin },
+            cos,
+        })
+    }
+
+    /// Bound both components in absolute working units. The reduced phase
+    /// loses <2 units including any input truncation. In Machin's formula
+    /// the powers contract by <=1/25, so truncation costs <5 units per
+    /// term including the last omitted tail. The two multipliers sum to
+    /// 20. On |r| < 0.8 the Taylor recurrences contract by <1/2 and
+    /// cost <8 units per term including
+    /// truncating r^2. Each series stops in <= places+2 steps (after
+    /// the first two terms each ratio is <1/10). Sine and cosine are
+    /// 1-Lipschitz. Even at 100000 places this fits well inside 10^10.
+    fn bounds(&self, op: Component) -> Option<(BigInt, BigInt)> {
+        let e = 10_000_000_000u64;
+        match op {
+            Component::Sin => Some((&self.sin - e, &self.sin + e)),
+            Component::Cos => Some((&self.cos - e, &self.cos + e)),
+            Component::Tan => {
+                let s = self.sin.abs();
+                let c = self.cos.abs();
+                if s <= e.into() || c <= e.into() {
+                    return None;
+                }
+                let lo = ((&s - e) * &self.work.unit).div_floor(&(&c + e));
+                let hi = ((s + e) * &self.work.unit).div_ceil(&(c - e));
+                Some(if self.sin.sign() == self.cos.sign() {
+                    (lo, hi)
+                } else {
+                    (-hi, -lo)
+                })
+            }
+        }
+    }
+
+    /// Round both endpoints with fresh flags. Reject any uncertainty in
+    /// sign, last digit, quantum or status. Never leak speculative flags.
+    pub(crate) fn round(&self, ctx: &mut Context, op: Component) -> Decimal {
+        let Some((lo, hi)) = self.bounds(op) else {
+            return ctx.limit();
+        };
+        let mut a = *ctx;
+        a.clear_status();
+        let mut b = a;
+        let lo = a.approximate(self.work.decimal(lo), false);
+        let hi = b.approximate(self.work.decimal(hi), false);
+        if lo.neg != hi.neg
+            || lo.kind != hi.kind
+            || lo.exp != hi.exp
+            || lo.coeff != hi.coeff
+            || a.flags != b.flags
+        {
+            return ctx.limit();
+        }
+        ctx.flags |= a.flags;
+        lo
     }
 }
 
@@ -120,6 +207,29 @@ impl Context {
         self.trig(&x.as_decimal(), Trig::Tan)
     }
 
+    /// Sine and cosine in radians with the conditions of both calls.
+    pub fn sin_cos(&mut self, x: &impl DecimalOperand) -> (Decimal, Decimal) {
+        let x = x.as_decimal();
+        if x.is_finite() && !x.is_zero() && x.adjusted() >= 1024 {
+            let Some(pair) = self.reduce_large(&x) else {
+                return (self.limit(), Decimal::NAN);
+            };
+            return (
+                pair.round(self, Component::Sin),
+                pair.round(self, Component::Cos),
+            );
+        }
+        (self.trig(&x, Trig::Sin), self.trig(&x, Trig::Cos))
+    }
+
+    /// Avoid carrying all the integer digits through Machin and Taylor.
+    fn reduce_large(&self, x: &Decimal) -> Option<Reduced> {
+        if self.exact || x.exp < -100_000 || x.adjusted() > crate::Bid256::EMAX {
+            return None;
+        }
+        Reduced::new(x.neg, &x.coefficient(), x.exp, self.p)
+    }
+
     /// Inverse sine in radians.
     pub fn asin(&mut self, x: &impl DecimalOperand) -> Decimal {
         self.trig(&x.as_decimal(), Trig::Asin)
@@ -157,6 +267,17 @@ impl Context {
             };
         }
         let adj = x.adjusted();
+        if adj >= 1024 && matches!(kind, Trig::Sin | Trig::Cos | Trig::Tan) {
+            let Some(pair) = self.reduce_large(x) else {
+                return self.limit();
+            };
+            let op = match kind {
+                Trig::Sin => Component::Sin,
+                Trig::Cos => Component::Cos,
+                _ => Component::Tan,
+            };
+            return pair.round(self, op);
+        }
         // For tiny x, |f(x) - x| < |x|^3 for these odd functions.
         // Only substitute a signed sticky tail if that bound lies below
         // the input quantum. A long mantissa can straddle a boundary.
