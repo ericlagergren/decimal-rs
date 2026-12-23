@@ -218,6 +218,14 @@ pub extern "C" fn exercise_decimals() {
             let _ = black_box(codec.read(black_box(&original)));
         }
     }
+    {
+        let mut buf = [0; 32];
+        if let Ok(codec) = decimal::ParquetDecimal::new(decimal::ParquetStorage::Bytes, 76, 2)
+            && let Ok(bytes) = codec.write(black_box(&Numeric::<76, 2>::MIN), &mut buf)
+        {
+            let _ = black_box(codec.read(black_box(bytes)));
+        }
+    }
     exercise::<Scaled96>();
     exercise::<Scaled128>();
     exercise::<Compact64>();
