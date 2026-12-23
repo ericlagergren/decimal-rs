@@ -266,9 +266,12 @@ impl Format {
                 m = bits & mask(w);
             }
 
-            // An out-of-range coefficient denotes zero. Keep
-            // the sign and quantum of a finite input.
-            if m >= 10u128.pow(self.p as u32 - nan as u32) {
+            // Keep the power constant per format. A NaN has one fewer
+            // digit of payload. Out-of-range coefficients become zero
+            // without changing the sign or the finite quantum.
+            let limit = 10u128.pow(self.p as u32);
+            let bound = if nan { limit / 10 } else { limit };
+            if m >= bound {
                 m = 0;
             }
         }
