@@ -29,7 +29,21 @@ fn split_wide(m: U256, k: usize) -> (u128, u128) {
         shift,
         multiplier,
     } = power(k);
-    let n = (m >> shift).wrapping_to::<u128>();
+    // Two full decimal128 coefficients need a cut of 33 or 34 digits.
+    // Both shifts can start at 109 bits. Even (10^68 - 1) >> 109
+    // fits in 117 bits, so the last three bits can be shifted in u128.
+    // Keep the variable-width U256 shift off this path.
+    let n = if k >= 33 {
+        const FIRST: usize = power(33).shift;
+        let high = (m >> FIRST).wrapping_to::<u128>();
+        if k == 34 {
+            high >> (power(34).shift - FIRST)
+        } else {
+            high
+        }
+    } else {
+        (m >> shift).wrapping_to::<u128>()
+    };
     let q = (widening_mul(n, multiplier) >> 128usize).wrapping_to::<u128>();
     let r = m
         .wrapping_to::<u128>()
@@ -252,6 +266,32 @@ mod tests {
         for a in values {
             for b in values {
                 assert_eq!(super::widening_mul(a, b), U256::from(a) * U256::from(b));
+            }
+        }
+    }
+
+    /// Cross both cut transitions and the binary shift boundaries
+    /// adjacent to them. Check the exact residual as well as the quotient.
+    #[test]
+    fn full_product_shifts() {
+        let ten = U256::from(10);
+        for digits in [66, 67] {
+            let boundary = ten.pow(U256::from(digits));
+            for shift in [super::power(33).shift, super::power(34).shift] {
+                let step = U256::from(1) << shift;
+                let start = boundary - boundary % step;
+                for edge in [start, boundary, start + step] {
+                    for m in [edge - U256::from(1), edge, edge + U256::from(1)] {
+                        let k = if m < boundary {
+                            digits - 34
+                        } else {
+                            digits - 33
+                        };
+                        assert_eq!(product_cut(m), k);
+                        let (q, r) = m.div_rem(ten.pow(U256::from(k)));
+                        assert_eq!(split_wide(m, k), (q.to::<u128>(), r.to::<u128>()));
+                    }
+                }
             }
         }
     }
