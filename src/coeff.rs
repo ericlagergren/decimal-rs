@@ -28,6 +28,39 @@ pub(crate) fn ten(n: usize) -> BigUint {
     num_traits::Pow::pow(BigUint::from(5u8), n) << n
 }
 
+/// Digits converted directly before splitting repays the multiplications.
+const LEAF: usize = 2048;
+
+/// Convert numeric digits from the most significant. Joining halves with one
+/// multiplication replaces the quadratic work of appending digits.
+pub(crate) fn from_digits(digits: &[u8]) -> Option<BigUint> {
+    if digits.len() <= LEAF {
+        return BigUint::from_radix_be(digits, 10);
+    }
+    // Every split leaves LEAF * 2^k digits on the right, so all splits at
+    // one level share a power.
+    let mut powers = alloc::vec![ten(LEAF)];
+    while LEAF << powers.len() < digits.len() {
+        let next = powers.last().map(|p| p * p)?;
+        powers.push(next);
+    }
+    join_digits(digits, &powers)
+}
+
+/// Convert at most LEAF * 2^k digits given k powers.
+fn join_digits(digits: &[u8], powers: &[BigUint]) -> Option<BigUint> {
+    let Some((power, rest)) = powers.split_last() else {
+        return BigUint::from_radix_be(digits, 10);
+    };
+    match digits.len().checked_sub(LEAF << rest.len()) {
+        Some(mid) if mid > 0 => {
+            let (high, low) = digits.split_at_checked(mid)?;
+            Some(join_digits(high, rest)? * power + join_digits(low, rest)?)
+        }
+        _ => join_digits(digits, rest),
+    }
+}
+
 /// Bits in a radicand above which multiplication beats long division.
 const ROOT_BITS: u64 = 1 << 14;
 
@@ -427,7 +460,9 @@ impl Coeff {
 
 #[cfg(test)]
 mod tests {
-    use super::{BigUint, Coeff, Small, fives, root, strip_limit, ten};
+    use alloc::{vec, vec::Vec};
+
+    use super::{BigUint, Coeff, Small, fives, from_digits, root, strip_limit, ten};
 
     #[test]
     fn binary_zero_count_can_exceed_a_word() {
@@ -463,6 +498,18 @@ mod tests {
                 assert_eq!(root(&odd).0, odd.sqrt());
             }
         }
+    }
+
+    #[test]
+    fn split_digits_match_direct_conversion() {
+        let digits: Vec<u8> = (0..40_000u32).map(|i| (i * i / 7 % 10) as u8).collect();
+        for n in [1, 2, 2047, 2048, 2049, 4095, 4096, 4097, 6144, 8193, 40_000] {
+            for s in [&digits[..n], &vec![9; n], &vec![0; n]] {
+                assert_eq!(from_digits(s), BigUint::from_radix_be(s, 10), "{n}");
+            }
+        }
+        assert_eq!(from_digits(&[]), BigUint::from_radix_be(&[], 10));
+        assert_eq!(from_digits(&[1, 10]), None);
     }
 
     #[test]
