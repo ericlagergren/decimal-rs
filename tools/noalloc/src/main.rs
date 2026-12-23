@@ -62,7 +62,11 @@ fn exercise<T: DecimalMath + Display + FromStr + fmt::LowerExp + fmt::UpperExp>(
     let _ = black_box(a.digits().next_back());
     let _ = black_box(a.digit_at(-1));
     let _ = black_box(a.fits_precision_scale(4, 2));
-    let _ = black_box((a.integer_digits(), a.significant_digits(), a.fractional_digits()));
+    let _ = black_box((
+        a.integer_digits(),
+        a.significant_digits(),
+        a.fractional_digits(),
+    ));
     let _ = black_box((a.is_power_of_ten(), a.is_odd(), a.is_even()));
     let _ = black_box(a.partial_cmp(&b));
     let _ = black_box(T::try_from_exact(&a));
