@@ -138,8 +138,8 @@ fn decode(bytes: &[u8]) -> Result<Value, ConversionError> {
 
 /// Keep the fixed-point types on their existing exact narrowing paths.
 macro_rules! codec {
-    ($t:ident $(<$($s:ident),+>)? $(,$expand:ident)?) => {
-        impl$(<$(const $s: i16),+>)? PostgresNumeric for $t$(<$($s),+>)? {
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)? $(,$expand:ident)?) => {
+        impl$(<$(const $s: i16),+>)? PostgresNumeric for $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn write_pg_numeric(self, out: &mut [u8]) -> Result<&[u8], ConversionError> {
                 encode(self.fields()$(.$expand())?, out)
             }
@@ -155,7 +155,7 @@ codec!(Fixed64<S>, wide);
 codec!(Fixed96<S>, wide);
 codec!(Fixed128<S>, wide);
 codec!(Fixed256<S>);
-codec!(Numeric<P,S>);
+codec!(Numeric<P,S> where P);
 codec!(Scaled96, wide);
 codec!(Scaled128, wide);
 codec!(Compact64, wide);

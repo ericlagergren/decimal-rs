@@ -62,7 +62,7 @@ impl<const S: i16> Fixed256<S> {
 /// Generate the same methods for the four compact layouts and Fixed256.
 macro_rules! mixed {
     ($ty:ident $(<$p:ident>)?) => {
-        impl<$(const $p:i16,)?const S:i16> $ty<$($p,)?S> {
+        impl<$(const $p:i16,)?const S:i16> $ty<$($p,)?S> $(where (): crate::NumericPrecision<$p>)? {
             /// Change scale with a single rounding operation.
             ///
             /// # Errors

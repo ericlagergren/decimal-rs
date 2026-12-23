@@ -73,3 +73,79 @@ fn precision_in_shared_operations() -> Result<(), Error> {
     assert!(!Money::MAX.fits_precision_scale(4, 2));
     Ok(())
 }
+
+/// Check the full precision domain against independent integer powers, including
+/// the first value outside both decimal bounds. No scale participates in storage.
+#[test]
+fn minimal_signed_storage() {
+    use ruint::aliases::U256;
+
+    fn check<const P: i16>()
+    where
+        (): decimal::NumericPrecision<P>,
+    {
+        let bytes = size_of::<Numeric<P, 0>>();
+        let limit = U256::from(10).pow(U256::from(P as u16));
+        assert!(limit <= U256::ONE << (8 * bytes - 1));
+        assert!(bytes == 1 || limit > U256::ONE << (8 * bytes - 9));
+        assert_eq!(size_of::<[Numeric<P, -3>; 3]>(), 3 * bytes);
+        let max = Numeric::<P, 0>::MAX;
+        let min = Numeric::<P, 0>::MIN;
+        assert_eq!(max.raw(), (limit - U256::ONE).into_limbs());
+        assert_eq!(min.raw(), (U256::ONE.wrapping_sub(limit)).into_limbs());
+        assert!(min < Numeric::ZERO && Numeric::ZERO < max);
+        for n in [min, Numeric::ZERO, max] {
+            assert_eq!(Numeric::from_raw(n.raw()), Ok(n));
+            assert_eq!(n.into_fixed().raw(), n.raw());
+            assert_eq!(n.checked_add(Numeric::ZERO), Ok(n));
+            assert_eq!(n.checked_sub(n), Ok(Numeric::ZERO));
+        }
+        for outside in [limit, limit.wrapping_neg()] {
+            assert_eq!(
+                Numeric::<P, 0>::from_raw(outside.into_limbs()),
+                Err(Error::Range)
+            );
+        }
+        assert_eq!(min.checked_neg(), Ok(max));
+        assert_eq!(max.checked_add(max), Err(Error::Range));
+        assert_eq!(min.checked_sub(max), Err(Error::Range));
+    }
+    macro_rules! all {
+        ($($p:literal),+ $(,)?) => { $(check::<$p>();)+ };
+    }
+    all!(
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+        26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
+        49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71,
+        72, 73, 74, 75, 76,
+    );
+}
+
+#[test]
+fn odd_width_sign_extension_and_arithmetic() -> Result<(), Error> {
+    type N = Numeric<19, -2>;
+    const NEG: Result<N, Error> = N::MAX.checked_neg();
+    const ZERO: Result<N, Error> = N::MIN.checked_add(N::MAX);
+    const HIGH: [u64; 4] = N::MIN.raw();
+    assert_eq!(size_of::<N>(), 9);
+    assert_eq!(NEG?, N::MIN);
+    assert_eq!(ZERO?, N::ZERO);
+    assert_eq!(HIGH, Fixed256::<0>::from_i128(1 - 10i128.pow(19)).raw());
+    assert_eq!(N::MAX.checked_sub(N::MIN), Err(Error::Range));
+    for c in [i128::MIN, i128::MAX] {
+        assert_eq!(Numeric::<38, 0>::from_i128(c), Err(Error::Range));
+        assert_eq!(
+            Numeric::<39, 0>::from_i128(c)?.into_fixed(),
+            Fixed256::from_i128(c)
+        );
+    }
+    for bit in 0..63 {
+        let c = 1i128 << bit;
+        let a = N::from_i128(c)?;
+        let b = N::from_i128(-c)?;
+        assert_eq!(a.checked_add(b)?, N::ZERO);
+        assert_eq!(a.checked_sub(b)?, N::from_i128(2 * c)?);
+        assert_eq!(b.into_fixed(), Fixed256::from_i128(-c));
+    }
+    Ok(())
+}

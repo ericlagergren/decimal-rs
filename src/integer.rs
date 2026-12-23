@@ -229,8 +229,8 @@ pub trait DecimalDivRem: Sized {
 
 /// Native entry points and borrowed generic dispatch share the same pair.
 macro_rules! api {
-    ($t:ident $(<$($s:ident),+>)?, $($qual:ident)?; [$($ref:tt)?] [$($deref:tt)?]) => {
-        impl$(<$(const $s: i16),+>)? $t$(<$($s),+>)? {
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $($qual:ident)?; [$($ref:tt)?] [$($deref:tt)?]) => {
+        impl$(<$(const $s: i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             /// Return the truncated quotient and signed remainder.
             ///
             /// # Errors
@@ -322,7 +322,7 @@ macro_rules! api {
             }
         }
 
-        impl$(<$(const $s: i16),+>)? DecimalDivRem for $t$(<$($s),+>)? {
+        impl$(<$(const $s: i16),+>)? DecimalDivRem for $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn try_div_rem(&self, rhs: &Self) -> Result<(Self, Self), ConversionError> {
                 self.checked_div_rem($($deref)? rhs)
             }
@@ -356,8 +356,8 @@ macro_rules! api {
 
 /// Unpack once and narrow the two results independently.
 macro_rules! bounded {
-    ($t:ident $(<$($s:ident),+>)?, $kind:ident) => {
-        impl$(<$(const $s: i16),+>)? $t$(<$($s),+>)? {
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $kind:ident) => {
+        impl$(<$(const $s: i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             /// Both signs of a zero coefficient are multiples.
             const fn integral_zero(self) -> bool {
                 bounded!(@term $kind, self).exact_zero()
@@ -376,7 +376,7 @@ macro_rules! bounded {
                 (Self::integer_output(q, true), Self::integer_output(r, false))
             }
         }
-        api!($t$(<$($s),+>)?, const; [] [*]);
+        api!($t$(<$($s),+>)? $(where $prec)?, const; [] [*]);
     };
     (@term wide, $x:ident) => { $x.fields() };
     (@term runtime_wide, $x:ident) => { $x.fields() };
@@ -421,7 +421,7 @@ bounded!(Fixed64<S>, fixed);
 bounded!(Fixed96<S>, fixed);
 bounded!(Fixed128<S>, fixed);
 bounded!(Fixed256<S>, wide);
-bounded!(Numeric<P,S>, wide);
+bounded!(Numeric<P,S> where P, wide);
 bounded!(Compact64, runtime);
 bounded!(Scaled96, runtime);
 bounded!(Scaled128, runtime);
