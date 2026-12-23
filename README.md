@@ -90,6 +90,28 @@ assert_eq!(y.to_bits(), [12340, 0, 0, 0x8003_0000]);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+## Runnable examples
+
+From the repository root, use the name in the first column with `cargo run --example`.
+
+| Example | Features | What it demonstrates |
+| --- | --- | --- |
+| [`split_bill`](examples/split_bill.rs) | default | Split $10 three ways and refund each person exactly what they paid. |
+| [`loan`](examples/loan.rs) | default | Round interest each month and reduce the final payment to clear the balance. |
+| [`vwap`](examples/vwap.rs) | default | Compute a volume-weighted average price from fractional fills, rounding once for the report. |
+| [`dotnet`](examples/dotnet.rs) | default | Import `System.Decimal` words into fixed cents, accepting −12.340 and rejecting −12.345. |
+| [`calibration`](examples/calibration.rs) | default | Decode a DPD sensor reading and use BID fused multiply-add to recover a signal lost to intermediate rounding. |
+| [`toolpath`](examples/toolpath.rs) | default | Measure a 3D move with the same generic function for `Fixed64<4>` and `Bid64`. |
+| [`amount`](examples/amount.rs) | `alloc` | Calculate tax on the subtotal with `Decimal` and store the total in cents. |
+| [`json_import`](examples/json_import.rs) | `alloc` | Prepare nullable JSON values for PostgreSQL `NUMERIC(20, 2)` and trap inexact conversions. |
+| [`rotation`](examples/rotation.rs) | `alloc` | Generate sine and cosine to 50 decimal places for a 15-degree rotation. |
+
+```sh
+cargo run --example split_bill
+cargo run --features alloc --example json_import
+cargo test --features alloc --examples
+```
+
 ## Generic arithmetic
 
 Choose a bound for the operations the algorithm needs. For example,

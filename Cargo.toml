@@ -92,9 +92,54 @@ num-traits = { version = "0.2.19", optional = true, default-features = false }
 ruint = { version = "1.17.2", default-features = false }
 serde = { version = "1", optional = true, default-features = false }
 
+# Run the assertions in each example during cargo test.
 [[example]]
 name = "amount"
+test = true
+harness = false
 required-features = ["alloc"]
+
+[[example]]
+name = "calibration"
+test = true
+harness = false
+
+[[example]]
+name = "dotnet"
+test = true
+harness = false
+
+[[example]]
+name = "json_import"
+test = true
+harness = false
+required-features = ["alloc"]
+
+[[example]]
+name = "loan"
+test = true
+harness = false
+
+[[example]]
+name = "rotation"
+test = true
+harness = false
+required-features = ["alloc"]
+
+[[example]]
+name = "split_bill"
+test = true
+harness = false
+
+[[example]]
+name = "toolpath"
+test = true
+harness = false
+
+[[example]]
+name = "vwap"
+test = true
+harness = false
 
 [[bench]]
 name = "decimal"
