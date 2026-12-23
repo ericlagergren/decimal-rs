@@ -39,6 +39,13 @@ fn numeric_layout() -> Result<(), decimal::ConversionError> {
                 })
             });
             let a = Cell::from_i128(49)?;
+            measure(concat!("Numeric ", stringify!($p), " exact dot"), || {
+                let mut dot = decimal::ExactDot::<Cell>::new();
+                for _ in 0..5 {
+                    dot.add_product(black_box(a), black_box(a))?;
+                }
+                dot.finish_round::<2>(Rounding::HalfEven)
+            });
             measure(concat!("Numeric ", stringify!($p), " add"), || {
                 black_box(a).checked_add(black_box(a))
             });

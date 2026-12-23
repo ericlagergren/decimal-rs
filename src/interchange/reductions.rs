@@ -4,6 +4,8 @@
 
 use core::fmt::Debug;
 
+use hybrid_array::Array;
+
 use self::sealed::{Bins, Layout};
 #[cfg(feature = "alloc")]
 mod window;
@@ -76,6 +78,10 @@ mod sealed {
         /// Smallest exponent of one input.
         const LOW: i64;
     }
+}
+
+impl<N: crate::fixed::BinCount> Bins for Array<i64, N> {
+    const EMPTY: Self = N::EMPTY;
 }
 
 /// A fixed-scale or IEEE type with bounded exact accumulation storage.
@@ -342,9 +348,10 @@ accumulator!(
 
 /// Choose capacity for the entire exponent span and 20 extra count digits.
 macro_rules! layout {
+    (@bins ($n:ident<$p:ident>)) => { Array<i64, <() as crate::NumericPrecision<$p>>::$n> };
     (@bins $n:expr) => { [i64; $n] };
     (@bins $n:expr, $storage:ident) => { $storage<$n> };
-    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $n:expr,$m:expr,$lo:expr $(,$storage:ident)?) => {
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $n:tt,$m:tt,$lo:expr $(,$storage:ident)?) => {
         impl$(<$(const $s: i16),+>)? Layout for $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             type Sum = layout!(@bins $n $(,$storage)?);
             type Dot = layout!(@bins $m $(,$storage)?);
@@ -436,7 +443,7 @@ ieee!(Dpd256, 174768, 349535, AdaptiveBins);
 
 /// Fixed-point products always share the exponent -2S.
 macro_rules! fixed {
-    ($t:ident $(<$p:ident>)?, $n:literal, $m:literal $(,$expand:ident)?) => {
+    ($t:ident $(<$p:ident>)?, $n:tt, $m:tt $(,$expand:ident)?) => {
         layout!($t<$($p,)?S> $(where $p)?,$n,$m,-(S as i64));
         impl<$(const $p:i16,)? const S:i16> ExactSum<$t<$($p,)?S>> $(where (): crate::NumericPrecision<$p>)? {
             /// Divide the exact sum by its count and round only the result.
@@ -446,7 +453,7 @@ macro_rules! fixed {
             /// An empty accumulator has no mean.
             pub const fn mean_round(&self,mode:Rounding)->Result<($t<$($p,)?S>, Status), ConversionError>{
                 if self.0.len==0 {return Err(ConversionError::Invalid);}
-                let v=crate::reduction::stream_mean(&self.0.bins,self.0.len,<$t<$($p,)?S>>::LOW,
+                let v=crate::reduction::stream_mean(self.0.bins.as_slice(),self.0.len,<$t<$($p,)?S>>::LOW,
                    self.0.quantum,self.0.signs,mode);
                 <$t<$($p,)?S>>::finish_reduction(v,mode)
             }
@@ -495,7 +502,7 @@ fixed!(Fixed64, 3, 4, wide);
 fixed!(Fixed96, 3, 5, wide);
 fixed!(Fixed128, 4, 6, wide);
 fixed!(Fixed256, 6, 10);
-fixed!(Numeric<P>, 6, 10);
+fixed!(Numeric<P>, (SumBins<P>), (DotBins<P>));
 
 #[cfg(test)]
 mod tests {
