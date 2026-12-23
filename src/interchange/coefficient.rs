@@ -65,14 +65,17 @@ const fn split_wide(m: U256, k: usize) -> (u128, u128) {
 #[inline]
 fn product_cut(m: U256) -> usize {
     let p = const { 10u128.pow(34) };
-    if m >= widening_mul(p / 10, p / 10) {
-        return 33 + usize::from(m >= widening_mul(p, p / 10));
+    // No borrow iff m >= threshold. Unlike U256::ge on x86-64, this
+    // uses portable arithmetic that Kani can also evaluate.
+    let at_least = |threshold| !m.overflowing_sub(threshold).1;
+    if at_least(widening_mul(p / 10, p / 10)) {
+        return 33 + usize::from(at_least(widening_mul(p, p / 10)));
     }
     // 1233/4096 underestimates log10(2). Even at 226 bits the
     // error, including the truncated binary logarithm, is below 1.
     let lower = ((m.bit_len() - 1) * 1233) >> 12;
     let k = lower - 33;
-    k + usize::from(m >= widening_mul(p, power(k).divisor))
+    k + usize::from(at_least(widening_mul(p, power(k).divisor)))
 }
 
 /// Digits to discard from an oversized product that fits in u128.

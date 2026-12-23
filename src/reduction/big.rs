@@ -418,14 +418,15 @@ mod tests {
             for _ in 0..1 + next(&mut seed) % 8 {
                 let digits = [1u128, 9, 10, 5, 50, 95, 999, 10u128.pow(30) - 1];
                 let n = digits.get((next(&mut seed) % 8) as usize).unwrap();
-                let e = [0, 3000, -3000, 40, 5][(next(&mut seed) % 5) as usize];
+                let scales = [0, 3000, -3000, 40, 5];
+                let e = scales.get((next(&mut seed) % 5) as usize).unwrap();
                 let x = Decimal::raw(
-                    next(&mut seed) % 2 == 0,
+                    next(&mut seed).is_multiple_of(2),
                     crate::Small(*n),
                     e + (next(&mut seed) % 9) as i64,
                 );
                 // Cancel some of the leading terms completely.
-                if next(&mut seed) % 3 == 0 {
+                if next(&mut seed).is_multiple_of(3) {
                     terms.push(-&x);
                 }
                 terms.push(x);
