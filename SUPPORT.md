@@ -85,7 +85,7 @@ whose semantics depend on the representation.
   equal width. For concrete types, import `DecimalEncoding` to use its
   methods through trait syntax.
 - `DecimalFixed` adds `scale`, `try_mul_round`, `try_div_round`,
-  `try_mul_add_round` and `try_sqrt_round`. All eight fixed-point types
+  `try_mul_add_round` and `try_sqrt_round`. All fixed-point types
   expose a signed scale as an `i32` through the trait and keep checked arithmetic because finite coefficients can overflow.
 
 Floating-point arithmetic can return `Ok(NaN)` or `Ok(Infinity)`. Fixed-point
@@ -122,7 +122,7 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   assignments, fused multiply-add and their explicit rounding variants take
   either encoding of a given IEEE width. The left operand determines the
   result encoding. For different widths or fixed-point scales, choose a
-  destination with `DecimalConvert` or use a context. All seven floating
+  destination with `DecimalConvert` or use a context. All floating
   types support signed zero, infinities,
   quiet and signaling NaNs, `abs`, `copy_sign`, `with_sign`, `is_sign_negative`,
   `is_finite`, `is_infinite`, `is_zero`, `is_nan` and `is_signaling`.

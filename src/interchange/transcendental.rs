@@ -768,7 +768,7 @@ impl Format {
     }
 }
 
-/// Declare each group once for generic callers and all six word types.
+/// Declare each group once for generic callers and all interchange word types.
 macro_rules! operations {
     (@extra DecimalTrigRound) => {
         /// Polar angle of (x, self), in radians.
