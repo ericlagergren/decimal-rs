@@ -64,6 +64,7 @@ use super::limbs;
 #[cfg_attr(verus_keep_ghost, verus_spec(z =>
     ensures high(z,0) == a as int*b, 0 <= high(z,0) < pow(10,78),
 ))]
+#[inline]
 pub(super) const fn product(a: u128, b: u128) -> [u64; 8] {
     let radix = 18_446_744_073_709_551_616u128;
     let lo = (b % radix) as u64;

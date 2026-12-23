@@ -52,6 +52,7 @@ const fn step(word: u64, carry: u64, d: u64) -> (u64, u64) {
     requires d > 0,
     ensures z.1 < d, high(a, 0) == high(z.0, 0) * d + z.1,
 ))]
+#[inline(always)]
 pub(super) const fn divide(a: [u64; 8], d: u64) -> ([u64; 8], u64) {
     let mut q = [0u64; 8];
     let mut r = 0u64;
@@ -99,7 +100,14 @@ const fn cut_wide(a: [u64; 8], n: u32, tail: bool) -> ([u64; 8], bool, Ordering)
         #[cfg(verus_keep_ghost)]
         proof! { limb_math::divisor(k as nat); }
         let d = midpoint::power_of_ten(k) as u64;
-        let (q, r) = divide(m, d);
+        // Automatic scale selection commonly removes one to three places.
+        // Expose those divisors as constants to the limb loop.
+        let (q, r) = match d {
+            10 => divide(m, 10),
+            100 => divide(m, 100),
+            1000 => divide(m, 1000),
+            _ => divide(m, d),
+        };
         #[cfg(verus_keep_ghost)]
         proof! {
             limb_math::extend(high(a, 0), tail, (n-left) as nat, k as nat, high(q, 0), r as int, sticky);

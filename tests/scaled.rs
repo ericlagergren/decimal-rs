@@ -111,3 +111,92 @@ fn full_coefficient() -> Result<(), ConversionError> {
     );
     Ok(())
 }
+
+#[test]
+fn quotient_scale_and_endpoints() -> Result<(), ConversionError> {
+    let n = Scaled128::new;
+    let even = Rounding::HalfEven;
+    let a = n(i128::MIN, -17);
+    let b = n(i128::MIN, 5);
+    for v in [a.checked_div_exact(b)?, a.checked_div(b, even)?] {
+        assert_eq!((v.raw(), v.scale()), (1, -22));
+    }
+    let v = n(-7, 11).checked_div_exact(n(7, -2))?;
+    assert_eq!((v.raw(), v.scale()), (-1, 13));
+    let v = a.checked_div_to(b, -10, even)?;
+    assert_eq!((v.raw(), v.scale()), (1_000_000_000_000, -10));
+    assert_eq!(
+        a.checked_div_to(n(-1, 0), -17, even),
+        Err(ConversionError::Range)
+    );
+    assert_eq!(a.checked_div_to(n(1, 0), -17, even)?, a);
+    assert_eq!(
+        n(0, 0).checked_div_to(n(0, 0), 0, even),
+        Err(ConversionError::DivisionByZero)
+    );
+    // The shifted numerator is wider than u128 and exactly halfway.
+    let d = 1i128 << 126;
+    let x = n(5 * (d >> 2), 0);
+    assert_eq!(x.checked_div_to(n(d, 0), 1, even)?.raw(), 12);
+    assert_eq!(x.checked_div_to(n(d, 0), 1, Rounding::HalfUp)?.raw(), 13);
+    let den = Scaled96::new(2, 0)?;
+    let v = Scaled96::new(1, 0)?.checked_div_to(den, 28, even)?;
+    assert_eq!((v.raw(), v.scale()), (5 * 10i128.pow(27), 28));
+    assert_eq!(v.checked_div_to(den, 30, even), Err(ConversionError::Range));
+    Ok(())
+}
+
+/// Compare with a single exact rational rounding, including both sides
+/// of the direct path and the two-limb denominator boundary.
+#[cfg(feature = "alloc")]
+#[test]
+fn rational_quotients() {
+    use num_bigint::BigInt;
+    let modes = [
+        Rounding::HalfEven,
+        Rounding::HalfUp,
+        Rounding::HalfDown,
+        Rounding::Down,
+        Rounding::Up,
+        Rounding::Floor,
+        Rounding::Ceiling,
+        Rounding::ZeroFiveUp,
+    ];
+    let limb = 1i128 << 64;
+    for shift in [-1i32, 0, 1, 12, 37, 38, 39, 40, 57, 58, 76, 77, 78] {
+        for a in [i128::MIN, -1, 0, 1, 5, limb + 1, i128::MAX] {
+            for b in [i128::MIN, -3, 1, 2, limb - 1, limb, limb + 1, i128::MAX] {
+                let neg = (a < 0) != (b < 0);
+                let ten = BigInt::from(10);
+                let n = BigInt::from(a.unsigned_abs()) * ten.pow(shift.max(0) as u32);
+                let d = BigInt::from(b.unsigned_abs()) * ten.pow((-shift).max(0) as u32);
+                let q = &n / &d;
+                let r = &n % &d;
+                let twice = &r + &r;
+                let last = u8::try_from(&q % &ten).unwrap();
+                for mode in modes {
+                    let inc = r != BigInt::from(0)
+                        && match mode {
+                            Rounding::HalfEven => twice > d || (twice == d && last % 2 != 0),
+                            Rounding::HalfUp => twice >= d,
+                            Rounding::HalfDown => twice > d,
+                            Rounding::Down => false,
+                            Rounding::Up => true,
+                            Rounding::Floor => neg,
+                            Rounding::Ceiling => !neg,
+                            Rounding::ZeroFiveUp => last == 0 || last == 5,
+                        };
+                    let m = &q + u8::from(inc);
+                    let out = shift - 7;
+                    let want = i128::try_from(if neg { -m } else { m })
+                        .map(|c| (c, out))
+                        .map_err(|_| ConversionError::Range);
+                    let got = Scaled128::new(a, -4)
+                        .checked_div_to(Scaled128::new(b, 3), out, mode)
+                        .map(|v| (v.raw(), v.scale()));
+                    assert_eq!(got, want, "{a}/{b}, shift {shift}, {mode:?}");
+                }
+            }
+        }
+    }
+}

@@ -211,3 +211,34 @@ verus! {
         }
     }
 }
+
+use core::cmp::Ordering;
+
+use crate::{ConversionError, Rounding, contract};
+
+verus! {
+    // Every u128 multiplied by up to 77 powers of ten is inside
+    // the verified scaling kernel's 124-digit capacity.
+    pub(super) proof fn capacity(a:int,k:nat)
+        requires 0 <= a <= u128::MAX, k <= 77,
+        ensures a*pow(10,k) < pow(10,124),
+    {
+        reveal(pow);
+        assert(pow(10,39) > u128::MAX) by(compute_only);
+        lemma_pow_positive(10,k);
+        lemma_mul_strict_inequality(a,pow(10,39),pow(10,k));
+        lemma_pow_adds(10,39,k);
+        lemma_pow_increases(10,39+k,124);
+    }
+
+    pub(super) open spec fn target(a:int,d:int,k:nat,neg:bool,mode:Rounding,
+                                   z:Result<u128,ConversionError>)->bool {
+        let n = a*pow(10,k);
+        let q = n/d;
+        let r = n%d;
+        let side = if 2*r < d { Ordering::Less }
+                   else if 2*r == d { Ordering::Equal } else { Ordering::Greater };
+        let inc = r != 0 && contract::increment(mode,neg,q,side);
+        contract::fits(q + if inc { 1int } else { 0int }, z)
+    }
+}
