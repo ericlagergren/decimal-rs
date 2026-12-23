@@ -63,11 +63,14 @@ pub use wide::Fixed256;
 
 /// The magnitude of i128::MIN cannot be cast to a positive
 /// i128. Recognize it before checking the positive range.
-pub(crate) fn signed(n: u128, neg: bool) -> Result<i128, ConversionError> {
+pub(crate) const fn signed(n: u128, neg: bool) -> Result<i128, ConversionError> {
     if neg && n == 1 << 127 {
         return Ok(i128::MIN);
     }
-    let v = i128::try_from(n).map_err(|_| ConversionError::Range)?;
+    if n > i128::MAX as u128 {
+        return Err(ConversionError::Range);
+    }
+    let v = n as i128;
     Ok(if neg { -v } else { v })
 }
 
@@ -300,8 +303,18 @@ macro_rules! fixed {
             }
 
             /// Narrow a bounded result directly to the destination scale.
-            pub(crate) fn fit(v: Value, r: Option<Rounding>) -> Result<Self, ConversionError> {
-                Self::narrow(signed(v.scaled(i32::from(S), r)?, v.neg)?)
+            pub(crate) const fn fit(
+                v: Value,
+                r: Option<Rounding>,
+            ) -> Result<Self, ConversionError> {
+                let n = match v.scaled(S as i32, r) {
+                    Ok(n) => n,
+                    Err(e) => return Err(e),
+                };
+                match signed(n, v.neg) {
+                    Ok(v) => Self::narrow(v),
+                    Err(e) => Err(e),
+                }
             }
 
             /// At scale S the raw answer is sqrt(raw * 10^S). Once

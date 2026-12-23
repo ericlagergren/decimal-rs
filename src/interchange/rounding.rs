@@ -44,12 +44,18 @@ impl Format {
         requires contract::round_input(self, v),
         ensures contract::round_result(self, v, r, z),
     ))]
-    pub(super) fn round(self, v: Value, r: Rounding) -> (Word, Status) {
+    pub(super) const fn round(self, v: Value, r: Rounding) -> (Word, Status) {
         let neg = v.neg;
         let low = self.etiny();
         let top = self.etop();
         if v.exact_zero() {
-            let e = v.e.clamp(low, top);
+            let e = if v.e < low {
+                low
+            } else if v.e > top {
+                top
+            } else {
+                v.e
+            };
             let f = conditions(e != v.e, false, false, false, false);
             return (Word::finite(neg, 0, e), f);
         }
@@ -57,7 +63,9 @@ impl Format {
         vstd::prelude::proof! { contract::round_cut(self, v); }
         let adj = v.adjusted();
         let tiny = adj < 1 - self.emax;
-        let mut e = (adj - self.p as i64 + 1).max(low).max(v.e);
+        let target = adj - self.p as i64 + 1;
+        let lower = if low > v.e { low } else { v.e };
+        let mut e = if target > lower { target } else { lower };
         let cut = e - v.e;
         let limit = crate::midpoint::power_of_ten(self.p as u32);
         let (mut m, lost, half) = v.cut_significand(cut);

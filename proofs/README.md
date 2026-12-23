@@ -280,3 +280,10 @@ checks the separate Fixed256 model for capacity, combination of signed
 magnitudes and comparison against zero. This model assumes correct limb
 multiplication and sign decoding. The correspondence to Rust, special
 values, and the allocating context are outside these proofs.
+
+The constant and runtime specializations share the verified compact
+alignment and rounding kernels. For 256-bit coefficients, the Lean model
+also checks the base-2^64 product recurrence, nine-limb capacity and the
+four-digit reduction bound. It does not establish the correspondence of
+the limb loops to the model. The wide differential test compares both
+signs of the second product and all modes to unbounded arithmetic.

@@ -4,7 +4,8 @@ use core::cmp::Ordering;
 
 use crate::{
     Bid32, Bid64, Bid128, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64,
-    Fixed96, Fixed128, Fixed256, Rounding, Scaled96, Scaled128, Scaled256, bounded::Value,
+    Fixed96, Fixed128, Fixed256, Rounding, Scaled96, Scaled128, Scaled256,
+    bounded::{Value, greater, product_256},
     interchange::Decoded,
 };
 #[cfg(feature = "alloc")]
@@ -107,7 +108,7 @@ macro_rules! ieee {
 ieee!(Bid32, Bid64, Bid128, Dpd32, Dpd64, Dpd128);
 
 /// Compact coefficients use the same guarded alignment as interchange words.
-fn compact([a, b, c, mut d]: [Decoded; 4], sub: bool, floor: bool) -> Value {
+const fn compact([a, b, c, mut d]: [Decoded; 4], sub: bool, floor: bool) -> Value {
     d.neg ^= sub;
     Value::products(a, b, c, d, floor)
 }
@@ -115,9 +116,9 @@ fn compact([a, b, c, mut d]: [Decoded; 4], sub: bool, floor: bool) -> Value {
 /// Fixed256 has a shared scale, so both products have the same exponent.
 /// Each magnitude is at most 2^510. Their sum fits in 512 bits even when
 /// all four raw inputs are the most negative signed value.
-fn wide([a, b, c, d]: [Value; 4], sub: bool, _floor: bool) -> Value {
-    let x = a.m * b.m;
-    let y = c.m * d.m;
+const fn wide([a, b, c, d]: [Value; 4], sub: bool, _floor: bool) -> Value {
+    let x = product_256(a.m, b.m);
+    let y = product_256(c.m, d.m);
     let left = a.neg ^ b.neg;
     let right = c.neg ^ d.neg ^ sub;
     let e = a.e + b.e;
@@ -125,61 +126,64 @@ fn wide([a, b, c, d]: [Value; 4], sub: bool, _floor: bool) -> Value {
         return crate::fixed::fused_sum(Value::new(left, x, e), Value::new(right, y, c.e + d.e));
     }
     if left == right {
-        Value::new(left, x + y, e)
-    } else if x >= y {
-        Value::new(left, x - y, e)
+        Value::new(left, x.wrapping_add(y), e)
+    } else if !greater(y, x) {
+        Value::new(left, x.wrapping_sub(y), e)
     } else {
-        Value::new(right, y - x, e)
+        Value::new(right, y.wrapping_sub(x), e)
     }
 }
 
 /// Use the existing scale selection and narrowing of each destination.
 macro_rules! fixed {
     ($t:ident $(<$s:ident>)?, $kernel:ident) => {
+        impl$(<const $s: i16>)? $t$(<$s>)? {
+            /// Compare the exact products without narrowing.
+            pub const fn const_cmp_products(self, b: Self, c: Self, d: Self) -> Option<Ordering> {
+                Some($kernel([self.fields(), b.fields(), c.fields(), d.fields()], true, false)
+                    .compare_zero())
+            }
+
+            /// Compute `self * b + c * d` with one rounding.
+            ///
+            /// # Errors
+            ///
+            /// Rejects overflow after rounding.
+            pub const fn checked_mul_add_mul(
+                self, b: Self, c: Self, d: Self, mode: Rounding,
+            ) -> Result<Self, ConversionError> {
+                let args = [self.fields(), b.fields(), c.fields(), d.fields()];
+                Self::fit($kernel(args, false, matches!(mode, Rounding::Floor)), Some(mode))
+            }
+
+            /// Compute `self * b - c * d` with one rounding.
+            ///
+            /// # Errors
+            ///
+            /// Rejects overflow after rounding.
+            pub const fn checked_mul_sub_mul(
+                self, b: Self, c: Self, d: Self, mode: Rounding,
+            ) -> Result<Self, ConversionError> {
+                let args = [self.fields(), b.fields(), c.fields(), d.fields()];
+                Self::fit($kernel(args, true, matches!(mode, Rounding::Floor)), Some(mode))
+            }
+        }
+
         impl$(<const $s: i16>)? DecimalFused for $t$(<$s>)? {
             fn cmp_products(&self, b: &Self, c: &Self, d: &Self) -> Option<Ordering> {
-                Some(
-                    $kernel(
-                        [self.fields(), b.fields(), c.fields(), d.fields()],
-                        true,
-                        false,
-                    )
-                    .compare_zero(),
-                )
+                self.const_cmp_products(*b, *c, *d)
             }
 
             fn try_mul_add_mul_round(
-                &self,
-                b: &Self,
-                c: &Self,
-                d: &Self,
-                mode: Rounding,
+                &self, b: &Self, c: &Self, d: &Self, mode: Rounding,
             ) -> Result<Self, ConversionError> {
-                Self::fit(
-                    $kernel(
-                        [self.fields(), b.fields(), c.fields(), d.fields()],
-                        false,
-                        mode == Rounding::Floor,
-                    ),
-                    Some(mode),
-                )
+                self.checked_mul_add_mul(*b, *c, *d, mode)
             }
 
             fn try_mul_sub_mul_round(
-                &self,
-                b: &Self,
-                c: &Self,
-                d: &Self,
-                mode: Rounding,
+                &self, b: &Self, c: &Self, d: &Self, mode: Rounding,
             ) -> Result<Self, ConversionError> {
-                Self::fit(
-                    $kernel(
-                        [self.fields(), b.fields(), c.fields(), d.fields()],
-                        true,
-                        mode == Rounding::Floor,
-                    ),
-                    Some(mode),
-                )
+                self.checked_mul_sub_mul(*b, *c, *d, mode)
             }
         }
     };

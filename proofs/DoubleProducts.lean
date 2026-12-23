@@ -26,3 +26,19 @@ theorem compare (x y : Int) (neg : Bool) (m : Nat)
   cases neg <;> simp [signed] at * <;> omega
 
 end Decimal.DoubleProducts
+
+namespace Decimal.DoubleProducts
+
+-- Each step of the four-limb product appends the next base-2^64 digit.
+theorem appendDigit (x upper digit : Nat) :
+    (x * upper) * 2^64 + x * digit = x * (upper * 2^64 + digit) := by
+  rw [Nat.mul_add, Nat.mul_assoc]
+
+-- Two 157-position magnitudes fit in nine words. When the ninth word
+-- is nonzero the four-place cut retains at least 151 significant digits.
+theorem alignment (x y : Nat) (hx : x < 10^157) (hy : y < 10^157) :
+    x+y < 2^576 ∧ (2^512 ≤ x+y →
+      10^150 ≤ (x+y)/10000 ∧ (x+y)/10000 < 2^512) := by
+  omega
+
+end Decimal.DoubleProducts

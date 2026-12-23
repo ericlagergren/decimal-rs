@@ -87,7 +87,7 @@ pub(super) const fn product(a: u128, b: u128) -> [u64; 8] {
     requires high(a,0)*pow(10,n as nat) < pow(10,124),
     ensures high(z,0) == high(a,0)*pow(10,n as nat),
 ))]
-pub(super) fn scale(a: [u64; 8], n: u32) -> [u64; 8] {
+pub(super) const fn scale(a: [u64; 8], n: u32) -> [u64; 8] {
     let mut q = a;
     let mut left = n;
     #[cfg(verus_keep_ghost)]
@@ -101,7 +101,7 @@ pub(super) fn scale(a: [u64; 8], n: u32) -> [u64; 8] {
         decreases left,
     ))]
     while left > 0 {
-        let k = left.min(19);
+        let k = if left < 19 { left } else { 19 };
         let d = crate::midpoint::power_of_ten(k);
         #[cfg(verus_keep_ghost)]
         proof! {
