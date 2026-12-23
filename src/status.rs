@@ -36,10 +36,10 @@ pub struct Status(
 
 /// Define condition masks and their diagnostic names together.
 macro_rules! flags {
-    ($(#[$doc:meta] $name:ident = $bit:literal;)*) => {
+    ($($(#[$doc:meta])+ $name:ident = $bit:literal;)*) => {
         impl Status {
             $(
-                #[$doc]
+                $(#[$doc])+
                 #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_verify)]
                 pub const $name: Self = Self(1 << $bit);
             )*
@@ -63,16 +63,18 @@ flags! {
     /// An exponent was constrained to fit the representation.
     CLAMPED = 0;
 
-    /// A literal was malformed.
+    /// A literal was malformed. Also raises [`Self::INVALID_OPERATION`].
     CONVERSION_SYNTAX = 1;
 
     /// A nonzero finite value was divided by zero.
     DIVISION_BY_ZERO = 2;
 
-    /// The integer quotient does not fit the context.
+    /// The integer quotient does not fit the context. Also raises
+    /// [`Self::INVALID_OPERATION`].
     DIVISION_IMPOSSIBLE = 3;
 
-    /// Both dividend and divisor were zero.
+    /// Both dividend and divisor were zero. Also raises
+    /// [`Self::INVALID_OPERATION`].
     DIVISION_UNDEFINED = 4;
 
     /// The result differs from the mathematical value.
@@ -96,7 +98,8 @@ flags! {
     /// A calculation exceeded a configured resource bound.
     INSUFFICIENT_STORAGE = 11;
 
-    /// A restricted mathematical function rejected the context.
+    /// A restricted mathematical function rejected the context. Also raises
+    /// [`Self::INVALID_OPERATION`].
     INVALID_CONTEXT = 12;
 
     /// Simplified arithmetic rounded an operand inexactly.

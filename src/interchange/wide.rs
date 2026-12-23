@@ -107,11 +107,11 @@ impl Fields {
     /// Largest canonical coefficient.
     pub(super) const MAX: U = maximum(9);
     /// Create a small finite integer with a specified quantum.
-    pub(super) const fn finite(neg: bool, n: u128, exp: i64) -> Self {
+    pub(crate) const fn finite(neg: bool, n: u128, exp: i64) -> Self {
         Self::new(neg, U::from_limbs([n as u64, (n >> 64) as u64, 0, 0]), exp)
     }
     /// Construct an already bounded finite number.
-    pub(super) const fn new(neg: bool, coeff: U, exp: i64) -> Self {
+    pub(crate) const fn new(neg: bool, coeff: U, exp: i64) -> Self {
         Self {
             neg,
             kind: Kind::Finite,

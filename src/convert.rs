@@ -6,10 +6,11 @@ use alloc::{
 };
 
 use num_bigint::Sign;
-use num_integer::Integer;
 use num_traits::ToPrimitive;
 
-use crate::{BigInt, BigUint, Context, ConversionError, Decimal, MAX_PRECISION, Small, coeff::ten};
+use crate::{
+    BigInt, BigUint, Context, ConversionError, Decimal, MAX_PRECISION, Small, coeff::fives,
+};
 
 /// Implement primitive integer conversions that reject fractional inputs.
 macro_rules! integers {
@@ -178,12 +179,15 @@ impl Decimal {
         if self.scale() > MAX_PRECISION as i64 {
             return Err(ConversionError::Range);
         }
-        let d = ten(self.scale() as usize);
-        let n = self.coefficient();
-        let g = n.gcd(&d);
+        // Only twos and fives can cancel against a power of ten.
+        let scale = self.scale() as u64;
+        let mut n = self.coefficient();
+        let twos = n.trailing_zeros().unwrap_or(0).min(scale);
+        n >>= twos;
+        let fives = scale - fives(&mut n, scale);
         Ok((
-            BigInt::from_biguint(if self.neg { Sign::Minus } else { Sign::Plus }, n / &g),
-            d / g,
+            BigInt::from_biguint(if self.neg { Sign::Minus } else { Sign::Plus }, n),
+            num_traits::Pow::pow(BigUint::from(5u8), fives) << (scale - twos),
         ))
     }
 
@@ -286,7 +290,7 @@ impl Decimal {
         let coefficient = if self.is_finite() {
             match self.mantissa().and_then(|n| u64::try_from(n).ok()) {
                 Some(n) if n != u64::MAX => n.to_be_bytes().to_vec(),
-                _ => self.coefficient().to_bytes_be(),
+                _ => self.coeff.as_big().to_bytes_be(),
             }
         } else {
             Vec::new()

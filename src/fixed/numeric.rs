@@ -12,6 +12,17 @@ use crate::{
     bounded::{POWERS, Value, Wide},
 };
 
+/// Supported base-10^18 array lengths for exact reductions.
+#[doc(hidden)]
+pub trait BinCount: ArraySize<ArrayType<i64>: Copy + Send + Sync> {
+    /// Empty bins, available during constant evaluation.
+    const EMPTY: Array<i64, Self>;
+}
+
+impl<const N: usize, Size: ArraySize<ArrayType<i64> = [i64; N]>> BinCount for Size {
+    const EMPTY: Array<i64, Self> = Array([0; N]);
+}
+
 /// A supported decimal precision. Generic callers use `where (): NumericPrecision<P>`.
 /// The crate provides exactly the implementations for 1 through 76.
 ///
@@ -30,6 +41,12 @@ pub trait NumericPrecision<const P: i16> {
     /// Minimum number of bytes that hold the signed coefficient.
     #[doc(hidden)]
     type Width: ArraySize<ArrayType<u8>: Copy + Send + Sync>;
+    /// Capacity for an exact sum at this precision.
+    #[doc(hidden)]
+    type SumBins: BinCount;
+    /// Capacity for an exact sum of products at this precision.
+    #[doc(hidden)]
+    type DotBins: BinCount;
     /// Inline storage initialized to zero for constant evaluation.
     #[doc(hidden)]
     const ZERO: Array<u8, Self::Width>;
@@ -50,6 +67,11 @@ macro_rules! precisions {
     ($($p:literal),+ $(,)?) => {$(
         impl NumericPrecision<$p> for () {
             type Width = U<{width($p)}>;
+            // Equal scales require no alignment. Each accepted sum of
+            // absolute values is < 10^20 * 10^P (10^(2P) for products)
+            // since the checked count is at most u64::MAX < 10^20.
+            type SumBins = U<{($p + 20_usize).div_ceil(18)}>;
+            type DotBins = U<{(2 * $p + 20_usize).div_ceil(18)}>;
             const ZERO: Array<u8, Self::Width> = Array([0; width($p)]);
         }
     )+};
