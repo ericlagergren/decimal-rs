@@ -117,8 +117,8 @@ overhead and can fluctuate with host load.
 | DotNetDecimal checked divide | 52.06 |
 | Decimal divide, 1,024-digit numerator and 16-digit divisor | 3,736.47 |
 
-This measures selected kernels in the Rust crate. There is no cross-language
-speed comparison. Re-run on the intended target before drawing workload-level
+These are historical single-crate results. See the updated [comparison with
+Go, rust_decimal and bigdecimal](comparison/README.md) for common workloads. Re-run on the intended target before drawing workload-level
 conclusions. The IEEE arithmetic methods currently decode to the shared kernel
 and repack. Large coefficients can benefit from future work on power-of-ten
 reuse and allocation costs.
