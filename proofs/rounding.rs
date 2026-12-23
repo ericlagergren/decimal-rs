@@ -27,6 +27,10 @@ mod cut;
 mod dpd;
 #[path = "../src/interchange/encoding.rs"]
 mod encoding;
+#[path = "../src/interchange/fast.rs"]
+mod fast;
+#[path = "fast.rs"]
+mod fast_math;
 #[path = "../src/interchange/terms.rs"]
 mod interchange_terms;
 #[path = "../src/interchange/reciprocal.rs"]
@@ -329,7 +333,12 @@ mod contract {
 
         pub(super) open spec fn round_result(f: Format, v: Value, r: Rounding,
                                               z: (Decoded, Status)) -> bool {
-            let v = round_view(f,v);
+            finish(f,round_view(f,v),r,z)
+        }
+
+        // Both the wide kernel and the short paths use this same result relation.
+        pub(super) open spec fn finish(f: Format, v: Summary, r: Rounding,
+                                      z: (Decoded, Status)) -> bool {
             let (word, status) = z;
             let e = v.e as int;
             let lo = bottom(f);

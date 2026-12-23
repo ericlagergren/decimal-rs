@@ -6,7 +6,7 @@ use super::{
     encoding::{Decoded as Word, Format},
     reciprocal::{Reciprocal, power, split},
 };
-use crate::{Rounding, Status, midpoint::round_parts};
+use crate::{Rounding, Status};
 
 /// Exact product, including the high half.
 #[inline]
@@ -102,36 +102,6 @@ fn product_cut(m: U256) -> usize {
 }
 
 impl Format {
-    /// Round a p-digit coefficient with a known remainder. Etiny is
-    /// normal at full precision. Leave room for a carry at the top.
-    /// Other cases defer to the full range check on the exact input.
-    #[inline]
-    fn round_reduced(
-        self,
-        neg: bool,
-        e: i64,
-        q: u128,
-        rem: u128,
-        d: u128,
-        mode: Rounding,
-    ) -> Option<(Word, Status)> {
-        if e < self.etiny() || e >= self.etop() {
-            return None;
-        }
-        let mut coeff = round_parts(q, rem, d, neg, mode)?;
-        let mut exp = e;
-        if coeff == power(self.p).divisor {
-            coeff /= 10;
-            exp += 1;
-        }
-        let flags = if rem == 0 {
-            Status::ROUNDED
-        } else {
-            Status::ROUNDED | Status::INEXACT
-        };
-        Some((Word::finite(neg, coeff, exp), flags))
-    }
-
     /// Only non-fused finite products can discard digits here.
     #[inline]
     pub(super) fn reduce_product(

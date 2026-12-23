@@ -20,6 +20,7 @@ mathematical models.
 | Verus | [Wide shifts](../src/bounded/limbs.rs) | For every eight-limb input and tail, division by any positive u64 gives the exact long division identity and a proper remainder. For every nonnegative i64 shift, the decimal cut gives the floor quotient, lost bit and midpoint relation. Nonpositive shifts pass through unchanged. |
 | Verus | [Value cuts](../src/bounded/cut.rs) | Check adjusted exponent, exact zero, the significand extraction given the derived precision bound, and checked narrowing of the quotient. |
 | Verus | [Format::round](../src/interchange/rounding.rs) | For decimal32, decimal64 and decimal128 in both encodings, checks the selected quantum, carry, signed zero, clamping, directed overflow and complete status mask under the cut contract below. |
+| Verus | [Normal shortcuts](../src/interchange/fast.rs) | Given a full-precision quotient and a proper remainder, the reduced paths match the wide result relation, including exponent carry and the entire mask. Also checks directed overflow for an addition carry at Etop. |
 | Verus | [Value::scaled](../src/bounded/scaled.rs) | Checks the unsigned result and exact Range/Inexact error selection, including overflow on multiplication and rounding under the same cut contract. |
 | Rust const evaluation | [DPD declets](declets.rs) | All 1,000 encodings and 1,024 decodings agree with a separate decoder driven by selector bits. Checks canonicalization of all 24 redundant encodings. |
 
@@ -161,11 +162,27 @@ fields. For fixed scales, [the input lemmas](terms.rs) cover any target
 exponent with a 39-digit budget and the 29-digit cap of the .NET fit
 loop with a 30-digit budget. They do not verify the scale-selection code.
 
+### Interchange shortcuts
+
+The [equivalence proof](fast.rs) relates a direct remainder to a wide
+coefficient that retains any positive number of additional decimal places.
+For a direct fraction `rem/d` and `t = 10^k`, the wide value retains
+`floor(rem*t/d)` extra units and records whether the division left a
+remainder. The proof derives the wide digit count, shift, lost bit and
+midpoint comparison. The two paths then share the same signed result and
+flag specification. This includes discarding only zeros in a product or
+sum. The smaller division shortcut requires a nonzero remainder.
+
+A p-digit quotient at Etiny is normal. The reduced path rejects smaller
+exponents and reserves room for a carry by rejecting Etop and above.
+For a sum at Etop with magnitude in `[10^p, 2*10^p)`, the proof checks
+that the wide result is exactly the directed overflow result.
+
 **Proof boundary.** Verus models the U512 limb accessors, zero test and
 input digit count. Kani checks those operations against the actual Rust
 implementation. The agreement of the two checkers' representations is
 reviewed manually. The proofs do not cover general ruint arithmetic, the
-optimized paths that bypass `Format::round`, Fixed256's separate full-width
+selection and input preparation of the shortcuts, exact-return paths, Fixed256's separate full-width
 FMA, exceptional-value dispatch, or subsequent flag propagation.
 
 [Transition tests](../src/interchange/tests.rs) exercise the real cuts and

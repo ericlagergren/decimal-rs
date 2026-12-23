@@ -103,3 +103,55 @@ fn round_with_real_cuts() -> Result<(), crate::ConversionError> {
     check!(Bid128, Dpd128);
     Ok(())
 }
+
+/// Use the actual wide kernel as an oracle for the shortcut decisions.
+/// The guard digit and sticky bit here come from integer division.
+#[test]
+fn normal_shortcuts() {
+    use super::{Bid64, Bid128, Decoded};
+
+    // Compare decoded fields so encoding cannot hide a quantum difference.
+    fn fields((x, s): (Decoded, Status)) -> (bool, crate::Kind, u128, i64, Status) {
+        (x.neg, x.kind, x.coeff, x.exp, s)
+    }
+
+    for f in [Bid32::FORMAT, Bid64::FORMAT, Bid128::FORMAT] {
+        let limit = 10u128.pow(f.p as u32);
+        for neg in [false, true] {
+            for mode in [
+                Rounding::HalfEven,
+                Rounding::HalfUp,
+                Rounding::HalfDown,
+                Rounding::Down,
+                Rounding::Up,
+                Rounding::Floor,
+                Rounding::Ceiling,
+                Rounding::ZeroFiveUp,
+            ] {
+                for m in [limit, limit + 1, 2 * limit - 2] {
+                    let v = Value::new(neg, Wide::from(m), f.etop());
+                    assert_eq!(fields(f.overflow(neg, mode)), fields(f.round(v, mode)));
+                }
+                for e in [f.etiny() - 1, f.etiny(), 0, f.etop() - 1, f.etop()] {
+                    for q in [limit / 10, limit - 5, limit - 2, limit - 1] {
+                        for (rem, d) in [(0, 10), (1, 3), (1, 2), (2, 3), (49, 100), (51, 100)] {
+                            let z = f.round_reduced(neg, e, q, rem, d, mode);
+                            if !(f.etiny()..f.etop()).contains(&e) {
+                                assert!(z.is_none());
+                                continue;
+                            }
+                            let mut v = Value::new(neg, Wide::from(10 * q + 10 * rem / d), e - 1);
+                            v.tail = 10 * rem % d != 0;
+                            let expected = fields(f.round(v, mode));
+                            assert_eq!(fields(z.unwrap()), expected);
+                            if f.p <= 16 && rem != 0 {
+                                let small = f.round_inexact(neg, e, q as u64, rem, d, mode);
+                                assert_eq!(fields(small), expected);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
