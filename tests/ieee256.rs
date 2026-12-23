@@ -148,6 +148,7 @@ fn elementary() {
         D::ONE.sin_round(HalfEven).0.to_string(),
         "0.8414709848078965066525023216302989996225630607983710656727517099919104"
     );
+    #[cfg(not(feature = "alloc"))]
     assert_eq!(D::MAX.sin_round(Floor).1, Status::INSUFFICIENT_STORAGE);
     assert_eq!(B::MAX.cos_pi_round(HalfEven).0, B::ONE);
     assert!(

@@ -100,7 +100,7 @@ jobs:
           cargo +"$(cat rust-nightly.txt)" fmt --manifest-path tools/noalloc/Cargo.toml --check
       - name: Check fixed-width allocation counts with arbitrary precision enabled
         run: cargo run --locked --release --manifest-path tools/noalloc/Cargo.toml --features count
-      - run: cargo test --locked --release --features alloc --test bounded
+      - run: cargo test --locked --release --features alloc --test bounded --test large_trig
       - name: Cross-check Apple Silicon from Linux (compile only)
         run: cargo check --locked --all-features --target aarch64-apple-darwin
       - run: cargo doc --locked --no-deps

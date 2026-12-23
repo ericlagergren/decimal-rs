@@ -397,3 +397,19 @@ subtraction step, reconstruction of quotient parity from the residue
 modulo twice the divisor, the signed residual adjustment and magnitude
 bounds. These are integer model lemmas. Loop induction for the production
 code, modular exponentiation and output narrowing remain unverified.
+
+## Large radian reduction
+
+[TrigReduction.lean](TrigReduction.lean) checks integer models of the
+[reducer](../src/math/phase.rs) and [rounding bounds](../src/math/trig.rs).
+The square residual implies a linear bound after clearing denominators.
+The restored error budget fits 32 reciprocal units. Given a valid enclosure,
+agreement of the shifted endpoints fixes the entire quotient. Centering
+preserves that value, keeps the residual within half a quadrant and wraps
+the index modulo four. Further lemmas cover the split count, leaf products,
+the 128-bit table window and tangent magnitude bounds.
+
+The Chudnovsky and Machin identities, alternating tail estimate, analytic
+series error estimates, big integer implementation and Rust translation
+remain outside the Lean model. The release regression checks the maximum
+finite argument on a 256 KiB thread stack against MPFR reference digits.

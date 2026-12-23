@@ -333,11 +333,6 @@ impl Context {
 }
 
 impl Context {
-    /// Sine and cosine in radians with the conditions of both calls.
-    pub fn sin_cos(&mut self, x: &impl DecimalOperand) -> (Decimal, Decimal) {
-        (self.sin(x), self.cos(x))
-    }
-
     /// Sine of pi times x with exact reduction of half-turns.
     pub fn sin_pi(&mut self, x: &impl DecimalOperand) -> Decimal {
         self.half_turn(&x.as_decimal(), false)
