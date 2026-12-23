@@ -10,6 +10,7 @@ use crate::{
 mod extended;
 mod phase;
 mod trig;
+pub(crate) mod window;
 pub(crate) use trig::Reduced;
 
 impl Context {

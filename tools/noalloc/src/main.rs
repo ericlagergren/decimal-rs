@@ -282,6 +282,9 @@ pub extern "C" fn exercise_decimals() {
 #[cfg(feature = "count")]
 fn main() {
     let before = counter::calls();
+    // The packed reducer handles both decimal256 encodings in fixed space.
+    let _ = black_box(black_box(decimal::Dpd256::MAX).sin_cos_round(decimal::Rounding::Floor));
+    let _ = black_box(black_box(decimal::Bid256::MAX).tan_round(decimal::Rounding::HalfEven));
     // Large individual exponents alone never require a heap buffer.
     let mut sum = decimal::ExactSum::<decimal::Bid256>::new();
     let mut dot = decimal::ExactDot::<decimal::Dpd256>::new();

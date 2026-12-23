@@ -198,9 +198,9 @@ precedence over quiet NaNs, without changing its sign for subtraction.
 ## Directed elementary functions
 
 All ten IEEE word types support these methods in the core-only build.
-For [large radian arguments](#large-radian-arguments) beyond the table,
-decimal256 uses temporary heap storage when `alloc` is enabled and
-signals `INSUFFICIENT_STORAGE` otherwise.
+For [large radian arguments](#large-radian-arguments) beyond the small table,
+decimal256 uses a packed window with `alloc` and signals
+`INSUFFICIENT_STORAGE` without it.
 Append `_round` to each name and supply the rounding mode as the final
 argument. Each returns `(Self, Status)`. The paired `sin_cos_round`
 returns one such pair per component. Use `InterchangeContext::record`
@@ -401,26 +401,32 @@ This covers every input to the smaller IEEE formats, `Fixed*`, `Numeric`,
 `Compact64` and `DotNetDecimal`. The `sin_pi` and `cos_pi` methods reduce
 half-turns directly and do not need extra storage for huge integers.
 
-Beyond the table, `alloc` enables on-demand reduction for both decimal256
-encodings and `Scaled96`, `Scaled128` and `Scaled256`. Temporary integers
-grow with the argument's digit count. There is no persistent cache.
-Prefer `sin_cos` when both components are needed. It performs one reduction.
-The **adjusted exponent** limit is 1572864, enough for all finite decimal256
-values. This bounds memory use for untrusted runtime scales. Check the
-input size before using this path with a tight memory or latency budget.
+With `alloc`, a second read-only table adds 662,480 bytes (about 647 KiB)
+when linked. It stores 19 digits of 1/(2π) per eight-byte word. The stored
+exponent selects the window directly. Both decimal256 encodings read 12
+words for the 210-digit reduction, independent of the exponent. The fixed
+series runs first, including for `Dpd256::MAX`. A rounding ambiguity, such
+as a tangent near a pole, triggers a higher-precision retry using temporary
+heap storage. The paired `sin_cos` shares each reduction.
 
-Arbitrary-precision `Context` uses the same reducer from adjusted exponent
-1024. The large path permits at most 100000 fractional input places and
-100000 working places, including 160 guard places. It keeps exponent-sized
-integers out of the series evaluation. If the required workspace is
-unavailable, the reduction is ambiguous, or rounding cannot be decided,
-IEEE and context operations signal `INSUFFICIENT_STORAGE`. Checked fixed-width
-trait calls return `ConversionError::Range`. The same errors apply beyond
-the table without `alloc`.
+`Scaled96`, `Scaled128` and `Scaled256` use the higher-precision path beyond
+the small table. The adjusted exponent limit is 1572864, covering every
+finite decimal256 value and bounding work for untrusted runtime scales.
+Without `alloc`, the packed table is excluded and these formats retain the
+small table's limits.
 
-Run `cargo bench --features alloc --bench fixed` to compare the adjacent
-table and dynamic cases. Set `DECIMAL_BENCH_EXTREME=1` to also time one
-paired reduction of `Dpd256::MAX`.
+Arbitrary-precision `Context` uses the higher-precision path from adjusted
+exponent 1024. The reducer selects up to 4096 digits directly when the
+stored exponent is nonnegative and the whole window fits. Longer windows,
+fractional input scales and ambiguous window products use binary splitting
+with exponent-sized temporaries. The limits are 100000 fractional input
+places and 100000 working places including 160 guard places. There is no
+persistent cache. Unsupported arguments or unresolved rounding signal
+`INSUFFICIENT_STORAGE` for IEEE and context operations. Checked fixed-width
+trait calls return `ConversionError::Range`.
+
+Run `cargo bench --locked --features alloc --bench fixed` for the adjacent
+windows, maximum inputs, a near-pole retry and a sweep of 64 exponents.
 
 ## Auditing IEEE input
 

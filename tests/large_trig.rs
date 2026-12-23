@@ -228,10 +228,6 @@ fn arbitrary_precision() {
 
 #[cfg(feature = "alloc")]
 #[test]
-#[cfg_attr(
-    debug_assertions,
-    ignore = "million-digit reduction runs in the release job"
-)]
 fn largest_finite() {
     let f = Status::INEXACT | Status::ROUNDED;
     let ((s, sf), (c, cf)) = std::thread::Builder::new()
@@ -260,4 +256,78 @@ fn largest_finite() {
             f
         )
     );
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn independent_extreme_inputs() {
+    let f = Status::INEXACT | Status::ROUNDED;
+    // A million-place shift and the largest adjusted exponent, including
+    // a negative coefficient and a value clamped to the top quantum.
+    for (input, s, c, t) in [
+        (
+            "-870955157319035460848404558789e1000000",
+            "-0.5260549256142482686163886155877872368816667120731395200856493873258802",
+            "0.8504505954122130667073206752531817559785684696683479663298937927566849",
+            "-0.6185602414203374795184788609085030143676337972086822173065135192561686",
+        ),
+        (
+            "1e1572864",
+            "-0.7925349179502028754300524648861889445989734916406119596693014756556509",
+            "0.6098265358523398955953886614432576427029179774244392715460750302844234",
+            "-1.299607136384276660721652695715848447807965728041074964991654648618169",
+        ),
+        (
+            "9999999999999999999999999999999999999999999999999999999999999999999999e1572795",
+            "-0.2151474439718856394223145168048242390020793574495982858964597205714123",
+            "0.9765815774180692221170144491362222150349749543680463793760354603462625",
+            "-0.2203066788754117543195146974159770373925326778311951308507614913656429",
+        ),
+    ] {
+        let x = Bid256::parse_exact(input).unwrap();
+        let s = (Bid256::parse_exact(s).unwrap(), f);
+        let c = (Bid256::parse_exact(c).unwrap(), f);
+        assert_eq!(x.sin_cos_round(Rounding::HalfEven), (s, c));
+        assert_eq!(x.sin_round(Rounding::HalfEven), s);
+        assert_eq!(x.cos_round(Rounding::HalfEven), c);
+        assert_eq!(
+            x.tan_round(Rounding::HalfEven),
+            (Bid256::parse_exact(t).unwrap(), f)
+        );
+    }
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn all_alignments_against_extended_precision() {
+    use decimal::Context;
+    // The fixed kernel uses 210 reciprocal digits and 128 fractional
+    // places. Cross-check against the longer window and BigInt series.
+    let modes = [
+        Rounding::HalfEven,
+        Rounding::HalfUp,
+        Rounding::HalfDown,
+        Rounding::Down,
+        Rounding::Up,
+        Rounding::Ceiling,
+        Rounding::Floor,
+        Rounding::ZeroFiveUp,
+    ];
+    for (exp, mode) in (1_572_777..=1_572_795).zip(modes.into_iter().cycle()) {
+        let m = if exp % 2 == 0 { i128::MIN } else { i128::MAX };
+        let x = Bid256::parse_exact(&format!("{m}e{exp}")).unwrap();
+        let mut cx = Context::DECIMAL256.with_rounding(mode);
+        let (s, c) = cx.sin_cos(&x);
+        let t = cx.tan(&x);
+        let f = Status::ROUNDED | Status::INEXACT;
+        assert_eq!(cx.status(), f);
+        let ((a, af), (b, bf)) = x.sin_cos_round(mode);
+        let (z, zf) = x.tan_round(mode);
+        assert_eq!(
+            (a.to_decimal(), b.to_decimal(), z.to_decimal()),
+            (s, c, t),
+            "exp={exp}"
+        );
+        assert_eq!((af, bf, zf), (f, f, f));
+    }
 }

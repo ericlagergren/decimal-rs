@@ -71,8 +71,8 @@ fn scaled_division() {
     }
 }
 
-/// Time the last narrow table window and the first dynamic one separately.
-/// One sample suffices for the optional million-digit benchmark.
+/// Compare the small table, packed windows, and the near-pole retry.
+/// Keep the exponent and input conversion outside the measurement.
 fn radian_reduction() -> Result<(), decimal::ConversionError> {
     let last = decimal::Bid256::parse_exact("1e32840")?;
     measure("Bid256 sin_cos table", || {
@@ -80,18 +80,35 @@ fn radian_reduction() -> Result<(), decimal::ConversionError> {
     });
     #[cfg(feature = "alloc")]
     {
-        let next = decimal::Bid256::parse_exact("1e32841")?;
-        measure("Bid256 sin_cos dynamic", || {
+        use decimal::{Bid256, Dpd256};
+        let next = Bid256::parse_exact("1e32841")?;
+        measure("Bid256 sin_cos packed", || {
             black_box(next).sin_cos_round(Rounding::HalfEven)
         });
         let scaled = Scaled128::new(1, -33000);
-        measure("Scaled128 tan dynamic", || black_box(scaled).try_tan());
-        if std::env::var_os("DECIMAL_BENCH_EXTREME").is_some() {
-            let start = Instant::now();
-            let result = black_box(decimal::Dpd256::MAX).sin_cos_round(Rounding::HalfEven);
-            let elapsed = start.elapsed().as_nanos();
-            println!("Dpd256 sin_cos MAX\t1\t{elapsed}\t{result:?}");
+        measure("Scaled128 tan packed", || black_box(scaled).try_tan());
+        measure("Dpd256 sin_cos MAX", || {
+            black_box(Dpd256::MAX).sin_cos_round(Rounding::HalfEven)
+        });
+        measure("Bid256 tan MAX", || {
+            black_box(Bid256::MAX).tan_round(Rounding::HalfEven)
+        });
+        let pole = Dpd256::parse_exact(
+            "5663070068480535443168035392373115737729416826353876955399358661382106e33000",
+        )?;
+        measure("Dpd256 tan near pole", || {
+            black_box(pole).tan_round(Rounding::HalfEven)
+        });
+        // Sweep disjoint windows to expose cache effects at varying exponents.
+        let mut inputs = [Bid256::ONE; 64];
+        for (i, v) in inputs.iter_mut().enumerate() {
+            *v = Bid256::parse_exact(&format!("1e{}", 33000 + i * 24001))?;
         }
+        let mut iter = inputs.iter().cycle();
+        measure("Bid256 sin_cos varying", || {
+            let v = iter.next().copied().unwrap_or(Bid256::ONE);
+            black_box(v).sin_cos_round(Rounding::HalfEven)
+        });
     }
     Ok(())
 }

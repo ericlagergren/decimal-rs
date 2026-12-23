@@ -384,7 +384,7 @@ const fn reduction_digits(x: Input) -> i64 {
 /// Reduce |x| to a quadrant and a residual in [0, pi/2). Only digits
 /// after the decimal point of 10^exp / (2 pi) affect the answer. The
 /// coefficient has at most 77 digits, leaving at least 133 places for wide reduction.
-pub(crate) fn reduce(x: Input) -> (u8, Int) {
+fn reduce(x: Input) -> (u8, Int) {
     // A tiny argument already lies in the first octant.
     if x.wide().adjusted() < -1 {
         return (0, scaled(Int::from(x.coeff), x.exp));
@@ -396,6 +396,27 @@ pub(crate) fn reduce(x: Input) -> (u8, Int) {
     for &digit in TURNS.iter().take(end).skip(start) {
         m = m * Int::from(10) + Int::from(digit - b'0');
     }
+    from_turns(m, x, places)
+}
+
+/// Extend the fixed kernel with a packed reciprocal window when enabled.
+pub(crate) fn radians(x: Input) -> Option<(u8, Int)> {
+    if can_reduce(x) {
+        return Some(reduce(x));
+    }
+    #[cfg(feature = "alloc")]
+    {
+        let m = crate::math::window::fixed(x.exp)?;
+        // The leading overlap contributes only whole turns. The modulo
+        // operation in from_turns discards them after multiplication.
+        Some(from_turns(m, x, 210))
+    }
+    #[cfg(not(feature = "alloc"))]
+    None
+}
+
+/// Convert a fractional turn to the quadrant and angle used by the series.
+fn from_turns(m: Int, x: Input, places: i64) -> (u8, Int) {
     let unit = ten(places);
     let (q, r) = (m * Int::from(x.coeff) * Int::from(4) % (unit << 2usize)).div_rem(unit);
     // Truncate before multiplying by pi to stay within U1024.

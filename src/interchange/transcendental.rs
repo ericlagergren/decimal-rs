@@ -601,15 +601,25 @@ impl Format {
             {
                 return (v.into(), Status::INEXACT | Status::ROUNDED);
             }
-            if !elementary::can_reduce(x.into()) {
-                #[cfg(feature = "alloc")]
-                if let Some(pair) = elementary::Input::from(x).large(self.p) {
-                    return large_answer(&pair, op, r);
-                }
+            let Some(reduced) = elementary::radians(x.into()) else {
                 return UNCERTAIN;
-            }
-            elementary::reduce(x.into())
+            };
+            reduced
         };
+        let answer = self.trig_component(x, op, r, q, a);
+        #[cfg(feature = "alloc")]
+        if answer.1.contains(Status::INSUFFICIENT_STORAGE)
+            && !pi
+            && !elementary::can_reduce(x.into())
+            && let Some(pair) = elementary::Input::from(x).large(self.p)
+        {
+            return large_answer(&pair, op, r);
+        }
+        answer
+    }
+
+    /// Evaluate one component with the fixed series and its rounding bounds.
+    fn trig_component(self, x: Word, op: Trig, r: Rounding, q: u8, a: Int) -> Answer {
         let (sn, s, cn, c) = elementary::series(x.neg, q, a);
         let err = trig_error(x);
         let s = Bounds::around(s, err);
@@ -646,23 +656,24 @@ impl Format {
             let flags = Status::INEXACT | Status::ROUNDED;
             return ((s.into(), flags), (c.into(), flags));
         }
-        if !elementary::can_reduce(x.into()) {
-            #[cfg(feature = "alloc")]
-            if let Some(pair) = elementary::Input::from(x).large(self.p) {
-                return (
-                    large_answer(&pair, Trig::Sin, r),
-                    large_answer(&pair, Trig::Cos, r),
-                );
-            }
+        let Some((q, a)) = elementary::radians(x.into()) else {
             return (UNCERTAIN, UNCERTAIN);
-        }
-        let (q, a) = elementary::reduce(x.into());
+        };
         let (sn, s, cn, c) = elementary::series(x.neg, q, a);
         let err = trig_error(x);
-        (
-            self.decide(sn, Bounds::around(s, err), 0, r),
-            self.decide(cn, Bounds::around(c, err), 0, r),
-        )
+        let sin = self.decide(sn, Bounds::around(s, err), 0, r);
+        let cos = self.decide(cn, Bounds::around(c, err), 0, r);
+        #[cfg(feature = "alloc")]
+        if (sin.1 | cos.1).contains(Status::INSUFFICIENT_STORAGE)
+            && !elementary::can_reduce(x.into())
+            && let Some(pair) = elementary::Input::from(x).large(self.p)
+        {
+            return (
+                large_answer(&pair, Trig::Sin, r),
+                large_answer(&pair, Trig::Cos, r),
+            );
+        }
+        (sin, cos)
     }
 
     /// Apply domain and endpoint rules before forming a square root
