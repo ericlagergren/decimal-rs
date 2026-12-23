@@ -3,7 +3,7 @@
 Both types unpack their own coefficient encoding, run the same arithmetic
 and pack the result in the original encoding. In this run, short decimal64
 addition took 24.5 ns with BID and 26.6 ns with DPD. For decimal128 the
-same operation took 29.8 and 52.2 ns. Decimal32 addition favored DPD.
+same operation took 29.8 and 52.2 ns. decimal32 addition favored DPD.
 For full-precision decimal128 multiplication the medians were within 2%.
 
 ## Method
@@ -20,7 +20,7 @@ encoding runs first. Each ratio divides the DPD median by the BID median.
 Values above 1 mean BID took less time. The short inputs are 123.45 and
 2.50. Full inputs start with 9.876543 and 1.234567 and fill the precision
 of each format. FMA computes x × y + x. Unary operations use x.
-Generic square root calls DecimalMath::try_sqrt.
+Generic square root calls `DecimalRoots::try_sqrt`.
 
 Rust 1.100.1, release profile, default features, Linux x86-64, AMD EPYC
 9V74, one pinned virtual CPU on a shared host. CPU scheduling can affect

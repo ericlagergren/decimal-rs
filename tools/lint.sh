@@ -23,6 +23,7 @@ lint --workspace --all-features --all-targets
 # Build the library separately to check each combination on its own.
 for features in "" alloc std serde alloc,std alloc,serde std,serde alloc,std,serde; do
   lint -p decimal --all-targets --no-default-features --features "$features"
+  lint -p decimal --all-targets --no-default-features --features "${features:+$features,}num-traits"
 done
 
 client=(--manifest-path tools/noalloc/Cargo.toml --release)

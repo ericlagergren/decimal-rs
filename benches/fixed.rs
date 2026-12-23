@@ -3,8 +3,8 @@
 use std::{hint::black_box, time::Instant};
 
 use decimal::{
-    DecimalMath, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Rounding, Scaled96,
-    Scaled128, d32, d64, d128,
+    DecimalArithmetic, DecimalRoots, DecimalTrig, DotNetDecimal, Fixed32, Fixed64, Fixed96,
+    Fixed128, Fixed256, Rounding, Scaled96, Scaled128, d32, d64, d128,
 };
 
 fn measure<T: core::fmt::Debug>(name: &str, mut f: impl FnMut() -> T) {

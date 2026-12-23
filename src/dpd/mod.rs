@@ -22,7 +22,7 @@ use core::ops;
 
 #[cfg(feature = "alloc")]
 use crate::Decimal;
-use crate::{Decimal32, Decimal64, Decimal128, DecimalOperand};
+use crate::{Bid32, Bid64, Bid128, DecimalOperand};
 
 mod encoding;
 
@@ -166,6 +166,6 @@ macro_rules! dpd {
     };
 }
 
-dpd!(u32, Decimal32, Dpd32);
-dpd!(u64, Decimal64, Dpd64);
-dpd!(u128, Decimal128, Dpd128);
+dpd!(u32, Bid32, Dpd32);
+dpd!(u64, Bid64, Dpd64);
+dpd!(u128, Bid128, Dpd128);

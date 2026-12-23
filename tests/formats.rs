@@ -5,18 +5,14 @@ use core::mem::size_of;
 #[cfg(feature = "alloc")]
 use decimal::Decimal;
 use decimal::{
-    ConversionError, Decimal32, Decimal64, Decimal128, DotNetDecimal, Dpd, Fixed64, Fixed96,
-    Fixed128, Rounding, Status,
+    Bid32, Bid64, Bid128, ConversionError, DotNetDecimal, Dpd, Fixed64, Fixed96, Fixed128,
+    Rounding, Status,
 };
 
 #[test]
 fn physical_widths() {
     assert_eq!(
-        [
-            size_of::<Decimal32>(),
-            size_of::<Decimal64>(),
-            size_of::<Decimal128>()
-        ],
+        [size_of::<Bid32>(), size_of::<Bid64>(), size_of::<Bid128>()],
         [4, 8, 16]
     );
     assert_eq!(
@@ -124,18 +120,15 @@ fn net_layout_and_scale() {
 
 #[test]
 fn decimal_interchange() {
-    assert_eq!(Decimal32::ONE.to_bits(), 0x32800001);
-    assert_eq!(Decimal64::ONE.to_bits(), 0x31c0000000000001);
+    assert_eq!(Bid32::ONE.to_bits(), 0x32800001);
+    assert_eq!(Bid64::ONE.to_bits(), 0x31c0000000000001);
+    assert_eq!(Bid128::ONE.to_bits(), 0x30400000000000000000000000000001);
     assert_eq!(
-        Decimal128::ONE.to_bits(),
-        0x30400000000000000000000000000001
-    );
-    assert_eq!(
-        Decimal64::from_dpd_bits(0xa2300000000003d0).to_string(),
+        Bid64::from_dpd_bits(0xa2300000000003d0).to_string(),
         "-7.50"
     );
     assert_eq!(
-        "-7.50".parse::<Decimal64>().unwrap().to_dpd_bits(),
+        "-7.50".parse::<Bid64>().unwrap().to_dpd_bits(),
         0xa2300000000003d0
     );
     let redundant = Dpd(0x77ffff3fcff3fcffu64);
@@ -151,48 +144,45 @@ fn decimal_interchange() {
         "1.00",
         "-9.95",
     ] {
-        let v = x.parse::<Decimal64>().unwrap();
+        let v = x.parse::<Bid64>().unwrap();
         assert_eq!(v.to_string(), x);
-        assert_eq!(
-            Decimal64::from_dpd_bits(v.to_dpd_bits()).to_bits(),
-            v.to_bits()
-        )
+        assert_eq!(Bid64::from_dpd_bits(v.to_dpd_bits()).to_bits(), v.to_bits())
     }
-    assert_eq!(Decimal32::MIN_POSITIVE_SUBNORMAL.to_string(), "1E-101");
-    assert_eq!(Decimal128::SNAN.to_string(), "sNaN");
-    assert!(Decimal32::NEG_INFINITY.is_sign_negative());
-    assert!(Decimal64::NAN.is_nan());
-    assert_eq!(Decimal128::INFINITY.abs(), Decimal128::INFINITY);
+    assert_eq!(Bid32::MIN_POSITIVE_SUBNORMAL.to_string(), "1E-101");
+    assert_eq!(Bid128::SNAN.to_string(), "sNaN");
+    assert!(Bid32::NEG_INFINITY.is_sign_negative());
+    assert!(Bid64::NAN.is_nan());
+    assert_eq!(Bid128::INFINITY.abs(), Bid128::INFINITY);
 }
 
 #[test]
 fn decimal_rounding() {
-    let a = Decimal32::ONE;
-    let b = "3".parse::<Decimal32>().unwrap();
+    let a = Bid32::ONE;
+    let b = "3".parse::<Bid32>().unwrap();
     let (z, f) = a.div_round(b, Rounding::Ceiling);
     assert_eq!(z.to_string(), "0.3333334");
     assert_eq!(f, Status::INEXACT | Status::ROUNDED);
-    let max = "9.999999E+96".parse::<Decimal32>().unwrap();
+    let max = "9.999999E+96".parse::<Bid32>().unwrap();
     let (z, f) = max.add_round(max, Rounding::Down);
     assert_eq!(z, max);
     assert_eq!(f, Status::OVERFLOW | Status::INEXACT | Status::ROUNDED);
     #[cfg(feature = "alloc")]
     assert_eq!(
-        Decimal32::try_from(&Decimal::from(12345678)),
+        Bid32::try_from(&Decimal::from(12345678)),
         Err(ConversionError::Inexact)
     );
     assert_eq!(max.mul_add("2".parse().unwrap(), -max), max);
-    assert_eq!(Decimal32::ONE / Decimal32::ZERO, Decimal32::INFINITY);
-    assert_eq!(Decimal128::ONE.sqrt(), Decimal128::ONE);
+    assert_eq!(Bid32::ONE / Bid32::ZERO, Bid32::INFINITY);
+    assert_eq!(Bid128::ONE.sqrt(), Bid128::ONE);
 }
 
 #[test]
 fn declet_round_trips() {
     for i in 0..1024 {
         let raw = 0x22500000u32 | i;
-        let d = Decimal32::from_dpd_bits(raw);
+        let d = Bid32::from_dpd_bits(raw);
         let canonical = d.to_dpd_bits();
-        assert_eq!(Decimal32::from_dpd_bits(canonical).to_bits(), d.to_bits());
+        assert_eq!(Bid32::from_dpd_bits(canonical).to_bits(), d.to_bits());
         assert_eq!(canonical == raw, i & 110 != 110 || i & 768 == 0)
     }
 }

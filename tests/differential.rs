@@ -92,7 +92,7 @@ fn trig() {
 #[test]
 #[ignore = "requires GCC BID data"]
 fn bid() {
-    use decimal::{Decimal32, Decimal64, Decimal128, Dpd32, Dpd64, Dpd128};
+    use decimal::{Bid32, Bid64, Bid128, Dpd32, Dpd64, Dpd128};
     let mut n = 0;
     let mut errors = 0;
     for line in fs::read_to_string(env::var("BID").unwrap())
@@ -122,15 +122,15 @@ fn bid() {
         }
         match width {
             "32" => {
-                check!(Decimal32, from_bits, to_bits);
+                check!(Bid32, from_bits, to_bits);
                 check!(Dpd32, from_bid_bits, to_bid_bits);
             }
             "64" => {
-                check!(Decimal64, from_bits, to_bits);
+                check!(Bid64, from_bits, to_bits);
                 check!(Dpd64, from_bid_bits, to_bid_bits);
             }
             "128" => {
-                check!(Decimal128, from_bits, to_bits);
+                check!(Bid128, from_bits, to_bits);
                 check!(Dpd128, from_bid_bits, to_bid_bits);
             }
             _ => panic!(),
@@ -224,7 +224,7 @@ fn fixed() {
 #[test]
 #[ignore = "requires generated mpmath data for representable inputs"]
 fn fixed_trig() {
-    use decimal::{DecimalMath, Dpd32, Dpd64, Dpd128, d32, d64, d128};
+    use decimal::{DecimalTrig, Dpd32, Dpd64, Dpd128, d32, d64, d128};
 
     let mut n = 0;
     for line in fs::read_to_string(env::var("FIXED_TRIG").unwrap())
@@ -266,4 +266,124 @@ fn fixed_trig() {
     }
     assert!(n >= 960);
     eprintln!("{n} fixed-width cases per encoding");
+}
+
+#[test]
+#[ignore = "requires extended mpmath vectors"]
+fn extended_math() {
+    use decimal::{
+        DecimalExp, DecimalHyperbolic, DecimalRoots, DecimalTrig, DotNetDecimal, Dpd32, Dpd64,
+        Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Scaled96, Scaled128, d32, d64, d128,
+    };
+
+    let mut n = 0;
+    let vectors = fs::read_to_string(env::var("EXTENDED").unwrap()).unwrap();
+    for line in vectors.lines() {
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        let input = fields[2];
+        macro_rules! check {
+            ($t:ty) => {{
+                let a = input.parse::<$t>().unwrap();
+                let z = match fields[0] {
+                    "sin_pi" => a.try_sin_pi(),
+                    "cos_pi" => a.try_cos_pi(),
+                    "hypot3" => {
+                        a.try_hypot3(&<$t>::try_from(2).unwrap(), &<$t>::try_from(3).unwrap())
+                    }
+                    "log" => a.try_log(&<$t>::try_from(3).unwrap()),
+                    "exp2" => a.try_exp2(),
+                    "log2" => a.try_log2(),
+                    "cbrt" => a.try_cbrt(),
+                    "ln_1p" => a.try_ln_1p(),
+                    "exp_m1" => a.try_exp_m1(),
+                    "sinh" => a.try_sinh(),
+                    "cosh" => a.try_cosh(),
+                    "tanh" => a.try_tanh(),
+                    "asinh" => a.try_asinh(),
+                    "acosh" => a.try_acosh(),
+                    "atanh" => a.try_atanh(),
+                    _ => panic!("{line}"),
+                };
+                assert_eq!(
+                    z,
+                    Ok(fields[3].parse::<$t>().unwrap()),
+                    "{} {line}",
+                    stringify!($t)
+                );
+                n += 1;
+            }};
+        }
+        match fields[1] {
+            "7" => {
+                check!(d32);
+                check!(Dpd32);
+            }
+            "16" => {
+                check!(d64);
+                check!(Dpd64);
+            }
+            "34" => {
+                check!(d128);
+                check!(Dpd128);
+            }
+            "fixed256" => {
+                check!(Fixed256<70>);
+                continue;
+            }
+            "fixed32" => {
+                check!(Fixed32<3>);
+                continue;
+            }
+            "scaled96" => {
+                check!(Scaled96);
+                continue;
+            }
+            "scaled128" => {
+                check!(Scaled128);
+                continue;
+            }
+            "fixed64" => {
+                check!(Fixed64<6>);
+                continue;
+            }
+            "fixed96" => {
+                check!(Fixed96<12>);
+                continue;
+            }
+            "fixed128" => {
+                check!(Fixed128<24>);
+                continue;
+            }
+            "dotnet" => {
+                check!(DotNetDecimal);
+                continue;
+            }
+            "80" => {}
+            _ => panic!("{line}"),
+        }
+        let x = input.parse::<Decimal>().unwrap();
+        let mut ctx = Context::new(fields[1].parse().unwrap()).unwrap();
+        let z = match fields[0] {
+            "sin_pi" => ctx.sin_pi(&x),
+            "cos_pi" => ctx.cos_pi(&x),
+            "hypot3" => ctx.hypot3(&x, &Decimal::from(2), &Decimal::from(3)),
+            "log" => ctx.log_base(&x, &Decimal::from(3)),
+            "exp2" => ctx.exp2(&x),
+            "log2" => ctx.log2(&x),
+            "cbrt" => ctx.cbrt(&x),
+            "ln_1p" => ctx.ln_1p(&x),
+            "exp_m1" => ctx.exp_m1(&x),
+            "sinh" => ctx.sinh(&x),
+            "cosh" => ctx.cosh(&x),
+            "tanh" => ctx.tanh(&x),
+            "asinh" => ctx.asinh(&x),
+            "acosh" => ctx.acosh(&x),
+            "atanh" => ctx.atanh(&x),
+            _ => panic!("{line}"),
+        };
+        assert_eq!(z, fields[3].parse::<Decimal>().unwrap(), "Context {line}");
+        n += 1;
+    }
+    assert_eq!(n, 17_186);
+    eprintln!("{n} extended math comparisons");
 }

@@ -27,6 +27,13 @@ pub struct Fixed256<const S: i16>(U256);
 const _: () = assert!(size_of::<Fixed256<0>>() == 32);
 
 impl<const S: i16> Fixed256<S> {
+    /// Smallest number at this scale.
+    pub const MIN: Self = Self::from_raw([0, 0, 0, 1 << 63]);
+    /// Largest number at this scale.
+    pub const MAX: Self = Self::from_raw([u64::MAX, u64::MAX, u64::MAX, i64::MAX as u64]);
+    /// Zero with the specified scale.
+    pub const ZERO: Self = Self::from_i128(0);
+
     /// Signed decimal scale.
     pub const SCALE: i16 = S;
 

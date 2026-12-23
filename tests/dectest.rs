@@ -2,22 +2,22 @@
 
 use std::{collections::BTreeMap, env, fs};
 
-use decimal::{Context, Decimal, Decimal32, Decimal64, Decimal128, Rounding, Status};
+use decimal::{Bid32, Bid64, Bid128, Context, Decimal, Rounding, Status};
 
 fn operand(v: &str) -> Option<Decimal> {
     if let Some((width, s)) = v.split_once('#').filter(|(a, _)| !a.is_empty()) {
         return Some(match width {
-            "32" => s.parse::<Decimal32>().ok()?.into(),
-            "64" => s.parse::<Decimal64>().ok()?.into(),
-            "128" => s.parse::<Decimal128>().ok()?.into(),
+            "32" => s.parse::<Bid32>().ok()?.into(),
+            "64" => s.parse::<Bid64>().ok()?.into(),
+            "128" => s.parse::<Bid128>().ok()?.into(),
             _ => return None,
         });
     }
     if let Some(hex) = v.strip_prefix('#') {
         return Some(match hex.len() {
-            8 => Decimal32::from_dpd_bits(u32::from_str_radix(hex, 16).ok()?).into(),
-            16 => Decimal64::from_dpd_bits(u64::from_str_radix(hex, 16).ok()?).into(),
-            32 => Decimal128::from_dpd_bits(u128::from_str_radix(hex, 16).ok()?).into(),
+            8 => Bid32::from_dpd_bits(u32::from_str_radix(hex, 16).ok()?).into(),
+            16 => Bid64::from_dpd_bits(u64::from_str_radix(hex, 16).ok()?).into(),
+            32 => Bid128::from_dpd_bits(u128::from_str_radix(hex, 16).ok()?).into(),
             _ => return None,
         });
     }
@@ -179,17 +179,14 @@ fn run(c: &mut Context, op: &str, args: &[&str], want: &str, ext: bool) -> Optio
             z
         };
         return Some(match want.len() {
-            9 => format!(
-                "#{:08X}",
-                Decimal32::round_from(&z, c.rounding).0.to_dpd_bits()
-            ),
+            9 => format!("#{:08X}", Bid32::round_from(&z, c.rounding).0.to_dpd_bits()),
             17 => format!(
                 "#{:016X}",
-                Decimal64::round_from(&z, c.rounding).0.to_dpd_bits()
+                Bid64::round_from(&z, c.rounding).0.to_dpd_bits()
             ),
             33 => format!(
                 "#{:032X}",
-                Decimal128::round_from(&z, c.rounding).0.to_dpd_bits()
+                Bid128::round_from(&z, c.rounding).0.to_dpd_bits()
             ),
             _ => return None,
         });

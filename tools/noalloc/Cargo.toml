@@ -15,7 +15,7 @@ serde = { version = "1", default-features = false, optional = true }
 panic = "abort"
 
 [features]
-# Exercise direct deserialization from borrowed input.
-serde = ["decimal/serde", "dep:serde"]
+# Link both optional integrations and deserialize borrowed input.
+serde = ["decimal/serde", "dep:serde", "decimal/num-traits"]
 # Run the same operations under a counting allocator on the host.
 count = ["decimal/alloc"]

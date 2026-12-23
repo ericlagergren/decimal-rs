@@ -72,7 +72,10 @@ alloc = [
 	"serde?/alloc",
 ]
 
-# Serialize IEEE values and, with alloc, Decimal as strings.
+# Implement num-traits identities, bounds and fused arithmetic.
+num-traits = ["dep:num-traits"]
+
+# Serialize decimal values as strings.
 serde = ["dep:serde"]
 
 # Forward std only to dependencies already enabled by other features.

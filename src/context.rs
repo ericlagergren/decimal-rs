@@ -82,13 +82,13 @@ impl Context {
         flags: Status::EMPTY,
     };
 
-    /// Decimal32 arithmetic, including exponent clamping.
+    /// decimal32 arithmetic, including exponent clamping.
     pub const DECIMAL32: Self = Self::ieee(7, 96);
 
-    /// Decimal64 arithmetic, including exponent clamping.
+    /// decimal64 arithmetic, including exponent clamping.
     pub const DECIMAL64: Self = Self::ieee(16, 384);
 
-    /// Decimal128 arithmetic, including exponent clamping.
+    /// decimal128 arithmetic, including exponent clamping.
     pub const DECIMAL128: Self = Self::ieee(34, 6144);
 
     /// Exact basic arithmetic up to the precision ceiling. Nonterminating quotients are invalid.

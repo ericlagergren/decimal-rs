@@ -1,6 +1,8 @@
 //! Arithmetic on unpacked interchange fields. All precision and exponent
 //! limits come from the destination word, independent of the alloc feature.
 
+use core::cmp::Ordering;
+
 use super::encoding::{Decoded as Word, Format};
 use crate::{
     Kind, Rounding, Status,
@@ -31,6 +33,17 @@ fn nan(args: &[Word]) -> Option<(Word, Status)> {
 }
 
 impl Format {
+    /// Directed overflow can return the largest finite value. Every
+    /// overflow also signals rounded and inexact, even for an exact sum.
+    fn overflow(self, neg: bool, r: Rounding) -> (Word, Status) {
+        let z = if r.increment(neg, 9, Ordering::Greater) {
+            Word::special(neg, Kind::Infinite)
+        } else {
+            Word::finite(neg, 10u128.pow(self.p as u32) - 1, self.etop())
+        };
+        (z, Status::OVERFLOW | Status::INEXACT | Status::ROUNDED)
+    }
+
     /// Align coefficients in one word when the exponent gap permits it.
     #[inline]
     pub(super) fn add(self, a: Word, mut b: Word, sub: bool, r: Rounding) -> (Word, Status) {
@@ -67,6 +80,11 @@ impl Format {
             };
             if let Some(m) = z {
                 if m >= 10u128.pow(self.p as u32) {
+                    // A carry at the largest quantum already exceeds
+                    // the exponent range. No wide division is necessary.
+                    if y.exp == self.etop() {
+                        return self.overflow(neg, r);
+                    }
                     if let Some(result) = self.reduce_sum(neg, m, y.exp, r) {
                         return result;
                     }
@@ -215,77 +233,236 @@ impl Format {
 
     /// A truncating quotient must fit in p digits. Checking its order
     /// first bounds both alignment shifts even at opposite exponent limits.
-    pub(super) fn remainder(self, a: Word, b: Word) -> Word {
+    pub(super) fn remainder(self, a: Word, b: Word, r: Rounding) -> (Word, Status) {
         if let Some(z) = nan(&[a, b]) {
-            return z.0;
+            return z;
         }
         if a.kind == Kind::Infinite {
-            return INVALID.0;
+            return INVALID;
         }
         if b.kind == Kind::Infinite {
-            return a;
+            return self.round(a.wide(), r);
         }
         if b.coeff == 0 {
-            return INVALID.0;
+            return if a.coeff == 0 {
+                (INVALID.0, INVALID.1 | Status::DIVISION_UNDEFINED)
+            } else {
+                INVALID
+            };
         }
         let e = a.exp.min(b.exp);
         if a.coeff == 0 {
-            return Word::finite(a.neg, 0, e);
+            return (Word::finite(a.neg, 0, e), Status::EMPTY);
+        }
+        // If both aligned coefficients fit in u128, a single native
+        // division gives both the quotient bound and the remainder.
+        let align = |v: Word| {
+            let n = (v.exp - e) as u32;
+            if n == 0 {
+                Some(v.coeff)
+            } else {
+                v.coeff.checked_mul(10u128.checked_pow(n)?)
+            }
+        };
+        if let (Some(u), Some(v)) = (align(a), align(b)) {
+            let limit = 10u128.pow(self.p as u32);
+            if u / v >= limit {
+                return (INVALID.0, INVALID.1 | Status::DIVISION_IMPOSSIBLE);
+            }
+            let m = u % v;
+            if m < limit {
+                return self.exact_remainder(a.neg, m, e);
+            }
+            // If |a| < |b|, the preferred exponent can require
+            // dropping trailing zeros even though the value is exact.
+            return self.round(Value::new(a.neg, Wide::from(m), e), r);
         }
         let delta = a.wide().adjusted() - b.wide().adjusted();
         if delta > self.p as i64 {
-            return INVALID.0;
+            return (INVALID.0, INVALID.1 | Status::DIVISION_IMPOSSIBLE);
         }
         if delta < 0 {
-            return self
-                .round(
-                    a.wide().sum(Word::finite(a.neg, 0, e).wide(), false),
-                    Rounding::HalfEven,
-                )
-                .0;
+            return self.round(a.wide().sum(Word::finite(a.neg, 0, e).wide(), false), r);
         }
         let (q, m) = (Wide::from(a.coeff) * ten((a.exp - e) as usize))
             .div_rem(Wide::from(b.coeff) * ten((b.exp - e) as usize));
         if q >= ten(self.p) {
-            return INVALID.0;
+            return (INVALID.0, INVALID.1 | Status::DIVISION_IMPOSSIBLE);
         }
-        Word::finite(a.neg, m.wrapping_to(), e)
+        // With a nonzero quotient, the remainder is smaller than
+        // whichever coefficient did not require an alignment shift.
+        self.exact_remainder(a.neg, m.wrapping_to(), e)
+    }
+
+    /// An exact subnormal raises Subnormal alone.
+    #[inline]
+    fn exact_remainder(self, negative: bool, m: u128, e: i64) -> (Word, Status) {
+        let tiny = m != 0 && e < 1 - self.emax && e + i64::from(m.ilog10()) < 1 - self.emax;
+        (
+            Word::finite(negative, m, e),
+            if tiny {
+                Status::SUBNORMAL
+            } else {
+                Status::EMPTY
+            },
+        )
     }
 
     /// A nonzero interchange square root is always normal. For the
     /// smaller formats the scaled radicand fits in 128 bits. For an
     /// integer root q, the midpoint is q² + q + 1/4, so no tie occurs.
-    #[inline]
-    pub(super) fn sqrt(self, x: Word) -> Word {
+    #[inline(always)]
+    pub(super) fn sqrt(self, x: Word, r: Rounding) -> (Word, Status) {
+        if x.kind >= Kind::Quiet {
+            return (
+                Word {
+                    kind: Kind::Quiet,
+                    ..x
+                },
+                if x.kind == Kind::Signaling {
+                    Status::INVALID_OPERATION
+                } else {
+                    Status::EMPTY
+                },
+            );
+        }
+        let e = x.exp.div_euclid(2);
+        if x.kind == Kind::Finite && x.coeff == 0 {
+            return (Word::finite(x.neg, 0, e), Status::EMPTY);
+        }
+        if x.neg {
+            return INVALID;
+        }
+        if x.kind == Kind::Infinite {
+            return (x, Status::EMPTY);
+        }
+        let m = x.coeff * if x.exp % 2 != 0 { 10 } else { 1 };
+        let root = m.isqrt();
+        if root * root == m {
+            return (Word::finite(false, root, e), Status::EMPTY);
+        }
+        if self.p <= 16 {
+            let shift = self.p as u32 - 1 - root.ilog10();
+            let scaled = m * 10u128.pow(shift * 2);
+            let q = scaled.isqrt();
+            // At the top of the decade the radicand is at most
+            // 10^(2p) - 10^p, just below the final midpoint squared.
+            // Only directed rounding can carry into the next decade.
+            if r == Rounding::HalfEven {
+                let z = q + u128::from(scaled - q * q > q);
+                return (
+                    Word::finite(false, z, e - i64::from(shift)),
+                    Status::ROUNDED | Status::INEXACT,
+                );
+            }
+            let half = if scaled - q * q > q {
+                Ordering::Greater
+            } else {
+                Ordering::Less
+            };
+            let mut z = q + u128::from(r.increment(false, (q % 10) as u8, half));
+            let mut exp = e - i64::from(shift);
+            if z == 10u128.pow(self.p as u32) {
+                z /= 10;
+                exp += 1;
+            }
+            return (
+                Word::finite(false, z, exp),
+                Status::ROUNDED | Status::INEXACT,
+            );
+        }
+        self.round(x.wide().sqrt(self.p as i64), r)
+    }
+
+    /// Set a quantum without double rounding. Quantize can signal
+    /// Subnormal but never Underflow.
+    pub(super) fn quantize(self, x: Word, scale: i64, r: Rounding) -> (Word, Status) {
+        if let Some(z) = nan(&[x]) {
+            return z;
+        }
+        let e = scale.saturating_neg();
+        if x.kind == Kind::Infinite || e < self.etiny() || e > self.emax {
+            return INVALID;
+        }
+        if x.coeff == 0 {
+            return self.round(Value::new(x.neg, Wide::ZERO, e), r);
+        }
+        if x.exp + i64::from(x.coeff.ilog10()) - e >= self.p as i64 {
+            return INVALID;
+        }
+        let (v, lost) = if e <= x.exp {
+            (
+                Value::new(
+                    x.neg,
+                    Wide::from(x.coeff * 10u128.pow((x.exp - e) as u32)),
+                    e,
+                ),
+                false,
+            )
+        } else {
+            x.round_to(e, r)
+        };
+        if v.m >= ten(self.p) || (!v.m.is_zero() && v.adjusted() > self.emax) {
+            return INVALID;
+        }
+        let (z, mut flags) = self.round(v, r);
+        if e > x.exp {
+            flags |= Status::ROUNDED;
+        }
+        if lost {
+            flags |= Status::INEXACT;
+        }
+        (z, flags)
+    }
+
+    /// At a power of ten the predecessor can have an extra fractional place.
+    pub(super) fn next(self, x: Word, down: bool) -> Word {
         if x.kind >= Kind::Quiet {
             return Word {
                 kind: Kind::Quiet,
                 ..x
             };
         }
-        let e = x.exp.div_euclid(2);
-        if x.kind == Kind::Finite && x.coeff == 0 {
-            return Word::finite(x.neg, 0, e);
-        }
-        if x.neg {
-            return INVALID.0;
-        }
+        let limit = 10u128.pow(self.p as u32);
         if x.kind == Kind::Infinite {
-            return x;
+            return if x.neg == down {
+                x
+            } else {
+                Word::finite(x.neg, limit - 1, self.etop())
+            };
         }
-        let m = x.coeff * if x.exp % 2 != 0 { 10 } else { 1 };
-        let root = m.isqrt();
-        if root * root == m {
-            return Word::finite(false, root, e);
+        if x.coeff == 0 {
+            return Word::finite(down, 1, self.etiny());
         }
-        if self.p <= 16 {
-            let shift = self.p as u32 - 1 - root.ilog10();
-            let scaled = m * 10u128.pow(shift * 2);
-            let q = scaled.isqrt();
-            let z = q + u128::from(scaled - q * q > q);
-            return Word::finite(false, z, e - i64::from(shift));
+        let shift = (self.p as i64 - 1 - i64::from(x.coeff.ilog10())).min(x.exp - self.etiny());
+        let mut e = x.exp - shift;
+        let mut m = x.coeff * 10u128.pow(shift as u32);
+        if x.neg == down {
+            m += 1;
+            if m == limit {
+                if e == self.etop() {
+                    return Word::special(x.neg, Kind::Infinite);
+                }
+                m /= 10;
+                e += 1;
+            }
+        } else if m == limit / 10 && e > self.etiny() {
+            m = limit - 1;
+            e -= 1;
+        } else {
+            m -= 1;
         }
-        self.round(x.wide().sqrt(self.p as i64), Rounding::HalfEven)
-            .0
+        Word::finite(x.neg, m, e)
+    }
+
+    /// Equal numbers retain the source quantum and take the target sign.
+    pub(super) fn toward(self, x: Word, y: Word) -> Word {
+        if let Some((z, _)) = nan(&[x, y]) {
+            return z;
+        }
+        match x.compare(y) {
+            Some(Ordering::Equal) => Word { neg: y.neg, ..x },
+            order => self.next(x, order == Some(Ordering::Greater)),
+        }
     }
 }

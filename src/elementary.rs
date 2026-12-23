@@ -131,6 +131,15 @@ fn result(neg: bool, m: Int, e: i64) -> Output {
     if m.is_zero() {
         return integer(neg, 0);
     }
+    // A wide coefficient times pi or a logarithm with base near one
+    // can use more than 512 bits. Preserve at least 89 significant
+    // digits and a sticky bit when transferring it to the rounding step.
+    if m.bit_len() > 508 {
+        let (q, rem) = m.div_rem(ten(64));
+        let mut v = Value::new(neg, Wide::from(q), e - PLACES + 64);
+        v.tail = !rem.is_zero();
+        return Output::Finite(v);
+    }
     let mut v = Value::new(neg, Wide::from(m), e - PLACES);
     v.strip((-v.e).max(0));
     Output::Finite(v)
@@ -334,6 +343,10 @@ pub(crate) fn pow(x: Input, y: Input) -> Output {
 /// after the decimal point of 10^exp / (2 pi) affect the answer. The
 /// coefficient has at most 77 digits, leaving 83 places for reduction.
 fn reduce(x: Input) -> (u8, Int) {
+    // A tiny argument already lies in the first octant.
+    if x.wide().adjusted() < -1 {
+        return (0, scaled(Int::from(x.coeff), x.exp));
+    }
     let mut m = Int::ZERO;
     let start = x.exp.max(0) as usize;
     let end = (x.exp + 160).max(0) as usize;
@@ -365,38 +378,8 @@ fn trig(op: Trig, x: Input) -> Output {
             Output::Finite(x.wide())
         };
     }
-    // Small arguments already lie in the first octant. Avoid losing
-    // significant digits to an absolute range-reduction error near zero.
-    let (q, mut a) = if x.wide().adjusted() < -1 {
-        (0, scaled(Int::from(x.coeff), x.exp))
-    } else {
-        reduce(x)
-    };
-    let reflect = a > PI >> 2usize;
-    if reflect {
-        a = (PI >> 1usize) - a;
-    }
-    let square = mul(a, a);
-    let (mut s, mut c) = (a, ONE);
-    let (mut u, mut v) = (s, c);
-    let mut k = 2u32;
-    while !u.is_zero() || !v.is_zero() {
-        u = mul(u, square) / Int::from(k * (k + 1));
-        v = mul(v, square) / Int::from(k * (k - 1));
-        if k & 2 != 0 {
-            s -= u;
-            c -= v;
-        } else {
-            s += u;
-            c += v;
-        }
-        k += 2;
-    }
-    if reflect ^ (q & 1 != 0) {
-        core::mem::swap(&mut s, &mut c);
-    }
-    let sn = x.neg ^ (q >= 2);
-    let cn = q == 1 || q == 2;
+    let (q, a) = reduce(x);
+    let (sn, s, cn, mut c) = series(x.neg, q, a);
     match op {
         Trig::Sin => result(sn, s, 0),
         Trig::Cos => result(cn, c, 0),
@@ -663,4 +646,442 @@ pub(crate) fn atan(x: Input) -> Output {
             ..Input::from(Decoded::finite(false, 1, 0))
         },
     )
+}
+
+/// Take the integer cube root after making the exponent a multiple of
+/// three. At least 41 digits of root fit in the 512-bit radicand.
+pub(crate) fn cbrt(x: Input) -> Output {
+    if x.kind >= Kind::Quiet {
+        return quiet(x);
+    }
+    if x.kind == Kind::Infinite {
+        return infinity(x.neg);
+    }
+    let e = x.exp.div_euclid(3);
+    if x.coeff.is_zero() {
+        return Output::Finite(Decoded::finite(x.neg, 0, e).wide());
+    }
+    // A 78-digit root including its guard needs up to 234 digits
+    // under the radical. Keep the radicand in the series workspace.
+    let rem = x.exp.rem_euclid(3);
+    let digits = crate::bounded::digits(x.coeff) + rem;
+    let shift = x.precision + 1 - (digits + 2) / 3;
+    let n = Int::from(x.coeff) * ten(3 * shift + rem);
+    let mut q = Int::ONE << n.bit_len().div_ceil(3);
+    loop {
+        let next = (q + q + n / (q * q)) / Int::from(3);
+        if next >= q {
+            break;
+        }
+        q = next;
+    }
+    let mut v = Value::new(x.neg, Wide::from(q), e - shift);
+    v.tail = q * q * q != n;
+    if !v.tail {
+        v.strip(shift);
+    }
+    Output::Finite(v)
+}
+
+/// Reuse integer power handling when the exponent is integral.
+pub(crate) fn exp2(x: Input) -> Output {
+    let two = Input {
+        precision: x.precision,
+        ..Decoded::finite(false, 2, 0).into()
+    };
+    pow(two, x)
+}
+
+/// Base two logarithm, evaluated before narrowing the significand.
+pub(crate) fn log2(x: Input) -> Output {
+    if x.kind != Kind::Finite || x.coeff.is_zero() || x.neg {
+        return ln(x);
+    }
+    let (neg, m) = logarithm(x, false);
+    result(neg, div(m, LN2), 0)
+}
+
+/// Retain the input exponent for tiny wide arguments. The ratio to x
+/// has magnitude close to one, so it keeps all 128 fractional places.
+/// Here |x| < 10^-16 and eight corrections suffice for the workspace.
+fn small_ratio(x: Input, log: bool) -> Output {
+    let a = scaled(Int::from(x.coeff), x.exp);
+    let mut factor = ONE;
+    let mut term = ONE;
+    for k in 2..=9u32 {
+        term = mul(term, a);
+        if !log {
+            term /= Int::from(k);
+        }
+        let delta = if log { term / Int::from(k) } else { term };
+        if log != x.neg && k % 2 == 0 {
+            factor -= delta;
+        } else {
+            factor += delta;
+        }
+    }
+    result(x.neg, factor * Int::from(x.coeff), x.exp)
+}
+
+/// Keep the leading nonzero term for tiny x, then perform subtraction
+/// before reducing the working precision.
+pub(crate) fn exp_m1(x: Input) -> Output {
+    if x.kind == Kind::Infinite && x.neg {
+        return integer(true, 1);
+    }
+    if x.kind != Kind::Finite {
+        return exp(x);
+    }
+    if x.precision == 77 && !x.coeff.is_zero() && x.wide().adjusted() < -16 {
+        return small_ratio(x, false);
+    }
+    if x.coeff.is_zero() || x.wide().adjusted() < -45 {
+        return Output::Finite(x.wide());
+    }
+    match exp(x) {
+        // Work at the original precision during cancellation. The
+        // compact sum kernel would retain only 81 leading places.
+        Output::Finite(v) if x.precision == 77 && (-153..=0).contains(&v.e) => {
+            let one = crate::bounded::ten((-v.e) as usize);
+            let m = if v.m < one { one - v.m } else { v.m - one };
+            Output::Finite(Value::new(x.neg, m, v.e))
+        }
+        Output::Finite(v) => Output::Finite(v.sum(Decoded::finite(true, 1, 0).wide(), false)),
+        z => z,
+    }
+}
+
+/// For x < 0 take the log of the reciprocal, keeping the argument
+/// to log_mantissa at least one. The closest input to -1 differs by
+/// at least 10^-77, so its reciprocal fits the workspace.
+pub(crate) fn ln_1p(x: Input) -> Output {
+    if x.kind != Kind::Finite {
+        return ln(x);
+    }
+    if x.precision == 77 && !x.coeff.is_zero() && x.wide().adjusted() < -16 {
+        return small_ratio(x, true);
+    }
+    if x.coeff.is_zero() || x.wide().adjusted() < -45 {
+        return Output::Finite(x.wide());
+    }
+    if x.wide().adjusted() > 41 {
+        return ln(x);
+    }
+    let a = scaled(Int::from(x.coeff), x.exp);
+    if x.neg {
+        if a == ONE {
+            return infinity(true);
+        }
+        if a > ONE {
+            return INVALID;
+        }
+        return result(true, log_mantissa(div(ONE, ONE - a)), 0);
+    }
+    result(false, log_mantissa(ONE + a), 0)
+}
+
+/// Compute sinh or cosh from the exponential and its reciprocal.
+/// The reciprocal contributes less than 10^-43 beyond 50, or
+/// less than 10^-79 beyond 92 for a full-width coefficient.
+fn hyperbolic(x: Input, cosine: bool) -> Output {
+    let neg = !cosine && x.neg;
+    if x.kind >= Kind::Quiet {
+        return quiet(x);
+    }
+    if x.kind == Kind::Infinite {
+        return infinity(neg);
+    }
+    if x.coeff.is_zero() || x.wide().adjusted() < -45 {
+        return if cosine {
+            integer(false, 1)
+        } else {
+            Output::Finite(x.wide())
+        };
+    }
+    if x.wide().adjusted() > 9 {
+        return extreme(neg, false);
+    }
+    let a = scaled(Int::from(x.coeff), x.exp);
+    let Output::Finite(v) = exponential(false, false, a) else {
+        return INVALID;
+    };
+    if a > ONE * Int::from(if x.precision == 77 { 92 } else { 50 }) {
+        // Multiplying the significand by five and lowering the exponent
+        // by one divides by two without losing the low digit.
+        return Output::Finite(Value::new(neg, v.m * Wide::from(5), v.e - 1));
+    }
+    let p = scaled(Int::from(v.m), v.e);
+    let q = div(ONE, p);
+    result(neg, (if cosine { p + q } else { p - q }) >> 1usize, 0)
+}
+
+/// Hyperbolic sine.
+pub(crate) fn sinh(x: Input) -> Output {
+    hyperbolic(x, false)
+}
+
+/// Hyperbolic cosine.
+pub(crate) fn cosh(x: Input) -> Output {
+    hyperbolic(x, true)
+}
+
+/// Use exp(-2|x|) so large arguments cannot overflow.
+pub(crate) fn tanh(x: Input) -> Output {
+    if x.kind >= Kind::Quiet {
+        return quiet(x);
+    }
+    if x.kind == Kind::Infinite {
+        return integer(x.neg, 1);
+    }
+    // The exponent of a signed zero can be arbitrarily large.
+    if x.coeff.is_zero() || x.wide().adjusted() < -45 {
+        return Output::Finite(x.wide());
+    }
+    if x.wide().adjusted() > 1 {
+        return integer(x.neg, 1);
+    }
+    let a = scaled(Int::from(x.coeff), x.exp);
+    let Output::Finite(v) = exponential(false, true, a + a) else {
+        return INVALID;
+    };
+    let q = scaled(Int::from(v.m), v.e);
+    result(x.neg, div(ONE - q, ONE + q), 0)
+}
+
+/// Reduce large arguments to log(2|x|). This bounds the square of
+/// the scaled argument and avoids materializing extreme exponents.
+fn inverse_hyperbolic(x: Input, cosine: bool) -> Output {
+    if x.kind >= Kind::Quiet {
+        return quiet(x);
+    }
+    if cosine && (x.neg || x.magnitude(Decoded::finite(false, 1, 0)).is_lt()) {
+        return INVALID;
+    }
+    if x.kind == Kind::Infinite {
+        return infinity(x.neg);
+    }
+    if x.coeff.is_zero() || x.wide().adjusted() < -45 {
+        return Output::Finite(x.wide());
+    }
+    if x.wide().adjusted() > 24 {
+        // Factor out |x| before squaring. At 77 digits the inverse
+        // square can still affect the result even beyond 10^24.
+        let log = logarithm(x, false).1;
+        if x.precision < 77 || x.wide().adjusted() > 40 {
+            return result(x.neg, log + LN2, 0);
+        }
+        let inv = div(ONE, scaled(Int::from(x.coeff), x.exp));
+        let unit = ONE * ONE;
+        let t = if cosine {
+            unit - inv * inv
+        } else {
+            unit + inv * inv
+        };
+        return result(x.neg, log + log_mantissa(ONE + isqrt(t)), 0);
+    }
+    let a = scaled(Int::from(x.coeff), x.exp);
+    let b = if cosine {
+        a * a - ONE * ONE
+    } else {
+        a * a + ONE * ONE
+    };
+    result(x.neg, log_mantissa(a + isqrt(b)), 0)
+}
+
+/// Inverse hyperbolic sine.
+pub(crate) fn asinh(x: Input) -> Output {
+    inverse_hyperbolic(x, false)
+}
+
+/// Inverse hyperbolic cosine.
+pub(crate) fn acosh(x: Input) -> Output {
+    inverse_hyperbolic(x, true)
+}
+
+/// Inverse hyperbolic tangent from the log of (1+x)/(1-x).
+pub(crate) fn atanh(x: Input) -> Output {
+    if x.kind >= Kind::Quiet {
+        return quiet(x);
+    }
+    match x.magnitude(Decoded::finite(false, 1, 0)) {
+        core::cmp::Ordering::Greater => return INVALID,
+        core::cmp::Ordering::Equal => return infinity(x.neg),
+        core::cmp::Ordering::Less => {}
+    }
+    if x.coeff.is_zero() || x.wide().adjusted() < -45 {
+        return Output::Finite(x.wide());
+    }
+    let a = scaled(Int::from(x.coeff), x.exp);
+    result(x.neg, log_mantissa(div(ONE + a, ONE - a)) >> 1usize, 0)
+}
+
+/// Sine and cosine of a reduced angle, retaining both signs. Reflect
+/// about pi/4 to avoid cancellation near the quadrant boundaries.
+fn series(negative: bool, q: u8, mut a: Int) -> (bool, Int, bool, Int) {
+    let reflect = a > PI >> 2usize;
+    if reflect {
+        a = (PI >> 1usize) - a;
+    }
+    let square = mul(a, a);
+    let (mut s, mut c) = (a, ONE);
+    let (mut u, mut v) = (s, c);
+    let mut k = 2u32;
+    while !u.is_zero() || !v.is_zero() {
+        u = mul(u, square) / Int::from(k * (k + 1));
+        v = mul(v, square) / Int::from(k * (k - 1));
+        if k & 2 != 0 {
+            s -= u;
+            c -= v;
+        } else {
+            s += u;
+            c += v;
+        }
+        k += 2;
+    }
+    if reflect ^ (q & 1 != 0) {
+        core::mem::swap(&mut s, &mut c);
+    }
+    let sn = negative ^ (q >= 2);
+    let cn = q == 1 || q == 2;
+
+    (sn, s, cn, c)
+}
+
+/// One reduction and one series evaluation supply both results.
+pub(crate) fn sin_cos(x: Input) -> (Output, Output) {
+    if x.kind == Kind::Finite && !x.coeff.is_zero() && x.exp > TURNS.len() as i64 - 160 {
+        return (Output::Range, Output::Range);
+    }
+    if x.kind != Kind::Finite || x.coeff.is_zero() || x.wide().adjusted() < -45 {
+        return (sin(x), cos(x));
+    }
+    let (q, a) = reduce(x);
+    let (sn, s, cn, c) = series(x.neg, q, a);
+    (result(sn, s, 0), result(cn, c, 0))
+}
+
+/// Work in half-turns so integer and half-integer answers are exact.
+fn half_turn(x: Input, cosine: bool) -> Output {
+    if x.kind >= Kind::Quiet {
+        return quiet(x);
+    }
+    if x.kind == Kind::Infinite {
+        return INVALID;
+    }
+    if x.coeff.is_zero() || x.exp >= 0 {
+        return if cosine {
+            integer(x.exp == 0 && x.coeff.bit(0), 1)
+        } else {
+            integer(x.neg, 0)
+        };
+    }
+    if x.wide().adjusted() < -45 {
+        return if cosine {
+            integer(false, 1)
+        } else {
+            result(x.neg, PI * Int::from(x.coeff), x.exp)
+        };
+    }
+    let twice = scaled(Int::from(x.coeff), x.exp) << 1usize;
+    let (n, r) = twice.div_rem(ONE);
+    let q = n.wrapping_to::<u8>() & 3;
+    if r.is_zero() {
+        return if cosine {
+            integer(q == 2, u128::from(q % 2 == 0))
+        } else {
+            integer(x.neg ^ (q == 3), u128::from(q % 2 == 1))
+        };
+    }
+    let (sn, s, cn, c) = series(x.neg, q, mul(r, PI) >> 1usize);
+    if cosine {
+        result(cn, c, 0)
+    } else {
+        result(sn, s, 0)
+    }
+}
+
+/// Sine in half-turns.
+pub(crate) fn sin_pi(x: Input) -> Output {
+    half_turn(x, false)
+}
+
+/// Cosine in half-turns.
+pub(crate) fn cos_pi(x: Input) -> Output {
+    half_turn(x, true)
+}
+
+/// A base near one can produce a logarithm as large as 10^49
+/// when the argument has a signed runtime scale.
+pub(crate) fn log_base(x: Input, b: Input) -> Output {
+    if let Some(z) = diagnostic(x, b) {
+        return z;
+    }
+    let one = Decoded::finite(false, 1, 0);
+    if b.neg
+        || b.kind != Kind::Finite
+        || b.coeff.is_zero()
+        || b.magnitude(one).is_eq()
+        || (x.neg && (x.kind == Kind::Infinite || !x.coeff.is_zero()))
+    {
+        return INVALID;
+    }
+    let (bn, den) = logarithm(b, false);
+    if x.kind == Kind::Infinite {
+        return infinity(bn);
+    }
+    if x.coeff.is_zero() {
+        return infinity(!bn);
+    }
+    if x.exp == b.exp && x.coeff == b.coeff {
+        return integer(false, 1);
+    }
+    let (xn, num) = logarithm(x, false);
+    let quotient = div(num, den);
+    result(xn ^ bn, quotient, 0)
+}
+
+/// Keep 146 leading places in the aligned sum. A distant positive
+/// square still breaks a midpoint tie even when all its digits fall
+/// outside the retained window.
+pub(crate) fn hypot3(x: Input, y: Input, z: Input) -> Output {
+    let args = [x, y, z];
+    if let Some(a) = args.iter().find(|a| a.kind == Kind::Signaling) {
+        return quiet(*a);
+    }
+    if args.iter().any(|a| a.kind == Kind::Infinite) {
+        return infinity(false);
+    }
+    if let Some(a) = args.iter().find(|a| a.kind == Kind::Quiet) {
+        return quiet(*a);
+    }
+    if x.precision == 77 {
+        // The three inputs share a scale. Even 3 * 2^510 fits in 512 bits.
+        let m = x.coeff * x.coeff + y.coeff * y.coeff + z.coeff * z.coeff;
+        return Output::Finite(Value::new(false, m, 2 * x.exp).sqrt(77));
+    }
+    let squares = args.map(|a| Value::product(a.compact(), a.compact()));
+    let Some(top) = squares
+        .iter()
+        .filter(|a| !a.m.is_zero())
+        .map(|a| a.adjusted())
+        .max()
+    else {
+        return integer(false, 0);
+    };
+    let low = squares.iter().map(|a| a.e).min().unwrap_or(top);
+    let e = low.max(top - 145);
+    let mut sum = Value::new(false, Wide::ZERO, e);
+    for a in squares {
+        if a.m.is_zero() {
+            continue;
+        }
+        if a.e >= e {
+            sum.m += a.m * crate::bounded::ten((a.e - e) as usize);
+        } else {
+            let (q, lost, _) = a.cut(e - a.e);
+            sum.m += q;
+            sum.tail |= lost;
+        }
+    }
+    Output::Finite(sum.sqrt(40))
 }

@@ -6,7 +6,8 @@
 //! [`Scaled96`], [`Scaled128`] and [`DotNetDecimal`]. Use [`Dpd`] to preserve raw densely packed encodings.
 //! Enable `alloc` for arbitrary precision and contexts. Enable `std` separately
 //! for standard library support. Enable `serde` for string serialization
-//! of IEEE values and, with `alloc`, `Decimal`.
+//! of all numeric types. Enable `num-traits` for numeric identities, bounds
+//! and fused multiply-add where supported.
 //!
 #![cfg_attr(feature = "alloc", doc = include_str!("arbitrary.md"))]
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
@@ -23,10 +24,12 @@
 extern crate alloc;
 
 mod bounded;
+mod capabilities;
 mod elementary;
 mod errors;
 mod interchange;
 mod literal;
+mod primitive;
 
 #[cfg(feature = "alloc")]
 mod arithmetic;
@@ -59,14 +62,17 @@ mod text;
 #[cfg(feature = "alloc")]
 use core::{cmp::Ordering, ops};
 
-/// Short name for [`Decimal32`].
-pub use Decimal32 as d32;
-/// Short name for [`Decimal64`].
-pub use Decimal64 as d64;
-/// Short name for [`Decimal128`].
-pub use Decimal128 as d128;
+/// Short name for [`Bid32`].
+pub use Bid32 as d32;
+/// Short name for [`Bid64`].
+pub use Bid64 as d64;
+/// Short name for [`Bid128`].
+pub use Bid128 as d128;
 #[doc(inline)]
-pub use bid::{Bid32, Bid64, Bid128, Decimal32, Decimal64, Decimal128};
+pub use bid::{Bid32, Bid64, Bid128};
+pub use capabilities::{
+    DecimalClassify, DecimalFixed, DecimalFloat, DecimalInterchange, DecimalRound,
+};
 #[cfg(feature = "alloc")]
 use coeff::Coeff::{self, Small};
 #[cfg(feature = "alloc")]
@@ -82,7 +88,10 @@ pub use fixed::{
 pub use midpoint::Rounding;
 #[cfg(feature = "alloc")]
 pub use num_bigint::{BigInt, BigUint};
-pub use number::{DecimalMath, DecimalOperand};
+pub use number::{
+    DecimalArithmetic, DecimalConvert, DecimalExp, DecimalHyperbolic, DecimalMath, DecimalOperand,
+    DecimalRoots, DecimalTrig,
+};
 #[cfg(feature = "alloc")]
 pub use series::{Factors, Term};
 #[cfg(feature = "alloc")]
@@ -92,8 +101,11 @@ pub use status::Status;
 /// Commonly used decimal types and context settings.
 pub mod prelude {
     pub use crate::{
-        Bid32, Bid64, Bid128, DecimalMath, DecimalOperand, Dpd32, Dpd64, Dpd128, Rounding, Status,
-        d32, d64, d128,
+        Bid32, Bid64, Bid128, ConversionError, DecimalArithmetic, DecimalClassify, DecimalConvert,
+        DecimalExp, DecimalFixed, DecimalFloat, DecimalHyperbolic, DecimalInterchange, DecimalMath,
+        DecimalOperand, DecimalRoots, DecimalRound, DecimalTrig, DotNetDecimal, Dpd32, Dpd64,
+        Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Rounding, Scaled96, Scaled128,
+        Status, d32, d64, d128,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};
@@ -180,6 +192,9 @@ impl Decimal {
         exp: 0,
         coeff: Small(0),
     };
+
+    /// Negative infinity.
+    pub const NEG_INFINITY: Self = Self::INFINITY.with_sign(true);
 
     /// Quiet NaN without diagnostic digits.
     pub const NAN: Self = Self {

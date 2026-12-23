@@ -1,6 +1,6 @@
 //! Cross the U512 and word boundaries used in the symbolic proofs.
 
-use super::{Decimal32, Rounding, Status};
+use super::{Bid32, Rounding, Status};
 use crate::bounded::{Value, Wide};
 
 /// Tininess is tested before a carry. Exact subnormals and zeros have
@@ -24,7 +24,7 @@ fn flags_at_transitions() {
         (99_999_995, 89, inexact | Status::OVERFLOW),
     ] {
         let x = Value::new(true, Wide::from(m), e);
-        let (z, flags) = Decimal32::FORMAT.round(x, Rounding::HalfEven);
+        let (z, flags) = Bid32::FORMAT.round(x, Rounding::HalfEven);
         assert_eq!(flags, expected, "{m}e{e}");
         assert!(z.neg);
     }
@@ -36,7 +36,7 @@ fn flags_at_transitions() {
 #[cfg(feature = "alloc")]
 #[test]
 fn round_with_real_cuts() -> Result<(), crate::ConversionError> {
-    use super::{Decimal64, Decimal128, Dpd32, Dpd64, Dpd128};
+    use super::{Bid64, Bid128, Dpd32, Dpd64, Dpd128};
     use crate::{BigUint, Decimal, bounded::ten};
 
     macro_rules! check {
@@ -98,8 +98,8 @@ fn round_with_real_cuts() -> Result<(), crate::ConversionError> {
             }
         }};
     }
-    check!(Decimal32, Dpd32);
-    check!(Decimal64, Dpd64);
-    check!(Decimal128, Dpd128);
+    check!(Bid32, Dpd32);
+    check!(Bid64, Dpd64);
+    check!(Bid128, Dpd128);
     Ok(())
 }

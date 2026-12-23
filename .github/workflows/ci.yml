@@ -15,14 +15,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup default "${{ matrix.rust }}"
-      - run: cargo test --locked
-      - run: cargo test --locked --features alloc
-      - run: cargo test --locked --features std
-      - run: cargo test --locked --features alloc,serde
-      - run: cargo test --locked --all-features
-      - run: cargo test --locked --features serde
-      - run: cargo test --locked --features std,serde
-      - run: cargo test --locked --features std,alloc
+      - name: Test every feature combination
+        run: |
+          for features in "" alloc std serde alloc,std alloc,serde std,serde alloc,std,serde; do
+            cargo test --locked --features "$features"
+            cargo test --locked --features "${features:+$features,}num-traits"
+          done
   checks:
     runs-on: ubuntu-latest
     steps:
@@ -41,9 +39,9 @@ jobs:
         run: |
           for optional in alloc std; do
             if [[ "$optional" == alloc ]]; then
-              others=std,serde
+              others=std,serde,num-traits
             else
-              others=alloc,serde
+              others=alloc,serde,num-traits
             fi
             active=$(cargo tree --locked -p decimal --features "$others" --depth 0 --format '{f}')
             if [[ ",$active," == *",$optional,"* ]]; then
