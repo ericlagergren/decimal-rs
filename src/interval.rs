@@ -97,8 +97,8 @@ mod sealed {
     macro_rules! fixed {
         (@term $x:ident, compact) => { $x.fields().wide() };
         (@term $x:ident, wide) => { $x.fields() };
-        ($t:ident $(<$($s:ident),+>)?, $width:ident) => {
-            impl$(<$(const $s: i16),+>)? Directed for $t$(<$($s),+>)? {
+        ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $width:ident) => {
+            impl$(<$(const $s: i16),+>)? Directed for $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
                 const ORIGIN: Self = Self::ZERO;
 
                 fn sum_bound(self, b: Self, sub: bool, r: Rounding) -> Result<Self, ConversionError> {
@@ -135,7 +135,7 @@ mod sealed {
     fixed!(Fixed96<S>, compact);
     fixed!(Fixed128<S>, compact);
     fixed!(Fixed256<S>, wide);
-    fixed!(Numeric<P,S>, wide);
+    fixed!(Numeric<P,S> where P, wide);
     fixed!(Compact64, compact);
     fixed!(DotNetDecimal, compact);
     fixed!(Scaled96, compact);

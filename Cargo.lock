@@ -31,6 +31,7 @@ dependencies = [
 name = "decimal"
 version = "0.1.0"
 dependencies = [
+ "hybrid-array",
  "num-bigint",
  "num-integer",
  "num-traits",
@@ -45,6 +46,15 @@ dependencies = [
  "bigdecimal",
  "decimal",
  "rust_decimal",
+]
+
+[[package]]
+name = "hybrid-array"
+version = "0.4.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bddab54b28b8a2c2c8b5c976a5a325b3f166910cf5b0f64f0a415e9317072a89"
+dependencies = [
+ "typenum",
 ]
 
 [[package]]
@@ -163,6 +173,12 @@ dependencies = [
  "quote",
  "unicode-ident",
 ]
+
+[[package]]
+name = "typenum"
+version = "1.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "unicode-ident"
