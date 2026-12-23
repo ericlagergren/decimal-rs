@@ -61,6 +61,44 @@ fn pair<T: Copy, R: Eq + std::fmt::Debug>(
     }
 }
 
+// Measure short bursts of conversions after reading 4 MiB of unrelated
+// memory. This adds cache pressure without asserting a particular miss rate.
+// Only the decode burst and clock overhead contribute to the time.
+fn pressure<T: Copy, R: Eq + std::fmt::Debug>(
+    name: &str,
+    src: &[T],
+    a: impl Fn(T) -> R,
+    b: impl Fn(T) -> R,
+) {
+    let buffer = vec![7u8; 4 * 1024 * 1024];
+    let evict = || {
+        let checksum = black_box(&buffer)
+            .iter()
+            .step_by(64)
+            .fold(0usize, |v, &x| v + usize::from(x));
+        black_box(checksum);
+    };
+    for &x in src {
+        assert_eq!(a(x), b(x), "{name}");
+    }
+    for i in 0..24 {
+        let (mut l, mut r) = (0, 0);
+        for chunk in src.chunks_exact(128) {
+            evict();
+            if i % 2 == 0 {
+                l += timed(chunk, 1, &a);
+                evict();
+                r += timed(chunk, 1, &b);
+            } else {
+                r += timed(chunk, 1, &b);
+                evict();
+                l += timed(chunk, 1, &a);
+            }
+        }
+        println!("PAIR,{name},{i},{},{l},{r}", src.len());
+    }
+}
+
 macro_rules! width {
     ($bid:ident,$dpd:ident,$p:literal,$bits:literal) => {{
         for case in ["short", "full", "mixed"] {
@@ -86,6 +124,14 @@ macro_rules! width {
             product!($bid, bid);
             product!($dpd, dpd);
             let words: Vec<_> = dpd.iter().map(|x| x.0).collect();
+            if case == "full" {
+                pressure(
+                    &format!("{},pressure,{},decode", $bits, stringify!($dpd)),
+                    &words,
+                    |x| base::$dpd::from_bits(x).to_bid_bits(),
+                    |x| trial::$dpd::from_bits(x).to_bid_bits(),
+                );
+            }
             pair(
                 &format!("{},{case},{},decode", $bits, stringify!($dpd)),
                 &words,
