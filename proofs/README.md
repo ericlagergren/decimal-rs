@@ -20,6 +20,8 @@ mathematical models.
 | Verus | [Wide shifts](../src/bounded/limbs.rs) | For every eight-limb input and tail, division by any positive u64 gives the exact long division identity and a proper remainder. For every nonnegative i64 shift, the decimal cut gives the floor quotient, lost bit and midpoint relation. Nonpositive shifts pass through unchanged. |
 | Verus | [Value cuts](../src/bounded/cut.rs) | Check adjusted exponent, exact zero, the significand extraction given the derived precision bound, and checked narrowing of the quotient. |
 | Verus | [Format::round](../src/interchange/rounding.rs) | For decimal32, decimal64 and decimal128 in both encodings, checks the selected quantum, carry, signed zero, clamping, directed overflow and complete status mask under the cut contract below. |
+| Verus | [Reciprocal division](../src/interchange/reciprocal.rs) | Exact 128 × 128 product and four-limb layout. Both word sizes recover the Euclidean quotient and remainder with one correction given the table and dividend bounds. |
+| Rust const evaluation (unit tests) | [Reciprocal table](../src/interchange/reciprocal.rs) | Each of the 34 wide and 18 narrow multipliers satisfies its defining inequalities. |
 | Verus | [Normal shortcuts](../src/interchange/fast.rs) | Given a full-precision quotient and a proper remainder, the reduced paths match the wide result relation, including exponent carry and the entire mask. Also checks directed overflow for an addition carry at Etop. |
 | Verus | [Value::scaled](../src/bounded/scaled.rs) | Checks the unsigned result and exact Range/Inexact error selection, including overflow on multiplication and rounding under the same cut contract. |
 | Rust const evaluation | [DPD declets](declets.rs) | All 1,000 encodings and 1,024 decodings agree with a separate decoder driven by selector bits. Checks canonicalization of all 24 redundant encodings. |
@@ -178,12 +180,36 @@ exponents and reserves room for a carry by rejecting Etop and above.
 For a sum at Etop with magnitude in `[10^p, 2*10^p)`, the proof checks
 that the wide result is exactly the directed overflow result.
 
+### Reciprocal reduction
+
+The [reciprocal proof](reciprocal_math.rs) works in unbounded integers.
+For a dividend below the divisor times 10^16 (narrow) or 10^34 (wide),
+the shifted dividend fits a word. Both truncations underestimate. The
+combined error bound puts the first residual in `[0, 2d)`, so a low-word
+wrapping subtraction is exact and at most one correction is necessary.
+Verus checks the production shifts, multiplication, carries, low-word
+subtraction and correction, including conversion to and from four limbs.
+
+The table is checked separately by `cargo test --lib`. For each shift
+factor x and word radix B, the test build multiplies the actual stored
+multiplier c back by the divisor d and checks `c*d <= B*x < c*d+d`.
+It checks the decimal recurrence, shift and error bounds as well.
+The correspondence between these assertions and the Verus table predicate
+is manual.
+
+The composition harness calls the production reducers and normal shortcut
+on an exact wide magnitude. Given the number of excess digits and matching
+table entry, it derives the dividend bound, full precision of the quotient
+and equivalence to wide rounding, including every status bit on success.
+It also checks exactly when the shortcut must defer. The callers' choice
+of cut, table index and representation of the input remain separate.
+
 **Proof boundary.** Verus models the U512 limb accessors, zero test and
 input digit count. Kani checks those operations against the actual Rust
 implementation. The agreement of the two checkers' representations is
 reviewed manually. The proofs do not cover general ruint arithmetic, the
-selection and input preparation of the shortcuts, exact-return paths, Fixed256's separate full-width
-FMA, exceptional-value dispatch, or subsequent flag propagation.
+selection and input preparation of the shortcuts, exact-return paths,
+Fixed256's separate full-width FMA, exceptional-value dispatch, or subsequent flag propagation.
 
 [Transition tests](../src/interchange/tests.rs) exercise the real cuts and
 compare raw words and masks with the arbitrary-precision context for both

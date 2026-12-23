@@ -4,41 +4,20 @@ use ruint::aliases::U256;
 
 use super::{
     encoding::{Decoded as Word, Format},
-    reciprocal::{Reciprocal, power, split},
+    reciprocal::{power, product_words, split, split_words},
 };
 use crate::{Rounding, Status};
 
 /// Exact product, including the high half.
 #[inline]
 const fn widening_mul(a: u128, b: u128) -> U256 {
-    const LOW: u128 = u64::MAX as u128;
-    let (al, ah) = (a & LOW, a >> 64);
-    let (bl, bh) = (b & LOW, b >> 64);
-    let ll = al * bl;
-    let mid1 = ah * bl + (ll >> 64);
-    let mid2 = al * bh + (mid1 & LOW);
-    let hi = ah * bh + (mid1 >> 64) + (mid2 >> 64);
-    U256::from_limbs([ll as u64, mid2 as u64, hi as u64, (hi >> 64) as u64])
+    U256::from_limbs(product_words(a, b))
 }
 
 /// Split off k digits, 1 <= k <= 34, with a quotient below 10^34.
 #[inline]
-fn split_wide(m: U256, k: usize) -> (u128, u128) {
-    let Reciprocal {
-        divisor,
-        shift,
-        multiplier,
-    } = power(k);
-    let n = (m >> shift).wrapping_to::<u128>();
-    let q = (widening_mul(n, multiplier) >> 128usize).wrapping_to::<u128>();
-    let r = m
-        .wrapping_to::<u128>()
-        .wrapping_sub(q.wrapping_mul(divisor));
-    if r >= divisor {
-        (q + 1, r - divisor)
-    } else {
-        (q, r)
-    }
+const fn split_wide(m: U256, k: usize) -> (u128, u128) {
+    split_words(m.into_limbs(), power(k))
 }
 
 impl Format {
@@ -211,6 +190,26 @@ mod tests {
             for b in values {
                 assert_eq!(super::widening_mul(a, b), U256::from(a) * U256::from(b));
             }
+        }
+    }
+
+    /// A dividend exactly at the word boundary has a zero low word.
+    /// Subtracting the estimated product must wrap to a small residual.
+    #[test]
+    fn residual_across_word_boundary() {
+        let small = 1u128 << 64;
+        for k in 4..=18 {
+            let d = 10u128.pow(k);
+            assert_eq!(
+                split(small, k as usize),
+                ((small / d) as u64, (small % d) as u64)
+            );
+        }
+        let large = U256::from_limbs([0, 0, 1, 0]);
+        for k in 5..=34 {
+            let d = U256::from(10u128.pow(k));
+            let (q, r) = split_wide(large, k as usize);
+            assert_eq!((U256::from(q), U256::from(r)), large.div_rem(d));
         }
     }
 
