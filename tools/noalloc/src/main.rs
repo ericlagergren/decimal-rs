@@ -81,6 +81,7 @@ fn exercise<T: DecimalMath + Display + FromStr + fmt::LowerExp + fmt::UpperExp>(
     ));
     let _ = black_box(lo.try_interpolate(&(lo.clone(), hi.clone()), &(hi.clone(), lo.clone())));
     let _ = black_box(lo.try_erf());
+    let _ = black_box(lo.try_gamma());
     let _ = black_box(hi.try_erfc());
     let _ = black_box(T::try_mean(&sample));
     let _ = black_box(T::try_weighted_mean(&sample, &sample));

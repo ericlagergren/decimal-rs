@@ -323,6 +323,15 @@ tail probabilities use `try_erfc` directly. Both are guard-digit
 approximations. `Context::erf` and `Context::erfc` use the selected
 precision and record conditions.
 
+## Real gamma
+
+`x.try_gamma()` and `Context::gamma` support positive arguments and
+negative nonintegers. Small positive integers use exact factorials.
+Other values use recurrence, reflection and a shifted Stirling expansion
+with guard digits. Negative integers are poles. The arbitrary-precision
+series path supports up to 4096 requested digits because the coefficient
+workspace grows quadratically. Correct rounding is not guaranteed.
+
 ## Semantics
 
 - Parsing a `Decimal` preserves trailing zeros, signed zeros and NaN diagnostics.
