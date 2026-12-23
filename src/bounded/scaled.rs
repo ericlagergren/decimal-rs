@@ -10,7 +10,8 @@ use crate::{ConversionError, Rounding};
 
 impl Value {
     /// Convert to a fixed scale, rejecting discarded nonzero digits in exact mode.
-    /// A sticky input needs at least one explicit guard digit below that scale.
+    /// A sticky input needs a guard digit unless the unshifted coefficient
+    /// is already too large to narrow and the scale cannot reduce it.
     #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(result =>
         requires contract::scale_input(self, scale),
         ensures contract::scale_result(self, scale, mode, result),

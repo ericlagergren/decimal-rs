@@ -225,7 +225,7 @@ impl Format {
         } else if let Some(z) = self.divide128(a, b, r) {
             return z;
         }
-        self.round(Value::quotient(a, b, self.p as i64), r)
+        self.round_quotient(a, b, r)
     }
 
     /// A truncating quotient must fit in p digits. Checking its order

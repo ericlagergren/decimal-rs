@@ -52,7 +52,7 @@ const fn step(word: u64, carry: u64, d: u64) -> (u64, u64) {
     requires d > 0,
     ensures z.1 < d, high(a, 0) == high(z.0, 0) * d + z.1,
 ))]
-const fn divide(a: [u64; 8], d: u64) -> ([u64; 8], u64) {
+pub(super) const fn divide(a: [u64; 8], d: u64) -> ([u64; 8], u64) {
     let mut q = [0u64; 8];
     let mut r = 0u64;
     let mut i = 8usize;

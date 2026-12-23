@@ -37,8 +37,9 @@ fixed scales are separate instantiations outside the scale-2 harnesses.
 The [Verus harness](rounding.rs) compiles the production methods, rounding
 modes, format limits, flag constants and error variants. The proof checks the
 requested shift against a separate specification. A shift of zero cannot
-resolve an implicit fraction, so an input with a sticky tail must have an
-explicit guard digit. Exact zeros take a separate path.
+resolve an implicit fraction, so rounding a sticky tail needs an explicit guard
+digit. Fixed-scale conversion can reject an already oversized magnitude
+before the midpoint is used. Exact zeros take a separate path.
 
 For nonzero interchange inputs, the model admits 1 through 155 coefficient
 digits and exponents from `i64::MIN + 40` through `i64::MAX - 155` to leave room
@@ -105,6 +106,25 @@ The production [rounding calls](../src/interchange/terms.rs) discharge
 the input contract for exact compact results, sums and differences after
 sign selection, products and fused multiply-adds.
 
+### Division and preferred exponent
+
+[Value::quotient](../src/bounded/division.rs) accepts two nonzero u128
+coefficients, the same exponent bounds as products and precisions 1 to 84.
+[Verus](quotient.rs) proves that the scaled numerator is below 10^124
+and that its floor quotient is at least 10^p. It covers checked u128
+scaling and both one- and two-limb divisors on the U512 path. For a
+two-limb divisor, the high-limb estimate is corrected until the residual
+is in range. The verified residual includes the wrapping subtraction
+when its left operand needs 129 bits.
+
+The sticky bit is exactly the nonzero-remainder predicate. An exact
+quotient sheds trailing zeros only up to the preferred exponent. The
+proof checks its value after stripping and the stopping condition.
+The interchange fallback calls the verified rounding method with those
+fields. For fixed scales, [the input lemmas](terms.rs) cover any target
+exponent with a 39-digit budget and the 29-digit cap of the .NET fit
+loop with a 30-digit budget. They do not verify the scale-selection code.
+
 **Proof boundary.** Verus models the U512 limb accessors, zero test and
 input digit count. Kani checks those operations against the actual Rust
 implementation. The agreement of the two checkers' representations is
@@ -127,7 +147,9 @@ machine-checked equivalence between these files and the implementation.
   exactness and midpoint relation for an even divisor depend on the discarded
   fraction only through whether it is zero. It proves the power-of-ten cutoff,
   the fixed division overflow threshold, a guard digit and capacity bound for
-  scaled division through precision 84, and the subtraction borrow rule given
+  scaled division through precision 84 (including the separate U1024
+  numerator and U512 quotient for up to 77-digit operands), and the
+  subtraction borrow rule given
   the aligned operand bounds.
 * [Rounding.lean](Rounding.lean) proves nearest-even distance and parity, the
   sticky rule for an even divisor, monotonicity in the residual and an interval
@@ -142,7 +164,7 @@ Callers that round such a tail must retain at least one explicit guard digit.
 
 ## Remaining work in dependency order
 
-1. Check division, square root and other remaining producers of tails.
+1. Check the Rust U1024 division path, square root and remaining producers of tails.
 2. Connect fixed-scale conversion to signed narrowing at every width. Check
    the choice of scale and retry logic in DotNetDecimal.
 3. Compose the finite arithmetic paths, including fast paths and fused operations,

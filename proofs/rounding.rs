@@ -1,7 +1,11 @@
 //! Check production rounding, including the wide decimal cut. Kani
 //! checks the representation and the digit interval used here.
 #![feature(proc_macro_hygiene)]
+#[path = "../src/bounded/division.rs"]
+mod division;
 mod limb_math;
+#[path = "quotient.rs"]
+mod quotient_math;
 #[path = "terms.rs"]
 mod term_math;
 #[path = "../src/bounded/terms.rs"]
@@ -205,7 +209,7 @@ mod contract {
         }
 
         pub(super) proof fn scale_product(v: Value, s: u8)
-            requires v.e + s >= 0, !v.tail, high(v.m.a,0) != 0,
+            requires v.e + s >= 0, high(v.m.a,0) != 0,
             ensures
                 pow(10,0) == 1,
                 high(v.m.a,0) / pow(10,0) == high(v.m.a,0),
@@ -392,7 +396,7 @@ mod contract {
         }
 
         pub(super) open spec fn scale_input(v: Value, s: u8) -> bool {
-            v.tail ==> (v.e as int + s as int) < 0
+            v.tail ==> (v.e as int + s as int) < 0 || high(v.m.a,0) > u128::MAX
         }
 
         pub(super) open spec fn fits(m: int, z: Result<u128, ConversionError>) -> bool {

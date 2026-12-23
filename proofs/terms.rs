@@ -195,3 +195,26 @@ verus! {
         -2500000000 <= a.exp <= 2500000000
     }
 }
+
+verus! {
+    // An arbitrary target scale may keep all digits. With a 39-digit
+    // budget the only such sticky inputs are already out of u128 range.
+    pub(super) proof fn scaled_ready(v:Value,p:nat,e:i64,s:u8)
+        requires guarded(v,p), p >= 39,
+        ensures contract::scale_input(Value {e,..v},s),
+    {
+        lemma_pow_increases(10,39,p);
+        reveal(pow);
+        assert(pow(10,39) > u128::MAX) by(compute_only);
+    }
+
+    // The .NET fit loop only visits scales with at most 29 integer digits.
+    pub(super) proof fn dotnet_ready(v:Value,s:u8)
+        requires guarded(v,30), v.e + v.m.digits - 1 + s <= 28,
+        ensures contract::scale_input(v,s),
+    {
+        if v.m.digits <= 30 {
+            lemma_pow_increases(10,v.m.digits as nat,30);
+        }
+    }
+}
