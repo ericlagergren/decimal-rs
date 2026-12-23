@@ -143,9 +143,15 @@ pub trait DecimalMath:
     + crate::DecimalDivRem
     + crate::DecimalInspect
     + crate::DecimalDecompose
+    + crate::DecimalFraction
+    + crate::DecimalPolynomialRoot
+    + crate::DecimalPolynomial
     + crate::DecimalSpacing
+    + crate::DecimalQuadrature
+    + crate::DecimalInterpolate
     + crate::DecimalMean
     + crate::DecimalWeightedMean
+    + DecimalSpecial
     + crate::DecimalNorm
     + DecimalRoots
     + DecimalExp
@@ -161,9 +167,15 @@ impl<T> DecimalMath for T where
         + crate::DecimalDivRem
         + crate::DecimalInspect
         + crate::DecimalDecompose
+        + crate::DecimalFraction
+        + crate::DecimalPolynomialRoot
+        + crate::DecimalPolynomial
         + crate::DecimalSpacing
+        + crate::DecimalQuadrature
+        + crate::DecimalInterpolate
         + crate::DecimalMean
         + crate::DecimalWeightedMean
+        + DecimalSpecial
         + crate::DecimalNorm
         + DecimalRoots
         + DecimalExp
@@ -393,6 +405,18 @@ pub trait DecimalTrig: Sized {
     }
 }
 
+/// Special functions computed with guard digits. Correct rounding is not guaranteed.
+pub trait DecimalSpecial: Sized {
+    functions! {
+        /// Gaussian error function.
+        try_erf;
+        /// Complementary error function, including small positive tails.
+        try_erfc;
+        /// Real gamma. Negative integer poles are invalid.
+        try_gamma;
+    }
+}
+
 /// Hyperbolic functions and their real inverses.
 pub trait DecimalHyperbolic: Sized {
     functions! {
@@ -419,13 +443,41 @@ pub(crate) fn extended(x: &impl DecimalOperand) -> Option<Value> {
     Some(v)
 }
 
+/// Decide at compile time whether radian arguments can exceed the short
+/// reduction table. Fixed and Numeric scales fit i16. Compact64 uses i8 and
+/// DotNetDecimal has nonnegative scale. Only the i32 scales need more.
+macro_rules! extended_trig {
+    (Scaled96) => {
+        true
+    };
+    (Scaled128) => {
+        true
+    };
+    (Scaled256) => {
+        true
+    };
+    ($t:ident) => {{
+        const {
+            assert!(32768 + 210 <= crate::elementary::constants::TURNS.len());
+        }
+        false
+    }};
+}
+pub(crate) use extended_trig;
+
 /// Resolve the backend and operand count at compile time. In particular,
 /// unary calls never construct or decode a placeholder second operand.
 macro_rules! math {
-    (bounded, sin_cos, $x:ident) => {{
-        let (s, c) = elementary::sin_cos($x.fields().into());
-        Ok((Self::finish_math(s)?, Self::finish_math(c)?))
+    (@trig bounded, $t:ident, sin_cos, $x:ident) => {{
+        let (s, c) = elementary::sin_cos::<{ extended_trig!($t) }>($x.fields().into());
+        Ok((Self::finish_math(s,Rounding::HalfEven)?, Self::finish_math(c,Rounding::HalfEven)?))
     }};
+    (@trig bounded, $t:ident, $op:ident, $x:ident) => {
+        Self::finish_math(elementary::$op::<{ extended_trig!($t) }>($x.fields().into()),Rounding::HalfEven)
+    };
+    (@trig $backend:ident, $t:ident, $op:ident, $x:ident) => {
+        math!($backend, $op, $x)
+    };
     (context, powi, $x:ident, $n:ident) => {
         Ok(Context::default().powi($x, $n))
     };
@@ -433,8 +485,13 @@ macro_rules! math {
         Self::finish_math(elementary::pow(
             $x.fields().into(),
             Decoded::finite($n < 0, u128::from($n.unsigned_abs()), 0).into(),
-        ))
+        ),Rounding::HalfEven)
     };
+    (bounded, pi) => { Self::try_pi() };
+    (bounded, e) => { Self::try_e() };
+    (bounded, cbrt, $x:ident) => { $x.try_cbrt() };
+    (bounded, hypot, $x:ident, $y:ident) => { $x.try_hypot($y) };
+    (bounded, hypot3, $x:ident, $y:ident, $z:ident) => { $x.try_hypot3($y,$z) };
     (ieee_root, $x:ident) => { Ok($x.sqrt()) };
     (context_root, $x:ident) => { math!(context, sqrt, $x) };
     (fixed_root, $x:ident) => { crate::DecimalFixed::try_sqrt_round($x, Rounding::HalfEven) };
@@ -484,7 +541,7 @@ macro_rules! math {
         math!(bounded, $op $(, $arg)*)
     };
     (bounded, $op:ident $(, $arg:ident)*) => {
-        Self::finish_math(elementary::$op($(elementary::Input::from($arg.fields())),*))
+        Self::finish_math(elementary::$op($(elementary::Input::from($arg.fields())),*),Rounding::HalfEven)
     };
     (@impl $backend:ident, $root:ident, $t:ident $(<$($scale:ident),+>)? $(where $prec:ident)?) => {
         impl$(<$(const $scale: i16),+>)? DecimalRoots for $t$(<$($scale),+>)? $(where (): crate::NumericPrecision<$prec>)? {
@@ -529,20 +586,37 @@ macro_rules! math {
                 math!($backend, pi)
             }
 
+            fn try_sin(&self) -> Result<Self, ConversionError> {
+                math!(@trig $backend, $t, sin, self)
+            }
+
+            fn try_cos(&self) -> Result<Self, ConversionError> {
+                math!(@trig $backend, $t, cos, self)
+            }
+
+            fn try_tan(&self) -> Result<Self, ConversionError> {
+                math!(@trig $backend, $t, tan, self)
+            }
+
             fn try_sin_cos(&self) -> Result<(Self, Self), ConversionError> {
-                math!($backend, sin_cos, self)
+                math!(@trig $backend, $t, sin_cos, self)
             }
 
             math!(@methods $backend;
-                try_sin => sin;
-                try_cos => cos;
                 try_sin_pi => sin_pi;
                 try_cos_pi => cos_pi;
-                try_tan => tan;
                 try_asin => asin;
                 try_acos => acos;
                 try_atan => atan;
                 try_atan2 => atan2(x);
+            );
+        }
+
+        impl$(<$(const $scale: i16),+>)? DecimalSpecial for $t$(<$($scale),+>)? $(where (): crate::NumericPrecision<$prec>)? {
+            math!(@methods $backend;
+                try_erf => erf;
+                try_erfc => erfc;
+                try_gamma => gamma;
             );
         }
 
@@ -649,10 +723,11 @@ macro_rules! interchange {
 
         impl $t {
             /// Round a bounded result or preserve the diagnostic payload.
-            const fn finish_math(z: Output) -> Result<Self, ConversionError> {
+            pub(crate) const fn finish_math(z: Output, mode:Rounding) -> Result<Self, ConversionError> {
                 match z {
                     Output::Range => Err(ConversionError::Range),
-                    Output::Finite(v) => Ok(Self::rounded(v)),
+                    Output::Finite(v) if matches!(mode,Rounding::HalfEven) => Ok(Self::rounded(v)),
+                    Output::Finite(v) => Ok(Self::reduction_round(v,mode).0),
                     Output::Special(s) => Self::exact_wide(s),
                 }
             }
@@ -790,10 +865,10 @@ macro_rules! fixed {
     (@impl $t:ident $(<$($scale:ident),+>)? $(where $prec:ident)?, $neg:expr $(, $round:expr)?) => {
         impl$(<$(const $scale: i16),+>)? $t$(<$($scale),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             /// Apply the destination scale once and reject special values.
-            const fn finish_math(z: Output) -> Result<Self, ConversionError> {
+            pub(crate) const fn finish_math(z: Output, mode:Rounding) -> Result<Self, ConversionError> {
                 match z {
                     Output::Range => Err(ConversionError::Range),
-                    Output::Finite(v) => Self::fit(v, Some(Rounding::HalfEven)),
+                    Output::Finite(v) => Self::fit(v, Some(mode)),
                     Output::Special(_) => Err(ConversionError::NonFinite),
                 }
             }

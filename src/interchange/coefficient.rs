@@ -25,16 +25,18 @@ const fn widening_mul(a: u128, b: u128) -> U256 {
 /// cannot be low (r·B + c < 2h·B), and a deficit of at most B² fits
 /// in one downward correction since 2h·B - 1 > B².
 #[inline]
-pub(super) fn sqrt128(m: u128, shift: usize) -> (u128, u128) {
+pub(super) const fn sqrt128(m: u128, shift: usize) -> (u128, u128) {
     const K: usize = 52;
     const MASK: u128 = (1 << K) - 1;
     let k = 2 * shift;
     let n = widening_mul(
         m * power(k.saturating_sub(34)).divisor,
-        power(k.min(34)).divisor,
+        power(if k < 34 { k } else { 34 }).divisor,
     );
-    let a = (n >> (2 * K)).wrapping_to::<u128>();
-    let low = n.wrapping_to::<u128>();
+    let [lo, hi, _, _] = n.into_limbs();
+    let low = lo as u128 | ((hi as u128) << 64);
+    let [lo, hi, _, _] = n.wrapping_shr(2 * K).into_limbs();
+    let a = lo as u128 | ((hi as u128) << 64);
     let b = (low >> K) & MASK;
     let c = low & MASK;
     let h = a.isqrt();

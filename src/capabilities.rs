@@ -6,9 +6,7 @@ use crate::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DecimalArithmetic,
     DecimalConvert, DecimalOperand, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32,
     Fixed64, Fixed96, Fixed128, Fixed256, Kind, Numeric, Rounding, Scaled96, Scaled128, Scaled256,
-    Status,
-    bounded::{Value, Wide},
-    interchange::Decoded,
+    Status, bounded::Value, interchange::Decoded,
 };
 #[cfg(feature = "alloc")]
 use crate::{Context, Decimal};
@@ -366,16 +364,6 @@ impl Decoded {
                 || self.exp >= 0
                 || (-self.exp <= 38 && self.coeff.is_multiple_of(10u128.pow((-self.exp) as u32))))
     }
-
-    /// Drop places to the right of the requested exponent. The caller handles
-    /// finer scales and performs the final range check.
-    pub(crate) fn round_to(self, e: i64, r: Rounding) -> (Value, bool) {
-        let (mut q, lost, half) = self.wide().cut(e.saturating_sub(self.exp));
-        if lost && r.increment(self.neg, (q % Wide::from(10)).wrapping_to(), half) {
-            q += Wide::ONE;
-        }
-        (Value::new(self.neg, q, e), lost)
-    }
 }
 
 /// Implement queries on the unpacked representation shared by all word types.
@@ -615,19 +603,6 @@ macro_rules! floating {
                 self.round_to_int(mode)
             }
         }
-        impl DecimalRound for $t {
-            fn try_quantize(&self, scale: i64, mode: Rounding) -> Result<Self, ConversionError> {
-                Ok(self.quantize_round(scale, mode).0)
-            }
-
-            fn try_scaleb(&self, power: i32, mode: Rounding) -> Result<Self, ConversionError> {
-                Ok(self.scaleb_round(power, mode).0)
-            }
-
-            fn try_round_to_int(&self, mode: Rounding) -> Result<Self, ConversionError> {
-                Ok(self.round_to_int(mode).0)
-            }
-        }
         impl DecimalFloat for $t {
             fn next_up(&self) -> Self {
                 Self::next_up(*self)
@@ -655,51 +630,41 @@ floating!(Dpd96, crate::Bits96);
 floating!(Dpd128, u128);
 floating!(Dpd256, crate::Bits256);
 
-/// Fixed scales cannot gain precision by appending zeros. A .NET
-/// decimal may append zeros up to its requested scale and word limit.
+/// Classification and checked operations on compact fixed-point types.
 macro_rules! fixed {
-    (@quantize $this:ident, $scale:ident, $mode:ident, runtime) => {{
-        let scale = i32::try_from($scale).map_err(|_| ConversionError::Range)?;
-        $this.rescale(scale, $mode)
-    }};
-    (@quantize $this:ident, $scale:ident, $mode:ident, $limit:tt) => {{
-        let x = $this.fields();
-        let e = $scale.min(i64::from($limit)).saturating_neg();
-        if e <= x.exp {
-            if e == x.exp {
-                return Ok(*$this);
-            }
-            let mut v = x.wide();
-            v.m *= crate::bounded::ten((x.exp - e) as usize);
-            v.e = e;
-            return Self::fit(v, None);
-        }
-        let (v, _) = x.round_to(e, $mode);
-        if e > 38 - i64::from($limit).min(0) && !v.m.is_zero() {
-            return Err(ConversionError::Range);
-        }
-        Self::fit(v, None)
-    }};
-    ($t:ident $(<$s:ident>)?, $limit:tt, $mul:ident, $div:ident) => {
+    ($t:ident $(<$s:ident>)?, $mul:ident, $div:ident) => {
         classify!($t$(<$s>)?);
-        impl$(<const $s: i16>)? DecimalRound for $t$(<$s>)? {
-            fn try_scaleb(&self, power: i32, mode: Rounding) -> Result<Self, ConversionError> {
-                let mut v = self.fields().wide();
-                v.e += i64::from(power);
-                Self::fit(v, Some(mode))
+        impl$(<const $s: i16>)? $t$(<$s>)? {
+            /// Square root, rounded to nearest with ties to even.
+            ///
+            /// # Errors
+            ///
+            /// Rejects negative values and unrepresentable results.
+            #[inline]
+            pub const fn try_sqrt(&self) -> Result<Self, ConversionError> {
+                self.try_sqrt_round(Rounding::HalfEven)
             }
 
-            fn try_quantize(&self, scale: i64, mode: Rounding) -> Result<Self, ConversionError> {
-                fixed!(@quantize self, scale, mode, $limit)
-            }
-
-            fn try_round_to_int(&self, mode: Rounding) -> Result<Self, ConversionError> {
-                // Negative scales already represent integers. Forcing
-                // scale zero could exceed a runtime coefficient's range.
-                if self.fields().exp >= 0 {
-                    return Ok(*self);
+            /// Square root in the requested rounding direction.
+            ///
+            /// # Errors
+            ///
+            /// Rejects negative values and unrepresentable results.
+            pub const fn try_sqrt_round(&self, mode: Rounding) -> Result<Self, ConversionError> {
+                let x = self.fields();
+                if x.neg && x.coeff != 0 {
+                    return Err(ConversionError::NonFinite);
                 }
-                self.try_quantize(0, mode)
+                // Only the const-scale types have a predetermined output quantum.
+                $(
+                    if $s >= 0
+                        && let Some(d) = 10u128.checked_pow($s as u32)
+                        && let Some(m) = x.coeff.checked_mul(d)
+                    {
+                        return Self::rounded_root(m, mode);
+                    }
+                )?
+                Self::fit(x.wide().sqrt(40), Some(mode))
             }
         }
 
@@ -727,20 +692,7 @@ macro_rules! fixed {
             }
 
             fn try_sqrt_round(&self, mode: Rounding) -> Result<Self, ConversionError> {
-                let x = self.fields();
-                if x.neg && x.coeff != 0 {
-                    return Err(ConversionError::NonFinite);
-                }
-                // Only the const-scale types have a predetermined output quantum.
-                $(
-                    if $s >= 0
-                        && let Some(m) = 10u128.checked_pow($s as u32)
-                            .and_then(|d| x.coeff.checked_mul(d))
-                    {
-                        return Self::rounded_root(m, mode);
-                    }
-                )?
-                Self::fit(x.wide().sqrt(40), Some(mode))
+                Self::try_sqrt_round(self, mode)
             }
 
             fn try_mul_round(&self, b: &Self, mode: Rounding) -> Result<Self, ConversionError> {
@@ -754,14 +706,14 @@ macro_rules! fixed {
     };
 }
 
-fixed!(Fixed32<S>, S, checked_mul, checked_div);
-fixed!(Scaled96, runtime, checked_mul, checked_div);
-fixed!(Scaled128, runtime, checked_mul, checked_div);
-fixed!(Compact64, runtime, checked_mul, checked_div);
-fixed!(Fixed64<S>, S, checked_mul, checked_div);
-fixed!(Fixed96<S>, S, checked_mul, checked_div);
-fixed!(Fixed128<S>, S, checked_mul, checked_div);
-fixed!(DotNetDecimal, 28u8, checked_mul_round, checked_div_round);
+fixed!(Fixed32<S>, checked_mul, checked_div);
+fixed!(Scaled96, checked_mul, checked_div);
+fixed!(Scaled128, checked_mul, checked_div);
+fixed!(Compact64, checked_mul, checked_div);
+fixed!(Fixed64<S>, checked_mul, checked_div);
+fixed!(Fixed96<S>, checked_mul, checked_div);
+fixed!(Fixed128<S>, checked_mul, checked_div);
+fixed!(DotNetDecimal, checked_mul_round, checked_div_round);
 
 #[cfg(feature = "alloc")]
 impl DecimalClassify for Decimal {
@@ -912,6 +864,30 @@ macro_rules! wide_fixed {
             }
         }
 
+        impl$(<$(const $s: i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
+            /// Square root, rounded to nearest with ties to even.
+            ///
+            /// # Errors
+            ///
+            /// Rejects negative values and unrepresentable results.
+            #[inline]
+            pub const fn try_sqrt(&self) -> Result<Self, ConversionError> {
+                self.try_sqrt_round(Rounding::HalfEven)
+            }
+
+            /// Square root in the requested rounding direction.
+            ///
+            /// # Errors
+            ///
+            /// Rejects negative values and unrepresentable results.
+            pub const fn try_sqrt_round(&self, mode: Rounding) -> Result<Self, ConversionError> {
+                if Self::is_sign_negative(*self) {
+                    return Err(ConversionError::NonFinite);
+                }
+                Self::fit(self.fields().sqrt(77), Some(mode))
+            }
+        }
+
         impl$(<$(const $s: i16),+>)? DecimalFixed for $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn scale(&self) -> i32 {
                 (-self.fields().e) as i32
@@ -935,10 +911,7 @@ macro_rules! wide_fixed {
             }
 
             fn try_sqrt_round(&self, mode: Rounding) -> Result<Self, ConversionError> {
-                if self.is_sign_negative() {
-                    return Err(ConversionError::NonFinite);
-                }
-                Self::fit(self.fields().sqrt(77), Some(mode))
+                Self::try_sqrt_round(self, mode)
             }
         }
     };
@@ -946,55 +919,3 @@ macro_rules! wide_fixed {
 wide_fixed!(Fixed256<S>);
 wide_fixed!(Numeric<P,S> where P);
 wide_fixed!(Scaled256);
-
-impl DecimalRound for Scaled256 {
-    fn try_scaleb(&self, power: i32, mode: Rounding) -> Result<Self, ConversionError> {
-        let mut v = self.fields();
-        v.e += i64::from(power);
-        Self::fit(v, Some(mode))
-    }
-    fn try_quantize(&self, scale: i64, mode: Rounding) -> Result<Self, ConversionError> {
-        self.rescale(
-            i32::try_from(scale).map_err(|_| ConversionError::Range)?,
-            mode,
-        )
-    }
-    fn try_round_to_int(&self, mode: Rounding) -> Result<Self, ConversionError> {
-        if self.scale() <= 0 {
-            Ok(*self)
-        } else {
-            self.rescale(0, mode)
-        }
-    }
-}
-
-impl<const S: i16> DecimalRound for Fixed256<S> {
-    fn try_scaleb(&self, power: i32, mode: Rounding) -> Result<Self, ConversionError> {
-        let mut v = self.fields();
-        v.e += i64::from(power);
-        Self::fit(v, Some(mode))
-    }
-
-    fn try_quantize(&self, scale: i64, mode: Rounding) -> Result<Self, ConversionError> {
-        let cut = i64::from(S).saturating_sub(scale);
-        if cut <= 0 {
-            return Ok(*self);
-        }
-        let v = self.fields();
-        let (mut q, lost, half) = v.cut(cut);
-        if lost && mode.increment(v.neg, (q % Wide::from(10)).wrapping_to(), half) {
-            q += Wide::ONE;
-        }
-        if q.is_zero() {
-            return Ok(Self::ZERO);
-        }
-        if cut > 76 {
-            return Err(ConversionError::Range);
-        }
-        Self::fit(Value::new(v.neg, q, v.e + cut), None)
-    }
-
-    fn try_round_to_int(&self, mode: Rounding) -> Result<Self, ConversionError> {
-        self.try_quantize(0, mode)
-    }
-}
