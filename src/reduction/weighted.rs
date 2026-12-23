@@ -1,0 +1,309 @@
+//! Quotients of two exact sums, including signed-weight cancellation.
+
+use core::cmp::Ordering;
+
+use super::{Bins, Rounded, bins::trim};
+use crate::{
+    Bid32, Bid64, Bid128, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32,
+    Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Rounding, Scaled96, Scaled128,
+    Scaled256, Status,
+    bounded::{Value, Wide, digits, div_small, product_256, scale_256},
+    decompose::formats,
+    integer::{divide, extend},
+};
+#[cfg(feature = "alloc")]
+use crate::{Context, Decimal};
+
+/// Sum of value-weight products divided by the sum of the weights.
+/// Signed weights are supported. Zero weights are ignored after validation.
+/// No intermediate product, sum or normalized weight is rounded.
+///
+/// ```
+/// use decimal::Fixed64;
+/// type F = Fixed64<0>;
+/// let x = [F::from_raw(10), F::from_raw(30)];
+/// let w = [F::from_raw(3), F::from_raw(1)];
+/// assert_eq!(F::weighted_mean_exact(&x,&w)?.raw(),15);
+/// # Ok::<(),decimal::ConversionError>(())
+/// ```
+pub trait DecimalWeightedMean: Sized {
+    /// Weighted mean, with ties to even.
+    ///
+    /// # Errors
+    ///
+    /// Rejects empty or mismatched samples, nonfinite inputs, zero total
+    /// weight, excessive expansion and fixed-point overflow.
+    fn try_weighted_mean(xs: &[Self], weights: &[Self]) -> Result<Self, ConversionError>;
+    /// Weighted mean with explicit rounding and final flags.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [Self::try_weighted_mean].
+    fn try_weighted_mean_round(xs: &[Self], weights: &[Self], mode: Rounding) -> Rounded<Self>;
+    /// Weighted mean requiring exact representation.
+    ///
+    /// # Errors
+    ///
+    /// Also rejects nonterminating or unrepresentable results.
+    fn try_weighted_mean_exact(xs: &[Self], weights: &[Self]) -> Result<Self, ConversionError>;
+}
+
+/// Lower estimate with at least 80 digits unless division terminates early. Each
+/// truncated operand has at least 91 digits, so even two one-unit
+/// prefix errors change the scaled quotient by less than one. If either
+/// tail is present, compare against the original terms to settle the last
+/// digit and sticky bit. A zero denominator has already been rejected.
+const fn estimate(a: Value, b: Value) -> Value {
+    let mut n = a.m;
+    let mut d = if b.tail {
+        b.m.wrapping_add(Wide::ONE)
+    } else {
+        b.m
+    };
+    let shift = digits(b.m) - digits(a.m);
+    if shift > 0 {
+        n = scale_256(n, shift as u32);
+    }
+    if shift < 0 {
+        d = scale_256(d, (-shift) as u32);
+    }
+    let (mut q, mut r) = divide(n, d);
+    let mut left = 80;
+    while left > 0 && (r.bit_len() != 0 || a.tail || b.tail) {
+        let k = if left > 14 { 14 } else { left };
+        let (block, rem) = divide(scale_256(r, k), d);
+        q = scale_256(q, k).wrapping_add(block);
+        r = rem;
+        left -= k;
+    }
+    Value {
+        m: q,
+        e: a.e - b.e - shift - (80 - left) as i64,
+        neg: a.neg ^ b.neg,
+        tail: r.bit_len() != 0,
+    }
+}
+
+/// Accumulate x*w - candidate*w. Split the 81-digit candidate so each
+/// multiplier fits four limbs and each product uses the existing kernel.
+const fn residual(bins: &mut Bins, x: Value, w: Value, q: Value) {
+    bins.add(product(x, w));
+    let (hi, lo) = div_small(q.m, 1_000_000_000);
+    let neg = !(q.neg ^ w.neg);
+    bins.add(Value::new(neg, product_256(hi, w.m), q.e + w.e + 9));
+    bins.add(Value::new(
+        neg,
+        product_256(extend(lo as u128), w.m),
+        q.e + w.e,
+    ));
+}
+
+/// Exact product of two bounded terms.
+const fn product(x: Value, y: Value) -> Value {
+    Value::new(x.neg ^ y.neg, product_256(x.m, y.m), x.e + y.e)
+}
+
+/// Select which sum to replay.
+#[derive(Clone, Copy)]
+enum Sum {
+    /// Total signed weight.
+    Weight,
+    /// Sum of complete products.
+    Dot,
+    /// Difference against a proposed quotient.
+    Residual(Value),
+}
+
+/// Generic dispatch to the concrete implementation.
+macro_rules! forward {
+    ($t:ident $(<$s:ident>)?) => {
+        impl$(<const $s:i16>)? DecimalWeightedMean for $t$(<$s>)? {
+            fn try_weighted_mean(xs:&[Self],w:&[Self])->Result<Self,ConversionError>{Self::weighted_mean(xs,w)}
+            fn try_weighted_mean_round(xs:&[Self],w:&[Self],mode:Rounding)->Rounded<Self>{Self::weighted_mean_round(xs,w,mode)}
+            fn try_weighted_mean_exact(xs:&[Self],w:&[Self])->Result<Self,ConversionError>{Self::weighted_mean_exact(xs,w)}
+        }
+    };
+}
+
+/// Concrete const slice access with one shared arithmetic kernel.
+macro_rules! bounded {
+    ($t:ident $(<$s:ident>)?, $kind:ident) => {
+        impl$(<const $s:i16>)? $t$(<$s>)? {
+            /// Inputs were checked for length and finiteness before this pass.
+            const fn weighted_sum(xs:&[Self],weights:&[Self],what:Sum,low:i64,mode:Rounding)->Value{
+                let mut bins=Bins::new(low);
+                let mut signs=0;
+                loop {
+                    let (mut a,mut b)=(xs,weights);
+                    while let ([x,xt @ ..],[w,wt @ ..])=(a,b) {
+                        a=xt;
+                        b=wt;
+                        let (Some(x),Some(w))=(x.finite_value(),w.finite_value()) else {continue};
+                        if w.exact_zero(){continue;}
+                        let term=match what {
+                            Sum::Weight=>w,
+                            Sum::Dot=>product(x,w),
+                            Sum::Residual(q)=>{residual(&mut bins,x,w,q); continue;}
+                        };
+                        signs |= if term.neg {2}else{1};
+                        bins.add(term);
+                    }
+                    if !bins.advance(){break;}
+                }
+                let (head,neg)=bins.finish(signs,mode);
+                head.value(neg,low)
+            }
+
+            /// Compare the exact quotient magnitude with a candidate.
+            const fn compare_weighted(xs:&[Self],weights:&[Self],q:Value,n:Value,base:i64)->Ordering{
+                let r=Self::weighted_sum(xs,weights,Sum::Residual(q),base,Rounding::Down);
+                if r.exact_zero(){Ordering::Equal}
+                else if r.neg==n.neg {Ordering::Greater} else {Ordering::Less}
+            }
+
+            /// Weighted mean with ties to even.
+            ///
+            /// # Errors
+            ///
+            /// Rejects empty or mismatched samples, nonfinite inputs, zero total weight and fixed-point overflow.
+            pub const fn weighted_mean(xs:&[Self],weights:&[Self])->Result<Self,ConversionError>{
+                match Self::weighted_mean_round(xs,weights,Rounding::HalfEven) {
+                    Ok((v,_))=>Ok(v),Err(e)=>Err(e)
+                }
+            }
+            /// Weighted mean without rounding.
+            ///
+            /// # Errors
+            ///
+            /// Also rejects nonterminating and unrepresentable quotients.
+            pub const fn weighted_mean_exact(xs:&[Self],weights:&[Self])->Result<Self,ConversionError>{
+                exact!(Self::weighted_mean_round(xs,weights,Rounding::HalfEven))
+            }
+            /// Weighted mean with explicit rounding and final flags.
+            ///
+            /// # Errors
+            ///
+            /// Rejects empty or mismatched samples, nonfinite inputs, zero total weight and fixed-point overflow.
+            pub const fn weighted_mean_round(xs:&[Self],weights:&[Self],mode:Rounding)->Rounded<Self>{
+                if xs.is_empty() || xs.len()!=weights.len(){return Err(ConversionError::Invalid);}
+                let (mut a,mut b)=(xs,weights);
+                let (mut dot,mut low)=(i64::MAX,i64::MAX);
+                while let ([x,xt @ ..],[w,wt @ ..])=(a,b) {
+                    a=xt;
+                    b=wt;
+                    let (Some(x),Some(w))=(x.finite_value(),w.finite_value()) else {return Err(ConversionError::NonFinite)};
+                    if w.exact_zero(){continue;}
+                    if w.e<low {low=w.e;}
+                    if x.e+w.e<dot {dot=x.e+w.e;}
+                }
+                if low==i64::MAX {return Err(ConversionError::DivisionByZero);}
+                let d=Self::weighted_sum(xs,weights,Sum::Weight,low,mode);
+                if d.exact_zero(){return Err(ConversionError::DivisionByZero);}
+                let n=Self::weighted_sum(xs,weights,Sum::Dot,dot,mode);
+                if n.exact_zero(){
+                    return Self::finish_reduction(Value::new(n.neg^d.neg,Wide::ZERO,dot-low),mode);
+                }
+                let mut q=estimate(n,d);
+                if n.tail || d.tail {
+                    let next=Value { m:q.m.wrapping_add(Wide::ONE),..q };
+                    let low_bound=if dot<low+q.e {dot}else{low+q.e};
+                    match Self::compare_weighted(xs,weights,next,n,low_bound){
+                        Ordering::Less=>{
+                            q.tail=!matches!(Self::compare_weighted(xs,weights,q,n,low_bound),Ordering::Equal);
+                        }
+                        side=>{q=next; q.tail=matches!(side,Ordering::Greater);}
+                    }
+                }
+                Self::finish_reduction(trim(q,dot-low),mode)
+            }
+        }
+        forward!($t$(<$s>)?);
+    };
+}
+formats!(bounded);
+
+impl InterchangeContext {
+    /// Record the conditions of the final weighted quotient.
+    ///
+    /// # Errors
+    ///
+    /// Propagates errors from [DecimalWeightedMean::try_weighted_mean].
+    pub fn weighted_mean<T: crate::DecimalInterchange + DecimalWeightedMean>(
+        &mut self,
+        xs: &[T],
+        weights: &[T],
+    ) -> Result<T, ConversionError> {
+        Ok(self.record(T::try_weighted_mean_round(xs, weights, self.rounding)?))
+    }
+}
+
+#[cfg(feature = "alloc")]
+forward!(Decimal);
+
+#[cfg(feature = "alloc")]
+impl Context {
+    /// Divide the exact dot product by the exact signed weight sum.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid samples, excessive expansion, a zero denominator
+    /// and nonterminating division in an exact context.
+    pub fn weighted_mean(
+        &mut self,
+        xs: &[Decimal],
+        weights: &[Decimal],
+    ) -> Result<Decimal, ConversionError> {
+        use super::big::{Total, ratio};
+        if xs.is_empty() || xs.len() != weights.len() {
+            return Err(ConversionError::Invalid);
+        }
+        let (mut n, mut d) = (Total::new(), Total::new());
+        for (x, w) in xs.iter().zip(weights) {
+            if !x.is_finite() || !w.is_finite() {
+                return Err(ConversionError::NonFinite);
+            }
+            if w.is_zero() {
+                continue;
+            }
+            d.push(w)?;
+            n.push(&Decimal::raw(
+                x.neg ^ w.neg,
+                x.coeff.mul(&w.coeff),
+                x.exp + w.exp,
+            ))?;
+        }
+        let divisor = d.finish(self.rounding);
+        ratio(self, n.finish(self.rounding), divisor)
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl Decimal {
+    /// Weighted mean at the default precision.
+    ///
+    /// # Errors
+    ///
+    /// Propagates invalid samples and division errors.
+    pub fn weighted_mean(xs: &[Self], weights: &[Self]) -> Result<Self, ConversionError> {
+        let mut cx = Context::DEFAULT;
+        cx.weighted_mean(xs, weights)
+    }
+    /// Weighted mean at default precision with explicit rounding and final flags.
+    ///
+    /// # Errors
+    ///
+    /// Propagates invalid samples and division errors.
+    pub fn weighted_mean_round(xs: &[Self], weights: &[Self], mode: Rounding) -> Rounded<Self> {
+        let mut cx = Context::DEFAULT.with_rounding(mode);
+        Ok((cx.weighted_mean(xs, weights)?, cx.status()))
+    }
+    /// Exact weighted mean.
+    ///
+    /// # Errors
+    ///
+    /// Also rejects nonterminating results.
+    pub fn weighted_mean_exact(xs: &[Self], weights: &[Self]) -> Result<Self, ConversionError> {
+        let mut cx = Context::UNLIMITED;
+        cx.weighted_mean(xs, weights)
+    }
+}

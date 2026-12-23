@@ -114,7 +114,7 @@ pub use number::{
     DecimalArithmetic, DecimalConvert, DecimalExp, DecimalHyperbolic, DecimalMath, DecimalOperand,
     DecimalRoots, DecimalTrig,
 };
-pub use reduction::DecimalMean;
+pub use reduction::{DecimalMean, DecimalWeightedMean};
 #[cfg(feature = "alloc")]
 pub use series::{Factors, Term};
 #[cfg(feature = "alloc")]
@@ -133,8 +133,9 @@ pub mod prelude {
         DecimalExpRound, DecimalFixed, DecimalFloat, DecimalFused, DecimalHyperbolic,
         DecimalHyperbolicRound, DecimalInspect, DecimalInterchange, DecimalMath, DecimalMean,
         DecimalOperand, DecimalRoots, DecimalRound, DecimalSpacing, DecimalTrig, DecimalTrigRound,
-        Digits, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
-        InterchangeContext, Rounding, Scaled96, Scaled128, Scaled256, Status, Ulps, d32, d64, d128,
+        DecimalWeightedMean, Digits, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64,
+        Fixed96, Fixed128, Fixed256, InterchangeContext, Rounding, Scaled96, Scaled128, Scaled256,
+        Status, Ulps, d32, d64, d128,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};

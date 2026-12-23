@@ -61,6 +61,7 @@ fn exercise<T: DecimalMath + Display + FromStr + fmt::LowerExp + fmt::UpperExp>(
     let _ = black_box(a.is_integer());
     let sample = [a, b];
     let _ = black_box(T::try_mean(&sample));
+    let _ = black_box(T::try_weighted_mean(&sample, &sample));
     let [a, b] = sample;
     let _ = black_box(a.try_quantum());
     let _ = black_box(a.try_ulp());
