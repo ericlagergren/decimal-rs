@@ -70,6 +70,7 @@ representation. `try_powi` takes an `i32` and `try_sin_cos` returns a pair.
 | `DecimalPolynomial` | `try_polyval`, `try_polyval_with_derivative` and both methods with a `_round` suffix |
 | `DecimalMean` | `try_mean`, `try_mean_round`, `try_mean_exact` |
 | `DecimalWeightedMean` | `try_weighted_mean`, `try_weighted_mean_round`, `try_weighted_mean_exact` |
+| `DecimalPolynomialRoot` | `try_polyroot` |
 | `DecimalNorm` | `try_norm_l1`, `try_norm_l2`, `try_norm_inf`, `try_sum_squares`, `try_mean_square`, `try_rms`, each with `_round` and `_exact` variants |
 | `DecimalRoots` | `try_sqrt`, `try_cbrt`, `try_hypot`, `try_hypot3` |
 | `DecimalExp` | `try_e`, `try_pow`, `try_powi`, `try_exp`, `try_exp2`, `try_exp_m1`, `try_ln`, `try_ln_1p`, `try_log2`, `try_log10`, `try_log` |
