@@ -340,6 +340,22 @@ uses 174768 eight-byte bins and `ExactDot<Bid256>` uses 349535, with the
 same capacities for DPD. Allow stack space for copies, particularly in
 debug builds. Ordinary arithmetic needs neither of these accumulators.
 
+## Closed intervals
+
+`Interval<T>` supports all 21 fixed-width numeric endpoint types, including
+signed compile-time scales. Both endpoints must be finite and ordered.
+Use `singleton` for a stored value or `enclose` to convert another decimal
+outward. A disjoint intersection returns `None`. A zero-containing divisor
+returns `DivisionByZero`, even if zero is at an endpoint.
+
+Arithmetic rounds lower bounds toward negative infinity and upper bounds
+toward positive infinity. Products, quotients and fused multiply-adds check
+all four corners. For a single variable use `try_square` to retain the
+lower bound of zero when the input straddles zero. `try_sqrt` requires a
+nonnegative domain. IEEE endpoints also support `try_exp` and `try_ln` with
+directed rounding. Unrepresentable finite bounds or undecidable elementary
+rounding produce an error. No operation silently clips the domain.
+
 ## Auditing IEEE input
 
 All ten IEEE types and `DecimalInterchange` expose `parse_round(text, mode)`

@@ -64,6 +64,10 @@ For equal widths, a single expression may mix the two encodings. The left
 operand selects the result encoding. [Mixed benchmarks](comparison/mixed.md)
 measure the cost of explicit conversion and direct arithmetic.
 
+Use [`Interval<T>`](src/interval.rs) to keep finite lower and upper bounds
+through a calculation. For example, dividing a dollar by three at a
+two-place fixed scale gives `[0.33, 0.34]`.
+
 ## Try it
 
 The first example uses the `alloc` feature. The next two use the default build.

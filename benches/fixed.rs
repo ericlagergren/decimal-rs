@@ -73,6 +73,15 @@ fn scaled_division() {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     scaled_division();
+    let x = decimal::Interval::new("-1.25".parse::<d64>()?, "1.5".parse()?)?;
+    let y = decimal::Interval::new("2.75".parse::<d64>()?, "3.0".parse()?)?;
+    measure("interval d64 mul", || black_box(x).try_mul(black_box(y)));
+    measure("interval d64 div", || black_box(x).try_div(black_box(y)));
+    measure("interval d64 fma", || {
+        black_box(x).try_mul_add(black_box(y), black_box(x))
+    });
+    let z = decimal::Interval::new(Fixed64::<2>::from_raw(-125), Fixed64::from_raw(150))?;
+    measure("interval Fixed64 square", || black_box(z).try_square());
     let x = "123.45".parse::<d64>()?;
     measure("d64 quantum", || black_box(x).quantum());
     measure("d64 spacing", || black_box(d64::ONE).spacing_down());
