@@ -56,6 +56,19 @@ The budget is 29 or 39 decimal digits. A signed binary coefficient can
 still overflow at that scale. The retry bound below concerns capacity,
 leaving the choice of when to retry and the exactness error to be verified.
 
+### Numeric coefficient storage
+
+The [storage harness](../src/fixed/numeric.rs) takes arbitrary 256-bit
+words and checks truncation and sign extension against a shift specification
+at one precision for every byte width from 1 through 32. Packing and
+unpacking depend only on width and the choice of compact or wide path.
+The 38-digit harness checks construction, addition, subtraction and negation
+against checked signed arithmetic and the decimal bound. The 76-digit
+harness checks the full-width acceptance condition. The
+[regression test](../tests/numeric.rs) checks both endpoints and the
+minimal signed byte count for each of the 76 precisions. These arithmetic
+harnesses cover selected precisions, not every operation at every precision.
+
 ### Fixed256 fused addition
 
 The [alignment harness](../src/fixed/wide/proofs.rs) checks the production

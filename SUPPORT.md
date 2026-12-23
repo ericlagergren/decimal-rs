@@ -152,7 +152,13 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   `from_raw` and `raw` use `[u64; 4]`. `from_i128` sign-extends a raw
   coefficient. `checked_mul_add` takes a rounding mode. Fused operations
   retain all product digits through cancellation.
-- `Numeric<P, S>` uses `Fixed256<S>` storage. Precision P is 1 through 76.
+- `Numeric<P, S>` stores a signed coefficient in the minimum number of
+  whole bytes for its decimal precision. For P = 2, 9, 19, 38 and 76 the
+  sizes are 1, 4, 9, 16 and 32 bytes respectively. The scale takes no
+  storage. Generic code over P needs `where (): NumericPrecision<P>`
+  on stable Rust. All precisions from 1 through 76 are implemented.
+  `raw` still returns four sign-extended words, and `into_fixed` returns
+  `Fixed256<S>`. The compact layout is private to the implementation.
   Operations check the decimal bound after rounding. Fused operations
   and exact reductions check only the final result. Mixed-scale methods
   retain P. Use `DecimalConvert` to change both P and S at once.
