@@ -62,6 +62,9 @@ representation. `try_powi` takes an `i32` and `try_sin_cos` returns a pair.
 |---|---|
 | `DecimalConvert` | `try_from_exact` and `try_from_rounded` from any `DecimalOperand` |
 | `DecimalClassify` | `is_sign_negative`, `is_finite`, `is_infinite`, `is_nan`, `is_signaling`, `is_zero`, `is_integer`, `exponent`, `precision`, `adjusted`, `same_quantum`, `total_cmp`, `total_cmp_abs` |
+| `DecimalInspect` | `digits`, `coefficient_digits`, `integer_digits`, `fractional_digits`, `significant_digits`, `trailing_zeros`, `digit_at`, `is_power_of_ten`, `is_even`, `is_odd`, `fits_precision_scale` |
+| `DecimalDecompose` | `try_split`, `try_fract`, `try_reduce`, `try_significand`, `try_to_ratio` |
+| `DecimalSpacing` | `try_quantum`, `try_ulp`, `try_spacing_up`, `try_spacing_down`, `try_ulp_distance`, `try_next_up_by`, `try_next_down_by`, `try_next_up_by_wide`, `try_next_down_by_wide` |
 | `DecimalArithmetic` | `try_abs`, `try_neg`, `try_copy_sign`, `try_add`, `try_sub`, `try_mul`, `try_div`, `try_rem`, `try_mul_add` |
 | `DecimalRound` | `try_quantize`, `try_scaleb`, `try_round_to_int`, `try_floor`, `try_ceil`, `try_trunc` |
 | `DecimalDivRem` | `try_div_rem`, `try_div_int`, `try_div_floor`, `try_div_ceil`, `try_div_euclid`, `try_rem_euclid`, `try_div_rem_euclid`, `try_rem_near`, `try_is_multiple_of` |
@@ -136,7 +139,10 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   `add_round`, `sub_round`, `mul_round`, `div_round`, `mul_add_round`,
   `rem_round`, `sqrt_round`, `scaleb_round`, `quantize_round` and `round_to_int` return
   `(Self, Status)`. Directed elementary functions are listed below.
-  Parsing rounds to nearest even. Raw access includes `from_bits`, `to_bits`,
+  Ordinary parsing rounds to nearest even.
+  `parse_round` returns flags, `parse_exact` preserves the numerical value,
+  and `parse_quantum` also preserves the exponent and trailing zeros.
+  Raw access includes `from_bits`, `to_bits`,
   big- and little-endian bytes, `from_bid_bits`, `to_bid_bits`,
   `from_dpd_bits`, `to_dpd_bits`, `canonical` and `is_canonical`.
 - [Signed fixed point](src/fixed/mod.rs) uses `S: i16`, `SCALE`, `from_raw`
@@ -148,7 +154,13 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   `from_raw` and `raw` use `[u64; 4]`. `from_i128` sign-extends a raw
   coefficient. `checked_mul_add` takes a rounding mode. Fused operations
   retain all product digits through cancellation.
-- `Numeric<P, S>` uses `Fixed256<S>` storage. Precision P is 1 through 76.
+- `Numeric<P, S>` stores a signed coefficient in the minimum number of
+  whole bytes for its decimal precision. For P = 2, 9, 19, 38 and 76 the
+  sizes are 1, 4, 9, 16 and 32 bytes respectively. The scale takes no
+  storage. Generic code over P needs `where (): NumericPrecision<P>`
+  on stable Rust. All precisions from 1 through 76 are implemented.
+  `raw` still returns four sign-extended words, and `into_fixed` returns
+  `Fixed256<S>`. The compact layout is private to the implementation.
   Operations check the decimal bound after rounding. Fused operations
   and exact reductions check only the final result. Mixed-scale methods
   retain P. Use `DecimalConvert` to change both P and S at once.
@@ -251,7 +263,7 @@ methods return the arithmetic result and accumulate conditions until
 
 | Area | API |
 |---|---|
-| Configuration | `DEFAULT`, `UNLIMITED`, `DECIMAL32`, `DECIMAL64`, `DECIMAL96`, `DECIMAL128`, `new`, `new_gda`, `with_exponents`, `with_math_limits`, `with_rounding`, `with_traps`, `with_clamp`, `precision`, `exponents`, `etiny`, `rounding`, `traps` |
+| Configuration | `DEFAULT`, `UNLIMITED`, `DECIMAL32`, `DECIMAL64`, `DECIMAL96`, `DECIMAL128`, `DECIMAL256`, `new`, `new_gda`, `with_exponents`, `with_math_limits`, `with_rounding`, `with_traps`, `with_clamp`, `precision`, `exponents`, `etiny`, `rounding`, `traps` |
 | Conditions and input | `eval`, `checked`, `raise`, `status`, `clear_status`, `check`, `class`, `require_operand`, `parse`, `from_ratio` |
 | Mixed decimal operands | `add`, `sub`, `mul`, `div`, `rem`, `fma` and the math functions and constants above without the `try_` prefix. `try_log` maps to `log_base`. `sqrt_round` accepts a rounding mode |
 | Decimal operands | `plus`, `minus`, `abs`, `div_int`, `div_rem`, `rem_near` |
@@ -355,6 +367,30 @@ to resolve a quotient boundary. The working storage is independent of
 the exponent span. For an existing streaming `ExactSum`, use
 `mean_round` to divide before rounding. Arbitrary-precision alignment
 can return `Range` when the span exceeds `MAX_PRECISION`.
+
+## Streaming accumulation
+
+`ExactSum<T>` and `ExactDot<T>` accept the ten BID and DPD formats,
+the five compile-time `Fixed` types and `Numeric`. Use `push` for finite
+terms or `add_product` for finite pairs. Merge independent accumulators
+with `merge` before rounding. `ExactSum::mean_round` divides by the
+count first. For a fixed scale, `ExactDot::finish_round::<OUT>` chooses
+the output scale. Runtime scales and arbitrary precision support the
+slice operations above.
+
+## Interchange with other systems
+
+| Interface | Payload |
+| --- | --- |
+| `PostgresNumeric` | Exact binary NUMERIC fields on all eleven fixed-point types |
+| `Decimal::postgres_text`, `Parts` | Text formatting and database components with `alloc` |
+| `ArrowDecimal`, `ByteOrder` | Scalar fields of 4, 8, 16 or 32 bytes in the declared byte order |
+| `ParquetDecimal`, `ParquetStorage` | Integer, fixed-length or variable-length byte payloads |
+| `read_cbor_decimal`, `write_cbor_decimal` | Definite-length CBOR decimal fractions via `Scaled256` |
+
+The caller supplies buffers and handles nulls, transport and framing.
+With `serde`, use `deserialize_exact` on BID or DPD fields to reject
+loss of numerical precision during string deserialization.
 
 ## Decimal256 resource bounds
 

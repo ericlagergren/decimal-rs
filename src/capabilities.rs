@@ -842,8 +842,8 @@ impl<const S: i16> Fixed256<S> {
 }
 /// Both wide representations use full-width terms throughout.
 macro_rules! wide_fixed {
-    ($t:ident $(<$($s:ident),+>)?) => {
-        impl$(<$(const $s: i16),+>)? DecimalClassify for $t$(<$($s),+>)? {
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?) => {
+        impl$(<$(const $s: i16),+>)? DecimalClassify for $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn is_sign_negative(&self) -> bool {
                 Self::is_sign_negative(*self)
             }
@@ -889,7 +889,7 @@ macro_rules! wide_fixed {
             }
         }
 
-        impl$(<$(const $s: i16),+>)? DecimalFixed for $t$(<$($s),+>)? {
+        impl$(<$(const $s: i16),+>)? DecimalFixed for $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn scale(&self) -> i32 {
                 (-self.fields().e) as i32
             }
@@ -921,7 +921,7 @@ macro_rules! wide_fixed {
     };
 }
 wide_fixed!(Fixed256<S>);
-wide_fixed!(Numeric<P,S>);
+wide_fixed!(Numeric<P,S> where P);
 wide_fixed!(Scaled256);
 
 impl DecimalRound for Scaled256 {

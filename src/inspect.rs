@@ -147,8 +147,8 @@ const fn fits(p: usize, scale: i64, e: i64, len: usize, trailing: usize) -> bool
 
 /// Generate the common queries once for bounded and arbitrary precision.
 macro_rules! inspect {
-    ($t:ident $(<$($s:ident),+>)?, $iter:ty, [$($c:tt)?]) => {
-        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? {
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $iter:ty, [$($c:tt)?]) => {
+        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             /// Integer places, including a single zero for magnitudes below one.
             pub $($c)? fn integer_digits(&self) -> u64 {
                 let len = self.coefficient_digits();
@@ -180,7 +180,7 @@ macro_rules! inspect {
                 } else { 0 })
             }
         }
-        impl$(<$(const $s:i16),+>)? DecimalInspect for $t$(<$($s),+>)? {
+        impl$(<$(const $s:i16),+>)? DecimalInspect for $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             type DigitIter = $iter;
             fn digits(&self) -> Self::DigitIter { Self::digits(self) }
             fn coefficient_digits(&self) -> usize { Self::coefficient_digits(self) }
@@ -199,8 +199,8 @@ macro_rules! inspect {
 
 /// Use one common finite view for all concrete representations.
 macro_rules! bounded {
-    ($t:ident $(<$($s:ident),+>)?, $kind:ident) => {
-        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? {
+    ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $kind:ident) => {
+        impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             /// Exact unpacking without a context or allocation.
             pub(crate) const fn finite_value(self) -> Option<Value> {
                 bounded!(@get $kind, self)
@@ -244,7 +244,7 @@ macro_rules! bounded {
                 if lost { None } else { Some(q.bit(0)) }
             }
         }
-        inspect!($t$(<$($s),+>)?, Digits, [const]);
+        inspect!($t$(<$($s),+>)? $(where $prec)?, Digits, [const]);
     };
     (@get ieee,$x:ident) => { if $x.is_finite() { Some($x.fields().wide()) } else { None } };
     (@get wide,$x:ident) => { Some($x.fields()) };
@@ -265,7 +265,7 @@ bounded!(Fixed64<S>, compact);
 bounded!(Fixed96<S>, compact);
 bounded!(Fixed128<S>, compact);
 bounded!(Fixed256<S>, wide);
-bounded!(Numeric<P,S>, wide);
+bounded!(Numeric<P,S> where P, wide);
 bounded!(Compact64, compact);
 bounded!(Scaled96, compact);
 bounded!(Scaled128, compact);
