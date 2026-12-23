@@ -130,7 +130,7 @@ impl Format {
     /// once from the full remainder for an inexact quotient.
     #[inline]
     pub(super) fn divide128(self, a: Word, b: Word, mode: Rounding) -> Option<(Word, Status)> {
-        let (mut q, rem, mut k) = if a.coeff == b.coeff {
+        let parts = if a.coeff == b.coeff {
             (1, 0, 0)
         } else if a.coeff >= 10u128.pow(33) && b.coeff >= 10u128.pow(33) {
             if cfg!(target_arch = "aarch64") {
@@ -141,23 +141,7 @@ impl Format {
         } else {
             scaled_division(a.coeff, b.coeff)
         };
-        let neg = a.neg ^ b.neg;
-        let preferred = a.exp - b.exp;
-        if rem == 0 {
-            // The quotient has at most 33 trailing zeros. Keep any
-            // zeros already present at the preferred exponent.
-            for step in [32, 16, 8, 4, 2, 1] {
-                let d = power(step).divisor;
-                if k >= step && q.is_multiple_of(d) {
-                    q /= d;
-                    k -= step;
-                }
-            }
-            let e = preferred - k as i64;
-            return (e >= 1 - self.emax && e <= self.etop())
-                .then_some((Word::finite(neg, q, e), Status::EMPTY));
-        }
-        self.round_reduced(neg, preferred - k as i64, q, rem, b.coeff, mode)
+        self.finish_division128(a, b, parts, mode)
     }
 }
 

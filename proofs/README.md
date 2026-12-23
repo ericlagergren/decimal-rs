@@ -24,6 +24,7 @@ mathematical models.
 | Verus | [Value cuts](../src/bounded/cut.rs) | Check adjusted exponent, exact zero, the significand extraction given the derived precision bound, and checked narrowing of the quotient. |
 | Verus | [Format::round](../src/interchange/rounding.rs) | For decimal32, decimal64 and decimal128 in both encodings, checks the selected quantum, carry, signed zero, clamping, directed overflow and complete status mask under the cut contract below. |
 | Verus | [Full decimal128 division](newton.rs) | Given two 34-digit coefficients, the wide-seed Newton step and single correction yield the exact scaled quotient, remainder and decimal shift. |
+| Verus | [Preferred exponents](preferred.rs) | The decimal128 exact shortcut removes only zeros introduced by scaling. Its exponent, coefficient, sign and flags agree with the wide rounding rule on success. |
 | Verus | [Reciprocal division](../src/interchange/reciprocal.rs) | Exact 128 × 128 product and four-limb layout. Both word sizes recover the Euclidean quotient and remainder with one correction given the table and dividend bounds. |
 | Rust const evaluation (unit tests) | [Reciprocal table](../src/interchange/reciprocal.rs) | Each of the 34 wide and 18 narrow multipliers satisfies its defining inequalities. |
 | Verus | [Normal shortcuts](../src/interchange/fast.rs) | Given a full-precision quotient and a proper remainder, the reduced paths match the wide result relation, including exponent carry and the entire mask. Also checks directed overflow for an addition carry at Etop. |
@@ -258,20 +259,35 @@ The right side is nonnegative and below 2^229. Truncating the dividend
 and approximating the reciprocal each lose less than half a quotient
 unit. The provisional quotient is therefore exact or one low.
 
-The composition harness calls `Value::quotient` and `full_division`
-on the same inputs. When the latter has a nonzero remainder, the
-wide quotient must have at least one more decimal place. The proof
-derives the guard digits and sticky bit from that remainder and checks
-`round_reduced` against the wide result relation, including all status
-bits for either sign and every rounding mode. It also checks the exponent
-bounds for deferral. Exact quotient trimming, division with shorter
-coefficients and the choice of division path remain outside this harness.
+The [composition harness](newton.rs) calls `Value::quotient` and
+`full_division` on the same inputs. It checks the production
+[`finish_division128`](../src/interchange/fast.rs) against the wide
+rounding contract, including every status bit for either sign and all
+eight modes. A nonzero remainder forces the wide quotient to retain at
+least one extra decimal place. The proof derives its guard digits and
+sticky bit from that remainder.
+
+For exact division the [trimming proof](preferred.rs) tracks both value
+and distance from the preferred exponent. Before testing a block of n
+zeros, removing 2n places is impossible. After the test, removing n
+places is impossible. Halving n from 32 through 1 therefore stops at the
+preferred exponent or a nonzero last digit. Comparing both shifts shows
+that the wide quotient must be exact at precisely the same exponent.
+An exact shortcut returns directly from Emin through Etop inclusive.
+An inexact shortcut uses Etiny through Etop exclusive. Outside those
+ranges the proof checks deferral to the wide path.
+
+The comparison also applies to a supplied quotient, remainder and shift
+through 67 places satisfying the Euclidean identity and the coefficient
+bounds in `compare`. The Newton proof discharges those requirements for
+two 34-digit inputs. The separate shorter-coefficient divider and the
+choice of divider remain outside this proof.
 
 **Proof boundary.** Verus models the U512 limb accessors, zero test and
 input digit count. Kani checks those operations against the actual Rust
 implementation. The agreement of the two checkers' representations is
 reviewed manually. The proofs do not cover general ruint arithmetic, the
-selection and input preparation of the shortcuts, exact-return paths,
+selection and input preparation of the shortcuts, other exact-return paths,
 Fixed256's separate full-width FMA, exceptional-value dispatch, or subsequent flag propagation.
 
 [Transition tests](../src/interchange/tests.rs) exercise the real cuts and
