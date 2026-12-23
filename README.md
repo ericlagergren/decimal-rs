@@ -45,8 +45,8 @@ arithmetic, math, parsing and writing to a formatter. With `alloc`, the
 read-only table and can use temporary heap storage for extra precision. A caller
 that collects the output into a `String` also needs an allocator.
 
-For fixed-width arithmetic, use the default build. When using decimal256
-exact sums or dot products on a small stack, enable `alloc`. These two
+For fixed-width arithmetic, use the default build. For exact sums or dot
+products on a small stack, enable `alloc`. Decimal96, decimal128 and decimal256
 accumulators start inline and grow onto the heap for widely separated
 exponents. The [resource bounds](SUPPORT.md#decimal256-resource-bounds)
 include the inline sizes for builds without an allocator.
@@ -56,9 +56,9 @@ include the inline sizes for builds without an allocator.
 decimal = { git = "https://github.com/ericlagergren/decimal-rs" }
 ```
 
-The features are independent. Add `features = ["alloc"]` to use the examples
-that mention `Decimal` or `Context`. Use `serde` for string serialization
-of any numeric type. Enable `std` to use the standard library. The optional
+Enable `alloc` to use `Decimal` and `Context` in a `no_std` build with an
+allocator. Enable `std` for the standard library and everything in `alloc`.
+Use `serde` for string serialization of any numeric type. The optional
 `num-traits` feature supplies floating identities and fused multiply-add,
 plus bounds for each fixed-width format.
 Cargo combines features across dependencies. Check `cargo tree -e features`
