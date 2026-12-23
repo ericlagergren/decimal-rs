@@ -4,7 +4,7 @@ use ruint::aliases::U256;
 
 use super::{
     encoding::{Decoded as Word, Format},
-    reciprocal::{full_division, power, product_words, split, split_words},
+    reciprocal::{power, product_words, split, split_words},
 };
 use crate::{Rounding, Status, bounded::compact::compact_digits};
 
@@ -55,35 +55,6 @@ pub(super) fn sqrt128(m: u128, shift: usize) -> (u128, u128) {
 #[inline]
 const fn split_wide(m: U256, k: usize) -> (u128, u128) {
     split_words(m.into_limbs(), power(k))
-}
-
-/// Supply the digit intervals and decimal powers checked separately
-/// by the compact digit proof and the compile-time table check.
-#[inline]
-const fn scaled_division(a: u128, b: u128) -> (u128, u128, usize) {
-    super::reciprocal::scaled_division(
-        a,
-        b,
-        compact_digits(a),
-        compact_digits(b),
-        &crate::bounded::compact::POW10,
-    )
-}
-
-impl Format {
-    /// Recover the preferred exponent for an exact quotient, or round
-    /// once from the full remainder for an inexact quotient.
-    #[inline]
-    pub(super) fn divide128(self, a: Word, b: Word, mode: Rounding) -> Option<(Word, Status)> {
-        let parts = if a.coeff == b.coeff {
-            (1, 0, 0)
-        } else if a.coeff >= 10u128.pow(33) && b.coeff >= 10u128.pow(33) {
-            full_division(a.coeff, b.coeff, cfg!(target_arch = "aarch64"))
-        } else {
-            scaled_division(a.coeff, b.coeff)
-        };
-        self.finish_division128(a, b, parts, mode)
-    }
 }
 
 /// Digits to drop from a 35–68 digit product. Full-width products
@@ -343,7 +314,10 @@ impl Format {
 mod tests {
     use ruint::aliases::U256;
 
-    use super::{product_cut, split, split_wide};
+    use super::{
+        super::reciprocal::{full_division, scaled_division},
+        product_cut, split, split_wide,
+    };
 
     /// Compare every pair of digit lengths against independent U256
     /// division. The endpoint pairs include shifts zero and 67.
@@ -358,7 +332,13 @@ mod tests {
                 let y = 10u128.pow(db - 1);
                 for a in [x, x + 1, 7 * x - 1, 10 * x - 1] {
                     for b in [y, y + 1, 3 * y, 10 * y - 1] {
-                        let (q, r, k) = super::scaled_division(a, b);
+                        let (q, r, k) = scaled_division(
+                            a,
+                            b,
+                            super::compact_digits(a),
+                            super::compact_digits(b),
+                            &crate::bounded::compact::POW10,
+                        );
                         let mut m = U256::from(a);
                         let d = U256::from(b);
                         let mut places = 0;
@@ -382,8 +362,8 @@ mod tests {
     #[test]
     fn reciprocal_division() {
         let check = |a: u128, b: u128| {
-            let (q, rem, k) = super::full_division(a, b, false);
-            assert_eq!(super::full_division(a, b, true), (q, rem, k), "{a}/{b}");
+            let (q, rem, k) = full_division(a, b, false);
+            assert_eq!(full_division(a, b, true), (q, rem, k), "{a}/{b}");
             assert_eq!(k, if a < b { 34 } else { 33 });
             let m = U256::from(a) * U256::from(10u128.pow(k as u32));
             assert_eq!(
@@ -446,14 +426,8 @@ mod tests {
     #[test]
     fn division_correction_across_word_boundary() {
         let a = 3u128 << 109;
-        assert_eq!(
-            super::full_division(a, 2 * a, false),
-            (5 * 10u128.pow(33), 0, 34)
-        );
-        assert_eq!(
-            super::full_division(2 * a, a, false),
-            (2 * 10u128.pow(33), 0, 33)
-        );
+        assert_eq!(full_division(a, 2 * a, false), (5 * 10u128.pow(33), 0, 34));
+        assert_eq!(full_division(2 * a, a, false), (2 * 10u128.pow(33), 0, 33));
     }
 
     /// Check the defining identity and floor bound across all input

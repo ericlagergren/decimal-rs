@@ -211,6 +211,47 @@ fn normal_shortcuts() {
     }
 }
 
+/// Classification must precede coefficient equality and the zero shortcuts.
+/// Compare encodings because numeric equality ignores signed zeros and NaN payloads.
+#[test]
+fn division_dispatch_specials() {
+    use super::{Bid128, Dpd128};
+    let invalid = Status::INVALID_OPERATION;
+    for (a, b, want, flags) in [
+        ("-NaN17", "sNaN29", "NaN29", invalid),
+        ("-sNaN17", "sNaN29", "-NaN17", invalid),
+        ("-NaN17", "NaN29", "-NaN17", Status::EMPTY),
+        ("Infinity", "-NaN8", "-NaN8", Status::EMPTY),
+        ("-Infinity", "Infinity", "NaN", invalid),
+        ("Infinity", "-0", "-Infinity", Status::EMPTY),
+        ("1", "-0", "-Infinity", Status::DIVISION_BY_ZERO),
+        ("-0", "0", "NaN", invalid | Status::DIVISION_UNDEFINED),
+        ("0", "-Infinity", "-0e-6176", Status::CLAMPED),
+        ("-0e-6176", "1e1", "-0e-6176", Status::CLAMPED),
+        ("0e6111", "-1e-1", "-0e6111", Status::CLAMPED),
+        ("-0e-2", "-1e1", "0e-3", Status::EMPTY),
+    ] {
+        let check = |(z, s): (Bid128, Status)| {
+            assert_eq!(
+                (z.to_bits(), s),
+                (want.parse::<Bid128>().unwrap().to_bits(), flags),
+                "{a}/{b}"
+            );
+        };
+        let r = Rounding::Floor;
+        check(
+            a.parse::<Bid128>()
+                .unwrap()
+                .div_round(b.parse::<Bid128>().unwrap(), r),
+        );
+        let (v, s) = a
+            .parse::<Dpd128>()
+            .unwrap()
+            .div_round(b.parse::<Dpd128>().unwrap(), r);
+        check((Bid128::from_bits(v.to_bid_bits()), s));
+    }
+}
+
 /// Compare signs, preferred exponents and all status bits at both
 /// decimal shifts, at exact quotients and near the exponent limits.
 #[test]
@@ -265,6 +306,16 @@ fn divide128_rounding() {
                 ] {
                     let (z, flags) = f.round_quotient(a, b, r);
                     let want = (Bid128::encode(z).to_bits(), flags);
+                    for narrow in [false, true] {
+                        let (v, s) = f
+                            .division_dispatch(a, b, r, narrow, &crate::bounded::compact::POW10)
+                            .unwrap();
+                        assert_eq!(
+                            (Bid128::encode(v).to_bits(), s),
+                            want,
+                            "{a:?}/{b:?} {r:?} {narrow}"
+                        );
+                    }
                     let (v, s) = Bid128::encode(a).div_round(Bid128::encode(b), r);
                     assert_eq!((v.to_bits(), s), want, "{a:?} / {b:?} {r:?}");
                     let (v, s) = Dpd128::encode(a).div_round(Dpd128::encode(b), r);
@@ -297,7 +348,7 @@ fn exact_division_preferred_exponent() {
                 let a = Decoded::finite(true, x, e.min(f.etop()));
                 let b = Decoded::finite(false, y, a.exp - e - places);
                 let mode = Rounding::HalfEven;
-                let direct = f.divide128(a, b, mode);
+                let direct = f.divide128(a, b, mode, false, &crate::bounded::compact::POW10);
                 assert_eq!(direct.is_some(), (emin..=f.etop()).contains(&e));
                 if let Some((v, flags)) = direct {
                     assert_eq!(
@@ -321,7 +372,7 @@ fn exact_division_preferred_exponent() {
         // Existing trailing zeros at the preferred exponent must survive.
         let a = Decoded::finite(false, factor, -3);
         let b = Decoded::finite(true, 1, 2);
-        let got = f.divide128(a, b, Rounding::Up);
+        let got = f.divide128(a, b, Rounding::Up, false, &crate::bounded::compact::POW10);
         assert_eq!(
             got.map(|(v, s)| (v.neg, v.coeff, v.exp, s)),
             Some((true, factor, -5, Status::EMPTY))

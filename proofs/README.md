@@ -308,15 +308,37 @@ the same preferred-exponent and rounding comparison as the full divider.
 This includes shifts zero and 67. Kani checks the [digit count](../src/proofs.rs)
 against the [compact table](../src/bounded/compact.rs), whose entries
 are checked in reverse at compile time. The connection between those
-checks and the Verus input predicates is manual. The choice between
-equal operands, the full-width dividers and this path is outside the proof.
+checks and the Verus input predicates is manual.
+
+### Decoded decimal128 division
+
+The [dispatch harness](dispatch.rs) calls the production
+[dispatcher](../src/interchange/divide.rs) with either seed selector.
+For decimal128 it proves a result is always returned. For two finite
+nonzero words the result must satisfy the common rounding relation for
+a guarded quotient of the original operands, including sign, quantum
+and all status flags. The equal-coefficient shortcut has the Euclidean
+witness (1, 0, 0). Both other branches supply their own quotient,
+remainder and shift. The agreement theorem applies to the actual return
+value. The extra wide quotient used to check a shortcut exists only in
+the harness. A range deferral goes through the production guarded
+quotient and rounding operations.
+
+For decimal32, decimal64, decimal96 and decimal128 the dispatcher
+handles signaling before quiet NaNs, preserves the selected payload
+and sign, and checks infinities, division by zero, signed zero and
+clamping against explicit field and mask specifications. Only two
+finite nonzero operands in a smaller format can fall through. The
+remaining smaller-format arithmetic and decimal256's separate dispatcher
+are outside this theorem.
 
 **Proof boundary.** Verus models the U512 limb accessors, zero test and
 input digit count. Kani checks those operations against the actual Rust
 implementation. The agreement of the two checkers' representations is
 reviewed manually. The proofs do not cover general ruint arithmetic, the
-selection and input preparation of the shortcuts, other exact-return paths,
-Fixed256's separate full-width FMA, exceptional-value dispatch, or subsequent flag propagation.
+BID/DPD decoding and re-encoding around this dispatcher, other
+operations' shortcut selection and exceptional cases, Fixed256's separate
+full-width FMA, or subsequent flag propagation.
 
 [Transition tests](../src/interchange/tests.rs) exercise the real cuts and
 compare raw words and masks with the arbitrary-precision context for both

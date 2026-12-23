@@ -202,6 +202,46 @@ verus! {
         }
     }
 
+    pub(super) open spec fn path(f:Format,a:Decoded,b:Decoded,r:Rounding,
+                                   z:Option<(Decoded,Status)>,t:(u128,u128,usize)) -> bool {
+        let (q,rem,k) = t;
+        k <= 67 && 0 < q < limit() && rem < b.coeff &&
+        (rem > 0 ==> input(q as int)) &&
+        a.coeff as int*pow(10,k as nat) == q as int*b.coeff+rem &&
+        finished(f,a,b,t,r,z)
+    }
+
+    // Apply the same agreement theorem to a returned result, without
+    // calling the optimized divider a second time.
+    pub(super) proof fn agree(f:Format,a:Decoded,b:Decoded,parts:(u128,u128,usize),
+                              mode:Rounding,v:Value,z:Option<(Decoded,Status)>)
+        requires contract::format(f), f.p == 34, a.coeff > 0, b.coeff > 0,
+            term_math::operand(a), term_math::operand(b),
+            path(f,a,b,mode,z,parts),
+            quotient_math::quotient(a,b,v), term_math::guarded(v,34),
+        ensures ({
+            let e = a.exp-b.exp-parts.2;
+            contract::round_input(f,v) &&
+            z.is_some() == (if parts.1 == 0 { 1-f.emax <= v.e <= contract::top(f) }
+                            else { contract::bottom(f) <= e < contract::top(f) }) &&
+            (z.is_some() ==> contract::round_result(f,v,mode,z.unwrap()))
+        }),
+    {
+        let (q,r,k) = parts;
+        term_math::ready(f,v,34);
+        if r == 0 {
+            crate::preferred::agree(f,a,b,q,k,v,mode,z);
+        } else if z.is_some() {
+            fast_math::limits();
+            let e = (a.exp-b.exp-k) as i64;
+            let j = (a.exp-b.exp-v.e) as nat;
+            extra(a.coeff as int,b.coeff as int,k as nat,q as int,r as int,j);
+            let g = (j-k) as nat;
+            extend(a.coeff as int,b.coeff as int,k as nat,q as int,r as int,g);
+            fast_math::same_rounding(f,v,e,q,r,b.coeff,mode,z.unwrap(),g);
+        }
+    }
+
     // Shorter inputs can also use this result once the scaled divider
     // supplies the Euclidean identity and coefficient bounds.
     pub(super) fn compare(f:Format,a:Decoded,b:Decoded,parts:(u128,u128,usize),mode:Rounding)
@@ -221,22 +261,8 @@ verus! {
         }),
     {
         let v = Value::quotient(a,b,34);
-        let (q,r,k) = parts;
         let z = f.finish_division128(a,b,parts,mode);
-        proof {
-            term_math::ready(f,v,34);
-            if r == 0 {
-                crate::preferred::agree(f,a,b,q,k,v,mode,z);
-            } else if z.is_some() {
-                fast_math::limits();
-                let e = (a.exp-b.exp-k) as i64;
-                let j = (a.exp-b.exp-v.e) as nat;
-                extra(a.coeff as int,b.coeff as int,k as nat,q as int,r as int,j);
-                let g = (j-k) as nat;
-                extend(a.coeff as int,b.coeff as int,k as nat,q as int,r as int,g);
-                fast_math::same_rounding(f,v,e,q,r,b.coeff,mode,z.unwrap(),g);
-            }
-        }
+        proof { agree(f,a,b,parts,mode,v,z); }
         (v,z)
     }
 

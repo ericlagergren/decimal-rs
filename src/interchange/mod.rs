@@ -39,6 +39,7 @@ macro_rules! narrow {
 }
 
 mod coefficient;
+mod divide;
 mod encoding;
 mod fast;
 mod reciprocal;

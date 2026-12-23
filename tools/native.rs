@@ -168,6 +168,8 @@ fn division128() {
         "equal",
         "neighbors",
         "seed_edges",
+        "special",
+        "tiny",
         "mixed",
         "short",
     ] {
@@ -185,6 +187,25 @@ fn division128() {
                 "below" if x > y => std::mem::swap(&mut x, &mut y),
                 "above" if x < y => std::mem::swap(&mut x, &mut y),
                 "equal" => y = x,
+                "special" => {
+                    let (a, b) = match rng.next() % 6 {
+                        0 => ("-0e-6176", "1e1"),
+                        1 => ("NaN17", "-sNaN29"),
+                        2 => ("-1", "0"),
+                        3 => ("1", "-Infinity"),
+                        4 => ("-Infinity", "Infinity"),
+                        _ => ("-0", "0"),
+                    };
+                    x = a.parse().unwrap();
+                    y = b.parse().unwrap();
+                }
+                "tiny" => {
+                    // Force deferral below Etiny, including halfway cases.
+                    x = format!("{}e-6176", 1 + rng.next() % 9).parse().unwrap();
+                    y = if rng.next() & 1 == 0 { "2" } else { "11" }
+                        .parse()
+                        .unwrap();
+                }
                 "seed_edges" => {
                     // Cover both ends of the seed interval and the
                     // transitions across powers of two in the divisor.
