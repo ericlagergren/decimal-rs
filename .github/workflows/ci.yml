@@ -1,13 +1,35 @@
 name: Rust
-on: [push, pull_request]
+# Pull requests run a subset. Pushes to main and manual runs cover everything.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # On main, let the running commit finish. Only the newest waiting one runs next.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   CARGO_BUILD_WARNINGS: deny
   RUSTFLAGS: "-D warnings"
   RUSTDOCFLAGS: "-D warnings"
 jobs:
+  # The conformance job tests stable without features and with all of them, and
+  # tools/lint.sh compiles every combination.
+  test-msrv:
+    name: test (1.94.0, subset)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup default 1.94.0
+      - run: cargo test --locked
+      - run: cargo test --locked --features alloc
+      - run: cargo test --locked --all-features
   test:
+    if: github.event_name != 'pull_request'
     strategy:
       matrix:
         rust: ["1.94.0", stable]
@@ -39,11 +61,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-15
-            target: aarch64-apple-darwin
-          - runner: ubuntu-24.04
-            target: i686-unknown-linux-gnu
+        # Pull requests skip macOS. The checks job still cross-checks that target.
+        include: >-
+          ${{ fromJSON(github.event_name == 'pull_request'
+          && '[{"runner":"ubuntu-24.04","target":"i686-unknown-linux-gnu"}]'
+          || '[{"runner":"macos-15","target":"aarch64-apple-darwin"},
+          {"runner":"ubuntu-24.04","target":"i686-unknown-linux-gnu"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     env:

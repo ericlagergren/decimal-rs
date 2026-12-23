@@ -4,7 +4,8 @@ Decimal arithmetic for Rust, with checked fixed point, decimal floating point
 and optional arbitrary precision. Choose a type for storage and a rounding
 policy for calculations. The [API guide](SUPPORT.md) compares the formats.
 Rust 2024, minimum Rust 1.94. CI tests Rust 1.94.0 and the latest stable
-release. The default build uses only `core`.
+release. Pull requests run a subset, and `main` runs every feature
+combination. The default build uses only `core`.
 The crate forbids unsafe code.
 
 ## Choose a representation
