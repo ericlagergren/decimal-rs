@@ -621,14 +621,26 @@ fn diagnostic(x: Input, y: Input) -> Option<Output> {
     }
 }
 
+/// The generator truncates both irrational constants at 128 decimal
+/// places. All retained digits fit in eight limbs. The tail is nonzero.
+const fn irrational(m: Int) -> Value {
+    let [a, b, c, d, e, f, g, h, ..] = m.into_limbs();
+    Value {
+        neg: false,
+        m: Wide::from_limbs([a, b, c, d, e, f, g, h]),
+        e: -PLACES,
+        tail: true,
+    }
+}
+
 /// Circle constant at working precision.
-pub(crate) fn pi() -> Output {
-    result(false, PI, 0)
+pub(crate) const fn pi() -> Value {
+    irrational(PI)
 }
 
 /// Euler's number at working precision.
-pub(crate) fn e() -> Output {
-    result(false, E, 0)
+pub(crate) const fn e() -> Value {
+    irrational(E)
 }
 
 /// Natural exponential with explicit handling outside the series range.

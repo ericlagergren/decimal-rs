@@ -3,9 +3,8 @@
 use std::{hint::black_box, time::Instant};
 
 use decimal::{
-    Compact64, DecimalArithmetic, DecimalFused, DecimalRoots, DecimalTrig, DotNetDecimal, Fixed32,
-    Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Rounding, Scaled96, Scaled128, Scaled256, d32,
-    d64, d128,
+    Compact64, DecimalArithmetic, DecimalFused, DecimalRoots, DotNetDecimal, Fixed32, Fixed64,
+    Fixed96, Fixed128, Fixed256, Numeric, Rounding, Scaled96, Scaled128, Scaled256, d32, d64, d128,
 };
 
 fn measure<T: core::fmt::Debug>(name: &str, mut f: impl FnMut() -> T) {
@@ -366,6 +365,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     measure("d64 generic sqrt", || DecimalRoots::try_sqrt(&black_box(x)));
     measure("d64 sin", || black_box(x).try_sin());
+    measure("d64 inherent sin", || black_box(x).sin());
+    measure("d64 pi directed", || {
+        d64::pi_round(black_box(Rounding::Down))
+    });
     let a = "1.234567890123456789012345678901234".parse::<d128>()?;
     let b = "1.234567890123456789012345678901234e-10".parse::<d128>()?;
     let z = "123.45".parse::<d128>()?;

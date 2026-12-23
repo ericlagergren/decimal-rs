@@ -34,6 +34,7 @@ mod elementary;
 mod errors;
 mod fraction;
 mod fused;
+mod inherent;
 mod inspect;
 mod integer;
 mod interchange;

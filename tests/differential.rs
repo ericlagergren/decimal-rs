@@ -224,7 +224,7 @@ fn fixed() {
 #[test]
 #[ignore = "requires generated mpmath data for representable inputs"]
 fn fixed_trig() {
-    use decimal::{DecimalTrig, Dpd32, Dpd64, Dpd128, d32, d64, d128};
+    use decimal::{Dpd32, Dpd64, Dpd128, d32, d64, d128};
 
     let mut n = 0;
     for line in fs::read_to_string(env::var("FIXED_TRIG").unwrap())
@@ -272,8 +272,8 @@ fn fixed_trig() {
 #[ignore = "requires extended mpmath vectors"]
 fn extended_math() {
     use decimal::{
-        DecimalExp, DecimalHyperbolic, DecimalTrig, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32,
-        Fixed64, Fixed96, Fixed128, Fixed256, Scaled96, Scaled128, d32, d64, d128,
+        DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
+        Scaled96, Scaled128, d32, d64, d128,
     };
 
     let mut n = 0;
