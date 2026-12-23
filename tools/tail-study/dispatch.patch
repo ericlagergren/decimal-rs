@@ -58,7 +58,7 @@ index 2042930..d3395cc 100644
          j -= 1;
          let top = ((u[j + n] as u128) << 64) | u[j + n - 1] as u128;
 diff --git a/src/elementary/gaussian.rs b/src/elementary/gaussian.rs
-index 1bb2ad9..7810db1 100644
+index 1bb2ad9..1789609 100644
 --- a/src/elementary/gaussian.rs
 +++ b/src/elementary/gaussian.rs
 @@ -1,18 +1,14 @@
@@ -84,7 +84,7 @@ index 1bb2ad9..7810db1 100644
  
  /// Maclaurin series for erf(x)/x on |x| < 8. Split signs because the
  /// workspace is unsigned. The absolute sum is below exp(64), leaving
-@@ -36,30 +32,98 @@ const fn center(square: Int, root_pi: Int) -> Int {
+@@ -36,30 +32,99 @@ const fn center(square: Int, root_pi: Int) -> Int {
      div(pos.wrapping_sub(neg).wrapping_shl(1), root_pi)
  }
  
@@ -195,6 +195,7 @@ index 1bb2ad9..7810db1 100644
  
  /// Reduce to a positive argument, preserving signed zero and NaN payloads.
 -const fn gaussian(x: Input, complement: bool) -> Output {
++#[inline(always)]
 +const fn prepare(x: Input, complement: bool) -> ControlFlow<Output, (Int, Int)> {
      if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
 -        return quiet(x);
@@ -202,7 +203,7 @@ index 1bb2ad9..7810db1 100644
      }
      let direct_tail = complement && !x.neg;
      let limit = if complement {
-@@ -68,30 +132,29 @@ const fn gaussian(x: Input, complement: bool) -> Output {
+@@ -68,30 +133,34 @@ const fn gaussian(x: Input, complement: bool) -> Output {
          integer(x.neg, 1)
      };
      if matches!(x.kind, Kind::Infinite) {
@@ -229,6 +230,11 @@ index 1bb2ad9..7810db1 100644
      }
 -    const ROOT_PI: Int = isqrt(product(PI, ONE));
      let a = scaled(extend(x.coeff), x.exp);
++    // A saturated result needs neither a square nor a continued fraction.
++    const EIGHTEEN: Int = product(ONE, word(18));
++    if !direct_tail && adj == 1 && !lt(a, EIGHTEEN) {
++        return Break(limit);
++    }
      let z = mul(a, a);
      if lt(a, ONE.wrapping_shl(3)) {
          let factor = center(z, ROOT_PI);
@@ -239,7 +245,7 @@ index 1bb2ad9..7810db1 100644
                  false,
                  if x.neg {
                      ONE.wrapping_add(y)
-@@ -99,18 +162,25 @@ const fn gaussian(x: Input, complement: bool) -> Output {
+@@ -99,18 +168,22 @@ const fn gaussian(x: Input, complement: bool) -> Output {
                      ONE.wrapping_sub(y)
                  },
                  0,
@@ -250,11 +256,10 @@ index 1bb2ad9..7810db1 100644
          // exact operand before multiplying by the regular factor.
          let mantissa = scaled(extend(x.coeff), x.exp - adj);
 -        return result(x.neg, mul(mantissa, factor), adj);
-+        return Break(result(x.neg, mul(mantissa, factor), adj));
-     }
-     if !direct_tail && !lt(a, product(ONE, word(18))) {
+-    }
+-    if !direct_tail && !lt(a, product(ONE, word(18))) {
 -        return limit;
-+        return Break(limit);
++        return Break(result(x.neg, mul(mantissa, factor), adj));
      }
 -    let (m, e) = tail(a, z, ROOT_PI);
 -    if direct_tail {
@@ -270,7 +275,7 @@ index 1bb2ad9..7810db1 100644
          return result(false, m, e);
      }
      let y = if -e > 128 {
-@@ -121,6 +191,6 @@ const fn gaussian(x: Input, complement: bool) -> Output {
+@@ -121,6 +194,6 @@ const fn gaussian(x: Input, complement: bool) -> Output {
      if complement {
          result(false, ONE.wrapping_add(ONE).wrapping_sub(y), 0)
      } else {
