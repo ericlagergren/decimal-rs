@@ -16,6 +16,7 @@
 //! Enable `postgres-types` to use decimals as NUMERIC parameters and columns.
 //! The `arbitrary` and `proptest` features generate difficult inputs for all
 //! numeric types.
+//! Enable `rand` for uniform random numbers.
 //! The `bytemuck`, `ctutils` and `zeroize` features implement the traits of
 //! those packages for the fixed-width types.
 //!

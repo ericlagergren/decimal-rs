@@ -95,6 +95,9 @@ bytemuck = [
 # Select and compare without branching on the operands.
 ctutils = ["dep:ctutils"]
 
+# Sample unit intervals and fixed-point ranges.
+rand = ["dep:rand"]
+
 # Clear fixed-width values.
 zeroize = [
 	"dep:zeroize",
@@ -129,6 +132,7 @@ proptest = { version = "1.5", optional = true, default-features = false, feature
 	"alloc",
 	"no_std",
 ] }
+rand = { version = "0.10", optional = true, default-features = false }
 ruint = { version = "1.21.1", default-features = false }
 serde = { version = "1.0.230", optional = true, default-features = false }
 zeroize = { version = "1.8", optional = true, default-features = false }
@@ -274,6 +278,10 @@ required-features = ["num-traits"]
 [[test]]
 name = "postgres_types"
 required-features = ["postgres-types"]
+
+[[test]]
+name = "rand"
+required-features = ["rand"]
 
 [[test]]
 name = "serialization"

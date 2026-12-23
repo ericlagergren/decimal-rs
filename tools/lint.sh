@@ -33,7 +33,7 @@ for features in "" alloc std serde alloc,serde std,serde; do
 done
 
 # Each integration also has to build without the others.
-for feature in arbitrary bytemuck ctutils postgres-types proptest zeroize; do
+for feature in arbitrary bytemuck ctutils postgres-types proptest rand zeroize; do
   lint -p decimal --all-targets --no-default-features --features "$feature"
 done
 

@@ -11,6 +11,8 @@ mod num_traits;
 mod postgres_types;
 #[cfg(feature = "proptest")]
 mod proptest;
+#[cfg(feature = "rand")]
+mod rand;
 #[cfg(any(feature = "arbitrary", feature = "proptest"))]
 mod sample;
 #[cfg(feature = "zeroize")]
