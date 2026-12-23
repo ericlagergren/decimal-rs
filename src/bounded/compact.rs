@@ -15,6 +15,21 @@ pub(crate) const POW10: [u128; 39] = {
     p
 };
 
+/// Check the decimal powers used by the digit and division proofs
+/// in reverse, independently of the multiplication loop.
+#[cfg(any(test, kani))]
+const _: () = {
+    let mut powers: &[u128] = &POW10;
+    while let [rest @ .., x] = powers {
+        if let [.., prev] = rest {
+            assert!(*x / 10 == *prev && x.is_multiple_of(10));
+        } else {
+            assert!(*x == 1);
+        }
+        powers = rest;
+    }
+};
+
 /// Count decimal digits, treating zero as a single digit.
 #[inline]
 #[expect(

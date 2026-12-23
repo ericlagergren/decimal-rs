@@ -119,7 +119,7 @@ verus! {
     }
 
     pub(super) proof fn digits(m:int,b:int,q:int,r:int)
-        requires input(b), low()*b <= m < limit()*b, 0 <= r < 2*b, r == m-q*b,
+        requires b > 0, low()*b <= m < limit()*b, 0 <= r < 2*b, r == m-q*b,
         ensures if r >= b { input(q+1) } else { input(q) },
     {
         let y = if r >= b { q+1 } else { q };

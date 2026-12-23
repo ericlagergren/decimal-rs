@@ -101,28 +101,17 @@ fn narrow_division(a: u128, b: u128) -> (u128, u128, usize) {
     if r >= b { (q + 1, r - b, k) } else { (q, r, k) }
 }
 
-/// For digit counts A and B, start with k = 33+B-A. The dividend has
-/// 33+B digits and needs at most one further decimal shift. Splitting
-/// k at 34 keeps both factors in u128 and the dividend below 10^68.
+/// Supply the digit intervals and decimal powers checked separately
+/// by the compact digit proof and the compile-time table check.
 #[inline]
-fn scaled_division(a: u128, b: u128) -> (u128, u128, usize) {
-    let mut k = (33 + b.ilog10() - a.ilog10()) as usize;
-    let mut m = widening_mul(
-        a * power(k.saturating_sub(34)).divisor,
-        power(k.min(34)).divisor,
-    );
-    if m < widening_mul(b, 10u128.pow(33)) {
-        m *= U256::from(10);
-        k += 1;
-    }
-    let (q, rem) = if m.bit_len() <= 128 {
-        let v = m.wrapping_to::<u128>();
-        (v / b, v % b)
-    } else {
-        let (q, rem) = m.div_rem(U256::from(b));
-        (q.wrapping_to::<u128>(), rem.wrapping_to::<u128>())
-    };
-    (q, rem, k)
+const fn scaled_division(a: u128, b: u128) -> (u128, u128, usize) {
+    super::reciprocal::scaled_division(
+        a,
+        b,
+        compact_digits(a),
+        compact_digits(b),
+        &crate::bounded::compact::POW10,
+    )
 }
 
 impl Format {
@@ -396,6 +385,37 @@ mod tests {
     use ruint::aliases::U256;
 
     use super::{product_cut, split, split_wide};
+
+    /// Compare every pair of digit lengths against independent U256
+    /// division. The endpoint pairs include shifts zero and 67.
+    #[test]
+    fn shorter_division() {
+        let low = U256::from(10u128.pow(33));
+        let ten = U256::from(10);
+        let mut shifts = 0u128;
+        for da in 1..=34 {
+            for db in 1..=34 {
+                let x = 10u128.pow(da - 1);
+                let y = 10u128.pow(db - 1);
+                for a in [x, x + 1, 7 * x - 1, 10 * x - 1] {
+                    for b in [y, y + 1, 3 * y, 10 * y - 1] {
+                        let (q, r, k) = super::scaled_division(a, b);
+                        let mut m = U256::from(a);
+                        let d = U256::from(b);
+                        let mut places = 0;
+                        while m < low * d {
+                            m *= ten;
+                            places += 1;
+                        }
+                        assert_eq!(k, places, "{a}/{b}");
+                        assert_eq!((U256::from(q), U256::from(r)), m.div_rem(d), "{a}/{b}");
+                        shifts |= 1u128 << k;
+                    }
+                }
+            }
+        }
+        assert_eq!(shifts, (1u128 << 68) - 1);
+    }
 
     /// Check all 34-digit boundary pairs and a deterministic spread
     /// of interior pairs against exact four-limb division. Include both

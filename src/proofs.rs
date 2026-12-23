@@ -163,6 +163,9 @@ fn compact_digits() {
     let x: u128 = kani::any();
     let digits = crate::bounded::compact::compact_digits(x);
     assert!((1..=39).contains(&digits));
+    if x > 0 && x < 10u128.pow(34) {
+        assert!((1..=34).contains(&digits));
+    }
     // These are the defining inequalities for the base-ten digit count.
     assert!(digits == 1 || x >= crate::bounded::compact::POW10[digits - 1]);
     assert!(digits == 39 || x < crate::bounded::compact::POW10[digits]);

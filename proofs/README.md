@@ -24,6 +24,7 @@ mathematical models.
 | Verus | [Value cuts](../src/bounded/cut.rs) | Check adjusted exponent, exact zero, the significand extraction given the derived precision bound, and checked narrowing of the quotient. |
 | Verus | [Format::round](../src/interchange/rounding.rs) | For decimal32, decimal64 and decimal128 in both encodings, checks the selected quantum, carry, signed zero, clamping, directed overflow and complete status mask under the cut contract below. |
 | Verus | [Full decimal128 division](newton.rs) | Given two 34-digit coefficients, the wide-seed Newton step and single correction yield the exact scaled quotient, remainder and decimal shift. |
+| Verus | [Shorter decimal128 division](short_division.rs) | For any two nonzero coefficients up to 34 digits, given their digit counts and decimal powers, the production kernel produces a 34-digit quotient, proper remainder and shift from 0 through 67. |
 | Verus | [Preferred exponents](preferred.rs) | The decimal128 exact shortcut removes only zeros introduced by scaling. Its exponent, coefficient, sign and flags agree with the wide rounding rule on success. |
 | Verus | [Reciprocal division](../src/interchange/reciprocal.rs) | Exact 128 × 128 product and four-limb layout. Both word sizes recover the Euclidean quotient and remainder with one correction given the table and dividend bounds. |
 | Rust const evaluation (unit tests) | [Reciprocal table](../src/interchange/reciprocal.rs) | Each of the 34 wide and 18 narrow multipliers satisfies its defining inequalities. |
@@ -277,11 +278,25 @@ An exact shortcut returns directly from Emin through Etop inclusive.
 An inexact shortcut uses Etiny through Etop exclusive. Outside those
 ranges the proof checks deferral to the wide path.
 
-The comparison also applies to a supplied quotient, remainder and shift
-through 67 places satisfying the Euclidean identity and the coefficient
-bounds in `compare`. The Newton proof discharges those requirements for
-two 34-digit inputs. The separate shorter-coefficient divider and the
-choice of divider remain outside this proof.
+### Division with shorter coefficients
+
+The [shorter divider](../src/interchange/reciprocal.rs) uses a single
+u128 division when the divisor has up to four digits. Even if normalization
+requires another place, the dividend stays below 10^38. For longer
+divisors, padding each operand to 34 digits allows reuse of the verified
+wide-seed Newton step. For digit counts A and B and Newton shift s, the
+original shift is k = s + B − A. The [cancellation proof](short_division.rs)
+shows that the normalized remainder is exactly divisible by 10^(34−B).
+Dividing by that factor restores the remainder for the original divisor.
+
+Both paths prove the Euclidean identity, the 34-digit interval for the
+quotient and the shift bounds. The harness passes the returned triple to
+the same preferred-exponent and rounding comparison as the full divider.
+This includes shifts zero and 67. Kani checks the [digit count](../src/proofs.rs)
+against the [compact table](../src/bounded/compact.rs), whose entries
+are checked in reverse at compile time. The connection between those
+checks and the Verus input predicates is manual. The choice between
+equal operands, the full-width dividers and this path is outside the proof.
 
 **Proof boundary.** Verus models the U512 limb accessors, zero test and
 input digit count. Kani checks those operations against the actual Rust
