@@ -1,8 +1,7 @@
 //! Compare direct roots at the destination quantum with the wide backend.
 
 use decimal::{
-    ConversionError, DecimalConvert, DecimalFixed, DecimalRoots, Fixed32, Fixed64, Fixed96,
-    Fixed128, Fixed256, Rounding,
+    ConversionError, DecimalConvert, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Rounding,
 };
 
 #[test]
@@ -61,5 +60,92 @@ fn compact_roots() -> Result<(), ConversionError> {
     );
     assert_eq!(Fixed64::<2>::from_raw(12345).try_sqrt()?.raw(), 1111);
     assert_eq!(Fixed96::<2>::from_raw(12345)?.try_sqrt()?.raw(), 1111);
+    Ok(())
+}
+
+#[test]
+fn constants() {
+    macro_rules! ieee {
+        ($($t:ty),*) => {$({
+            const TWO: $t = <$t>::ONE.const_mul_add_mul(<$t>::ONE, <$t>::ONE, <$t>::ONE);
+            const ROOT: $t = TWO.sqrt();
+            const LOWER: ($t, decimal::Status) = TWO.sqrt_round(Rounding::Floor);
+            const CHECKED: Result<$t, ConversionError> = TWO.try_sqrt();
+            assert_eq!(CHECKED, Ok(ROOT));
+            assert!(LOWER.0 <= ROOT);
+            assert_eq!(LOWER.1, decimal::Status::INEXACT | decimal::Status::ROUNDED);
+            assert_eq!(Ok(ROOT), "1.4142135623730950488016887242096980785696718753769480731766797379907324784621".parse::<$t>());
+        })*};
+    }
+    ieee!(
+        decimal::d32,
+        decimal::d64,
+        decimal::d96,
+        decimal::d128,
+        decimal::d256,
+        decimal::Dpd32,
+        decimal::Dpd64,
+        decimal::Dpd96,
+        decimal::Dpd128,
+        decimal::Dpd256
+    );
+    macro_rules! fixed {
+        ($($t:ty),*) => {$({
+            const ROOT: Result<$t, ConversionError> = <$t>::MAX.try_sqrt();
+            const FLOOR: Result<$t, ConversionError> = <$t>::MAX.try_sqrt_round(Rounding::Floor);
+            assert!(ROOT.is_ok());
+            assert_eq!(ROOT, decimal::DecimalRoots::try_sqrt(&<$t>::MAX));
+            assert_eq!(FLOOR, decimal::DecimalFixed::try_sqrt_round(&<$t>::MAX,Rounding::Floor));
+        })*};
+    }
+    fixed!(Fixed32<2>,Fixed64<2>,Fixed96<3>,Fixed128<8>,Fixed256<76>,decimal::Numeric<76,64>,
+           decimal::Scaled96,decimal::Scaled128,decimal::Scaled256,decimal::Compact64,decimal::DotNetDecimal);
+    const NEG: Result<Fixed64<2>, ConversionError> = Fixed64::from_raw(-1).try_sqrt();
+    assert_eq!(NEG, Err(ConversionError::NonFinite));
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn full_width_integer_oracle() -> Result<(), ConversionError> {
+    use decimal::BigUint;
+    let mut seed = 21u64;
+    for _ in 0..256 {
+        let mut words = [0; 4];
+        for w in &mut words {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            *w = seed;
+        }
+        words[3] >>= 1;
+        let n = words
+            .iter()
+            .rev()
+            .fold(BigUint::default(), |v, w| (v << 64usize) + *w);
+        macro_rules! check {
+            ($s:literal) => {{
+                let x = Fixed256::<$s>::from_raw(words);
+                let m = &n * BigUint::from(10u8).pow($s);
+                let q = m.sqrt();
+                let rem = &m - &q * &q;
+                for (mode, up) in [
+                    (Rounding::Floor, false),
+                    (Rounding::Ceiling, rem != BigUint::default()),
+                    (Rounding::HalfEven, rem > q),
+                ] {
+                    let raw = x.try_sqrt_round(mode)?.raw();
+                    let actual = raw
+                        .iter()
+                        .rev()
+                        .fold(BigUint::default(), |v, w| (v << 64usize) + *w);
+                    assert_eq!(actual, &q + u8::from(up));
+                }
+            }};
+        }
+        check!(0);
+        check!(1);
+        check!(37);
+        check!(76);
+    }
     Ok(())
 }

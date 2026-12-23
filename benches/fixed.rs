@@ -360,7 +360,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         black_box(m).add_round(black_box(m), Rounding::Down)
     });
     measure("d64 sqrt", || black_box(x).sqrt());
-    measure("d64 generic sqrt", || black_box(x).try_sqrt());
+    measure("d64 generic sqrt", || DecimalRoots::try_sqrt(&black_box(x)));
     measure("d64 sin", || black_box(x).try_sin());
     let a = "1.234567890123456789012345678901234".parse::<d128>()?;
     let b = "1.234567890123456789012345678901234e-10".parse::<d128>()?;
@@ -510,6 +510,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("Fixed256 mul", || black_box(a).try_mul(&black_box(b)));
     measure("Fixed256 div", || black_box(a).try_div(&black_box(b)));
     measure("Fixed256 sqrt", || black_box(a).try_sqrt());
+    measure("Fixed256 sqrt ceil", || {
+        black_box(a).try_sqrt_round(Rounding::Ceiling)
+    });
     measure("Fixed256 fma", || {
         black_box(a).try_mul_add(&black_box(b), &black_box(a))
     });

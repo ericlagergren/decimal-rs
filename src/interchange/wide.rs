@@ -527,14 +527,14 @@ impl Format256 {
         self.round(Value::new(a.neg, m, e), r)
     }
     /// Integer square root with an explicit guard digit and remainder.
-    pub(super) fn sqrt(self, x: Fields, r: Rounding) -> (Fields, Status) {
+    pub(super) const fn sqrt(self, x: Fields, r: Rounding) -> (Fields, Status) {
         if let Some(z) = nan(&[x]) {
             return z;
         }
-        if x.neg && (x.kind == Kind::Infinite || !x.coeff.is_zero()) {
+        if x.neg && (matches!(x.kind, Kind::Infinite) || x.coeff.bit_len() != 0) {
             return INVALID;
         }
-        if x.kind == Kind::Infinite {
+        if matches!(x.kind, Kind::Infinite) {
             return (x, Status::EMPTY);
         }
         self.round(x.wide().sqrt(70), r)

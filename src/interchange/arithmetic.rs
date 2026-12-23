@@ -415,14 +415,14 @@ impl Format {
     /// smaller formats the scaled radicand fits in 128 bits. For an
     /// integer root q, the midpoint is q² + q + 1/4, so no tie occurs.
     #[inline(always)]
-    pub(super) fn sqrt(self, x: Word, r: Rounding) -> (Word, Status) {
-        if x.kind >= Kind::Quiet {
+    pub(super) const fn sqrt(self, x: Word, r: Rounding) -> (Word, Status) {
+        if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
             return (
                 Word {
                     kind: Kind::Quiet,
                     ..x
                 },
-                if x.kind == Kind::Signaling {
+                if matches!(x.kind, Kind::Signaling) {
                     Status::INVALID_OPERATION
                 } else {
                     Status::EMPTY
@@ -430,13 +430,13 @@ impl Format {
             );
         }
         let e = x.exp.div_euclid(2);
-        if x.kind == Kind::Finite && x.coeff == 0 {
+        if matches!(x.kind, Kind::Finite) && x.coeff == 0 {
             return (Word::finite(x.neg, 0, e), Status::EMPTY);
         }
         if x.neg {
             return INVALID;
         }
-        if x.kind == Kind::Infinite {
+        if matches!(x.kind, Kind::Infinite) {
             return (x, Status::EMPTY);
         }
         let m = x.coeff * if x.exp % 2 != 0 { 10 } else { 1 };
@@ -459,17 +459,17 @@ impl Format {
         // At the top of the decade the radicand is at most
         // 10^(2p) - 10^p, just below the final midpoint squared.
         // Only directed rounding can carry into the next decade.
-        let mut exp = e - i64::from(shift);
-        let flags = Status::ROUNDED | Status::INEXACT;
-        if r == Rounding::HalfEven {
-            return (Word::finite(false, q + u128::from(rem > q), exp), flags);
+        let mut exp = e - shift as i64;
+        let flags = Status(Status::ROUNDED.0 | Status::INEXACT.0);
+        if matches!(r, Rounding::HalfEven) {
+            return (Word::finite(false, q + (rem > q) as u128, exp), flags);
         }
         let half = if rem > q {
             Ordering::Greater
         } else {
             Ordering::Less
         };
-        let mut z = q + u128::from(r.increment(false, (q % 10) as u8, half));
+        let mut z = q + r.increment(false, (q % 10) as u8, half) as u128;
         if z == 10u128.pow(self.p as u32) {
             z /= 10;
             exp += 1;
