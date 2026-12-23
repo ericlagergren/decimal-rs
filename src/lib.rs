@@ -130,7 +130,10 @@ pub use number::{
     DecimalRoots, DecimalTrig,
 };
 pub use polynomial::DecimalPolynomial;
-pub use reduction::{DecimalMean, DecimalNorm, DecimalQuadrature, DecimalWeightedMean, Quadrature};
+pub use reduction::{
+    DecimalInterpolate, DecimalMean, DecimalNorm, DecimalQuadrature, DecimalWeightedMean,
+    LinearTable, Quadrature,
+};
 pub use roots::{DecimalPolynomialRoot, RootBracket, RootStop};
 #[cfg(feature = "alloc")]
 pub use series::{Factors, Term};
@@ -148,13 +151,13 @@ pub mod prelude {
         Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DecimalArithmetic,
         DecimalClassify, DecimalConvert, DecimalDecompose, DecimalDivRem, DecimalEncoding,
         DecimalExp, DecimalExpRound, DecimalFixed, DecimalFloat, DecimalFraction, DecimalFused,
-        DecimalHyperbolic, DecimalHyperbolicRound, DecimalInspect, DecimalInterchange, DecimalMath,
-        DecimalMean, DecimalNorm, DecimalOperand, DecimalPolynomial, DecimalPolynomialRoot,
-        DecimalQuadrature, DecimalRoots, DecimalRound, DecimalSpacing, DecimalTrig,
-        DecimalTrigRound, DecimalWeightedMean, Digits, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128,
-        Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Interval,
-        IntervalEndpoint, Numeric, Rounding, Scaled96, Scaled128, Scaled256, Status, Ulps, d32,
-        d64, d96, d128, d256,
+        DecimalHyperbolic, DecimalHyperbolicRound, DecimalInspect, DecimalInterchange,
+        DecimalInterpolate, DecimalMath, DecimalMean, DecimalNorm, DecimalOperand,
+        DecimalPolynomial, DecimalPolynomialRoot, DecimalQuadrature, DecimalRoots, DecimalRound,
+        DecimalSpacing, DecimalTrig, DecimalTrigRound, DecimalWeightedMean, Digits, DotNetDecimal,
+        Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
+        InterchangeContext, Interval, IntervalEndpoint, Numeric, Rounding, Scaled96, Scaled128,
+        Scaled256, Status, Ulps, d32, d64, d96, d128, d256,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};

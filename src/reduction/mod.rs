@@ -173,3 +173,6 @@ pub use norms::DecimalNorm;
 
 mod quadrature;
 pub use quadrature::{DecimalQuadrature, Quadrature};
+
+mod interpolate;
+pub use interpolate::{DecimalInterpolate, LinearTable};

@@ -1,7 +1,7 @@
 //! Small, dependency-free timings for reusable mathematical operations.
 use std::{hint::black_box, time::Instant};
 
-use decimal::{DecimalPolynomial, DecimalPolynomialRoot, Quadrature, d64};
+use decimal::{DecimalPolynomial, DecimalPolynomialRoot, LinearTable, Quadrature, d64};
 
 fn run<T>(name: &str, mut f: impl FnMut() -> T) {
     let mut samples = [0u128; 9];
@@ -42,5 +42,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     run("d64 Simpson, 9 samples", || {
         d64::integrate(black_box(&coefficients), x, Quadrature::Simpson)
     });
+    let knots = [(d64::ZERO, d64::ONE), (two, x), (x, two)];
+    let table = LinearTable::new(&knots)?;
+    run("d64 table interpolation", || table.at(black_box(&d64::ONE)));
     Ok(())
 }

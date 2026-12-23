@@ -143,7 +143,7 @@ macro_rules! bounded {
     ($t:ident $(<$($s:ident),+>)?, $kind:ident) => {
         impl$(<$(const $s:i16),+>)? $t$(<$($s),+>)? {
             /// Inputs were checked for length and finiteness before this pass.
-            const fn weighted_sum(xs:&[Self],weights:&[Self],what:Sum,low:i64,mode:Rounding)->Value{
+            const fn weighted_sum<const ALTERNATE: bool>(xs:&[Self],weights:&[Self],what:Sum,low:i64,mode:Rounding)->Value{
                 let mut bins=Bins::new(low);
                 let mut signs=0;
                 loop {
@@ -151,7 +151,10 @@ macro_rules! bounded {
                     while let ([x,xt @ ..],[w,wt @ ..])=(a,b) {
                         a=xt;
                         b=wt;
-                        let (Some(x),Some(w))=(x.finite_value(),w.finite_value()) else {continue};
+                        let (Some(x),Some(mut w))=(x.finite_value(),w.finite_value()) else {continue};
+                        // Apply the alternating sign after decoding so even
+                        // the most negative signed coefficient can be subtracted.
+                        if ALTERNATE && (weights.len()-b.len())%2==0 { w.neg = !w.neg; }
                         if w.exact_zero(){continue;}
                         let term=match what {
                             Sum::Weight=>w,
@@ -168,8 +171,8 @@ macro_rules! bounded {
             }
 
             /// Compare the exact quotient magnitude with a candidate.
-            const fn compare_weighted(xs:&[Self],weights:&[Self],q:Value,n:Value,base:i64)->Ordering{
-                let r=Self::weighted_sum(xs,weights,Sum::Residual(q),base,Rounding::Down);
+            const fn compare_weighted<const ALTERNATE: bool>(xs:&[Self],weights:&[Self],q:Value,n:Value,base:i64)->Ordering{
+                let r=Self::weighted_sum::<ALTERNATE>(xs,weights,Sum::Residual(q),base,Rounding::Down);
                 if r.exact_zero(){Ordering::Equal}
                 else if r.neg==n.neg {Ordering::Greater} else {Ordering::Less}
             }
@@ -198,6 +201,13 @@ macro_rules! bounded {
             ///
             /// Rejects empty or mismatched samples, nonfinite inputs, zero total weight and fixed-point overflow.
             pub const fn weighted_mean_round(xs:&[Self],weights:&[Self],mode:Rounding)->Rounded<Self>{
+                Self::signed_mean::<false>(xs, weights, mode)
+            }
+
+            /// Interpolation subtracts every other term in both sums.
+            pub(super) const fn signed_mean<const ALTERNATE: bool>(
+                xs: &[Self], weights: &[Self], mode: Rounding,
+            ) -> Rounded<Self> {
                 if xs.is_empty() || xs.len()!=weights.len(){return Err(ConversionError::Invalid);}
                 let (mut a,mut b)=(xs,weights);
                 let (mut dot,mut low)=(i64::MAX,i64::MAX);
@@ -210,9 +220,9 @@ macro_rules! bounded {
                     if x.e+w.e<dot {dot=x.e+w.e;}
                 }
                 if low==i64::MAX {return Err(ConversionError::DivisionByZero);}
-                let d=Self::weighted_sum(xs,weights,Sum::Weight,low,mode);
+                let d=Self::weighted_sum::<ALTERNATE>(xs,weights,Sum::Weight,low,mode);
                 if d.exact_zero(){return Err(ConversionError::DivisionByZero);}
-                let n=Self::weighted_sum(xs,weights,Sum::Dot,dot,mode);
+                let n=Self::weighted_sum::<ALTERNATE>(xs,weights,Sum::Dot,dot,mode);
                 if n.exact_zero(){
                     return Self::finish_reduction(Value::new(n.neg^d.neg,Wide::ZERO,dot-low),mode);
                 }
@@ -220,9 +230,9 @@ macro_rules! bounded {
                 if n.tail || d.tail {
                     let next=Value { m:q.m.wrapping_add(Wide::ONE),..q };
                     let low_bound=if dot<low+q.e {dot}else{low+q.e};
-                    match Self::compare_weighted(xs,weights,next,n,low_bound){
+                    match Self::compare_weighted::<ALTERNATE>(xs,weights,next,n,low_bound){
                         Ordering::Less=>{
-                            q.tail=!matches!(Self::compare_weighted(xs,weights,q,n,low_bound),Ordering::Equal);
+                            q.tail=!matches!(Self::compare_weighted::<ALTERNATE>(xs,weights,q,n,low_bound),Ordering::Equal);
                         }
                         side=>{q=next; q.tail=matches!(side,Ordering::Greater);}
                     }
