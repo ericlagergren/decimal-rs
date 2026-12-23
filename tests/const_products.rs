@@ -2,8 +2,8 @@
 use core::cmp::Ordering;
 
 use decimal::{
-    Bid32, Bid64, Bid128, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64,
-    Fixed96, Fixed128, Fixed256, Rounding, Scaled96, Scaled128, Scaled256, Status,
+    Bid32, Bid64, Bid128, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32,
+    Fixed64, Fixed96, Fixed128, Fixed256, Rounding, Scaled96, Scaled128, Scaled256, Status,
 };
 
 macro_rules! words {
@@ -57,6 +57,7 @@ fn fixed() -> Result<(), ConversionError> {
     fixed!(Fixed128<0>);
     fixed!(Fixed256<0>);
     fixed!(Scaled96);
+    fixed!(Compact64);
     fixed!(Scaled128);
     fixed!(Scaled256);
     fixed!(DotNetDecimal);

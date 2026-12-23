@@ -3,8 +3,8 @@
 use core::cmp::Ordering;
 
 use crate::{
-    Bid32, Bid64, Bid128, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64,
-    Fixed96, Fixed128, Fixed256, Rounding, Scaled96, Scaled128, Scaled256,
+    Bid32, Bid64, Bid128, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32,
+    Fixed64, Fixed96, Fixed128, Fixed256, Rounding, Scaled96, Scaled128, Scaled256,
     bounded::{Value, greater, product_256},
     interchange::Decoded,
 };
@@ -194,6 +194,7 @@ fixed!(Fixed96<S>, compact);
 fixed!(Fixed128<S>, compact);
 fixed!(Fixed256<S>, wide);
 fixed!(Scaled96, compact);
+fixed!(Compact64, compact);
 fixed!(Scaled128, compact);
 fixed!(Scaled256, wide);
 fixed!(DotNetDecimal, compact);

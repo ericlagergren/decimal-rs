@@ -4,8 +4,8 @@
 use alloc::borrow::Cow;
 
 use crate::{
-    Bid32, Bid64, Bid128, ConversionError, DecimalClassify, DecimalRound, DotNetDecimal, Dpd32,
-    Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Kind, Rounding, Scaled96,
+    Bid32, Bid64, Bid128, Compact64, ConversionError, DecimalClassify, DecimalRound, DotNetDecimal,
+    Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Kind, Rounding, Scaled96,
     Scaled128, Scaled256,
     bounded::Value,
     elementary::{self, Output},
@@ -829,5 +829,6 @@ fixed!(Fixed256<S>, Self::checked_neg, Rounding::HalfEven);
 fixed!(Fixed128<S>, Self::checked_neg, Rounding::HalfEven);
 fixed!(Scaled96, Self::checked_neg, Rounding::HalfEven);
 fixed!(Scaled128, Self::checked_neg, Rounding::HalfEven);
+fixed!(Compact64, Self::checked_neg, Rounding::HalfEven);
 fixed!(Scaled256, Self::checked_neg, Rounding::HalfEven);
 fixed!(DotNetDecimal, |v: Self| Ok(-v));

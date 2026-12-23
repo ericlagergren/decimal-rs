@@ -3,7 +3,8 @@
 //! length prefix or NULL marker is part of this payload.
 
 use super::{
-    DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Scaled96, Scaled128, Scaled256,
+    Compact64, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Scaled96, Scaled128,
+    Scaled256,
 };
 use crate::{
     ConversionError,
@@ -156,5 +157,6 @@ codec!(Fixed128<S>, wide);
 codec!(Fixed256<S>);
 codec!(Scaled96, wide);
 codec!(Scaled128, wide);
+codec!(Compact64, wide);
 codec!(Scaled256);
 codec!(DotNetDecimal, wide);

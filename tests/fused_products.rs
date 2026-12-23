@@ -2,9 +2,9 @@
 use core::{cmp::Ordering, fmt::Debug, str::FromStr};
 
 use decimal::{
-    Bid32, Bid64, Bid128, ConversionError, DecimalFused, DecimalMath, DotNetDecimal, Dpd32, Dpd64,
-    Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Rounding, Scaled96,
-    Scaled128, Scaled256, Status,
+    Bid32, Bid64, Bid128, Compact64, ConversionError, DecimalFused, DecimalMath, DotNetDecimal,
+    Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext,
+    Rounding, Scaled96, Scaled128, Scaled256, Status,
 };
 
 type Result = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -34,6 +34,7 @@ fn shared_api() -> Result {
     parity::<Fixed256<2>>()?;
     parity::<DotNetDecimal>()?;
     parity::<Scaled96>()?;
+    parity::<Compact64>()?;
     parity::<Scaled128>()?;
     parity::<Scaled256>()?;
     #[cfg(feature = "alloc")]

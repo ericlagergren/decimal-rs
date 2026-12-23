@@ -3,6 +3,7 @@
 //! so that the compact alignment limit never applies to 154-digit products.
 
 mod accumulate;
+pub(crate) mod compact;
 mod cut;
 mod division;
 mod limbs;

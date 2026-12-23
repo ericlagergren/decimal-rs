@@ -4,11 +4,11 @@ import Std
    particular division algorithm or the representation of a limb. -/
 namespace Decimal.FixedWidths
 
--- A 29-, 39- or 77-digit candidate can exceed the signed limit. Removing
+-- A 17-, 29-, 39- or 77-digit candidate can exceed the signed limit. Removing
 -- one more place directly from the original fraction suffices even
 -- if the rounding mode increments. This does not assert exactness.
 theorem retry (m d digits bits : Nat) (h : m < 10^digits * d)
-    (width : (digits = 29 ∧ bits = 96) ∨ (digits = 39 ∧ bits = 128) ∨ (digits = 77 ∧ bits = 256)) :
+    (width : (digits = 17 ∧ bits = 56) ∨ (digits = 29 ∧ bits = 96) ∨ (digits = 39 ∧ bits = 128) ∨ (digits = 77 ∧ bits = 256)) :
     m / (10*d) + 1 < 2^(bits-1) := by
   have hd : 0 < d := by
     apply Nat.lt_of_not_ge
@@ -20,7 +20,7 @@ theorem retry (m d digits bits : Nat) (h : m < 10^digits * d)
     rw [← Nat.mul_assoc, ← Nat.pow_succ]
     rwa [Nat.succ_eq_add_one, Nat.sub_add_cancel (by omega : 1 ≤ digits)]
   apply Nat.lt_of_le_of_lt (show m / (10*d) + 1 ≤ 10^(digits-1) by omega)
-  rcases width with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide +kernel
+  rcases width with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide +kernel
 
 -- Both signs of the exact product of two i128 coefficients fit.
 -- The only possible widening error is the i32 scale sum.

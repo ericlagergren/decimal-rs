@@ -183,7 +183,7 @@ fn normal_shortcuts() {
                 Rounding::Ceiling,
                 Rounding::ZeroFiveUp,
             ] {
-                for m in [limit, limit + 1, 2 * limit - 2] {
+                for m in [limit, limit + 1, 2 * limit - 2, limit * 100, u128::MAX] {
                     let v = Value::new(neg, Wide::from(m), f.etop());
                     assert_eq!(fields(f.overflow(neg, mode)), fields(f.round(v, mode)));
                 }
