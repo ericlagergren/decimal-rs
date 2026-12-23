@@ -7,7 +7,7 @@
 
 use num_traits::Signed;
 
-use super::{Reduced, Work, trig::Trig};
+use super::{Reduced, trig::Trig, work::Work};
 use crate::{BigInt, Context, Decimal, Status, elementary::Trig as Component};
 
 /// Smallest operand length that can repay a separate short evaluation.
@@ -81,15 +81,15 @@ impl Context {
         }
         let places = cancelled(x);
         self.refine(x, places, true, |w| {
-            let ten = w.ln10();
-            let v = w.ln(x, &ten);
-            let v = if base10 { w.div(&v, &ten) } else { v };
-            // The cut operand is off by one unit. Each root halves that and
-            // truncates once, leaving under 4 units in the ratio. A series
-            // term costs under 5 units, for at most places+2 terms. Undoing
-            // the k <= 64 roots multiplies by 2^(k+1). ln(10) enters at most
-            // once, and |ln(x)| <= ln(10). The sum stays below 10^26.
-            Some((w.decimal(v), power(26)))
+            let mut v = w.ln(x);
+            if base10 {
+                v = w.div(&v, &w.ln10());
+            }
+            // The workspace keeps 64 bits beyond its decimal places. Even
+            // one unit per series term and Newton step stays far below 10^12
+            // units, and |ln(x)| <= ln(10) bounds the quotient. The wide
+            // margin costs no digits, because the guard starts at 64.
+            Some((w.decimal(&v), power(26)))
         })
     }
 
@@ -100,15 +100,13 @@ impl Context {
         }
         let whole = usize::try_from(y.adjusted().max(0)).ok()?;
         self.refine(x, whole, false, |w| {
-            let ten = w.ln10();
-            let t = w.mul(&w.ln(x, &ten), &w.fixed(y));
-            // |y| < 10^(whole+1) scales the logarithm's error, below 4e25
-            // units, and that of the quotient times ln(10). Squaring at most
-            // 64 times multiplies the units lost in the series by 2^64, for
-            // a result below ten.
+            let t = w.mul(&w.ln(x), &w.fixed(y));
+            // |y| < 10^(whole+1) scales the logarithm's error, far below
+            // 10^12 units, and that of the quotient times ln(10). The
+            // exponential adds less than that to a significand below ten.
             let error = power(whole + 30);
             // The direct evaluation has to resolve a power next to one.
-            (t.abs() > error).then(|| (w.exp(&t, &ten).with_sign(neg), error))
+            (w.integer(&t, w.places).abs() > error).then(|| (w.exp(&t).with_sign(neg), error))
         })
     }
 
@@ -133,14 +131,11 @@ impl Context {
                 let lost = if kind == Trig::Atan { 0 } else { cancelled(x) };
                 let small = usize::try_from((-adj).max(0)).ok()?;
                 return self.refine(x, 2 * lost + small, false, |w| {
-                    // Each of at most 32 halvings costs under 6 units and
-                    // contracts the previous error. A series term costs under
-                    // 5 units, for at most places+2 terms. Doubling back
-                    // multiplies by 2^32, which stays below 10^16, and
-                    // Machin's formula adds under 10^7. Cutting the operand
-                    // moves the complement 1-x^2 >= 10^-lost by 4 units, hence
-                    // the angle by at most 4*10^(lost/2) units more.
-                    Some((w.decimal(w.arc(x, kind)), power(20 + lost)))
+                    // Newton's iteration ends within a few units of the angle.
+                    // Cutting the operand moves the complement 1-x^2 >= 10^-lost
+                    // by 4 units, hence the angle by at most 4*10^(lost/2) units
+                    // more. The root and the quotient lose no more than that.
+                    Some((w.decimal(&w.arc(x, kind)), power(20 + lost)))
                 });
             }
         };

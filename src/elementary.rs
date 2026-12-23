@@ -10,6 +10,15 @@ pub(crate) use compact::{try_sin_cos, try_trig};
 pub(crate) use gamma::gamma;
 pub(crate) use gaussian::{erf, erfc};
 
+/// Function evaluation with an error bound and a rounding test.
+pub(crate) mod approx;
+/// Multiword binary fractions and series.
+pub(crate) mod kernel;
+/// Domain checks before the fast evaluation.
+pub(crate) mod plan;
+/// Argument reduction tables.
+mod tables;
+
 /// Precomputed range reduction constants.
 pub(crate) mod constants;
 
@@ -110,6 +119,11 @@ impl Input {
         }
         let m = crate::BigUint::from_bytes_le(&self.coeff.to_le_bytes::<64>());
         crate::math::Reduced::new(self.neg, &m, self.exp, precision)
+    }
+
+    /// Compare the representation, not only the value.
+    pub(crate) const fn same(&self, b: &Self) -> bool {
+        self.neg == b.neg && self.exp == b.exp && self.coeff.const_eq(&b.coeff)
     }
 
     /// Return the exact signed input.

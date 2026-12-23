@@ -656,6 +656,18 @@ macro_rules! numeric {
                 Self::result(Self::FORMAT.quantize(x, 0, mode))
             }
 
+            /// Round a fast approximation without conditions.
+            #[inline(never)]
+            pub(crate) const fn quick_round(
+                op: crate::elementary::approx::Op,
+                mode: Rounding,
+            ) -> Option<Self> {
+                match Self::MATH.attempt(op, mode) {
+                    Some(z) => Some(Self::math_result(z).0),
+                    None => None,
+                }
+            }
+
             /// Same-encoding path for the concrete angle methods.
             pub(crate) const fn polar_round(self, x: Self, mode: Rounding) -> (Self, Status) {
                 Self::math_result(Self::MATH.polar(

@@ -251,7 +251,9 @@ The generic API dispatches to the implementation for each type.
 IEEE arithmetic decodes the interchange
 fields and rounds directly to the destination format. Fixed-point products
 and fused sums use bounded integer intermediates. The elementary functions
-use a workspace with 128 fractional digits and a separate decimal exponent.
+start with a [narrow binary kernel](comparison/elementary.md) and an error bound. If
+the bound leaves the rounding open, they continue in
+a workspace with 128 fractional digits and a separate decimal exponent.
 Guard digits do not guarantee correct rounding for transcendental functions.
 `Dpd<T>` compares raw bits. Use `.numeric()` for arithmetic in DPD.
 
@@ -475,13 +477,15 @@ cargo test --locked --all-features
 cargo test --locked
 cargo test --locked --features alloc
 cargo bench --bench fixed
+cargo bench --features alloc --bench fast_elementary
 cargo bench --bench interchange
 cargo run --features alloc --example amount
 cargo bench --features alloc --bench decimal
 cargo doc --no-deps --all-features --open
 ```
 
-See the [before and after measurements](comparison/traits.md) and
+See the [before and after measurements](comparison/traits.md),
+[elementary function timings](comparison/elementary.md) and
 [fixed-width allocation checks](comparison/fixed.md).
 The [verification guide](VERIFICATION.md) covers external vectors, reference
 comparisons and [benchmarks](comparison/README.md). The [proof guide](proofs/README.md) describes
