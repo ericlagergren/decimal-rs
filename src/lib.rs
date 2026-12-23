@@ -28,6 +28,7 @@ mod capabilities;
 mod elementary;
 mod errors;
 mod interchange;
+mod interchange_context;
 mod literal;
 mod primitive;
 
@@ -85,6 +86,7 @@ pub use errors::{ConversionError, ParseError};
 pub use fixed::{
     DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Scaled96, Scaled128,
 };
+pub use interchange_context::InterchangeContext;
 pub use midpoint::Rounding;
 #[cfg(feature = "alloc")]
 pub use num_bigint::{BigInt, BigUint};
@@ -104,8 +106,8 @@ pub mod prelude {
         Bid32, Bid64, Bid128, ConversionError, DecimalArithmetic, DecimalClassify, DecimalConvert,
         DecimalExp, DecimalFixed, DecimalFloat, DecimalHyperbolic, DecimalInterchange, DecimalMath,
         DecimalOperand, DecimalRoots, DecimalRound, DecimalTrig, DotNetDecimal, Dpd32, Dpd64,
-        Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Rounding, Scaled96, Scaled128,
-        Status, d32, d64, d128,
+        Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Rounding,
+        Scaled96, Scaled128, Status, d32, d64, d128,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};

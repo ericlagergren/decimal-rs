@@ -236,8 +236,7 @@ impl Context {
     /// Returns the intersection of accumulated conditions and enabled traps
     /// when nonempty.
     pub const fn check(&self) -> Result<(), Status> {
-        let flags = Status(self.flags.0 & self.traps.0);
-        if flags.is_empty() { Ok(()) } else { Err(flags) }
+        self.flags.check_traps(self.traps)
     }
 
     /// Returns the GDA class in this context.

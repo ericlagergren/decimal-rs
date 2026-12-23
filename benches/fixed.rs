@@ -31,6 +31,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("d32 add", || black_box(d32::ONE) + black_box(d32::ONE));
     measure("d64 add", || black_box(x) + black_box(y));
     measure("d64 generic add", || black_box(x).try_add(&black_box(y)));
+    let mut cx = decimal::InterchangeContext::default();
+    measure("d64 context add", || {
+        let z = cx.add(black_box(x), black_box(y));
+        (z, cx.clear_status())
+    });
+    measure("d64 scoped div", || {
+        cx.scope(|cx| cx.div(black_box(x), black_box(y)))
+    });
     measure("d64 mul", || black_box(x) * black_box(y));
     measure("d64 div", || black_box(x) / black_box(y));
     measure("d64 overflow", || {
