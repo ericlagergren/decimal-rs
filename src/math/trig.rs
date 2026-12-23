@@ -383,7 +383,19 @@ impl Context {
         if (y.is_zero() || x.is_infinite() && !y.is_infinite()) && !x.neg {
             return Decimal::ZERO.with_sign(y.neg);
         }
-        let Some(w) = self.math_work(0) else {
+        // A small ratio in the first quadrant needs its leading zeros on
+        // top of the working precision. Smaller ones take the quotient path.
+        let gap = if x.neg || !x.is_finite() || !y.is_finite() || x.is_zero() || y.is_zero() {
+            0
+        } else {
+            (x.adjusted() - y.adjusted() + 1).max(0)
+        };
+        let extra = if gap > self.p as i64 + 33 {
+            0
+        } else {
+            gap as usize
+        };
+        let Some(w) = self.math_work(extra) else {
             return Decimal::NAN;
         };
         let pi = w.pi();
