@@ -145,6 +145,7 @@ pub trait DecimalMath:
     + crate::DecimalDecompose
     + crate::DecimalSpacing
     + crate::DecimalMean
+    + crate::DecimalWeightedMean
     + DecimalRoots
     + DecimalExp
     + DecimalTrig
@@ -161,6 +162,7 @@ impl<T> DecimalMath for T where
         + crate::DecimalDecompose
         + crate::DecimalSpacing
         + crate::DecimalMean
+        + crate::DecimalWeightedMean
         + DecimalRoots
         + DecimalExp
         + DecimalTrig

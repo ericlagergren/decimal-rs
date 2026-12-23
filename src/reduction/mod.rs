@@ -164,3 +164,6 @@ impl InterchangeContext {
         Ok(self.record(T::try_mean_round(xs, self.rounding)?))
     }
 }
+
+mod weighted;
+pub use weighted::DecimalWeightedMean;

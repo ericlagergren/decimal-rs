@@ -58,6 +58,9 @@ impl Total {
 
     /// Resolve the sign only after complete cancellation.
     pub(super) fn finish(self, mode: Rounding) -> Decimal {
+        if self.signs == 0 {
+            return Decimal::ZERO;
+        }
         let neg = self.n < BigInt::ZERO
             || (self.n == BigInt::ZERO
                 && (self.signs == 2 || (self.signs == 3 && mode == Rounding::Floor)));
