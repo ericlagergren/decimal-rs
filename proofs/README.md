@@ -28,7 +28,7 @@ The BID specification uses literal field widths and biases, independently of
 cancel in a round trip. These checks cover BID encoding through canonicalization.
 Whole-word DPD packing and cross-declet composition remain open.
 
-Kani runs 19 harnesses with alloc and 18 without it. Only
+Kani runs 20 harnesses with alloc and 19 without it. Only
 `compact_digits` needs alloc. The bounds are three for the narrow arithmetic
 loops, nine for BID (including integer powers), ten for the eight-limb digit
 comparisons, and 33 or 65 for bytewise comparisons of 32- or 64-byte
@@ -41,6 +41,25 @@ arbitrary competing i32 scale and every adjusted exponent at least
 The budget is 29 or 39 decimal digits. A signed binary coefficient can
 still overflow at that scale. The retry bound below concerns capacity,
 leaving the choice of when to retry and the exactness error to be verified.
+
+### Fixed256 fused addition
+
+The [alignment harness](../src/fixed/wide/proofs.rs) checks the production
+`combine` step for every U512 integer part, every four-word addend magnitude,
+both signs and every tail class. A separate column addition checks overflow.
+For successful results, a separate column calculation checks the exact
+sum by moving negative terms to the other side of the equality. It checks
+the fractional position, every integer word and the final carry. A ten-iteration unwinding bound covers
+the eight columns and exit checks.
+
+The Rust harness represents zero, below half, half and above half by
+0, 1, 2 and 3 quarters. The [Lean proof](Fused.lean) shows why these four
+representatives suffice when the only fractional information passed to
+`combine` is the lost bit and the comparison with half. In particular a
+sign change with a nonzero fraction borrows one unit and replaces the
+fraction by its complement. The connection between the harness and Lean
+is manual. The input product, decimal shift and final rounding increment
+still require separate end-to-end verification.
 
 ## Rounding and conversion contracts
 
@@ -128,6 +147,10 @@ machine-checked equivalence between these files and the implementation.
   and sums of squares fit U512, that long division supplies a guard digit
   and fits the expanded and narrowed workspaces, and that root scaling
   fits U1024 and yields enough digits given the integer root inequalities.
+* [Fused.lean](Fused.lean) lifts the representative fractions to any
+  rational remainder. It also proves that shifting a nonzero coefficient
+  by more than 77 places, or past U512 capacity, excludes any possible
+  cancellation back into the signed 256-bit range.
 * [Rounding.lean](Rounding.lean) proves nearest-even distance and parity, the
   sticky rule for an even divisor, monotonicity in the residual and an interval
   rule at a common quantum.
