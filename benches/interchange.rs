@@ -35,7 +35,7 @@ fn paired<B, D>(label: &str, bid: impl Fn() -> B, dpd: impl Fn() -> D) {
 }
 
 /// Time the same expression at each encoding. Decimal inputs are
-/// parsed independently. No transcoding takes place in the timed loop.
+/// parsed independently. Only the transcode row converts between formats.
 macro_rules! width {
     ($bid:ty, $dpd:ty, $full:literal, $rhs:literal) => {{
         let bits = size_of::<$bid>() * 8;
@@ -44,6 +44,13 @@ macro_rules! width {
             let (p, q) = (a.parse::<$dpd>()?, b.parse::<$dpd>()?);
             assert_eq!(x.to_bid_bits(), p.to_bid_bits());
             assert_eq!(y.to_bid_bits(), q.to_bid_bits());
+            // Include the native decode and the opposite format's encode.
+            let to_dpd = || black_box(x).to_dpd_bits();
+            let to_bid = || black_box(p).to_bid_bits();
+            assert_eq!(to_dpd(), p.to_bits());
+            assert_eq!(to_bid(), x.to_bits());
+            paired(&format!("{bits},{case},transcode"), to_dpd, to_bid);
+
             macro_rules! compare {
                 ($op:literal, $left:expr, $right:expr) => {{
                     let label = format!("{bits},{case},{}", $op);
