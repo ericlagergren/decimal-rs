@@ -14,6 +14,8 @@
 //! all numeric types as strings or, in binary formats, as bytes. Enable `num-traits` for numeric identities, signs,
 //! bounds, primitive conversions and fused multiply-add where supported.
 //! Enable `postgres-types` to use decimals as NUMERIC parameters and columns.
+//! The `arbitrary` and `proptest` features generate difficult inputs for all
+//! numeric types.
 //! The `bytemuck`, `ctutils` and `zeroize` features implement the traits of
 //! those packages for the fixed-width types.
 //!
