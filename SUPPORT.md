@@ -69,8 +69,14 @@ representation. `try_powi` takes an `i32` and `try_sin_cos` returns a pair.
 | `DecimalRound` | `try_quantize`, `try_scaleb`, `try_round_to_int`, `try_floor`, `try_ceil`, `try_trunc` |
 | `DecimalDivRem` | `try_div_rem`, `try_div_int`, `try_div_floor`, `try_div_ceil`, `try_div_euclid`, `try_rem_euclid`, `try_div_rem_euclid`, `try_rem_near`, `try_is_multiple_of` |
 | `DecimalFused` | `cmp_products`, `try_mul_add_mul`, `try_mul_sub_mul` and both arithmetic methods with a `_round` suffix |
+| `DecimalFraction` | `try_continued_fraction`, `try_convergents`, `try_limit_denominator` |
+| `DecimalPolynomial` | `try_polyval`, `try_polyval_with_derivative` and both methods with a `_round` suffix |
 | `DecimalMean` | `try_mean`, `try_mean_round`, `try_mean_exact` |
 | `DecimalWeightedMean` | `try_weighted_mean`, `try_weighted_mean_round`, `try_weighted_mean_exact` |
+| `DecimalPolynomialRoot` | `try_polyroot` |
+| `DecimalQuadrature` | `try_integrate`, `try_integrate_round`, `try_integrate_exact` |
+| `DecimalInterpolate` | `try_interpolate`, `try_interpolate_round`, `try_interpolate_exact` |
+| `DecimalSpecial` | `try_erf`, `try_erfc`, `try_gamma` |
 | `DecimalNorm` | `try_norm_l1`, `try_norm_l2`, `try_norm_inf`, `try_sum_squares`, `try_mean_square`, `try_rms`, each with `_round` and `_exact` variants |
 | `DecimalRoots` | `try_sqrt`, `try_cbrt`, `try_hypot`, `try_hypot3` |
 | `DecimalExp` | `try_e`, `try_pow`, `try_powi`, `try_exp`, `try_exp2`, `try_exp_m1`, `try_ln`, `try_ln_1p`, `try_log2`, `try_log10`, `try_log` |
@@ -512,3 +518,71 @@ integer or bignum mantissa. A 42-byte buffer suffices. `read_cbor_decimal`
 accepts a single definite-length item with an exponent representable as
 a signed i32 scale and a signed 256-bit coefficient. Indefinite arrays
 and strings, wider bignums, special values and trailing items are rejected.
+
+## Square roots in constant expressions
+
+All 21 fixed-width types have an inherent `const fn try_sqrt(&self)`.
+For explicit rounding use `try_sqrt_round` on fixed-point numbers, and
+`sqrt_round` on BID and DPD to retain IEEE status flags. Their `sqrt`
+method is also const. Generic code can continue to use `DecimalRoots`.
+
+```rust
+use decimal::{ConversionError, Fixed64};
+type Cents = Fixed64<2>;
+const ROOT: Result<Cents, ConversionError> = Cents::from_raw(200).try_sqrt();
+assert_eq!(ROOT, Ok(Cents::from_raw(141)));
+```
+
+## Two- and three-dimensional lengths
+
+`try_hypot(&y)` and `try_hypot3(&y, &z)` are inherent const methods on
+all fixed-width numbers. Fixed-point numbers also accept an explicit final
+mode through `try_hypot_round` and `try_hypot3_round`. IEEE numbers expose
+`hypot(y)`, `hypot3(y, z)` and their flag-returning `_round` variants.
+A signaling NaN takes precedence over infinity, which in turn takes
+precedence over a quiet NaN. For finite inputs the preferred exponent
+is the finest input exponent, as for the Euclidean slice norm.
+
+## Cube roots
+
+All fixed-width types provide a const `try_cbrt()` for both positive and
+negative inputs. For directed rounding use `try_cbrt_round(mode)` on
+fixed-point numbers, or `cbrt_round(mode)` on IEEE words. IEEE `cbrt()`
+preserves the sign of a zero or infinity.
+
+## Inherent elementary functions
+
+Concrete calls to every `try_*` method of `DecimalRoots`, `DecimalExp`,
+`DecimalTrig` and `DecimalHyperbolic` work without importing traits.
+Generic callers should continue to specify those traits or `DecimalMath`.
+On the 21 fixed-width types the root methods and `try_pi()` and `try_e()`
+are const. The remaining functions use runtime series, division or range
+reduction. The arbitrary-precision methods use the default context.
+
+IEEE words also have `PI`, `E`, `pi_round`, `e_round` and nearest-even
+shortcuts for the directed elementary functions, such as `x.ln()`,
+`x.sin_cos()` and `x.atan2(y)`. Shortcuts discard status, including
+insufficient storage. Use the corresponding `_round` method to inspect it.
+Fixed-point constants accept explicit rounding through `try_pi_round`
+and `try_e_round`.
+
+## Constant rounding
+
+The six `DecimalRound` operations are inherent const methods on every
+fixed-width type. For example, `x.try_floor()`, `x.try_quantize(2, mode)`
+and `x.try_scaleb(-3, mode)` all work without a trait import. The IEEE
+methods `floor`, `ceil`, `trunc`, `round_to_int`, `quantize_round` and
+`scaleb_round` are const too. Fixed-scale storage retains its declared
+scale even if the rounded value is an integer.
+
+## Fixed-point elementary rounding
+
+Use `try_exp_round(mode)`, `try_sin_cos_round(mode)` and the analogous
+`try_*_round` methods for the other fixed-point elementary functions.
+`try_pow_round`, `try_powi_round` and `try_log_round` also accept the mode
+as the last argument on BID and DPD. The integer exponent stays an i32.
+
+These methods round the computed approximation directly to the destination.
+A directed result is **not a certified bound** on the mathematical value.
+Near a rounding boundary, series or argument-reduction error can matter.
+The IEEE interval-checked functions listed above retain their own checks.

@@ -1,6 +1,6 @@
 //! NUMERIC precision applies at every destination boundary.
 use decimal::{
-    ConversionError as Error, DecimalConvert, DecimalRound, ExactDot, ExactSum, Fixed256, Numeric,
+    ConversionError as Error, DecimalConvert, ExactDot, ExactSum, Fixed256, Numeric,
     PostgresNumeric, Rounding::HalfEven, Scaled96,
 };
 type Money = Numeric<5, 2>;
@@ -155,7 +155,7 @@ fn compare_kernels<const P: i16, const S: i16>()
 where
     (): decimal::NumericPrecision<P>,
 {
-    use decimal::{DecimalClassify, Rounding};
+    use decimal::Rounding;
     let limit = Numeric::<P, S>::MAX;
     let mut values = vec![limit, Numeric::MIN, Numeric::ZERO];
     for i in [

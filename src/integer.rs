@@ -9,6 +9,50 @@ use crate::{
 #[cfg(feature = "alloc")]
 use crate::{BigUint, Context, Decimal, Status};
 
+/// Truncating quotient and signed residual before destination checks.
+/// A too-large integral quotient need not invalidate the residual.
+pub(crate) const fn truncating(a: Value, b: Value) -> Pair<Value> {
+    split(a, b, Rule::Trunc)
+}
+
+impl Value {
+    /// Const counterpart of long_quotient for nonzero four-word inputs.
+    /// Append at most 19 digits to the remainder at a time. Each numerator
+    /// is below 2^255 * 10^19. The quotient has at most p+2 digits (p <= 77).
+    pub(crate) const fn guarded_quotient(a: Self, b: Self, p: i64) -> Self {
+        use crate::bounded::{digits, div_small, mul_digit};
+        let (mut q, mut r) = divide(a.m, b.m);
+        let mut places = p + 1 + digits(b.m) - digits(a.m);
+        let preferred = a.e - b.e;
+        let mut e = preferred;
+        while places > 0 && r.bit_len() != 0 {
+            let n = if places > 19 { 19 } else { places };
+            let factor = 10u64.pow(n as u32);
+            let (next, rem) = divide(mul_digit(r, factor), b.m);
+            q = mul_digit(q, factor).wrapping_add(next);
+            r = rem;
+            places -= n;
+            e -= n;
+        }
+        if r.bit_len() == 0 {
+            while e < preferred {
+                let (short, rem) = div_small(q, 10);
+                if rem != 0 {
+                    break;
+                }
+                q = short;
+                e += 1;
+            }
+        }
+        Self {
+            m: q,
+            neg: a.neg ^ b.neg,
+            e,
+            tail: r.bit_len() != 0,
+        }
+    }
+}
+
 /// How to choose the integer quotient when there is a remainder.
 #[derive(Clone, Copy)]
 enum Rule {

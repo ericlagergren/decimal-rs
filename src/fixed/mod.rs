@@ -58,8 +58,10 @@ mod parquet;
 pub use numeric::{Numeric, NumericPrecision};
 pub use parquet::{ParquetDecimal, ParquetStorage};
 mod postgres;
+mod products;
 mod scaled;
 mod scaled256;
+mod sign;
 mod wide;
 #[doc(inline)]
 pub use dotnet::DotNetDecimal;

@@ -3,9 +3,9 @@
 use core::{fmt::Debug, str::FromStr};
 
 use decimal::{
-    Compact64, ConversionError, DecimalArithmetic, DecimalConvert, DecimalExp, DecimalMath,
-    DecimalRoots, DecimalTrig, DotNetDecimal, Dpd, Dpd32, Dpd64, Dpd96, Dpd128, Fixed32, Fixed64,
-    Fixed96, Fixed128, Fixed256, Numeric, Scaled96, Scaled128, Scaled256, d32, d64, d96, d128,
+    Compact64, ConversionError, DecimalArithmetic, DecimalConvert, DecimalMath, DotNetDecimal, Dpd,
+    Dpd32, Dpd64, Dpd96, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96,
+    Scaled128, Scaled256, d32, d64, d96, d128,
 };
 #[cfg(feature = "alloc")]
 use decimal::{Context, Decimal, Rounding, Status};
