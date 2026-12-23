@@ -249,6 +249,30 @@ use a workspace with 128 fractional digits and a separate decimal exponent.
 Guard digits do not guarantee correct rounding for transcendental functions.
 `Dpd<T>` compares raw bits. Use `.numeric()` for arithmetic in DPD.
 
+## Rational approximations
+
+Recover a short ratio from a measured decimal, for example when choosing
+a gear ratio with a limited denominator.
+
+```rust
+use decimal::{Fixed256, d64};
+
+let x = "3.141592653589793".parse::<d64>()?;
+let int = Fixed256::<0>::from_i128;
+assert!(x.continued_fraction()?.take(4).eq([3, 7, 15, 1].map(int)));
+assert_eq!(x.convergents()?.nth(3), Some((int(355), int(113))));
+assert_eq!(x.limit_denominator(100)?, (int(311), int(99)));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+The nearest fraction under a cap can be an intermediate fraction such
+as 311/99. Equal errors favor the smaller denominator, then the smaller
+numerator. Bounded formats use signed `Fixed256<0>` integers and support
+constant evaluation. Exact expansions have the same limits as `to_ratio`.
+With `alloc`, `Decimal` uses `BigInt` terms and `(BigInt, BigUint)` ratios.
+For generalized continued fractions supplied as a sequence of terms, use
+`Context::wallis` or `Context::lentz` with an iteration limit.
+
 ## Semantics
 
 - Parsing a `Decimal` preserves trailing zeros, signed zeros and NaN diagnostics.

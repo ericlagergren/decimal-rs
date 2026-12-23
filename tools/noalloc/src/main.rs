@@ -82,6 +82,9 @@ fn exercise<T: DecimalMath + Display + FromStr + fmt::LowerExp + fmt::UpperExp>(
     let _ = black_box(a.try_reduce());
     let _ = black_box(a.try_significand());
     let _ = black_box(a.try_to_ratio());
+    let _ = black_box(a.try_continued_fraction().map(|mut terms| terms.next()));
+    let _ = black_box(a.try_convergents().map(|mut pairs| pairs.next()));
+    let _ = black_box(a.try_limit_denominator(100));
     let _ = black_box(a.digits().next_back());
     let _ = black_box(a.digit_at(-1));
     let _ = black_box(a.fits_precision_scale(4, 2));

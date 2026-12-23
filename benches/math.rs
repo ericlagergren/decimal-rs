@@ -1,0 +1,31 @@
+//! Small, dependency-free timings for reusable mathematical operations.
+use std::{hint::black_box, time::Instant};
+
+use decimal::d64;
+
+fn run<T>(name: &str, mut f: impl FnMut() -> T) {
+    let mut samples = [0u128; 9];
+    for t in &mut samples {
+        let start = Instant::now();
+        for _ in 0..10_000 {
+            black_box(f());
+        }
+        *t = start.elapsed().as_nanos();
+    }
+    samples.sort_unstable();
+    println!("{name}: {:.1} ns/op", samples[4] as f64 / 10_000.0);
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let x = "3.141592653589793".parse::<d64>()?;
+    run("d64 terms", || {
+        black_box(x).continued_fraction().map(Iterator::count)
+    });
+    run("d64 convergents", || {
+        black_box(x).convergents().map(Iterator::last)
+    });
+    run("d64 denominator <= 100", || {
+        black_box(x).limit_denominator(black_box(100))
+    });
+    Ok(())
+}
