@@ -99,7 +99,7 @@ impl Format {
     /// exponent bounds and presence of a fused addend are constants.
     #[inline(always)]
     pub(super) fn product(self, a: Word, b: Word, c: Option<Word>, r: Rounding) -> (Word, Status) {
-        if c.is_none() && a.kind == Kind::Finite && b.kind == Kind::Finite {
+        if a.kind == Kind::Finite && b.kind == Kind::Finite {
             // In decimal32 and decimal64 both coefficients fit in u64.
             // Conversely, two coefficients at least 2^64 always overflow
             // u128. Skip the checked multiply in both cases.
@@ -112,6 +112,21 @@ impl Format {
             };
             let e = a.exp + b.exp;
             let neg = a.neg ^ b.neg;
+            if let Some(addend) = c {
+                // Addition accepts a full u128 coefficient. Keep all
+                // product digits, even beyond p, until after cancellation.
+                // Its direct result path requires in-range exponents.
+                if let Some(m) = small
+                    && e >= self.etiny()
+                    && e <= self.etop()
+                {
+                    return self.add(Word::finite(neg, m, e), addend, false, r);
+                }
+                if addend.kind == Kind::Finite {
+                    return self.round_product(a, b, c, r);
+                }
+                return self.special_or_fused(a, b, c, r);
+            }
             if let Some(m) = small
                 && e >= 1 - self.emax
                 && e <= self.etop()
