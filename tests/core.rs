@@ -528,3 +528,32 @@ fn decimal_serde_traits() {
     fn check<T: serde::Serialize + serde::de::DeserializeOwned>() {}
     check::<Decimal>();
 }
+
+#[test]
+fn trim_wide_exponent() {
+    let x = d("1200E-4294967296");
+    let trimmed = x.trim();
+    assert_eq!(trimmed, x);
+    assert_eq!(trimmed.exponent(), x.exponent() + 2);
+}
+
+#[test]
+fn reduce_wide_exponent() {
+    let mut c = Context::DEFAULT.with_exponents(-100, 1 << 32).unwrap();
+    let x = Decimal::from(1200);
+    let reduced = c.reduce(&x);
+    assert_eq!(reduced, x);
+    assert_eq!(reduced.exponent(), 2);
+}
+
+#[test]
+fn power_wide_exponent() {
+    // Put Etiny exactly 2^32 places below the exact root's exponent.
+    let mut c = Context::new(3)
+        .unwrap()
+        .with_exponents(2 - (1 << 32), 100)
+        .unwrap();
+    let z = c.pow(&Decimal::from(4), &d("0.5"));
+    assert_eq!(z, Decimal::from(2));
+    assert_eq!(z.exponent(), -2);
+}

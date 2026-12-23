@@ -4,7 +4,62 @@ use core::cmp::Ordering;
 
 use num_integer::Integer;
 
-use crate::{BigUint, Context, Decimal, DecimalOperand, MAX_PRECISION, Rounding, Small, Status};
+use crate::{
+    BigUint, Context, Decimal, DecimalOperand, ExactDivisionError, MAX_PRECISION, Rounding, Small,
+    Status,
+};
+
+impl Decimal {
+    /// Returns the exact finite quotient within the limits of [`Context::UNLIMITED`].
+    ///
+    /// The preferred exponent is the difference of the operand exponents.
+    /// At the lower exponent bound, trailing zeros may be removed to
+    /// represent the same value exactly.
+    /// An exact zero keeps the quotient sign and may have its exponent clamped.
+    /// Use [`Context::div`] when a rounded result is acceptable.
+    ///
+    /// # Errors
+    ///
+    /// Rejects nonfinite inputs first, then zero divisors (including 0/0).
+    /// A repeating expansion and exhaustion of the precision or exponent
+    /// range have distinct errors. No rounding fallback is performed.
+    ///
+    /// ```
+    /// use decimal::{Decimal, ExactDivisionError};
+    /// let one = Decimal::from(1);
+    /// assert_eq!(one.checked_div_exact(&Decimal::from(8))?, Decimal::new(125, 3));
+    /// assert_eq!(one.checked_div_exact(&Decimal::from(3)), Err(ExactDivisionError::NonTerminating));
+    /// # Ok::<(), ExactDivisionError>(())
+    /// ```
+    pub fn checked_div_exact(&self, rhs: &Self) -> Result<Self, ExactDivisionError> {
+        if !self.is_finite() || !rhs.is_finite() {
+            return Err(ExactDivisionError::NonFinite);
+        }
+        if rhs.is_zero() {
+            return Err(ExactDivisionError::DivisionByZero);
+        }
+        let mut ctx = Context::UNLIMITED;
+        let (mut q, sticky) = ctx.finite_div(self, rhs)?;
+        // A preferred exponent below Etiny can still represent an exact
+        // result. Remove only the zeros needed to reach the lower bound.
+        if q.exp < ctx.etiny() && !q.is_zero() {
+            let cut =
+                usize::try_from(ctx.etiny() - q.exp).map_err(|_| ExactDivisionError::Limit)?;
+            if cut >= q.precision() || q.coeff.strip(cut) != cut {
+                return Err(ExactDivisionError::Limit);
+            }
+            q.exp = ctx.etiny();
+        }
+        let q = ctx.finish(q, sticky);
+        // Only a precision or exponent limit can turn a successfully
+        // constructed exact coefficient into a nonfinite result in finish.
+        if q.is_finite() {
+            Ok(q)
+        } else {
+            Err(ExactDivisionError::Limit)
+        }
+    }
+}
 
 impl Context {
     /// Unary plus, with context rounding.
@@ -135,7 +190,7 @@ impl Context {
     }
 
     /// Compute the exact intermediate shared by multiplication and FMA.
-    fn product(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
+    pub(crate) fn product(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
         let neg = x.neg ^ y.neg;
         if x.is_infinite() || y.is_infinite() {
             if x.is_zero() || y.is_zero() {
@@ -184,6 +239,63 @@ impl Context {
         z: &impl DecimalOperand,
     ) -> Decimal {
         self.fused(&x.as_decimal(), &y.as_decimal(), &z.as_decimal())
+    }
+
+    /// Compute `a * b + c * d` with a single final rounding.
+    pub fn mul_add_mul(
+        &mut self,
+        a: &impl DecimalOperand,
+        b: &impl DecimalOperand,
+        c: &impl DecimalOperand,
+        d: &impl DecimalOperand,
+    ) -> Decimal {
+        self.products(
+            &a.as_decimal(),
+            &b.as_decimal(),
+            &c.as_decimal(),
+            &d.as_decimal(),
+            false,
+        )
+    }
+
+    /// Compute `a * b - c * d` with a single final rounding.
+    pub fn mul_sub_mul(
+        &mut self,
+        a: &impl DecimalOperand,
+        b: &impl DecimalOperand,
+        c: &impl DecimalOperand,
+        d: &impl DecimalOperand,
+    ) -> Decimal {
+        self.products(
+            &a.as_decimal(),
+            &b.as_decimal(),
+            &c.as_decimal(),
+            &d.as_decimal(),
+            true,
+        )
+    }
+
+    /// An invalid product takes precedence over NaNs in the other pair.
+    fn products(
+        &mut self,
+        a: &Decimal,
+        b: &Decimal,
+        c: &Decimal,
+        d: &Decimal,
+        sub: bool,
+    ) -> Decimal {
+        if [(a, b), (c, d)]
+            .iter()
+            .any(|(x, y)| (x.is_infinite() && y.is_zero()) || (x.is_zero() && y.is_infinite()))
+        {
+            return self.invalid();
+        }
+        if let Some(n) = self.nan(&[a, b, c, d]) {
+            return n;
+        }
+        let x = self.product(a, b);
+        let y = self.product(c, d);
+        self.sum(&x, &y, sub)
     }
 
     /// Give invalid products priority over a NaN addend.
@@ -235,16 +347,28 @@ impl Context {
             self.flags |= Status::DIVISION_BY_ZERO;
             return Decimal::INFINITY.with_sign(neg);
         }
+        match self.finite_div(x, y) {
+            Ok((q, sticky)) => self.finish(q, sticky),
+            Err(ExactDivisionError::Limit) => self.limit(),
+            Err(_) => self.invalid(),
+        }
+    }
+
+    /// Return the unrounded finite quotient and sticky bit. Preserve the reason
+    /// exact coefficient construction failed until the caller can choose
+    /// between a typed error and a context condition.
+    fn finite_div(&self, x: &Decimal, y: &Decimal) -> Result<(Decimal, bool), ExactDivisionError> {
+        let neg = x.neg ^ y.neg;
         let exp = x.exp - y.exp;
         if x.is_zero() {
-            return self.finish(Decimal::raw(neg, Small(0), exp), false);
+            return Ok((Decimal::raw(neg, Small(0), exp), false));
         }
         if y.coeff == Small(1) {
-            return self.finish(Decimal::raw(neg, x.coeff.clone(), exp), false);
+            return Ok((Decimal::raw(neg, x.coeff.clone(), exp), false));
         }
         if let Small(d) = y.coeff {
             if let Some((q, places)) = x.coeff.terminating(d) {
-                return self.finish(Decimal::raw(neg, q, exp - i64::from(places)), false);
+                return Ok((Decimal::raw(neg, q, exp - i64::from(places)), false));
             }
         } else if let (crate::Coeff::Large(a), crate::Coeff::Large(b)) = (&x.coeff, &y.coeff) {
             // For high precision, try a single unscaled division before
@@ -252,7 +376,7 @@ impl Context {
             if self.p >= 128 && a >= b {
                 let (q, r) = a.div_rem(b);
                 if r == BigUint::ZERO {
-                    return self.finish(Decimal::raw(neg, q.into(), exp), false);
+                    return Ok((Decimal::raw(neg, q.into(), exp), false));
                 }
             }
         }
@@ -271,15 +395,15 @@ impl Context {
                 fives += 1;
             }
             if b != BigUint::from(1u8) {
-                return self.invalid();
+                return Err(ExactDivisionError::NonTerminating);
             }
             let k = twos.max(fives);
             if k > MAX_PRECISION {
-                return self.limit();
+                return Err(ExactDivisionError::Limit);
             }
             a <<= k - twos;
             a *= BigUint::from(5u8).pow((k - fives) as u32);
-            return self.finish(Decimal::raw(neg, a.into(), exp - k as i64), false);
+            return Ok((Decimal::raw(neg, a.into(), exp - k as i64), false));
         }
 
         // Scale for at least one guard digit. An exact division may shed
@@ -294,7 +418,7 @@ impl Context {
         if r == Small(0) && shift > 0 {
             e += q.strip(shift as usize) as i64;
         }
-        self.finish(Decimal::raw(neg, q, e), r != Small(0))
+        Ok((Decimal::raw(neg, q, e), r != Small(0)))
     }
 
     /// Truncating quotient with exponent zero.
@@ -323,7 +447,7 @@ impl Context {
     }
 
     /// Compute the integer quotient and optionally its signed remainder.
-    fn quot_rem(
+    pub(crate) fn quot_rem(
         &mut self,
         x: &Decimal,
         y: &Decimal,
@@ -518,7 +642,9 @@ impl Context {
         if z.is_zero() {
             z.exp = 0;
         } else if z.is_finite() {
-            z.exp += z.coeff.strip((self.etop() - z.exp) as usize) as i64;
+            // An exponent gap can exceed usize on 32-bit targets.
+            let limit = usize::try_from(self.etop() - z.exp).unwrap_or(usize::MAX);
+            z.exp += z.coeff.strip(limit) as i64;
         }
         z
     }
@@ -589,7 +715,7 @@ impl Decimal {
             let limit = if z.exp > 0 {
                 z.precision()
             } else {
-                (-z.exp) as usize
+                usize::try_from(-z.exp).unwrap_or(usize::MAX)
             };
             z.exp += z.coeff.strip(limit) as i64;
         }

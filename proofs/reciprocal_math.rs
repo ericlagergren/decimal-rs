@@ -109,6 +109,30 @@ verus! {
         lemma_u128_shr_is_div(a,k as u128);
     }
 
+    // The common first shift is safe even for the larger divisor.
+    pub(super) proof fn full_shift(lo:u128,hi:u128,k:usize)
+        requires k == 109 || k == 112,
+            500*((hi*double()+lo) / (pow2(k as nat) as int)) < double(),
+        ensures ({
+            let h = (lo >> 109) + (hi << 19);
+            let q = (hi*double()+lo) / (pow2(k as nat) as int);
+            0 <= h < double() && (if k == 112 { h / (pow2(3) as int) } else { h }) == q
+        }),
+    {
+        reveal(vstd::arithmetic::power::pow);
+        assert(pow2(109) == 649037107316853453566312041152512nat) by(compute_only);
+        assert(pow2(112) == 5192296858534827628530496329220096nat) by(compute_only);
+        assert(pow2(3) == 8nat) by(compute_only);
+        let m = hi*double()+lo;
+        let x = pow2(109) as int;
+        vstd::arithmetic::div_mod::lemma_div_pos_is_pos(m,x);
+        if k == 112 {
+            vstd::arithmetic::div_mod::lemma_div_denominator(m,x,8);
+            lemma_fundamental_div_mod(m/x,8);
+        }
+        join(lo,hi,109);
+    }
+
     pub(super) proof fn join(lo:u128,hi:u128,k:usize)
         requires 0 < k < 128,
             (hi*double()+lo) / (pow2(k as nat) as int) < double(),
@@ -139,6 +163,18 @@ verus! {
             by(nonlinear_arith) requires 0 <= a <= u64::MAX, 0 <= b <= u64::MAX;
     }
 
+    // Keep the solver's polynomial identity independent of div and mod.
+    proof fn expand(w:int,ah:int,al:int,bh:int,bl:int)
+        ensures (w*ah+al)*(w*bh+bl) == al*bl + (ah*bl+al*bh)*w + ah*bh*(w*w),
+    {
+        let y = w*bh+bl;
+        assert((w*ah+al)*y == (ah*y)*w+al*y) by(nonlinear_arith);
+        assert(ah*(w*bh+bl) == (ah*bh)*w+ah*bl) by(nonlinear_arith);
+        assert(al*(w*bh+bl) == (al*bh)*w+al*bl) by(nonlinear_arith);
+        assert((ah*bh*w+ah*bl)*w == ah*bh*(w*w)+(ah*bl)*w) by(nonlinear_arith);
+        assert((ah*bl+al*bh)*w == (ah*bl)*w+(al*bh)*w) by(nonlinear_arith);
+    }
+
     pub(super) proof fn columns(a:int,b:int,ll:int,mid1:int,mid2:int)
         requires
             ll == (a%word())*(b%word()),
@@ -153,9 +189,7 @@ verus! {
         lemma_fundamental_div_mod(ll,w);
         lemma_fundamental_div_mod(mid1,w);
         lemma_fundamental_div_mod(mid2,w);
-        assert(a*b == (a%w)*(b%w) + ((a/w)*(b%w)+(a%w)*(b/w))*w + (a/w)*(b/w)*double())
-            by(nonlinear_arith)
-            requires a == w*(a/w)+a%w, b == w*(b/w)+b%w, double() == w*w;
+        expand(w,a/w,a%w,b/w,b%w);
     }
 }
 

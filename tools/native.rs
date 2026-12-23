@@ -15,6 +15,10 @@ impl Stream {
     fn value(&mut self, p: u32, case: &str) -> String {
         let (digits, e, neg) = match case {
             "short" => (1 + (self.next() % 3) as u32, -2, false),
+            // Two 19-digit operands always require decimal128 rounding
+            // but their 37- or 38-digit product fits in a u128.
+            "compact" => (19, 0, false),
+            "full67" | "full68" => (34, 0, false),
             "full" => (p, 0, false),
             _ => (
                 1 + (self.next() % u64::from(p)) as u32,
@@ -23,7 +27,14 @@ impl Stream {
             ),
         };
         let low = 10u128.pow(digits - 1);
-        let m = low + ((u128::from(self.next()) << 64) | u128::from(self.next())) % (9 * low);
+        let random = (u128::from(self.next()) << 64) | u128::from(self.next());
+        // A pair starting with 1 gives a 67-digit product, a pair
+        // starting with 8 gives 68. Keep the original full mix too.
+        let m = match case {
+            "full67" => low + random % low,
+            "full68" => 8 * low + random % low,
+            _ => low + random % (9 * low),
+        };
         format!("{}{m}e{e}", if neg { "-" } else { "" })
     }
 }
@@ -101,7 +112,12 @@ fn pressure<T: Copy, R: Eq + std::fmt::Debug>(
 
 macro_rules! width {
     ($bid:ident,$dpd:ident,$p:literal,$bits:literal) => {{
-        for case in ["short", "full", "mixed"] {
+        let cases: &[&str] = if $bits == 128 {
+            &["short", "full", "mixed", "compact", "full67", "full68"]
+        } else {
+            &["short", "full", "mixed"]
+        };
+        for &case in cases {
             let mut rng = Stream(0x2f23000000001 + $bits);
             let mut bid = Vec::with_capacity(N);
             let mut dpd = Vec::with_capacity(N);
@@ -142,10 +158,105 @@ macro_rules! width {
     }};
 }
 
+/// Keep the full 34-digit case separate from exact quotients, mixed
+/// widths and short controls. The two scale choices are timed separately.
+fn division128() {
+    for case in ["full", "below", "above", "equal", "mixed", "short"] {
+        let mut rng = Stream(0xd17128);
+        let mut bid = Vec::with_capacity(N);
+        let mut dpd = Vec::with_capacity(N);
+        for _ in 0..N {
+            let input = match case {
+                "short" | "mixed" => case,
+                _ => "full",
+            };
+            let mut next = || rng.value(34, input).parse::<base::Bid128>().unwrap();
+            let (mut x, mut y) = (next(), next());
+            match case {
+                "below" if x > y => std::mem::swap(&mut x, &mut y),
+                "above" if x < y => std::mem::swap(&mut x, &mut y),
+                "equal" => y = x,
+                _ => {}
+            }
+            bid.push((x.to_bits(), y.to_bits()));
+            dpd.push((x.to_dpd_bits(), y.to_dpd_bits()));
+        }
+        macro_rules! compare {
+            ($ty:ident, $src:ident) => {
+                pair(
+                    &format!("128,{case},{},div", stringify!($ty)),
+                    &$src,
+                    |(x, y)| (base::$ty::from_bits(x) / base::$ty::from_bits(y)).to_bits(),
+                    |(x, y)| (trial::$ty::from_bits(x) / trial::$ty::from_bits(y)).to_bits(),
+                );
+            };
+        }
+        compare!(Bid128, bid);
+        compare!(Dpd128, dpd);
+    }
+}
+
 fn main() {
+    division128();
     width!(Bid32, Dpd32, 7, 32);
     width!(Bid64, Dpd64, 16, 64);
     width!(Bid128, Dpd128, 34, 128);
+    fused128();
+}
+
+/// Compare the usual 34-digit inputs at a common quantum, at unit
+/// magnitude and across a carry. Cancellation removes 33 leading digits.
+fn fused128() {
+    for case in ["integer", "unit", "carry", "cancel", "distant", "short"] {
+        let mut rng = Stream(0xf0a128);
+        let mut bid = Vec::with_capacity(N);
+        let mut dpd = Vec::with_capacity(N);
+        let scale = match case {
+            "integer" => 0,
+            "carry" => 34,
+            "distant" => 35,
+            "short" => 2,
+            _ => 33,
+        };
+        for _ in 0..N {
+            let mut input = || {
+                let leading = if case == "short" { 100 } else { 10u128.pow(33) };
+                let random = (u128::from(rng.next()) << 64) | u128::from(rng.next());
+                let n = if case == "carry" {
+                    8 * leading + random % leading
+                } else {
+                    leading + random % (9 * leading)
+                };
+                format!("{n}e-{scale}").parse::<base::Bid128>().unwrap()
+            };
+            let x = input();
+            let (y, z) = if case == "cancel" {
+                ("1.000000000000000000000000000000001".parse().unwrap(), -x)
+            } else {
+                (input(), input())
+            };
+            bid.push((x.to_bits(), y.to_bits(), z.to_bits()));
+            dpd.push((x.to_dpd_bits(), y.to_dpd_bits(), z.to_dpd_bits()));
+        }
+        macro_rules! compare {
+            ($ty:ident, $src:ident) => {
+                pair(
+                    &format!("128,{case},{},fma", stringify!($ty)),
+                    &$src,
+                    |(x, y, z)| {
+                        let word = base::$ty::from_bits;
+                        word(x).mul_add(word(y), word(z)).to_bits()
+                    },
+                    |(x, y, z)| {
+                        let word = trial::$ty::from_bits;
+                        word(x).mul_add(word(y), word(z)).to_bits()
+                    },
+                );
+            };
+        }
+        compare!(Bid128, bid);
+        compare!(Dpd128, dpd);
+    }
 }
 
 #[cfg(test)]
@@ -163,6 +274,31 @@ mod tests {
                 x.mul_round(y, trial::Rounding::HalfEven).1,
                 trial::Status::EMPTY
             );
+        }
+    }
+
+    #[test]
+    fn compact_inputs_need_rounding_but_fit_u128() {
+        let mut rng = Stream(0x2f23000000001 + 128);
+        let mut coeff = || {
+            let s = rng.value(34, "compact");
+            s.strip_suffix("e0").unwrap().parse::<u128>().unwrap()
+        };
+        for _ in 0..N {
+            let m = coeff().checked_mul(coeff()).unwrap();
+            assert!((37..=38).contains(&(m.ilog10() + 1)));
+        }
+    }
+
+    #[test]
+    fn full_products_take_the_intended_cut() {
+        for (case, leading) in [("full67", 1), ("full68", 8)] {
+            let mut rng = Stream(0x2f23000000001 + 128);
+            for _ in 0..N {
+                let s = rng.value(34, case);
+                let n = s.strip_suffix("e0").unwrap().parse::<u128>().unwrap();
+                assert_eq!(n / 10u128.pow(33), leading);
+            }
         }
     }
 

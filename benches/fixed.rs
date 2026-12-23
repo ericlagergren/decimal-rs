@@ -3,8 +3,9 @@
 use std::{hint::black_box, time::Instant};
 
 use decimal::{
-    Compact64, DecimalArithmetic, DecimalRoots, DecimalTrig, DotNetDecimal, Fixed32, Fixed64,
-    Fixed96, Fixed128, Fixed256, Numeric, Rounding, Scaled96, Scaled128, Scaled256, d32, d64, d128,
+    Compact64, DecimalArithmetic, DecimalFused, DecimalRoots, DecimalTrig, DotNetDecimal, Fixed32,
+    Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Rounding, Scaled96, Scaled128, Scaled256, d32,
+    d64, d128,
 };
 
 fn measure<T: core::fmt::Debug>(name: &str, mut f: impl FnMut() -> T) {
@@ -73,6 +74,38 @@ fn scaled_division() {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     scaled_division();
     let x = "123.45".parse::<d64>()?;
+    measure("d64 quantum", || black_box(x).quantum());
+    measure("d64 spacing", || black_box(d64::ONE).spacing_down());
+    measure("d64 next up 1", || black_box(x).next_up_by(1));
+    measure("d64 next up 10^12", || {
+        black_box(x).next_up_by(1_000_000_000_000)
+    });
+    measure("Fixed64 ulp", || black_box(Fixed64::<2>::MIN).ulp());
+    measure("Scaled256 full distance", || {
+        black_box(Scaled256::MIN).ulp_distance(&black_box(Scaled256::MAX))
+    });
+    measure("d64 split", || black_box(x).split());
+    measure("d64 significand", || black_box(x).significand());
+    measure("Fixed256 split", || black_box(Fixed256::<52>::MIN).split());
+    measure("Scaled128 reduce", || {
+        black_box(Scaled128::new(123000000, 5)).reduce()
+    });
+    measure("Fixed64 ratio", || {
+        black_box(Fixed64::<6>::from_raw(-123125)).to_ratio()
+    });
+    measure("d64 digit at", || black_box(x).digit_at(-2));
+    measure("d64 digits", || {
+        black_box(x).digits().map(u32::from).sum::<u32>()
+    });
+    measure("Scaled128 precision scale", || {
+        black_box(Scaled128::new(12000, 4)).fits_precision_scale(7, 2)
+    });
+    measure("Fixed256 digits", || {
+        black_box(Fixed256::<0>::MIN)
+            .digits()
+            .map(u32::from)
+            .sum::<u32>()
+    });
     let y = "2.50".parse::<d64>()?;
     let m = "9.999999999999999e384".parse::<d64>()?;
     measure("d32 add", || black_box(d32::ONE) + black_box(d32::ONE));
@@ -95,10 +128,50 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("d64 full fma", || {
         black_box(u).mul_add(black_box(v), black_box(u))
     });
+    measure("d64 concrete product sum", || {
+        black_box(u).const_mul_add_mul(black_box(v), black_box(x), black_box(y))
+    });
+    let full = Scaled256::new(Fixed256::<0>::MAX.raw(), 76);
+    let small = Scaled256::from_i128(1, 300);
+    measure("Scaled256 wide product alignment", || {
+        black_box(full).checked_mul_sub_mul(
+            black_box(full),
+            black_box(small),
+            black_box(small),
+            Rounding::HalfEven,
+        )
+    });
+    measure("d64 fused product sum", || {
+        black_box(u).mul_add_mul(black_box(v), black_box(x), black_box(y))
+    });
+    measure("d64 fused cancellation", || {
+        black_box(u).mul_sub_mul(black_box(v), black_box(v), black_box(u))
+    });
+    measure("d64 compare products", || {
+        black_box(u).cmp_products(&black_box(v), &black_box(x), &black_box(y))
+    });
+    let t = Fixed256::<2>::MAX;
+    measure("Fixed256 fused cancellation", || {
+        black_box(t).try_mul_sub_mul(&black_box(t), &black_box(t), &black_box(t))
+    });
     let price = "123.45".parse::<d128>()?;
     let rate = "2.50".parse::<d128>()?;
     measure("d128 short fma", || {
         black_box(price).mul_add(black_box(rate), black_box(price))
+    });
+    measure("d64 div_rem", || black_box(x).checked_div_rem(black_box(y)));
+    let amount = Fixed64::<2>::from_raw(-12345);
+    let step = Fixed64::<2>::from_raw(250);
+    measure("Fixed64 div_rem_euclid", || {
+        black_box(amount).checked_div_rem_euclid(black_box(step))
+    });
+    let divisor = Fixed256::<0>::from_i128(97);
+    measure("Fixed256 div_rem", || {
+        black_box(Fixed256::<0>::MAX).checked_div_rem(black_box(divisor))
+    });
+    let remote = Scaled128::new(7, i32::MAX);
+    measure("Scaled128 extreme rem_near", || {
+        black_box(Scaled128::new(1, i32::MIN)).checked_rem_near(black_box(remote))
     });
     measure("d64 div", || black_box(x) / black_box(y));
     let data = [x, y, -x, -y, x, y, -x, -y];

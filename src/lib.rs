@@ -25,8 +25,12 @@ extern crate alloc;
 
 mod bounded;
 mod capabilities;
+mod decompose;
 mod elementary;
 mod errors;
+mod fused;
+mod inspect;
+mod integer;
 mod interchange;
 mod interchange_context;
 mod literal;
@@ -60,6 +64,7 @@ pub use serialization::deserialize_exact;
 mod series;
 #[cfg(feature = "alloc")]
 mod simplified;
+mod spacing;
 mod status;
 #[cfg(feature = "alloc")]
 mod text;
@@ -84,8 +89,11 @@ use coeff::Coeff::{self, Small};
 pub use context::{Context, InvalidContext};
 #[cfg(feature = "alloc")]
 pub use convert::Parts;
+pub use decompose::DecimalDecompose;
 #[doc(inline)]
 pub use dpd::{Dpd, Dpd32, Dpd64, Dpd128};
+#[cfg(feature = "alloc")]
+pub use errors::ExactDivisionError;
 pub use errors::{ConversionError, ParseError};
 #[cfg(feature = "alloc")]
 pub use expression::Expression;
@@ -93,6 +101,9 @@ pub use fixed::{
     Compact64, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric,
     PostgresNumeric, Scaled96, Scaled128, Scaled256,
 };
+pub use fused::DecimalFused;
+pub use inspect::{DecimalInspect, Digits};
+pub use integer::DecimalDivRem;
 pub use interchange::{DecimalExpRound, DecimalHyperbolicRound, DecimalTrigRound};
 pub use interchange_context::InterchangeContext;
 pub use midpoint::Rounding;
@@ -106,6 +117,7 @@ pub use number::{
 pub use series::{Factors, Term};
 #[cfg(feature = "alloc")]
 pub use simplified::Simplified;
+pub use spacing::{DecimalSpacing, Ulps};
 pub use status::Status;
 
 #[doc(inline)]
@@ -115,11 +127,13 @@ pub use crate::interchange::{Accumulate, ExactDot, ExactSum};
 pub mod prelude {
     pub use crate::{
         Bid32, Bid64, Bid128, Compact64, ConversionError, DecimalArithmetic, DecimalClassify,
-        DecimalConvert, DecimalEncoding, DecimalExp, DecimalExpRound, DecimalFixed, DecimalFloat,
-        DecimalHyperbolic, DecimalHyperbolicRound, DecimalInterchange, DecimalMath, DecimalOperand,
-        DecimalRoots, DecimalRound, DecimalTrig, DecimalTrigRound, DotNetDecimal, Dpd32, Dpd64,
-        Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Numeric,
-        Rounding, Scaled96, Scaled128, Scaled256, Status, d32, d64, d128,
+        DecimalConvert, DecimalDecompose, DecimalDivRem, DecimalEncoding, DecimalExp,
+        DecimalExpRound, DecimalFixed, DecimalFloat, DecimalFused, DecimalHyperbolic,
+        DecimalHyperbolicRound, DecimalInspect, DecimalInterchange, DecimalMath, DecimalOperand,
+        DecimalRoots, DecimalRound, DecimalSpacing, DecimalTrig, DecimalTrigRound, Digits,
+        DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
+        InterchangeContext, Numeric, Rounding, Scaled96, Scaled128, Scaled256, Status, Ulps, d32,
+        d64, d128,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};

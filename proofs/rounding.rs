@@ -33,6 +33,7 @@ mod fast;
 mod fast_math;
 #[path = "../src/interchange/terms.rs"]
 mod interchange_terms;
+mod newton;
 #[path = "../src/interchange/reciprocal.rs"]
 mod reciprocal;
 mod reciprocal_math;
@@ -89,7 +90,7 @@ impl Wide {
 }
 
 #[verus_spec(z => ensures z == m.digits)]
-fn digits(m: Wide) -> i64 {
+const fn digits(m: Wide) -> i64 {
     m.digits
 }
 

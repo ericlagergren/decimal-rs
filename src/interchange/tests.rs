@@ -183,7 +183,7 @@ fn normal_shortcuts() {
                 Rounding::Ceiling,
                 Rounding::ZeroFiveUp,
             ] {
-                for m in [limit, limit + 1, 2 * limit - 2] {
+                for m in [limit, limit + 1, 2 * limit - 2, limit * 100, u128::MAX] {
                     let v = Value::new(neg, Wide::from(m), f.etop());
                     assert_eq!(fields(f.overflow(neg, mode)), fields(f.round(v, mode)));
                 }
@@ -205,6 +205,63 @@ fn normal_shortcuts() {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/// Compare signs, preferred exponents and all status bits at both
+/// decimal shifts, at exact quotients and near the exponent limits.
+#[test]
+fn divide128_rounding() {
+    use super::{Bid128, Decoded, Dpd128};
+
+    let f = Bid128::FORMAT;
+    let low = 10u128.pow(33);
+    let max = low * 10 - 1;
+    for (x, y) in [
+        (max, max),
+        (low, max),
+        (max, low),
+        (low + 1, low),
+        (max, max - 1),
+        (max - 1, max),
+        (low, 2 * low),
+        (3 * low, 2 * low),
+        (low - 1, low),
+        (low, low - 1),
+        (low, 3 * low),
+        (2 * low + 1, 4 * low),
+    ] {
+        for (e, k) in [
+            (0, 0),
+            (13, -4),
+            (f.etiny(), 0),
+            (f.etiny() + 33, 0),
+            (f.etiny(), 1),
+            (f.etop(), -33),
+            (f.etop(), -34),
+        ] {
+            for sign in [false, true] {
+                let a = Decoded::finite(false, x, e);
+                let b = Decoded::finite(sign, y, k);
+                for r in [
+                    Rounding::HalfEven,
+                    Rounding::HalfUp,
+                    Rounding::HalfDown,
+                    Rounding::Floor,
+                    Rounding::Ceiling,
+                    Rounding::Down,
+                    Rounding::Up,
+                    Rounding::ZeroFiveUp,
+                ] {
+                    let (z, flags) = f.round_quotient(a, b, r);
+                    let want = (Bid128::encode(z).to_bits(), flags);
+                    let (v, s) = Bid128::encode(a).div_round(Bid128::encode(b), r);
+                    assert_eq!((v.to_bits(), s), want, "{a:?} / {b:?} {r:?}");
+                    let (v, s) = Dpd128::encode(a).div_round(Dpd128::encode(b), r);
+                    assert_eq!((v.to_bid_bits(), s), want);
                 }
             }
         }
@@ -263,6 +320,84 @@ fn decimal128_root_and_status() {
                 assert_eq!((y.to_bits(), status), want, "{m}e{e} {mode:?}");
                 let (z, status) = dpd.sqrt_round(mode);
                 assert_eq!((z.to_bid_bits(), status), want, "{m}e{e} {mode:?}");
+            }
+        }
+    }
+}
+
+/// Exercise both sides of the 34-place alignment limit, the 69th
+/// digit, cancellation down to zero or one unit, and exponent limits.
+#[test]
+fn wide_fused128_matches_single_rounding() {
+    use super::{Bid128, Decoded, Dpd128};
+
+    let f = Bid128::FORMAT;
+    let limit = 10u128.pow(34);
+    let leading = limit / 10;
+    let max = limit - 1;
+    for (x, y, z, gap) in [
+        (max, max, max, 0),
+        (max, max, max, 33),
+        (max, max, max, 34),
+        (max, max, 1, 34),
+        (max, max, 2, 34),
+        (max, max, max - 1, 34),
+        (leading, max, max, 33),
+        (leading, leading, leading, 33),
+        (max, leading, leading, 0),
+        (max, leading, leading / 2 - 1, 0),
+        (max, leading, leading / 2, 0),
+        (max, leading, leading / 2 + 1, 0),
+        (max, max, max, -1),
+        (leading, leading + 1, 1, -35),
+        (leading * 5, leading + 1, 1, -34),
+        (leading * 5, leading + 1, 10, -1),
+        (max, max, max, 35),
+        (max, max, leading, 35),
+        (max, max, leading * 5, 35),
+        (max, max, 1, 35),
+        (leading * 5 - 1, leading, max - 1, 67),
+        (leading * 5, leading, max - 1, 67),
+        (leading * 5 + 1, leading, max - 1, 67),
+        (max, max, max, 68),
+        (max, max, max, 69),
+        (max, max, max, 6000),
+    ] {
+        for e in [f.etiny() - 33, f.etiny(), -66, 0, f.etop() - 34] {
+            if !(f.etiny()..=f.etop()).contains(&(e + gap)) {
+                continue;
+            }
+            for neg in [false, true] {
+                let a = Decoded::finite(neg, x, e / 2);
+                let b = Decoded::finite(false, y, e - e / 2);
+                for sign in [false, true] {
+                    let c = Decoded::finite(sign, z, e + gap);
+                    for mode in [
+                        Rounding::HalfEven,
+                        Rounding::HalfUp,
+                        Rounding::HalfDown,
+                        Rounding::Floor,
+                        Rounding::Ceiling,
+                        Rounding::Up,
+                        Rounding::Down,
+                        Rounding::ZeroFiveUp,
+                    ] {
+                        let (expected, flags) = f.round_product(a, b, Some(c), mode);
+                        let want = (Bid128::encode(expected).to_bits(), flags);
+                        let (v, s) = Bid128::encode(a).mul_add_round(
+                            Bid128::encode(b),
+                            Bid128::encode(c),
+                            mode,
+                        );
+                        assert_eq!((v.to_bits(), s), want, "{a:?} * {b:?} + {c:?} {mode:?}");
+                        let (v, s) = Dpd128::encode(a).mul_add_round(
+                            Dpd128::encode(b),
+                            Dpd128::encode(c),
+                            mode,
+                        );
+                        assert_eq!((v.to_bid_bits(), s), want);
+                    }
+                }
             }
         }
     }

@@ -57,3 +57,19 @@ fn reductions_and_scale_changes() -> Result<(), Error> {
     );
     Ok(())
 }
+
+#[test]
+fn precision_in_shared_operations() -> Result<(), Error> {
+    const OVERFLOW: Result<Money, Error> =
+        Money::MAX.checked_mul_add_mul(Money::MAX, Money::ZERO, Money::MAX, HalfEven);
+    assert_eq!(OVERFLOW, Err(Error::Range));
+    let cent = Money::from_i128(1)?;
+    assert_eq!(Money::MAX.checked_div_int(cent), Err(Error::Range));
+    assert_eq!(
+        Money::MAX.split()?,
+        (Money::try_from(999)?, Money::from_i128(99)?)
+    );
+    assert!(Money::MAX.fits_precision_scale(5, 2));
+    assert!(!Money::MAX.fits_precision_scale(4, 2));
+    Ok(())
+}

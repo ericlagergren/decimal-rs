@@ -13,26 +13,107 @@ use crate::{
 const INVALID: (Word, Status) = (Word::special(false, Kind::Quiet), Status::INVALID_OPERATION);
 
 /// Quiet the leftmost signaling diagnostic before considering quiet NaNs.
-fn nan(args: &[Word]) -> Option<(Word, Status)> {
-    let x = args
-        .iter()
-        .find(|x| x.kind == Kind::Signaling)
-        .or_else(|| args.iter().find(|x| x.kind == Kind::Quiet))?;
-    let flags = if x.kind == Kind::Signaling {
-        Status::INVALID_OPERATION
+const fn nan(mut args: &[Word]) -> Option<(Word, Status)> {
+    let mut quiet = None;
+    while let [x, rest @ ..] = args {
+        match x.kind {
+            Kind::Signaling => {
+                return Some((
+                    Word {
+                        kind: Kind::Quiet,
+                        ..*x
+                    },
+                    Status::INVALID_OPERATION,
+                ));
+            }
+            Kind::Quiet if quiet.is_none() => quiet = Some((*x, Status::EMPTY)),
+            _ => {}
+        }
+        args = rest;
+    }
+    quiet
+}
+
+/// A product containing a zero and an infinity is always invalid.
+const fn invalid_pair(a: Word, b: Word) -> bool {
+    matches!((a.kind, b.kind), (Kind::Infinite, Kind::Finite)) && b.coeff == 0
+}
+
+/// Only the infinity sign matters once at least one product is infinite.
+const fn classify(a: Word, b: Word) -> Word {
+    if matches!(a.kind, Kind::Infinite) || matches!(b.kind, Kind::Infinite) {
+        Word::special(a.neg ^ b.neg, Kind::Infinite)
     } else {
-        Status::EMPTY
-    };
-    Some((
-        Word {
-            kind: Kind::Quiet,
-            ..*x
-        },
-        flags,
-    ))
+        Word::finite(false, 0, 0)
+    }
+}
+
+/// Handle nonfinite operands before changing the sign for subtraction.
+const fn special_pair([a, b, c, d]: [Word; 4]) -> Option<Result<(Word, Word), (Word, Status)>> {
+    if matches!(
+        (a.kind, b.kind, c.kind, d.kind),
+        (Kind::Finite, Kind::Finite, Kind::Finite, Kind::Finite)
+    ) {
+        return None;
+    }
+    if invalid_pair(a, b) || invalid_pair(b, a) || invalid_pair(c, d) || invalid_pair(d, c) {
+        return Some(Err(INVALID));
+    }
+    if let Some(n) = nan(&[a, b, c, d]) {
+        return Some(Err(n));
+    }
+    Some(Ok((classify(a, b), classify(c, d))))
+}
+
+/// Combine two non-NaNs when at least one of them is infinite.
+const fn infinite_sum(a: Word, mut b: Word, sub: bool) -> (Word, Status) {
+    b.neg ^= sub;
+    if matches!(a.kind, Kind::Infinite) {
+        if matches!(b.kind, Kind::Infinite) && a.neg != b.neg {
+            return INVALID;
+        }
+        (a, Status::EMPTY)
+    } else {
+        (b, Status::EMPTY)
+    }
+}
+
+/// Compare before rounding, including products outside the format range.
+pub(super) const fn compare_products([a, b, c, mut d]: [Word; 4]) -> Option<Ordering> {
+    if let Some(pair) = special_pair([a, b, c, d]) {
+        let Ok((x, y)) = pair else { return None };
+        let left = matches!(x.kind, Kind::Infinite);
+        let right = matches!(y.kind, Kind::Infinite);
+        return Some(if left && right && x.neg == y.neg {
+            Ordering::Equal
+        } else if (left && x.neg) || (right && !y.neg) {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        });
+    }
+    d.neg = !d.neg;
+    Some(Value::products(a, b, c, d, false).compare_zero())
 }
 
 impl Format {
+    /// Handle both products' special cases before changing a sign.
+    pub(super) const fn products(
+        self,
+        [a, b, c, mut d]: [Word; 4],
+        sub: bool,
+        r: Rounding,
+    ) -> (Word, Status) {
+        if let Some(pair) = special_pair([a, b, c, d]) {
+            return match pair {
+                Err(z) => z,
+                Ok((x, y)) => infinite_sum(x, y, sub),
+            };
+        }
+        d.neg ^= sub;
+        self.round_products(a, b, c, d, r)
+    }
+
     /// Align coefficients in one word when the exponent gap permits it.
     #[inline]
     pub(super) fn add(self, a: Word, mut b: Word, sub: bool, r: Rounding) -> (Word, Status) {
@@ -40,14 +121,7 @@ impl Format {
             if let Some(z) = nan(&[a, b]) {
                 return z;
             }
-            b.neg ^= sub;
-            return if a.kind == b.kind && a.neg != b.neg {
-                INVALID
-            } else if a.kind == Kind::Infinite {
-                (a, Status::EMPTY)
-            } else {
-                (b, Status::EMPTY)
-            };
+            return infinite_sum(a, b, sub);
         }
         b.neg ^= sub;
         let floor = r == Rounding::Floor;
@@ -100,11 +174,17 @@ impl Format {
     #[inline(always)]
     pub(super) fn product(self, a: Word, b: Word, c: Option<Word>, r: Rounding) -> (Word, Status) {
         if a.kind == Kind::Finite && b.kind == Kind::Finite {
-            // In decimal32 and decimal64 both coefficients fit in u64.
-            // Conversely, two coefficients at least 2^64 always overflow
-            // u128. Skip the checked multiply in both cases.
+            // The smaller formats fit two u64 factors by construction.
+            // On x86-64 a single widening multiply also pays off for
+            // short decimal128. On Neoverse the extra guard costs more
+            // than it saves. Two nonzero high limbs always overflow u128.
             let small = if self.p <= 16 {
                 Some(a.coeff * b.coeff)
+            } else if cfg!(target_arch = "x86_64")
+                && c.is_none()
+                && (a.coeff | b.coeff) <= u128::from(u64::MAX)
+            {
+                Some(u128::from(a.coeff as u64) * u128::from(b.coeff as u64))
             } else if a.coeff > u128::from(u64::MAX) && b.coeff > u128::from(u64::MAX) {
                 None
             } else {
@@ -123,34 +203,36 @@ impl Format {
                     return self.add(Word::finite(neg, m, e), addend, false, r);
                 }
                 if addend.kind == Kind::Finite {
+                    if self.p == 34
+                        && small.is_none()
+                        && let Some(z) = self.fused128(a, b, addend, r)
+                    {
+                        return z;
+                    }
                     return self.round_product(a, b, c, r);
                 }
                 return self.special_or_fused(a, b, c, r);
             }
-            if let Some(m) = small
-                && e >= 1 - self.emax
-                && e <= self.etop()
-                && m < 10u128.pow(self.p as u32)
-            {
+            // Keep the exact path inline. Once the width is known, pass only
+            // the operands needed for that reduction across the call boundary.
+            let Some(m) = small else {
+                return self.wide_product(a, b, r);
+            };
+            if e >= 1 - self.emax && e <= self.etop() && m < 10u128.pow(self.p as u32) {
                 return (Word::finite(neg, m, e), Status::EMPTY);
             }
-            return self.finish_product(a, b, small, r);
+            return self.compact_product(neg, m, e, r);
         }
         self.special_or_fused(a, b, c, r)
     }
 
-    /// Round a finite, non-fused product that exceeded the fast path's
-    /// coefficient or exponent bounds. Keep its wide temporaries out of
-    /// the caller's stack frame.
+    /// Reduce a compact product outside the exact return bounds.
     #[inline(never)]
-    fn finish_product(self, a: Word, b: Word, small: Option<u128>, r: Rounding) -> (Word, Status) {
-        if let Some(z) = self.reduce_product(a, b, small, r) {
+    fn compact_product(self, neg: bool, m: u128, e: i64, r: Rounding) -> (Word, Status) {
+        if let Some(z) = self.reduce_compact(neg, m, e, r) {
             return z;
         }
-        if let Some(m) = small {
-            return self.round_exact(a.neg ^ b.neg, m, a.exp + b.exp, r);
-        }
-        self.round_product(a, b, None, r)
+        self.round_exact(neg, m, e, r)
     }
 
     /// Preserve special-value handling and the single rounding of FMA.

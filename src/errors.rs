@@ -46,3 +46,32 @@ impl fmt::Display for ParseError {
 }
 
 impl core::error::Error for ParseError {}
+
+/// Reason that two arbitrary-precision decimals have no available exact quotient.
+#[cfg(feature = "alloc")]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum ExactDivisionError {
+    /// At least one input is an infinity or NaN.
+    NonFinite,
+    /// A finite dividend has a zero divisor, including zero divided by zero.
+    DivisionByZero,
+    /// The reduced denominator has a prime factor other than two or five.
+    NonTerminating,
+    /// The calculation exceeds the supported precision or exponent range.
+    Limit,
+}
+
+#[cfg(feature = "alloc")]
+impl fmt::Display for ExactDivisionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NonFinite => "non-finite division operand",
+            Self::DivisionByZero => "division by zero",
+            Self::NonTerminating => "nonterminating decimal quotient",
+            Self::Limit => "exact decimal quotient exceeds arithmetic limits",
+        })
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl core::error::Error for ExactDivisionError {}

@@ -57,6 +57,13 @@ macro_rules! cases {
             assert_eq!(n($max, 0)?.to_string().parse(), Ok(n($max, 0)?));
             let large = n(1, i32::MIN)?;
             let small = n(3, i32::MAX)?;
+            // The input exponent gap plus the output scale is exactly ±2^32.
+            assert_eq!(
+                large.checked_div_to(small, 1, Rounding::HalfEven),
+                Err(ConversionError::Range)
+            );
+            let tiny = small.checked_div_to(large, -1, Rounding::Up)?;
+            assert_eq!((tiny.raw(), tiny.scale()), (1, -1));
             assert_eq!(large.checked_rem(small)?, n(1, i32::MAX)?);
             assert_eq!(small.checked_rem(large)?, small);
             assert!(large.checked_add(small).is_err());

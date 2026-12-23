@@ -3,6 +3,7 @@
 //! so that the compact alignment limit never applies to 154-digit products.
 
 mod accumulate;
+pub(crate) mod compact;
 mod cut;
 mod division;
 mod limbs;
@@ -26,6 +27,47 @@ pub(crate) struct Value {
     pub(crate) neg: bool,
     /// The magnitude has an additional positive fraction below one unit.
     pub(crate) tail: bool,
+}
+
+/// Compare wide magnitudes in a constant expression.
+pub(crate) const fn greater(a: Wide, b: Wide) -> bool {
+    accumulate::greater(a.into_limbs(), b.into_limbs())
+}
+
+/// Append zeros when the expanded integer has at most 78 digits.
+pub(crate) const fn scale_256(m: Wide, n: u32) -> Wide {
+    Wide::from_limbs(accumulate::scale(m.into_limbs(), n))
+}
+
+/// Divide a wide magnitude by one nonzero limb and retain the remainder.
+pub(crate) const fn div_small(m: Wide, d: u64) -> (Wide, u64) {
+    let (q, r) = limbs::divide(m.into_limbs(), d);
+    (Wide::from_limbs(q), r)
+}
+
+/// Decimal units digit for directed rounding.
+pub(crate) const fn last_digit(m: Wide) -> u8 {
+    limbs::divide(m.into_limbs(), 10).1 as u8
+}
+
+/// Exact 256-bit by 256-bit product using four base-2^64 digits.
+/// Each partial product uses the same limb multiply-add as compact inputs.
+pub(crate) const fn product_256(a: Wide, b: Wide) -> Wide {
+    let [b0, b1, b2, b3, _, _, _, _] = b.into_limbs();
+    let mut out = [0; 8];
+    let mut words: &[u64] = &[b3, b2, b1, b0];
+    while let [word, rest @ ..] = words {
+        let [u, v, w, x, y, z, t, _] = out;
+        out = accumulate::combine(
+            a.into_limbs(),
+            *word,
+            [0, u, v, w, x, y, z, t],
+            false,
+            false,
+        );
+        words = rest;
+    }
+    Wide::from_limbs(out)
 }
 
 /// All powers of ten that fit in eight limbs. A single table is shared
@@ -70,12 +112,13 @@ pub(crate) fn ten(n: usize) -> Wide {
     reason = "a top bit at most 511 gives n + 1 <= 154"
 )]
 #[inline]
-pub(crate) fn digits(m: Wide) -> i64 {
+pub(crate) const fn digits(m: Wide) -> i64 {
     if m.bit_len() <= 128 {
-        return i64::from(m.wrapping_to::<u128>().max(1).ilog10()) + 1;
+        let n = limbs::low(m.into_limbs());
+        return if n == 0 { 1 } else { n.ilog10() as i64 + 1 };
     }
     let n = ((m.bit_len() - 1) * 1233) >> 12;
-    n as i64 + 1 + i64::from(m >= POWERS[n + 1])
+    n as i64 + 1 + (!accumulate::greater(POWERS[n + 1].into_limbs(), m.into_limbs())) as i64
 }
 
 /// Integer square root by monotone Newton iteration from above.
@@ -141,6 +184,17 @@ impl Decoded {
 }
 
 impl Value {
+    /// Order an unrounded signed magnitude, collapsing both zero signs.
+    pub(crate) const fn compare_zero(self) -> Ordering {
+        if self.exact_zero() {
+            Ordering::Equal
+        } else if self.neg {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        }
+    }
+
     /// An exact signed integer multiplied by a power of ten.
     pub(crate) const fn new(neg: bool, m: Wide, e: i64) -> Self {
         Self {

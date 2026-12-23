@@ -397,13 +397,13 @@ macro_rules! interchange {
             }
 
             /// Narrow a bounded intermediate directly to the target word.
-            pub(crate) fn rounded(v: crate::bounded::Value) -> Self {
+            pub(crate) const fn rounded(v: crate::bounded::Value) -> Self {
                 Self::result(Self::FORMAT.round(v, Rounding::HalfEven)).0
             }
 
             /// Check that a cross-format conversion is numerically exact.
-            pub(crate) fn exact(x: Decoded) -> Result<Self, ConversionError> {
-                if x.kind != Kind::Finite {
+            pub(crate) const fn exact(x: Decoded) -> Result<Self, ConversionError> {
+                if !matches!(x.kind, Kind::Finite) {
                     if x.coeff >= 10u128.pow($p - 1) {
                         return Err(ConversionError::Inexact);
                     }
@@ -413,7 +413,9 @@ macro_rules! interchange {
             }
 
             /// Preserve the preferred quantum until the format requires a shift.
-            pub(crate) fn exact_finite(v: crate::bounded::Value) -> Result<Self, ConversionError> {
+            pub(crate) const fn exact_finite(
+                v: crate::bounded::Value,
+            ) -> Result<Self, ConversionError> {
                 Self::exact_result(
                     Self::result(Self::FORMAT.round(v, Rounding::HalfEven)),
                     false,
@@ -495,6 +497,111 @@ macro_rules! interchange {
                 Self::result(Self::FORMAT.product(self.fields(), b.decode(), Some(d.decode()), r))
             }
 
+            /// Same-encoding comparison of two unrounded products in a constant expression.
+            pub const fn const_cmp_products(self, b: Self, c: Self, d: Self) -> Option<Ordering> {
+                arithmetic::compare_products([self.fields(), b.fields(), c.fields(), d.fields()])
+            }
+
+            /// Compute `self * b + c * d` in a constant expression, ties to even.
+            pub const fn const_mul_add_mul(self, b: Self, c: Self, d: Self) -> Self {
+                self.const_mul_add_mul_round(b, c, d, Rounding::HalfEven).0
+            }
+
+            /// Same-encoding `mul_add_mul_round` for constant expressions.
+            pub const fn const_mul_add_mul_round(
+                self,
+                b: Self,
+                c: Self,
+                d: Self,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.products(
+                    [self.fields(), b.fields(), c.fields(), d.fields()],
+                    false,
+                    mode,
+                ))
+            }
+
+            /// Compute `self * b - c * d` in a constant expression, ties to even.
+            pub const fn const_mul_sub_mul(self, b: Self, c: Self, d: Self) -> Self {
+                self.const_mul_sub_mul_round(b, c, d, Rounding::HalfEven).0
+            }
+
+            /// Same-encoding `mul_sub_mul_round` for constant expressions.
+            pub const fn const_mul_sub_mul_round(
+                self,
+                b: Self,
+                c: Self,
+                d: Self,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.products(
+                    [self.fields(), b.fields(), c.fields(), d.fields()],
+                    true,
+                    mode,
+                ))
+            }
+
+            /// Compare two exact products. NaNs and zero times infinity are unordered.
+            pub fn cmp_products(
+                &self,
+                b: &impl DecimalEncoding<Bits = $storage>,
+                c: &impl DecimalEncoding<Bits = $storage>,
+                d: &impl DecimalEncoding<Bits = $storage>,
+            ) -> Option<Ordering> {
+                arithmetic::compare_products([self.fields(), b.decode(), c.decode(), d.decode()])
+            }
+
+            /// Compute `self * b + c * d`, rounding once to nearest, ties to even.
+            pub fn mul_add_mul(
+                self,
+                b: impl DecimalEncoding<Bits = $storage>,
+                c: impl DecimalEncoding<Bits = $storage>,
+                d: impl DecimalEncoding<Bits = $storage>,
+            ) -> Self {
+                self.mul_add_mul_round(b, c, d, Rounding::HalfEven).0
+            }
+
+            /// Compute `self * b + c * d`, returning only the final rounding conditions.
+            pub fn mul_add_mul_round(
+                self,
+                b: impl DecimalEncoding<Bits = $storage>,
+                c: impl DecimalEncoding<Bits = $storage>,
+                d: impl DecimalEncoding<Bits = $storage>,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.products(
+                    [self.fields(), b.decode(), c.decode(), d.decode()],
+                    false,
+                    mode,
+                ))
+            }
+
+            /// Compute `self * b - c * d`, rounding once to nearest, ties to even.
+            pub fn mul_sub_mul(
+                self,
+                b: impl DecimalEncoding<Bits = $storage>,
+                c: impl DecimalEncoding<Bits = $storage>,
+                d: impl DecimalEncoding<Bits = $storage>,
+            ) -> Self {
+                self.mul_sub_mul_round(b, c, d, Rounding::HalfEven).0
+            }
+
+            /// Compute `self * b - c * d`, returning only the final rounding conditions.
+            pub fn mul_sub_mul_round(
+                self,
+                b: impl DecimalEncoding<Bits = $storage>,
+                c: impl DecimalEncoding<Bits = $storage>,
+                d: impl DecimalEncoding<Bits = $storage>,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.products(
+                    [self.fields(), b.decode(), c.decode(), d.decode()],
+                    true,
+                    mode,
+                ))
+            }
+
             /// Square root rounded to nearest, ties to even.
             #[inline]
             pub fn sqrt(self) -> Self {
@@ -519,7 +626,7 @@ macro_rules! interchange {
             /// Multiply by a power of ten and round once to the word format.
             pub fn scaleb_round(self, power: i32, mode: Rounding) -> (Self, Status) {
                 let x = self.fields();
-                if x.kind != Kind::Finite {
+                if !matches!(x.kind, Kind::Finite) {
                     return self.round_to_int(mode);
                 }
                 let mut v = x.wide();

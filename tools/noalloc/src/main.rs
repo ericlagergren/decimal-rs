@@ -59,6 +59,27 @@ fn exercise<T: DecimalMath + Display + FromStr + fmt::LowerExp + fmt::UpperExp>(
     let _ = black_box(a.total_cmp_abs(&b));
     let _ = black_box(a.same_quantum(&b));
     let _ = black_box(a.is_integer());
+    let _ = black_box(a.try_quantum());
+    let _ = black_box(a.try_ulp());
+    let _ = black_box(a.try_spacing_up());
+    let _ = black_box(a.try_spacing_down());
+    let _ = black_box(a.try_ulp_distance(&b));
+    let _ = black_box(a.try_next_up_by(17));
+    let _ = black_box(a.try_next_down_by(23));
+    let _ = black_box(a.try_split());
+    let _ = black_box(a.try_fract());
+    let _ = black_box(a.try_reduce());
+    let _ = black_box(a.try_significand());
+    let _ = black_box(a.try_to_ratio());
+    let _ = black_box(a.digits().next_back());
+    let _ = black_box(a.digit_at(-1));
+    let _ = black_box(a.fits_precision_scale(4, 2));
+    let _ = black_box((
+        a.integer_digits(),
+        a.significant_digits(),
+        a.fractional_digits(),
+    ));
+    let _ = black_box((a.is_power_of_ten(), a.is_odd(), a.is_even()));
     let _ = black_box(a.partial_cmp(&b));
     let _ = black_box(T::try_from_exact(&a));
     let _ = black_box(T::try_from_rounded(
@@ -67,6 +88,12 @@ fn exercise<T: DecimalMath + Display + FromStr + fmt::LowerExp + fmt::UpperExp>(
     ));
     let _ = black_box(T::try_pi());
     let _ = black_box(T::try_e());
+    let _ = black_box(a.try_div_rem(&b));
+    let _ = black_box(a.try_div_rem_euclid(&b));
+    let _ = black_box(a.try_rem_near(&b));
+    let _ = black_box(a.try_mul_add_mul(&b, &a, &b));
+    let _ = black_box(a.try_mul_sub_mul(&b, &a, &b));
+    let _ = black_box(a.cmp_products(&b, &a, &b));
     let _ = black_box(a.try_mul_add(&b, &a));
     for op in [
         T::try_add,

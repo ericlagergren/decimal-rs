@@ -68,7 +68,7 @@ impl<const P: i16, const S: i16> Numeric<P, S> {
     /// # Errors
     ///
     /// Rejects a coefficient with more than P digits.
-    pub fn from_raw(words: [u64; 4]) -> Result<Self, ConversionError> {
+    pub const fn from_raw(words: [u64; 4]) -> Result<Self, ConversionError> {
         Self::checked(Fixed256::from_raw(words))
     }
     /// Sign-extend a coefficient without rescaling.
@@ -76,7 +76,7 @@ impl<const P: i16, const S: i16> Numeric<P, S> {
     /// # Errors
     ///
     /// Rejects a coefficient with more than P digits.
-    pub fn from_i128(n: i128) -> Result<Self, ConversionError> {
+    pub const fn from_i128(n: i128) -> Result<Self, ConversionError> {
         Self::checked(Fixed256::from_i128(n))
     }
     /// The coefficient in little-endian two's-complement words.
@@ -92,11 +92,11 @@ impl<const P: i16, const S: i16> Numeric<P, S> {
         self.0
     }
     /// Full-width input to generic arithmetic.
-    pub(crate) fn fields(self) -> Value {
+    pub(crate) const fn fields(self) -> Value {
         self.0.fields()
     }
     /// Input to mixed-scale arithmetic.
-    pub(super) fn mixed_term(self) -> Value {
+    pub(super) const fn mixed_term(self) -> Value {
         self.fields()
     }
     /// Both operands have the same scale.
@@ -104,16 +104,19 @@ impl<const P: i16, const S: i16> Numeric<P, S> {
         self.fields().m.cmp(&b.fields().m)
     }
     /// All result paths converge on the same post-rounding check.
-    fn checked(x: Fixed256<S>) -> Result<Self, ConversionError> {
-        if x.fields().m < Self::LIMIT {
+    const fn checked(x: Fixed256<S>) -> Result<Self, ConversionError> {
+        if crate::bounded::greater(Self::LIMIT, x.fields().m) {
             Ok(Self(x))
         } else {
             Err(ConversionError::Range)
         }
     }
     /// Round at the destination scale once before applying the constraint.
-    pub(crate) fn fit(v: Value, mode: Option<Rounding>) -> Result<Self, ConversionError> {
-        Self::checked(Fixed256::fit(v, mode)?)
+    pub(crate) const fn fit(v: Value, mode: Option<Rounding>) -> Result<Self, ConversionError> {
+        match Fixed256::fit(v, mode) {
+            Ok(x) => Self::checked(x),
+            Err(e) => Err(e),
+        }
     }
     /// Negate a coefficient. The decimal bounds are symmetric.
     ///
