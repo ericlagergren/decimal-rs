@@ -7,8 +7,18 @@
 //! Thus q is exact or one low and the residual is less than 2d. Only
 //! the low word of M - q*d is needed to correct both q and the remainder.
 
+#[cfg(verus_keep_ghost)]
+use vstd::{
+    arithmetic::power2::pow2,
+    prelude::{SpecAdd, SpecEuclideanOrRealDiv, SpecMul, SpecOrd, int, nat, proof, verus_spec},
+};
+
+#[cfg(verus_keep_ghost)]
+use crate::reciprocal_math as math;
+
 /// Precomputed parameters for division by a decimal power.
 #[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, vstd::prelude::verus_verify)]
 pub(super) struct Reciprocal {
     /// 10^k.
     pub(super) divisor: u128,
@@ -80,13 +90,172 @@ pub(super) const fn power(k: usize) -> Reciprocal {
 /// Both the shifted dividend and the residual fit in 64 bits.
 #[inline]
 pub(super) const fn split(m: u128, k: usize) -> (u64, u64) {
-    let Reciprocal {
-        divisor,
-        shift,
-        multiplier,
-    } = power(k);
-    let d = divisor as u64;
-    let q = (((m >> shift) * (multiplier >> 64)) >> 64) as u64;
-    let r = (m as u64).wrapping_sub(q.wrapping_mul(d));
+    split64(m, power(k))
+}
+
+/// Divide using the high half of the table multiplier.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(z =>
+    requires t.shift < 128,
+        math::valid(t.divisor as int, pow2(t.shift as nat) as int,
+                    t.multiplier as int/math::word(), math::word()),
+        m < t.divisor as int * 10000000000000000,
+    ensures z.1 < t.divisor, m == z.0 as int*t.divisor + z.1,
+))]
+pub(super) const fn split64(m: u128, t: Reciprocal) -> (u64, u64) {
+    let d = t.divisor as u64;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        math::shifted(m as int,d as int,pow2(t.shift as nat) as int,10000000000000000,math::word());
+        math::shift(m,t.shift);
+        math::high(t.multiplier);
+    }
+    let n = m >> t.shift;
+    let c = t.multiplier >> 64;
+    #[cfg(verus_keep_ghost)]
+    proof! { math::product(n as int,c as int); }
+    let product = n * c;
+    let q = (product >> 64) as u64;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        math::high(product);
+        math::estimate(m as int,d as int,pow2(t.shift as nat) as int,math::word(),
+                       c as int,n as int,q as int);
+        math::residual(m as int,q as int*d,math::word());
+    }
+    let r = ((m % 18_446_744_073_709_551_616) as u64).wrapping_sub(q.wrapping_mul(d));
+    #[cfg(verus_keep_ghost)]
+    proof! { math::correct(m as int,d as int,q as int,r as int); }
     if r >= d { (q + 1, r - d) } else { (q, r) }
 }
+
+/// Multiply two words into a low and high pair. Each middle column
+/// accumulates just one cross product before propagating its carry.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(z =>
+    ensures a as int*b == z.0 + z.1*math::double(),
+        z.1 == (a as int*b)/math::double(),
+))]
+const fn full_mul(a: u128, b: u128) -> (u128, u128) {
+    let w = 18_446_744_073_709_551_616u128;
+    let (al, ah) = (a % w, a / w);
+    let (bl, bh) = (b % w, b / w);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        math::product(al as int,bl as int);
+        math::product(ah as int,bl as int);
+        math::product(al as int,bh as int);
+        math::product(ah as int,bh as int);
+    }
+    let ll = al * bl;
+    let mid1 = ah * bl + ll / w;
+    let mid2 = al * bh + mid1 % w;
+    let hi = ah * bh + mid1 / w + mid2 / w;
+    let lo = ll % w + (mid2 % w) * w;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        math::columns(a as int,b as int,ll as int,mid1 as int,mid2 as int);
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+            a as int*b, math::double(), hi as int, lo as int);
+    }
+    (lo, hi)
+}
+
+/// Divide the two halves of a product. Right shifting the full
+/// dividend leaves at most 2*10^34 units, which fit in one word.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(z =>
+    requires 0 < t.shift < 128,
+        math::valid(t.divisor as int, pow2(t.shift as nat) as int,
+                    t.multiplier as int, math::double()),
+        hi*math::double()+lo < t.divisor as int * 10000000000000000000000000000000000int,
+    ensures z.1 < t.divisor, hi*math::double()+lo == z.0 as int*t.divisor + z.1,
+))]
+const fn split128(lo: u128, hi: u128, t: Reciprocal) -> (u128, u128) {
+    let d = t.divisor;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        math::shifted(hi*math::double()+lo,d as int,pow2(t.shift as nat) as int,
+                      10000000000000000000000000000000000int,math::double());
+        math::join(lo,hi,t.shift);
+    }
+    let n = (lo >> t.shift) + (hi << (128 - t.shift));
+    let (_, q) = full_mul(n, t.multiplier);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let m = hi*math::double()+lo;
+        math::estimate(m,d as int,pow2(t.shift as nat) as int,math::double(),
+                       t.multiplier as int,n as int,q as int);
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+            m, math::double(), hi as int, lo as int);
+        math::residual(m,q as int*d,math::double());
+    }
+    let r = lo.wrapping_sub(q.wrapping_mul(d));
+    #[cfg(verus_keep_ghost)]
+    proof! { math::correct(hi*math::double()+lo,d as int,q as int,r as int); }
+    if r >= d { (q + 1, r - d) } else { (q, r) }
+}
+
+/// Return the product in the little-endian limb order of U256.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(z =>
+    ensures math::value(z) == a as int*b,
+))]
+pub(super) const fn product_words(a: u128, b: u128) -> [u64; 4] {
+    let w = 18_446_744_073_709_551_616u128;
+    let (lo, hi) = full_mul(a, b);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(lo as int,w as int);
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(hi as int,w as int);
+    }
+    [
+        (lo % w) as u64,
+        (lo / w) as u64,
+        (hi % w) as u64,
+        (hi / w) as u64,
+    ]
+}
+
+/// Reconstruct the dividend from the same four limbs.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(z =>
+    requires 0 < t.shift < 128,
+        math::valid(t.divisor as int, pow2(t.shift as nat) as int,
+                    t.multiplier as int, math::double()),
+        math::value(m) < t.divisor as int * 10000000000000000000000000000000000int,
+    ensures z.1 < t.divisor, math::value(m) == z.0 as int*t.divisor + z.1,
+))]
+pub(super) const fn split_words(m: [u64; 4], t: Reciprocal) -> (u128, u128) {
+    let [a, b, c, d] = m;
+    let w = 18_446_744_073_709_551_616u128;
+    let lo = a as u128 + (b as u128) * w;
+    let hi = c as u128 + (d as u128) * w;
+    split128(lo, hi, t)
+}
+
+/// Certify each reciprocal against the defining inequalities, independently
+/// of the long division that generated it. The 128-bit product c*d must
+/// reach (x,0) exactly or fall short by a positive amount smaller than d.
+#[cfg(test)]
+const _: () = {
+    assert!(power(0).divisor == 1);
+    let mut k = 1;
+    while k <= 34 {
+        let t = power(k);
+        let d = t.divisor;
+        assert!(d == power(k - 1).divisor * 10);
+        assert!(t.shift > 0 && t.shift < 128);
+        let x = 1u128 << t.shift;
+        assert!(d < 2 * x && x * 500 <= d * 499);
+        assert!(d <= u128::MAX / 2);
+        let (lo, hi) = full_mul(t.multiplier, d);
+        assert!((hi == x && lo == 0) || (hi == x - 1 && lo != 0 && lo.wrapping_neg() < d));
+        if k <= 18 {
+            assert!(d * 2 <= u64::MAX as u128);
+            let product = (t.multiplier >> 64) * d;
+            assert!(product <= x << 64 && (x << 64) - product < d);
+        }
+        k += 1;
+    }
+};
