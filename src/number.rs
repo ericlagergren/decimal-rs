@@ -14,6 +14,10 @@ use crate::{
 #[cfg(feature = "alloc")]
 use crate::{Context, Decimal};
 
+/// The number module is private. Only representations with a complete
+/// conversion path in every supported feature set implement this trait.
+pub trait SealedOperand {}
+
 /// A decimal operand that can be expanded exactly, without rounding.
 ///
 /// Borrowing a `Decimal` leaves even a heap-backed coefficient in
@@ -35,7 +39,23 @@ use crate::{Context, Decimal};
 /// # }
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub trait DecimalOperand {
+///
+/// This trait is sealed. Downstream code can use it as a generic bound.
+/// Convert a custom type into a supported representation before passing
+/// it to decimal operations. An external implementation would have to
+/// support both the core-only and allocating conversion paths.
+///
+/// ```compile_fail,E0277
+/// # extern crate alloc;
+/// struct External;
+/// impl decimal::DecimalOperand for External {
+///     # #[cfg(feature = "alloc")]
+///     # fn as_decimal(&self) -> alloc::borrow::Cow<'_, decimal::Decimal> {
+///     #     alloc::borrow::Cow::Owned(decimal::Decimal::ZERO)
+///     # }
+/// }
+/// ```
+pub trait DecimalOperand: SealedOperand {
     /// Full-width finite coefficient when the compact representation is too small.
     #[doc(hidden)]
     fn extended(&self) -> Option<([u64; 4], i16)> {
@@ -52,6 +72,9 @@ pub trait DecimalOperand {
     /// Borrows or expands an operand, preserving its sign and exponent.
     fn as_decimal(&self) -> Cow<'_, Decimal>;
 }
+
+#[cfg(feature = "alloc")]
+impl SealedOperand for Decimal {}
 
 #[cfg(feature = "alloc")]
 impl DecimalOperand for Decimal {
@@ -585,6 +608,8 @@ macro_rules! floating {
 /// regular arithmetic, fused products and roots use their own word format.
 macro_rules! interchange {
     ($t:ident) => {
+        impl SealedOperand for $t {}
+
         impl DecimalOperand for $t {
             fn bounded(&self) -> Option<Decoded> {
                 Some(self.fields())
@@ -664,6 +689,8 @@ interchange!(Dpd32);
 interchange!(Dpd64);
 interchange!(Dpd128);
 
+impl<const S: i16> SealedOperand for Fixed256<S> {}
+
 impl<const S: i16> DecimalOperand for Fixed256<S> {
     fn extended(&self) -> Option<([u64; 4], i16)> {
         Some((self.raw(), S))
@@ -684,6 +711,8 @@ macro_rules! fixed {
     };
     (@operand Fixed256<S>) => {};
     (@operand $t:ident $(<$scale:ident>)?) => {
+        impl$(<const $scale: i16>)? SealedOperand for $t$(<$scale>)? {}
+
         impl$(<const $scale: i16>)? DecimalOperand for $t$(<$scale>)? {
             fn bounded(&self) -> Option<Decoded> {
                 Some(self.fields())
