@@ -151,6 +151,7 @@ pub trait DecimalMath:
     + crate::DecimalInterpolate
     + crate::DecimalMean
     + crate::DecimalWeightedMean
+    + DecimalSpecial
     + crate::DecimalNorm
     + DecimalRoots
     + DecimalExp
@@ -174,6 +175,7 @@ impl<T> DecimalMath for T where
         + crate::DecimalInterpolate
         + crate::DecimalMean
         + crate::DecimalWeightedMean
+        + DecimalSpecial
         + crate::DecimalNorm
         + DecimalRoots
         + DecimalExp
@@ -403,6 +405,16 @@ pub trait DecimalTrig: Sized {
     }
 }
 
+/// Special functions computed with guard digits. Correct rounding is not guaranteed.
+pub trait DecimalSpecial: Sized {
+    functions! {
+        /// Gaussian error function.
+        try_erf;
+        /// Complementary error function, including small positive tails.
+        try_erfc;
+    }
+}
+
 /// Hyperbolic functions and their real inverses.
 pub trait DecimalHyperbolic: Sized {
     functions! {
@@ -553,6 +565,13 @@ macro_rules! math {
                 try_acos => acos;
                 try_atan => atan;
                 try_atan2 => atan2(x);
+            );
+        }
+
+        impl$(<$(const $scale: i16),+>)? DecimalSpecial for $t$(<$($scale),+>)? {
+            math!(@methods $backend;
+                try_erf => erf;
+                try_erfc => erfc;
             );
         }
 
