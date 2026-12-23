@@ -127,6 +127,21 @@ macro_rules! width {
             let dpd = || black_box(p).try_sin();
             assert_eq!(bid()?.to_bid_bits(), dpd()?.to_bid_bits());
             paired(&format!("{bits},{case},sin"), bid, dpd);
+            let bid = || black_box(x).try_cos();
+            let dpd = || black_box(p).try_cos();
+            assert_eq!(bid()?.to_bid_bits(), dpd()?.to_bid_bits());
+            paired(&format!("{bits},{case},cos"), bid, dpd);
+            let bid = || black_box(x).try_tan();
+            let dpd = || black_box(p).try_tan();
+            assert_eq!(bid()?.to_bid_bits(), dpd()?.to_bid_bits());
+            paired(&format!("{bits},{case},tan"), bid, dpd);
+            let bid = || black_box(x).try_sin_cos();
+            let dpd = || black_box(p).try_sin_cos();
+            let (s, c) = bid()?;
+            let (u, v) = dpd()?;
+            assert_eq!(s.to_bits(), u.to_bid_bits());
+            assert_eq!(c.to_bits(), v.to_bid_bits());
+            paired(&format!("{bits},{case},sin_cos"), bid, dpd);
         }
 
         // Both inputs have at most three digits. Even decimal32

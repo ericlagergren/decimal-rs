@@ -397,6 +397,32 @@ macro_rules! math {
         let mut ctx = Context::DEFAULT;
         Ok(ctx.$op($($arg),*))
     }};
+    (ieee, sin_cos, $x:ident) => {{
+        let x = $x.fields();
+        if Self::DIGITS <= 16
+            && let Some((s, c)) = elementary::try_sin_cos(x, Self::DIGITS)
+        {
+            Ok((Self::encode(s), Self::encode(c)))
+        } else {
+            math!(bounded, sin_cos, $x)
+        }
+    }};
+    (ieee, sin, $x:ident) => { math!(@trig $x, Sin, sin) };
+    (ieee, cos, $x:ident) => { math!(@trig $x, Cos, cos) };
+    (ieee, tan, $x:ident) => { math!(@trig $x, Tan, tan) };
+    (@trig $x:ident, $kind:ident, $op:ident) => {{
+        let x = $x.fields();
+        if Self::DIGITS <= 16
+            && let Some(v) = elementary::try_trig(elementary::Trig::$kind, x, Self::DIGITS)
+        {
+            Ok(Self::encode(v))
+        } else {
+            Self::finish_math(elementary::$op(elementary::Input::from(x)))
+        }
+    }};
+    (ieee, $op:ident $(, $arg:ident)*) => {
+        math!(bounded, $op $(, $arg)*)
+    };
     (bounded, $op:ident $(, $arg:ident)*) => {
         Self::finish_math(elementary::$op($(elementary::Input::from($arg.fields())),*))
     };
@@ -483,7 +509,7 @@ macro_rules! math {
 /// Floating operators already select the correct format and rounding.
 macro_rules! floating {
     ($t:ident) => {
-        math!(@impl bounded, ieee_root, $t);
+        math!(@impl ieee, ieee_root, $t);
 
         impl DecimalConvert for $t {
             fn try_from_exact(x: &impl DecimalOperand) -> Result<Self, ConversionError> {
