@@ -14,6 +14,8 @@ mathematical models.
 | Rust const evaluation (Kani build) | [Powers of ten](../src/proofs/wide.rs) | Check the unit entry and divide each of the other 154 entries by ten, high limb first. Each has zero remainder and recovers its predecessor. |
 | Kani | [Fixed and compact arithmetic](../src/proofs.rs) | Checked add and subtract including overflow for every raw pair at scale 2 for Fixed32 through Fixed128. Signed magnitude conversion, Fixed96 range and round trip, every four-word DotNetDecimal representation, eight rounding decisions and the shared digit count for every u128. |
 | Kani | [Interchange cuts](../src/interchange/coefficient.rs) | Checks the decimal cut for every oversized u128 aligned sum and every oversized product through 2p digits, including four-limb decimal128 products. |
+| Kani | [Signed reduction bins](../src/interchange/reductions.rs) | For any two in-range bins and incoming carry from −1 through 1, accumulation preserves the exact total and bounds the updated bin and outgoing carry. |
+| Kani | [Scoped status](../src/interchange_context.rs) | For arbitrary parent, child, nested and trap masks, checks flag accumulation, restoration of traps and rounding mode, trap reporting and clearing. |
 | Kani | [Fixed256](../src/fixed/wide/proofs.rs) | All signed add/sub pairs against independent i128 columns, overflow, negation, ordering, raw layout, i128 extension and signed narrowing from every U512 magnitude. Accepted magnitudes round-trip through the production decoder. |
 | Kani | [Runtime scales](../src/fixed/scaled/proofs.rs) | Scaled96 and Scaled128 construction, field expansion and negation for any i128 and i32. The first candidate scale maximizes the digit budget subject to the preferred quantum. |
 | Verus 0.2026.12.20.7c69201 | [Rounding](../src/midpoint.rs) | For every u128 numerator and positive divisor, either sign and every mode, rounded division matches the unbounded integer rule. Separate quotient and remainder inputs require a proper remainder. Increment overflow returns None. |
@@ -32,8 +34,10 @@ The BID specification uses literal field widths and biases, independently of
 cancel in a round trip. These checks cover BID encoding through canonicalization.
 Whole-word DPD packing and cross-declet composition remain open.
 
-Kani runs 22 harnesses with and without alloc. The bounds are three for
-the narrow arithmetic loops, six for four-limb product cuts, nine for BID (including integer powers), ten for the eight-limb digit
+The [proof script](../tools/prove.sh) runs Kani with and without alloc.
+Each run lists the harnesses and reports the verified total. The bounds
+are three for the narrow arithmetic loops, six for four-limb product cuts,
+nine for BID (including integer powers), ten for the eight-limb digit
 comparisons, and 33 or 65 for bytewise comparisons of 32- or 64-byte
 coefficients. Unwinding assertions stay enabled. Other
 fixed scales are separate instantiations outside the scale-2 harnesses.
