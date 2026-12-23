@@ -4,7 +4,7 @@ use core::cmp::Ordering;
 
 use crate::{
     Bid32, Bid64, Bid128, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64,
-    Fixed96, Fixed128, Fixed256, Rounding, Scaled96, Scaled128, bounded::Value,
+    Fixed96, Fixed128, Fixed256, Rounding, Scaled96, Scaled128, Scaled256, bounded::Value,
     interchange::Decoded,
 };
 #[cfg(feature = "alloc")]
@@ -121,6 +121,9 @@ fn wide([a, b, c, d]: [Value; 4], sub: bool, _floor: bool) -> Value {
     let left = a.neg ^ b.neg;
     let right = c.neg ^ d.neg ^ sub;
     let e = a.e + b.e;
+    if e != c.e + d.e {
+        return crate::fixed::fused_sum(Value::new(left, x, e), Value::new(right, y, c.e + d.e));
+    }
     if left == right {
         Value::new(left, x + y, e)
     } else if x >= y {
@@ -188,6 +191,7 @@ fixed!(Fixed128<S>, compact);
 fixed!(Fixed256<S>, wide);
 fixed!(Scaled96, compact);
 fixed!(Scaled128, compact);
+fixed!(Scaled256, wide);
 fixed!(DotNetDecimal, compact);
 
 #[cfg(feature = "alloc")]

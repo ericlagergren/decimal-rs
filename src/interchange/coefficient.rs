@@ -57,29 +57,72 @@ const fn split_wide(m: U256, k: usize) -> (u128, u128) {
     split_words(m.into_limbs(), power(k))
 }
 
+/// Divide two 34-digit coefficients. Their ratio lies strictly between
+/// 0.1 and 10, so one comparison chooses the decimal shift. For the
+/// scaled dividend m we have 10^33 <= m/b < 10^34.
+///
+/// Approximate 2^236/b from below. Rounding b up to a multiple of 2^50
+/// and truncating the seed each lose less than 2^-59 in relative terms
+/// (both the rounded high word and the seed exceed 2^59). One Newton
+/// step squares the combined error. Before flooring the correction the
+/// remaining error in m/b is below 10^34 * 2^-116 < 1/8.
+///
+/// Dropping 108 bits of m costs less than 2^108/b < 1/3. Flooring the
+/// reciprocal correction costs less than 2^118/2^128 = 1/1024 because
+/// m < 10^68 < 2^226. Thus the estimate is exact or one low.
+#[inline]
+fn full_division(a: u128, b: u128) -> (u128, u128, usize) {
+    let k = if a < b { 34 } else { 33 };
+    let m = widening_mul(a, power(k).divisor);
+    let high = ((b - 1) >> 50) + 1;
+    let seed = (1u128 << 122) / high;
+    // The actual residual 2^172 - seed*b is nonnegative and below
+    // 2^(172-58), so its low 128 bits give the whole residual.
+    let residual = seed.wrapping_mul(b).wrapping_neg();
+    let correction = (widening_mul(seed, residual) >> 108usize).wrapping_to::<u128>();
+    let reciprocal = (seed << 64) + correction;
+    let n = (m >> 108usize).wrapping_to::<u128>();
+    let q = (widening_mul(n, reciprocal) >> 128usize).wrapping_to::<u128>();
+    // The exact residual is below 2b, which also fits in one word.
+    let r = m.wrapping_to::<u128>().wrapping_sub(q.wrapping_mul(b));
+    if r >= b { (q + 1, r - b, k) } else { (q, r, k) }
+}
+
+/// For digit counts A and B, start with k = 33+B-A. The dividend has
+/// 33+B digits and needs at most one further decimal shift. Splitting
+/// k at 34 keeps both factors in u128 and the dividend below 10^68.
+#[inline]
+fn scaled_division(a: u128, b: u128) -> (u128, u128, usize) {
+    let mut k = (33 + b.ilog10() - a.ilog10()) as usize;
+    let mut m = widening_mul(
+        a * power(k.saturating_sub(34)).divisor,
+        power(k.min(34)).divisor,
+    );
+    if m < widening_mul(b, 10u128.pow(33)) {
+        m *= U256::from(10);
+        k += 1;
+    }
+    let (q, rem) = if m.bit_len() <= 128 {
+        let v = m.wrapping_to::<u128>();
+        (v / b, v % b)
+    } else {
+        let (q, rem) = m.div_rem(U256::from(b));
+        (q.wrapping_to::<u128>(), rem.wrapping_to::<u128>())
+    };
+    (q, rem, k)
+}
+
 impl Format {
-    /// Scale two nonzero finite decimal128 coefficients to produce 34
-    /// quotient digits. If their digit counts are A and B, start with
-    /// k = 33+B-A. The dividend has 33+B digits and needs at most one
-    /// further decimal shift. Splitting k at 34 keeps both factors in
-    /// u128 and the final dividend below 10^68.
+    /// Recover the preferred exponent for an exact quotient, or round
+    /// once from the full remainder for an inexact quotient.
     #[inline]
     pub(super) fn divide128(self, a: Word, b: Word, mode: Rounding) -> Option<(Word, Status)> {
-        let mut k = (33 + b.coeff.ilog10() - a.coeff.ilog10()) as usize;
-        let mut m = widening_mul(
-            a.coeff * power(k.saturating_sub(34)).divisor,
-            power(k.min(34)).divisor,
-        );
-        if m < widening_mul(b.coeff, 10u128.pow(33)) {
-            m *= U256::from(10);
-            k += 1;
-        }
-        let (mut q, rem) = if m.bit_len() <= 128 {
-            let v = m.wrapping_to::<u128>();
-            (v / b.coeff, v % b.coeff)
+        let (mut q, rem, mut k) = if a.coeff == b.coeff {
+            (1, 0, 0)
+        } else if a.coeff >= 10u128.pow(33) && b.coeff >= 10u128.pow(33) {
+            full_division(a.coeff, b.coeff)
         } else {
-            let (q, rem) = m.div_rem(U256::from(b.coeff));
-            (q.wrapping_to::<u128>(), rem.wrapping_to::<u128>())
+            scaled_division(a.coeff, b.coeff)
         };
         let neg = a.neg ^ b.neg;
         let preferred = a.exp - b.exp;
@@ -228,6 +271,54 @@ mod tests {
     use ruint::aliases::U256;
 
     use super::{product_cut, split, split_wide};
+
+    /// Check all 34-digit boundary pairs and a deterministic spread
+    /// of interior pairs against exact four-limb division. Include both
+    /// sides of the seed rounding boundary and both decimal shifts.
+    #[test]
+    fn reciprocal_division() {
+        let check = |a: u128, b: u128| {
+            let (q, rem, k) = super::full_division(a, b);
+            assert_eq!(k, if a < b { 34 } else { 33 });
+            let m = U256::from(a) * U256::from(10u128.pow(k as u32));
+            assert_eq!(
+                (U256::from(q), U256::from(rem)),
+                m.div_rem(U256::from(b)),
+                "{a}/{b}"
+            );
+        };
+        let low = 10u128.pow(33);
+        let max = low * 10 - 1;
+        let step = 1u128 << 50;
+        let boundary = (low / step + 1) * step;
+        let edges = [
+            low,
+            low + 1,
+            boundary - 1,
+            boundary,
+            boundary + 1,
+            1 << 110,
+            1 << 111,
+            1 << 112,
+            max - 1,
+            max,
+        ];
+        for a in edges {
+            for b in edges {
+                check(a, b);
+            }
+        }
+        let mut state = 0x4816d10288a517b9u128;
+        let mut next = || {
+            state ^= state << 23;
+            state ^= state >> 17;
+            state ^= state << 26;
+            low + state % (9 * low)
+        };
+        for _ in 0..4096 {
+            check(next(), next());
+        }
+    }
 
     /// Check the defining identity and floor bound across all input
     /// widths. Include exact squares and the correction immediately

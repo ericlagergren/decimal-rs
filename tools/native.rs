@@ -158,7 +158,46 @@ macro_rules! width {
     }};
 }
 
+/// Keep the full 34-digit case separate from exact quotients, mixed
+/// widths and short controls. The two scale choices are timed separately.
+fn division128() {
+    for case in ["full", "below", "above", "equal", "mixed", "short"] {
+        let mut rng = Stream(0xd17128);
+        let mut bid = Vec::with_capacity(N);
+        let mut dpd = Vec::with_capacity(N);
+        for _ in 0..N {
+            let input = match case {
+                "short" | "mixed" => case,
+                _ => "full",
+            };
+            let mut next = || rng.value(34, input).parse::<base::Bid128>().unwrap();
+            let (mut x, mut y) = (next(), next());
+            match case {
+                "below" if x > y => std::mem::swap(&mut x, &mut y),
+                "above" if x < y => std::mem::swap(&mut x, &mut y),
+                "equal" => y = x,
+                _ => {}
+            }
+            bid.push((x.to_bits(), y.to_bits()));
+            dpd.push((x.to_dpd_bits(), y.to_dpd_bits()));
+        }
+        macro_rules! compare {
+            ($ty:ident, $src:ident) => {
+                pair(
+                    &format!("128,{case},{},div", stringify!($ty)),
+                    &$src,
+                    |(x, y)| (base::$ty::from_bits(x) / base::$ty::from_bits(y)).to_bits(),
+                    |(x, y)| (trial::$ty::from_bits(x) / trial::$ty::from_bits(y)).to_bits(),
+                );
+            };
+        }
+        compare!(Bid128, bid);
+        compare!(Dpd128, dpd);
+    }
+}
+
 fn main() {
+    division128();
     width!(Bid32, Dpd32, 7, 32);
     width!(Bid64, Dpd64, 16, 64);
     width!(Bid128, Dpd128, 34, 128);

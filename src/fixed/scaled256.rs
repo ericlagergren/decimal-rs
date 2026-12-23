@@ -1,0 +1,373 @@
+//! Runtime scales for signed four-word coefficients.
+use core::{
+    cmp::Ordering,
+    fmt,
+    hash::{Hash, Hasher},
+    str::FromStr,
+};
+
+use ruint::aliases::U1024;
+
+use super::{
+    Fixed256, Scaled128,
+    mixed::product,
+    scaled::{candidate, remainder, runtime},
+};
+#[cfg(feature = "alloc")]
+use crate::Decimal;
+use crate::{
+    ConversionError, Kind, Rounding,
+    bounded::{Value, Wide, ten},
+    literal,
+};
+
+/// A signed 256-bit coefficient times ten raised to the negative scale.
+/// Equality and hashing ignore trailing decimal zeros.
+///
+/// ```
+/// use decimal::{Scaled128, Scaled256};
+/// let price = Scaled128::new(125, 2);
+/// let total: Scaled256 = price.checked_widening_mul(Scaled128::new(12, 0))?;
+/// assert_eq!(total.to_string(), "15.00");
+/// # Ok::<(), decimal::ConversionError>(())
+/// ```
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Scaled256 {
+    /// Signed coefficient, before scaling.
+    coefficient: Fixed256<0>,
+    /// Signed decimal places.
+    scale: i32,
+}
+
+impl Scaled128 {
+    /// Preserve all product digits and the exact sum of scales.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a scale sum outside the i32 range, even for zero.
+    pub fn checked_widening_mul(self, b: Self) -> Result<Scaled256, ConversionError> {
+        let scale = self
+            .scale()
+            .checked_add(b.scale())
+            .ok_or(ConversionError::Range)?;
+        Scaled256::at(Value::product(self.fields(), b.fields()), scale, None)
+    }
+}
+
+runtime!(Scaled256, 77);
+
+impl Scaled256 {
+    /// Most negative representable number.
+    pub const MIN: Self = Self {
+        coefficient: Fixed256::MIN,
+        scale: i32::MIN,
+    };
+    /// Largest representable number.
+    pub const MAX: Self = Self {
+        coefficient: Fixed256::MAX,
+        scale: i32::MIN,
+    };
+    /// Zero at scale zero.
+    pub const ZERO: Self = Self::from_i128(0, 0);
+    /// Construct from little-endian two's-complement limbs and a decimal scale.
+    pub const fn new(words: [u64; 4], scale: i32) -> Self {
+        Self {
+            coefficient: Fixed256::from_raw(words),
+            scale,
+        }
+    }
+    /// Sign-extend the coefficient without rescaling.
+    pub const fn from_i128(coefficient: i128, scale: i32) -> Self {
+        Self {
+            coefficient: Fixed256::from_i128(coefficient),
+            scale,
+        }
+    }
+    /// Little-endian two's-complement coefficient words.
+    pub const fn coefficient(self) -> [u64; 4] {
+        self.coefficient.raw()
+    }
+    /// Alias for [`Self::coefficient`].
+    pub const fn raw(self) -> [u64; 4] {
+        self.coefficient()
+    }
+    /// Signed number of decimal places.
+    pub const fn scale(self) -> i32 {
+        self.scale
+    }
+    /// Sign bit of the coefficient.
+    pub const fn is_sign_negative(self) -> bool {
+        self.coefficient.is_sign_negative()
+    }
+    /// Negate while preserving the quantum.
+    ///
+    /// # Errors
+    ///
+    /// Rejects the minimum coefficient.
+    pub const fn checked_neg(self) -> Result<Self, ConversionError> {
+        match self.coefficient.checked_neg() {
+            Ok(coefficient) => Ok(Self {
+                coefficient,
+                ..self
+            }),
+            Err(e) => Err(e),
+        }
+    }
+    /// Input to generic operations.
+    pub(crate) fn fields(self) -> Value {
+        let mut v = self.coefficient.fields();
+        v.e = -i64::from(self.scale);
+        v
+    }
+    /// Input to shared runtime scaling.
+    fn term(self) -> Value {
+        self.fields()
+    }
+    /// Preserve an exact zero's scale.
+    const fn zero_at(s: i32) -> Result<Self, ConversionError> {
+        Ok(Self::from_i128(0, s))
+    }
+    /// Round from the original, including any guard and sticky information.
+    fn at(v: Value, scale: i32, mode: Option<Rounding>) -> Result<Self, ConversionError> {
+        let coefficient = Fixed256::finish_at(v, Fixed256::ZERO, mode, scale)?;
+        Ok(Self { coefficient, scale })
+    }
+    /// Multiply, rounding once if needed to fit the result.
+    ///
+    /// # Errors
+    ///
+    /// Rejects overflow.
+    pub fn checked_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
+        Self::fit(product(self.fields(), b.fields()), Some(mode))
+    }
+    /// Exact product at the finest compatible scale.
+    ///
+    /// # Errors
+    ///
+    /// Rejects inexactness and overflow.
+    pub fn checked_mul_exact(self, b: Self) -> Result<Self, ConversionError> {
+        Self::fit(product(self.fields(), b.fields()), None)
+    }
+    /// Fuse multiplication and addition, rounding only the sum.
+    ///
+    /// # Errors
+    ///
+    /// Rejects overflow of the result.
+    pub fn checked_mul_add(
+        self,
+        b: Self,
+        c: Self,
+        mode: Rounding,
+    ) -> Result<Self, ConversionError> {
+        let p = product(self.fields(), b.fields());
+        Self::fit(fused_sum(p, c.fields()), Some(mode))
+    }
+    /// Generate at least one guard digit for every nonterminating quotient.
+    fn quotient(self, b: Self) -> Result<Value, ConversionError> {
+        let (a, b) = (self.fields(), b.fields());
+        if b.m.is_zero() {
+            return Err(ConversionError::DivisionByZero);
+        }
+        if a.m.is_zero() {
+            return Ok(Value::new(false, Wide::ZERO, a.e - b.e));
+        }
+        Ok(Value::long_quotient(a, b, 77))
+    }
+    /// Divide, retaining the preferred scale for terminating results.
+    ///
+    /// # Errors
+    ///
+    /// Rejects overflow or a zero divisor.
+    pub fn checked_div(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
+        Self::fit(self.quotient(b)?, Some(mode))
+    }
+    /// Divide directly to a specified scale.
+    ///
+    /// # Errors
+    ///
+    /// Rejects overflow or a zero divisor.
+    pub fn checked_div_to(
+        self,
+        b: Self,
+        scale: i32,
+        mode: Rounding,
+    ) -> Result<Self, ConversionError> {
+        Self::at(self.quotient(b)?, scale, Some(mode))
+    }
+    /// Divide exactly.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a zero divisor, inexactness or overflow.
+    pub fn checked_div_exact(self, b: Self) -> Result<Self, ConversionError> {
+        Self::fit(self.quotient(b)?, None)
+    }
+    /// Exact remainder with the dividend's sign.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a zero divisor.
+    pub fn checked_rem(self, b: Self) -> Result<Self, ConversionError> {
+        Self::fit(remainder(self.fields(), b.fields())?, None)
+    }
+    /// Equal leading positions limit the alignment distance to 76 digits.
+    pub(crate) fn cmp_abs(self, b: Self) -> Ordering {
+        let (x, y) = (self.fields(), b.fields());
+        if x.m.is_zero() || y.m.is_zero() || x.e == y.e {
+            return x.m.cmp(&y.m);
+        }
+        x.adjusted().cmp(&y.adjusted()).then_with(|| {
+            let e = x.e.min(y.e);
+            (x.m * ten((x.e - e) as usize)).cmp(&(y.m * ten((y.e - e) as usize)))
+        })
+    }
+    #[cfg(feature = "alloc")]
+    /// Fit an arbitrary coefficient at the preferred scale, retrying from
+    /// the original value at the asymmetric signed boundary.
+    fn convert(x: &Decimal, mode: Option<Rounding>) -> Result<Self, ConversionError> {
+        if !x.is_finite() {
+            return Err(ConversionError::NonFinite);
+        }
+        if x.is_zero() {
+            return Self::zero_at(x.scale().clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32);
+        }
+        let s = candidate(x.scale(), x.adjusted(), 77)?;
+        let at = |scale| {
+            Ok(Self {
+                coefficient: Fixed256::convert_at(x, mode, scale)?,
+                scale,
+            })
+        };
+        match at(s) {
+            Err(ConversionError::Range) if s > i32::MIN => at(s - 1),
+            result => result,
+        }
+    }
+    #[cfg(feature = "alloc")]
+    /// Round an arbitrary decimal once to the finest fitting scale.
+    ///
+    /// # Errors
+    ///
+    /// Rejects nonfinite inputs and overflow.
+    pub fn round_from(x: &Decimal, mode: Rounding) -> Result<Self, ConversionError> {
+        Self::convert(x, Some(mode))
+    }
+}
+
+/// The leading term has at most 154 digits. Keeping 157 positions
+/// makes it exact. Only the smaller term can have a fractional tail,
+/// in which case cancellation cannot consume the guard digits.
+pub(crate) fn fused_sum(a: Value, b: Value) -> Value {
+    if a.m.bit_len() <= 256 && b.m.bit_len() <= 256 {
+        return a.sum(b, false);
+    }
+    let (a, b) = if a.m.is_zero() { (b, a) } else { (a, b) };
+    let top = if b.m.is_zero() {
+        a.adjusted()
+    } else {
+        a.adjusted().max(b.adjusted())
+    };
+    let mut e = a.e.min(b.e).max(top - 156);
+    let align = |v: Value| {
+        if v.m.is_zero() {
+            return (U1024::ZERO, false);
+        }
+        if v.e >= e {
+            return (
+                U1024::from(v.m) * U1024::from(10).pow(U1024::from(v.e - e)),
+                false,
+            );
+        }
+        let (q, lost, _) = v.cut(e - v.e);
+        (U1024::from(q), lost)
+    };
+    let ((x, tx), (y, ty)) = (align(a), align(b));
+    let (neg, mut n) = if a.neg == b.neg {
+        (a.neg, x + y)
+    } else if x >= y {
+        (a.neg, x - y - U1024::from(ty))
+    } else {
+        (b.neg, y - x - U1024::from(tx))
+    };
+    let mut tail = tx || ty;
+    while n.bit_len() > 512 {
+        let (q, r) = n.div_rem(U1024::from(10));
+        tail |= !r.is_zero();
+        n = q;
+        e += 1;
+    }
+    Value {
+        neg,
+        m: Wide::from(n),
+        e,
+        tail,
+    }
+}
+
+impl Ord for Scaled256 {
+    fn cmp(&self, b: &Self) -> Ordering {
+        let neg = self.is_sign_negative();
+        b.is_sign_negative().cmp(&neg).then_with(|| {
+            if neg {
+                b.cmp_abs(*self)
+            } else {
+                self.cmp_abs(*b)
+            }
+        })
+    }
+}
+impl PartialOrd for Scaled256 {
+    fn partial_cmp(&self, b: &Self) -> Option<Ordering> {
+        Some(self.cmp(b))
+    }
+}
+impl PartialEq for Scaled256 {
+    fn eq(&self, b: &Self) -> bool {
+        self.cmp(b).is_eq()
+    }
+}
+impl Eq for Scaled256 {}
+impl Hash for Scaled256 {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let mut v = self.fields();
+        if v.m.is_zero() {
+            v.e = 0
+        } else {
+            v.strip(76)
+        }
+        (v.neg, v.m, v.e).hash(state);
+    }
+}
+impl fmt::Display for Scaled256 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        literal::finite(self.fields(), f, false)
+    }
+}
+#[cfg(feature = "alloc")]
+impl From<Scaled256> for Decimal {
+    fn from(x: Scaled256) -> Self {
+        let mut d = Self::from(x.coefficient);
+        d.exp = -i64::from(x.scale);
+        d
+    }
+}
+#[cfg(feature = "alloc")]
+impl TryFrom<&Decimal> for Scaled256 {
+    type Error = ConversionError;
+    fn try_from(x: &Decimal) -> Result<Self, Self::Error> {
+        Self::convert(x, None)
+    }
+}
+
+/// Every signed bit pattern and quantum survives construction. The sign
+/// test uses the signed high word, independent of the coefficient kernel.
+#[cfg(kani)]
+#[kani::proof]
+fn scaled256_layout() {
+    let words: [u64; 4] = kani::any();
+    let scale: i32 = kani::any();
+    let x = Scaled256::new(words, scale);
+    assert_eq!(x.coefficient(), words);
+    assert_eq!(x.scale(), scale);
+    assert_eq!(x.is_sign_negative(), (words[3] as i64) < 0);
+}

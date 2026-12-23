@@ -5,7 +5,7 @@ use core::cmp::Ordering;
 use crate::{
     Bid32, Bid64, Bid128, ConversionError, DecimalArithmetic, DecimalConvert, DecimalOperand,
     DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Kind,
-    Rounding, Scaled96, Scaled128, Status,
+    Rounding, Scaled96, Scaled128, Scaled256, Status,
     bounded::{Value, Wide},
     interchange::Decoded,
 };
@@ -813,49 +813,113 @@ impl DecimalFloat for Decimal {
     }
 }
 
-impl<const S: i16> DecimalClassify for Fixed256<S> {
-    fn is_sign_negative(&self) -> bool {
-        Self::is_sign_negative(*self)
+impl<const S: i16> Fixed256<S> {
+    /// Both operands have the same scale.
+    fn cmp_abs(self, b: Self) -> Ordering {
+        self.fields().m.cmp(&b.fields().m)
     }
+}
+/// Both wide representations use full-width terms throughout.
+macro_rules! wide_fixed {
+    ($t:ident $(<$s:ident>)?) => {
+        impl$(<const $s: i16>)? DecimalClassify for $t$(<$s>)? {
+            fn is_sign_negative(&self) -> bool {
+                Self::is_sign_negative(*self)
+            }
 
-    fn is_finite(&self) -> bool {
-        true
+            fn is_finite(&self) -> bool {
+                true
+            }
+
+            fn is_infinite(&self) -> bool {
+                false
+            }
+
+            fn is_nan(&self) -> bool {
+                false
+            }
+
+            fn is_signaling(&self) -> bool {
+                false
+            }
+
+            fn is_zero(&self) -> bool {
+                *self == Self::ZERO
+            }
+
+            fn is_integer(&self) -> bool {
+                self.fields().e >= 0 || !self.fields().cut(-self.fields().e).1
+            }
+
+            fn exponent(&self) -> i64 {
+                self.fields().e
+            }
+
+            fn precision(&self) -> usize {
+                crate::bounded::digits(self.fields().m) as usize
+            }
+
+            fn total_cmp(&self, other: &Self) -> Ordering {
+                self.cmp(other)
+            }
+
+            fn total_cmp_abs(&self, other: &Self) -> Ordering {
+                self.cmp_abs(*other)
+            }
+        }
+
+        impl$(<const $s: i16>)? DecimalFixed for $t$(<$s>)? {
+            fn scale(&self) -> i32 {
+                (-self.fields().e) as i32
+            }
+
+            fn try_mul_round(&self, b: &Self, mode: Rounding) -> Result<Self, ConversionError> {
+                self.checked_mul(*b, mode)
+            }
+
+            fn try_div_round(&self, b: &Self, mode: Rounding) -> Result<Self, ConversionError> {
+                self.checked_div(*b, mode)
+            }
+
+            fn try_mul_add_round(
+                &self,
+                b: &Self,
+                c: &Self,
+                mode: Rounding,
+            ) -> Result<Self, ConversionError> {
+                self.checked_mul_add(*b, *c, mode)
+            }
+
+            fn try_sqrt_round(&self, mode: Rounding) -> Result<Self, ConversionError> {
+                if self.is_sign_negative() {
+                    return Err(ConversionError::NonFinite);
+                }
+                Self::fit(self.fields().sqrt(77), Some(mode))
+            }
+        }
+    };
+}
+wide_fixed!(Fixed256<S>);
+wide_fixed!(Scaled256);
+
+impl DecimalRound for Scaled256 {
+    fn try_scaleb(&self, power: i32, mode: Rounding) -> Result<Self, ConversionError> {
+        let mut v = self.fields();
+        v.e += i64::from(power);
+        Self::fit(v, Some(mode))
     }
-
-    fn is_infinite(&self) -> bool {
-        false
+    fn try_quantize(&self, scale: i64, mode: Rounding) -> Result<Self, ConversionError> {
+        self.rescale(
+            i32::try_from(scale).map_err(|_| ConversionError::Range)?,
+            mode,
+        )
     }
-
-    fn is_nan(&self) -> bool {
-        false
-    }
-
-    fn is_signaling(&self) -> bool {
-        false
-    }
-
-    fn is_zero(&self) -> bool {
-        *self == Self::ZERO
-    }
-
-    fn is_integer(&self) -> bool {
-        S <= 0 || !self.fields().cut(i64::from(S)).1
-    }
-
-    fn exponent(&self) -> i64 {
-        -i64::from(S)
-    }
-
-    fn precision(&self) -> usize {
-        crate::bounded::digits(self.fields().m) as usize
-    }
-
-    fn total_cmp(&self, other: &Self) -> Ordering {
-        self.cmp(other)
-    }
-
-    fn total_cmp_abs(&self, other: &Self) -> Ordering {
-        self.fields().m.cmp(&other.fields().m)
+    fn try_round_to_int(&self, mode: Rounding) -> Result<Self, ConversionError> {
+        if self.scale() <= 0 {
+            Ok(*self)
+        } else {
+            self.rescale(0, mode)
+        }
     }
 }
 
@@ -887,35 +951,5 @@ impl<const S: i16> DecimalRound for Fixed256<S> {
 
     fn try_round_to_int(&self, mode: Rounding) -> Result<Self, ConversionError> {
         self.try_quantize(0, mode)
-    }
-}
-
-impl<const S: i16> DecimalFixed for Fixed256<S> {
-    fn scale(&self) -> i32 {
-        i32::from(S)
-    }
-
-    fn try_mul_round(&self, b: &Self, mode: Rounding) -> Result<Self, ConversionError> {
-        self.checked_mul(*b, mode)
-    }
-
-    fn try_div_round(&self, b: &Self, mode: Rounding) -> Result<Self, ConversionError> {
-        self.checked_div(*b, mode)
-    }
-
-    fn try_mul_add_round(
-        &self,
-        b: &Self,
-        c: &Self,
-        mode: Rounding,
-    ) -> Result<Self, ConversionError> {
-        self.checked_mul_add(*b, *c, mode)
-    }
-
-    fn try_sqrt_round(&self, mode: Rounding) -> Result<Self, ConversionError> {
-        if self.is_sign_negative() {
-            return Err(ConversionError::NonFinite);
-        }
-        Self::fit(self.fields().sqrt(77), Some(mode))
     }
 }

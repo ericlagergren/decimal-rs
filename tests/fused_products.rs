@@ -4,7 +4,7 @@ use core::{cmp::Ordering, fmt::Debug, str::FromStr};
 use decimal::{
     Bid32, Bid64, Bid128, ConversionError, DecimalFused, DecimalMath, DotNetDecimal, Dpd32, Dpd64,
     Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Rounding, Scaled96,
-    Scaled128, Status,
+    Scaled128, Scaled256, Status,
 };
 
 type Result = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -35,6 +35,7 @@ fn shared_api() -> Result {
     parity::<DotNetDecimal>()?;
     parity::<Scaled96>()?;
     parity::<Scaled128>()?;
+    parity::<Scaled256>()?;
     #[cfg(feature = "alloc")]
     parity::<decimal::Decimal>()?;
     Ok(())
@@ -168,5 +169,23 @@ fn rounded_against_exact_context() -> Result {
             }
         }
     }
+    Ok(())
+}
+
+#[test]
+fn different_product_scales() -> Result {
+    let a = Scaled256::new(Fixed256::<0>::MAX.raw(), 75);
+    let b = Scaled256::from_i128(1, 0);
+    let tiny = Scaled256::from_i128(1, 500);
+    let zero = Scaled256::ZERO;
+    let exact = a.checked_mul(a, Rounding::HalfEven)?;
+    assert_eq!(zero.try_mul_add_mul(&b, &a, &a)?, exact);
+    assert_eq!(a.try_mul_add_mul(&a, &tiny, &b)?, exact);
+    assert_eq!(b.cmp_products(&b, &a, &a), Some(Ordering::Less));
+    let neg = a.checked_neg()?;
+    assert_eq!(
+        b.try_mul_sub_mul(&b, &a, &a)?,
+        neg.checked_mul_add(a, b, Rounding::HalfEven)?
+    );
     Ok(())
 }

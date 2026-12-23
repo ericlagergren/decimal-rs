@@ -2,7 +2,9 @@
 //! to numeric_send in src/backend/utils/adt/numeric.c. No type OID,
 //! length prefix or NULL marker is part of this payload.
 
-use super::{DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Scaled96, Scaled128};
+use super::{
+    DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Scaled96, Scaled128, Scaled256,
+};
 use crate::{
     ConversionError,
     bounded::{Value, Wide, digits, ten},
@@ -133,7 +135,7 @@ fn decode(bytes: &[u8]) -> Result<Value, ConversionError> {
     Ok(v)
 }
 
-/// Keep all eight fixed-point types on their existing exact narrowing paths.
+/// Keep the fixed-point types on their existing exact narrowing paths.
 macro_rules! codec {
     ($t:ident $(<$s:ident>)? $(,$expand:ident)?) => {
         impl$(<const $s: i16>)? PostgresNumeric for $t$(<$s>)? {
@@ -154,4 +156,5 @@ codec!(Fixed128<S>, wide);
 codec!(Fixed256<S>);
 codec!(Scaled96, wide);
 codec!(Scaled128, wide);
+codec!(Scaled256);
 codec!(DotNetDecimal, wide);
