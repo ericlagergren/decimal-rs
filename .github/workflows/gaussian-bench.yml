@@ -1,0 +1,24 @@
+name: Gaussian tail benchmarks
+on:
+  push:
+    branches: [bench/gaussian-division]
+permissions:
+  contents: read
+jobs:
+  measure:
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare locked release builds on the same host
+        run: |
+          uname -sm
+          if [ "$(uname)" = Darwin ]; then sysctl -n machdep.cpu.brand_string; else lscpu; fi
+          rustup toolchain install 1.100.1 --profile minimal
+          RUSTUP_TOOLCHAIN=1.100.1 python3 tools/tail-study/run.py
