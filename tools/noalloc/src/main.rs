@@ -74,6 +74,11 @@ fn exercise<T: DecimalMath + Display + FromStr + fmt::LowerExp + fmt::UpperExp>(
         hi.clone(),
         2,
     ));
+    let _ = black_box(T::try_integrate(
+        &sample,
+        lo.clone(),
+        decimal::Quadrature::Trapezoid,
+    ));
     let _ = black_box(T::try_mean(&sample));
     let _ = black_box(T::try_weighted_mean(&sample, &sample));
     let _ = black_box(T::try_norm_l1(&sample));
