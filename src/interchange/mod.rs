@@ -8,7 +8,9 @@ pub(crate) use self::encoding::Decoded;
 use self::encoding::Format;
 #[cfg(feature = "alloc")]
 use crate::{Context, Decimal};
-use crate::{ConversionError, Kind, ParseError, Rounding, Status, literal};
+use crate::{
+    ConversionError, DecimalEncoding, DecimalOperand, Kind, ParseError, Rounding, Status, literal,
+};
 
 mod arithmetic;
 mod coefficient;
@@ -16,6 +18,13 @@ mod encoding;
 mod reciprocal;
 mod rounding;
 mod terms;
+
+/// Only the six IEEE word types may feed decoded fields directly to the
+/// format kernels. They must satisfy the coefficient and exponent bounds.
+pub trait Sealed {
+    /// Unpack the native word without transcoding.
+    fn decode(self) -> Decoded;
+}
 
 /// Define the numeric API once for both coefficient encodings.
 macro_rules! interchange {
@@ -32,15 +41,22 @@ macro_rules! interchange {
         /// [`Self::EMAX`] refer to the adjusted exponent.
         ///
         /// Parsing rounds to nearest, ties to even. Use
-        /// `Self::round_from` (with `alloc`) to select a mode or inspect
-        /// rounding flags. Use `TryFrom<&Decimal>` to require
-        /// an exact numerical conversion.
+        /// [`Self::try_from_with_status`] to choose a rounding mode and
+        /// inspect flags or [`crate::DecimalConvert::try_from_exact`] to
+        /// require an exact numerical conversion.
         #[repr(transparent)]
         #[derive(Copy, Clone, Debug)]
         #[must_use]
         pub struct $name($storage);
 
         const _: () = assert!(size_of::<$name>() == size_of::<$storage>());
+
+        impl Sealed for $name {
+            #[inline]
+            fn decode(self) -> Decoded {
+                self.fields()
+            }
+        }
 
         impl $name {
             const FORMAT: Format = Format {
@@ -137,7 +153,11 @@ macro_rules! interchange {
             }
 
             /// Fused multiply-add, rounded once to nearest with ties to even.
-            pub fn mul_add(self, b: Self, d: Self) -> Self {
+            pub fn mul_add(
+                self,
+                b: impl DecimalEncoding<Bits = $storage>,
+                d: impl DecimalEncoding<Bits = $storage>,
+            ) -> Self {
                 self.mul_add_round(b, d, Rounding::HalfEven).0
             }
 
@@ -296,24 +316,72 @@ macro_rules! interchange {
                 Self::pack(&z, c.status())
             }
 
+            /// Round any decimal operand directly to this format and report
+            /// IEEE conditions. Conversion preserves signaling NaNs and keeps
+            /// the least significant digits of oversized diagnostic payloads.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`ConversionError::Range`] when an external operand
+            /// supplies no usable representation. IEEE overflow is a status.
+            pub fn try_from_with_status(
+                x: &impl DecimalOperand,
+                mode: Rounding,
+            ) -> Result<(Self, Status), ConversionError> {
+                if let Some(mut v) = x.bounded() {
+                    if v.kind != Kind::Finite {
+                        v.coeff %= 10u128.pow($p - 1);
+                        return Ok((Self::encode(v), Status::EMPTY));
+                    }
+                    return Ok(Self::result(Self::FORMAT.round(v.wide(), mode)));
+                }
+                if let Some(v) = crate::number::extended(x) {
+                    return Ok(Self::result(Self::FORMAT.round(v, mode)));
+                }
+                #[cfg(feature = "alloc")]
+                {
+                    Ok(Self::round_from(x.as_decimal().as_ref(), mode))
+                }
+                #[cfg(not(feature = "alloc"))]
+                {
+                    Err(ConversionError::Range)
+                }
+            }
+
             /// Adds with explicit rounding and flags.
-            pub fn add_round(self, b: Self, r: Rounding) -> (Self, Status) {
-                Self::result(Self::FORMAT.add(self.fields(), b.fields(), false, r))
+            pub fn add_round(
+                self,
+                b: impl DecimalEncoding<Bits = $storage>,
+                r: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.add(self.fields(), b.decode(), false, r))
             }
 
             /// Subtracts with explicit rounding and flags.
-            pub fn sub_round(self, b: Self, r: Rounding) -> (Self, Status) {
-                Self::result(Self::FORMAT.add(self.fields(), b.fields(), true, r))
+            pub fn sub_round(
+                self,
+                b: impl DecimalEncoding<Bits = $storage>,
+                r: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.add(self.fields(), b.decode(), true, r))
             }
 
             /// Multiplies with explicit rounding and flags.
-            pub fn mul_round(self, b: Self, r: Rounding) -> (Self, Status) {
-                Self::result(Self::FORMAT.product(self.fields(), b.fields(), None, r))
+            pub fn mul_round(
+                self,
+                b: impl DecimalEncoding<Bits = $storage>,
+                r: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.product(self.fields(), b.decode(), None, r))
             }
 
             /// Divides with explicit rounding and flags.
-            pub fn div_round(self, b: Self, r: Rounding) -> (Self, Status) {
-                Self::result(Self::FORMAT.divide(self.fields(), b.fields(), r))
+            pub fn div_round(
+                self,
+                b: impl DecimalEncoding<Bits = $storage>,
+                r: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.divide(self.fields(), b.decode(), r))
             }
 
             /// Encode fields which have already been rounded once.
@@ -351,8 +419,13 @@ macro_rules! interchange {
             }
 
             /// Fused multiply-add with explicit rounding and flags.
-            pub fn mul_add_round(self, b: Self, d: Self, r: Rounding) -> (Self, Status) {
-                Self::result(Self::FORMAT.product(self.fields(), b.fields(), Some(d.fields()), r))
+            pub fn mul_add_round(
+                self,
+                b: impl DecimalEncoding<Bits = $storage>,
+                d: impl DecimalEncoding<Bits = $storage>,
+                r: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.product(self.fields(), b.decode(), Some(d.decode()), r))
             }
 
             /// Square root rounded to nearest, ties to even.
@@ -368,8 +441,12 @@ macro_rules! interchange {
             }
 
             /// Truncating remainder, including invalid quotient diagnostics.
-            pub fn rem_round(self, b: Self, mode: Rounding) -> (Self, Status) {
-                Self::result(Self::FORMAT.remainder(self.fields(), b.fields(), mode))
+            pub fn rem_round(
+                self,
+                b: impl DecimalEncoding<Bits = $storage>,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.remainder(self.fields(), b.decode(), mode))
             }
 
             /// Multiply by a power of ten and round once to the word format.
@@ -478,46 +555,6 @@ macro_rules! interchange {
         impl PartialOrd for $name {
             fn partial_cmp(&self, b: &Self) -> Option<Ordering> {
                 self.fields().compare(b.fields())
-            }
-        }
-
-        impl ops::Add for $name {
-            type Output = Self;
-
-            fn add(self, b: Self) -> Self {
-                self.add_round(b, Rounding::HalfEven).0
-            }
-        }
-
-        impl ops::Sub for $name {
-            type Output = Self;
-
-            fn sub(self, b: Self) -> Self {
-                self.sub_round(b, Rounding::HalfEven).0
-            }
-        }
-
-        impl ops::Mul for $name {
-            type Output = Self;
-
-            fn mul(self, b: Self) -> Self {
-                self.mul_round(b, Rounding::HalfEven).0
-            }
-        }
-
-        impl ops::Div for $name {
-            type Output = Self;
-
-            fn div(self, b: Self) -> Self {
-                self.div_round(b, Rounding::HalfEven).0
-            }
-        }
-
-        impl ops::Rem for $name {
-            type Output = Self;
-
-            fn rem(self, b: Self) -> Self {
-                self.rem_round(b, Rounding::HalfEven).0
             }
         }
 

@@ -3,9 +3,9 @@
 use core::cmp::Ordering;
 
 use crate::{
-    Bid32, Bid64, Bid128, ConversionError, DecimalArithmetic, DecimalOperand, DotNetDecimal, Dpd32,
-    Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Kind, Rounding, Scaled96,
-    Scaled128, Status,
+    Bid32, Bid64, Bid128, ConversionError, DecimalArithmetic, DecimalConvert, DecimalOperand,
+    DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Kind,
+    Rounding, Scaled96, Scaled128, Status,
     bounded::{Value, Wide},
     interchange::Decoded,
 };
@@ -116,8 +116,54 @@ pub trait DecimalFloat: DecimalRound {
     fn next_toward(&self, target: &Self) -> Self;
 }
 
-/// Arithmetic with explicit IEEE rounding and conditions. The runtime
-/// width and encoding are fixed by the concrete type.
+/// Native storage and canonical interchange for IEEE decimal words.
+///
+/// The native byte and bit methods preserve all encodings, even redundant
+/// ones. Explicit BID and DPD methods return canonical encodings. This
+/// trait is sealed so equal word types imply equal precision and range.
+///
+/// ```
+/// use decimal::{Bid64, DecimalEncoding, Dpd64};
+///
+/// fn wire<T: DecimalEncoding>(x: T) -> T::Bits {
+///     x.to_dpd_bits()
+/// }
+/// assert_eq!(wire(Bid64::ONE), wire(Dpd64::ONE));
+/// ```
+pub trait DecimalEncoding: crate::interchange::Sealed + Copy {
+    /// Native unsigned interchange word.
+    type Bits: Copy + Eq;
+    /// Byte array the same size as the interchange word.
+    type Bytes: Copy + Eq + AsRef<[u8]>;
+    /// Construct from native bits, preserving redundant encodings.
+    fn from_bits(bits: Self::Bits) -> Self;
+    /// Return the original native word.
+    fn to_bits(self) -> Self::Bits;
+    /// Read a big-endian native word.
+    fn from_be_bytes(bytes: Self::Bytes) -> Self;
+    /// Return the native word in big-endian order.
+    fn to_be_bytes(self) -> Self::Bytes;
+    /// Read a little-endian native word.
+    fn from_le_bytes(bytes: Self::Bytes) -> Self;
+    /// Return the native word in little-endian order.
+    fn to_le_bytes(self) -> Self::Bytes;
+    /// Decode a BID word and canonicalize it.
+    fn from_bid_bits(bits: Self::Bits) -> Self;
+    /// Encode as canonical BID.
+    fn to_bid_bits(self) -> Self::Bits;
+    /// Decode a DPD word and canonicalize it.
+    fn from_dpd_bits(bits: Self::Bits) -> Self;
+    /// Encode as canonical DPD.
+    fn to_dpd_bits(self) -> Self::Bits;
+    /// Remove redundant encodings, preserving sign and quantum.
+    fn canonical(self) -> Self;
+    /// True if the native word already has its canonical encoding.
+    fn is_canonical(self) -> bool;
+}
+
+/// Arithmetic with explicit IEEE rounding and conditions. Operands can
+/// use either encoding of the same width. The receiver determines the
+/// result encoding. Each operand is decoded directly into the shared kernel.
 ///
 /// ```
 /// use decimal::{Bid64, DecimalInterchange, Rounding, Status};
@@ -128,33 +174,87 @@ pub trait DecimalFloat: DecimalRound {
 /// let (_, flags) = divide(Bid64::ONE, Bid64::ZERO);
 /// assert_eq!(flags, Status::DIVISION_BY_ZERO);
 /// ```
-pub trait DecimalInterchange: DecimalFloat + DecimalArithmetic + Copy {
-    /// Native unsigned interchange word.
-    type Bits: Copy + Eq;
+pub trait DecimalInterchange:
+    DecimalFloat + DecimalArithmetic + DecimalConvert + DecimalEncoding
+{
     /// Number of significant decimal digits.
     const DIGITS: usize;
     /// Minimum normal adjusted exponent.
     const EMIN: i64;
     /// Maximum finite adjusted exponent.
     const EMAX: i64;
-    /// Construct from native bits, preserving redundant encodings.
-    fn from_bits(bits: Self::Bits) -> Self;
-    /// Return the original native word.
-    fn to_bits(self) -> Self::Bits;
+    /// Largest canonical finite coefficient.
+    const MAX_COEFFICIENT: Self::Bits;
+    /// Positive zero with exponent zero.
+    const ZERO: Self;
+    /// One with exponent zero.
+    const ONE: Self;
+    /// Most negative finite value.
+    const MIN: Self;
+    /// Largest finite value.
+    const MAX: Self;
+    /// Distance from one to its successor.
+    const EPSILON: Self;
+    /// Least positive normal number.
+    const MIN_POSITIVE: Self;
+    /// Least positive subnormal number.
+    const MIN_POSITIVE_SUBNORMAL: Self;
+    /// Positive infinity.
+    const INFINITY: Self;
+    /// Negative infinity.
+    const NEG_INFINITY: Self;
+    /// Quiet NaN.
+    const NAN: Self;
+    /// Signaling NaN.
+    const SNAN: Self;
+    /// Round to this format, returning the IEEE conditions raised.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an operand with no usable representation.
+    fn try_from_with_status(
+        x: &impl DecimalOperand,
+        mode: Rounding,
+    ) -> Result<(Self, Status), ConversionError>;
     /// Addition with rounding and flags.
-    fn add_round(self, b: Self, mode: Rounding) -> (Self, Status);
+    fn add_round(
+        self,
+        b: impl DecimalEncoding<Bits = Self::Bits>,
+        mode: Rounding,
+    ) -> (Self, Status);
     /// Subtraction with rounding and flags.
-    fn sub_round(self, b: Self, mode: Rounding) -> (Self, Status);
+    fn sub_round(
+        self,
+        b: impl DecimalEncoding<Bits = Self::Bits>,
+        mode: Rounding,
+    ) -> (Self, Status);
     /// Multiplication with rounding and flags.
-    fn mul_round(self, b: Self, mode: Rounding) -> (Self, Status);
+    fn mul_round(
+        self,
+        b: impl DecimalEncoding<Bits = Self::Bits>,
+        mode: Rounding,
+    ) -> (Self, Status);
     /// Division with rounding and flags.
-    fn div_round(self, b: Self, mode: Rounding) -> (Self, Status);
+    fn div_round(
+        self,
+        b: impl DecimalEncoding<Bits = Self::Bits>,
+        mode: Rounding,
+    ) -> (Self, Status);
     /// Truncating remainder with flags.
-    fn rem_round(self, b: Self, mode: Rounding) -> (Self, Status);
+    fn rem_round(
+        self,
+        b: impl DecimalEncoding<Bits = Self::Bits>,
+        mode: Rounding,
+    ) -> (Self, Status);
     /// Square root with rounding and flags.
     fn sqrt_round(self, mode: Rounding) -> (Self, Status);
     /// Fused multiply-add with rounding and flags.
-    fn mul_add_round(self, b: Self, c: Self, mode: Rounding) -> (Self, Status);
+    fn mul_add_round(
+        self,
+        b: impl DecimalEncoding<Bits = Self::Bits>,
+        c: impl DecimalEncoding<Bits = Self::Bits>,
+        mode: Rounding,
+    ) -> (Self, Status);
     /// Adjust the decimal exponent with rounding and flags.
     fn scaleb_round(self, power: i32, mode: Rounding) -> (Self, Status);
     /// Round to a fixed number of fractional places.
@@ -279,36 +379,120 @@ macro_rules! classify {
 macro_rules! floating {
     ($t:ident, $bits:ty) => {
         classify!($t);
-        impl DecimalInterchange for $t {
+        impl DecimalEncoding for $t {
             type Bits = $bits;
-            const DIGITS: usize = $t::DIGITS;
-            const EMIN: i64 = $t::EMIN;
-            const EMAX: i64 = $t::EMAX;
-            fn from_bits(bits: $bits) -> Self {
+            type Bytes = [u8; size_of::<$bits>()];
+
+            fn from_bits(bits: Self::Bits) -> Self {
                 Self::from_bits(bits)
             }
 
-            fn to_bits(self) -> $bits {
+            fn to_bits(self) -> Self::Bits {
                 self.to_bits()
             }
 
-            fn add_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+            fn from_be_bytes(bytes: Self::Bytes) -> Self {
+                Self::from_be_bytes(bytes)
+            }
+
+            fn to_be_bytes(self) -> Self::Bytes {
+                self.to_be_bytes()
+            }
+
+            fn from_le_bytes(bytes: Self::Bytes) -> Self {
+                Self::from_le_bytes(bytes)
+            }
+
+            fn to_le_bytes(self) -> Self::Bytes {
+                self.to_le_bytes()
+            }
+
+            fn from_bid_bits(bits: Self::Bits) -> Self {
+                Self::from_bid_bits(bits)
+            }
+
+            fn to_bid_bits(self) -> Self::Bits {
+                self.to_bid_bits()
+            }
+
+            fn from_dpd_bits(bits: Self::Bits) -> Self {
+                Self::from_dpd_bits(bits)
+            }
+
+            fn to_dpd_bits(self) -> Self::Bits {
+                self.to_dpd_bits()
+            }
+
+            fn canonical(self) -> Self {
+                self.canonical()
+            }
+
+            fn is_canonical(self) -> bool {
+                self.is_canonical()
+            }
+        }
+
+        impl DecimalInterchange for $t {
+            const DIGITS: usize = $t::DIGITS;
+            const EMIN: i64 = $t::EMIN;
+            const EMAX: i64 = $t::EMAX;
+            const MAX_COEFFICIENT: Self::Bits = $t::MAX_COEFFICIENT;
+            const ZERO: Self = $t::ZERO;
+            const ONE: Self = $t::ONE;
+            const MIN: Self = $t::MIN;
+            const MAX: Self = $t::MAX;
+            const EPSILON: Self = $t::EPSILON;
+            const MIN_POSITIVE: Self = $t::MIN_POSITIVE;
+            const MIN_POSITIVE_SUBNORMAL: Self = $t::MIN_POSITIVE_SUBNORMAL;
+            const INFINITY: Self = $t::INFINITY;
+            const NEG_INFINITY: Self = $t::NEG_INFINITY;
+            const NAN: Self = $t::NAN;
+            const SNAN: Self = $t::SNAN;
+
+            fn try_from_with_status(
+                x: &impl DecimalOperand,
+                mode: Rounding,
+            ) -> Result<(Self, Status), ConversionError> {
+                Self::try_from_with_status(x, mode)
+            }
+
+            fn add_round(
+                self,
+                b: impl DecimalEncoding<Bits = Self::Bits>,
+                mode: Rounding,
+            ) -> (Self, Status) {
                 self.add_round(b, mode)
             }
 
-            fn sub_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+            fn sub_round(
+                self,
+                b: impl DecimalEncoding<Bits = Self::Bits>,
+                mode: Rounding,
+            ) -> (Self, Status) {
                 self.sub_round(b, mode)
             }
 
-            fn mul_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+            fn mul_round(
+                self,
+                b: impl DecimalEncoding<Bits = Self::Bits>,
+                mode: Rounding,
+            ) -> (Self, Status) {
                 self.mul_round(b, mode)
             }
 
-            fn div_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+            fn div_round(
+                self,
+                b: impl DecimalEncoding<Bits = Self::Bits>,
+                mode: Rounding,
+            ) -> (Self, Status) {
                 self.div_round(b, mode)
             }
 
-            fn rem_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+            fn rem_round(
+                self,
+                b: impl DecimalEncoding<Bits = Self::Bits>,
+                mode: Rounding,
+            ) -> (Self, Status) {
                 self.rem_round(b, mode)
             }
 
@@ -316,7 +500,12 @@ macro_rules! floating {
                 self.sqrt_round(mode)
             }
 
-            fn mul_add_round(self, b: Self, c: Self, mode: Rounding) -> (Self, Status) {
+            fn mul_add_round(
+                self,
+                b: impl DecimalEncoding<Bits = Self::Bits>,
+                c: impl DecimalEncoding<Bits = Self::Bits>,
+                mode: Rounding,
+            ) -> (Self, Status) {
                 self.mul_add_round(b, c, mode)
             }
 

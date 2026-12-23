@@ -58,6 +58,10 @@ fn exercise<T: DecimalMath + Display + FromStr + fmt::LowerExp + fmt::UpperExp>(
     let _ = black_box(a.is_integer());
     let _ = black_box(a.partial_cmp(&b));
     let _ = black_box(T::try_from_exact(&a));
+    let _ = black_box(T::try_from_rounded(
+        &black_box(Fixed256::<70>::MAX),
+        decimal::Rounding::Floor,
+    ));
     let _ = black_box(T::try_pi());
     let _ = black_box(T::try_e());
     let _ = black_box(a.try_mul_add(&b, &a));
@@ -126,6 +130,9 @@ pub extern "C" fn exercise_decimals() {
         let _ = black_box(DotNetDecimal::deserialize(s));
     }
     let x = black_box(d64::ONE);
+    let y = black_box(Dpd64::ONE);
+    let _ = black_box((x + y, y - x, x * y, y / x, x % y));
+    let _ = black_box(y.mul_add_round(x, y, decimal::Rounding::HalfEven));
     let _ = black_box(x.next_up().next_down().next_toward(d64::ZERO));
     let _ = black_box(x.sqrt_round(decimal::Rounding::Down));
     let _ = black_box(x.rem_round(x, decimal::Rounding::Ceiling));

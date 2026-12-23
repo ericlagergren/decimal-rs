@@ -55,6 +55,9 @@ The [BID](src/bid/mod.rs) and [DPD](src/dpd/mod.rs) types share the same
 numeric API and arithmetic kernels. `d64` and `Bid64` name the
 same type, and likewise at 32 and 128 bits. Choose the encoding used by
 your data, or compare the [paired benchmarks](comparison/interchange.md).
+For equal widths, a single expression may mix the two encodings. The left
+operand selects the result encoding. [Mixed benchmarks](comparison/mixed.md)
+measure the cost of explicit conversion and direct arithmetic.
 
 ## Try it
 
@@ -153,7 +156,21 @@ assert_eq!(ctx.add(&a, &b), Decimal::new(375, 2));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-Import `DecimalConvert` and use `T::try_from_exact(&x)` to change representations without numerical rounding.
+Import `DecimalConvert` and use `T::try_from_exact(&x)` to require an exact
+result or `T::try_from_rounded(&x, mode)` to round once to the destination.
+The following works with default features.
+
+```rust
+use decimal::{Bid64, DecimalConvert, Dpd64, Fixed64, Rounding};
+
+let unit_price = "1.245".parse::<Bid64>()?;
+let units = "3".parse::<Dpd64>()?;
+let subtotal: Bid64 = unit_price * units;
+let cents = Fixed64::<2>::try_from_rounded(&subtotal, Rounding::HalfEven)?;
+assert_eq!(cents.raw(), 374);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
 For mixed operands, `Context` accepts `DecimalOperand` for add, sub, mul, div,
 rem, fma and the mathematical functions. Inputs expand exactly. A borrowed
 `Decimal` keeps its existing coefficient. Results are `Decimal` at the
