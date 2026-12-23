@@ -1,22 +1,31 @@
-use crate::{BigUint, Context, Decimal as D, Kind, Small, MAX_EXPONENT, MAX_PRECISION};
-use alloc::string::{String, ToString};
+//! Decimal literals, formatting and string serialization.
+
+use alloc::{
+    string::{String, ToString},
+    vec::Vec,
+};
 use core::{
     fmt::{self, Write},
     str::FromStr,
 };
 
+use crate::{BigUint, Context, Decimal, Kind, MAX_EXPONENT, MAX_PRECISION, Small};
+
 /// A malformed literal or an unsupported exponent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub struct ParseError;
+
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("invalid decimal literal")
     }
 }
+
 impl core::error::Error for ParseError {}
 
-impl FromStr for D {
+impl FromStr for Decimal {
     type Err = ParseError;
+
     fn from_str(s: &str) -> Result<Self, ParseError> {
         let neg = s.starts_with('-');
         let s = s.strip_prefix(['+', '-']).unwrap_or(s);
@@ -32,13 +41,17 @@ impl FromStr for D {
         };
         let mut point = None;
         let mut count = 0usize;
+        // Accumulate in a word while scanning. On overflow
+        // continue validating the syntax, then make a single
+        // pass over the significand to build a BigUint.
         let mut value = Some(0u128);
         let mut exponent = 0i64;
         for (i, b) in s.bytes().enumerate() {
             match b {
                 b'0'..=b'9' => {
                     count += 1;
-                    value = value.and_then(|v| v.checked_mul(10)?.checked_add(u128::from(b - b'0')))
+                    value =
+                        value.and_then(|v| v.checked_mul(10)?.checked_add(u128::from(b - b'0')));
                 }
                 b'.' if kind == Kind::Finite && point.is_none() => point = Some(count),
                 b'e' | b'E' if kind == Kind::Finite => {
@@ -66,7 +79,7 @@ impl FromStr for D {
                 .copied()
                 .take_while(|c| !matches!(c, b'e' | b'E'))
                 .filter(u8::is_ascii_digit)
-                .collect::<alloc::vec::Vec<_>>();
+                .collect::<Vec<_>>();
             BigUint::parse_bytes(&digits, 10).ok_or(ParseError)?.into()
         };
         Ok(Self {
@@ -77,7 +90,8 @@ impl FromStr for D {
         })
     }
 }
-impl D {
+
+impl Decimal {
     fn render(
         &self,
         scientific: Option<char>,
@@ -92,7 +106,7 @@ impl D {
                 _ => "sNaN",
             });
             if self.coeff != Small(0) {
-                write!(s, "{}", self.coefficient())?
+                write!(s, "{}", self.coefficient())?;
             }
             return Ok(s);
         }
@@ -102,7 +116,7 @@ impl D {
                 return Err(fmt::Error);
             }
             if scientific.is_some() {
-                x = Context::new(p + 1).map_err(|_| fmt::Error)?.round(&x)
+                x = Context::new(p + 1).map_err(|_| fmt::Error)?.round(&x);
             } else {
                 let mut c = Context::UNLIMITED;
                 c.exact = false;
@@ -121,14 +135,14 @@ impl D {
         let sci = scientific.is_some() || x.exp > 0 || adjusted < -6 && precision.is_none();
         let mut e = if sci { adjusted } else { 0 };
         if scientific.is_some() && x.is_zero() {
-            e = 0
+            e = 0;
         }
         if engineering && sci {
             e = if x.is_zero() {
                 (e + 2).div_euclid(3) * 3
             } else {
                 e.div_euclid(3) * 3
-            }
+            };
         }
         let pos = if scientific.is_some() && x.is_zero() {
             1
@@ -138,80 +152,88 @@ impl D {
         if pos <= 0 {
             s.push_str("0.");
             s.extend(core::iter::repeat_n('0', (-pos) as usize));
-            s.push_str(&digits)
+            s.push_str(&digits);
         } else if pos as usize >= digits.len() {
             s.push_str(&digits);
-            s.extend(core::iter::repeat_n('0', pos as usize - digits.len()))
+            s.extend(core::iter::repeat_n('0', pos as usize - digits.len()));
         } else {
             let (a, b) = digits.split_at(pos as usize);
             s.push_str(a);
             s.push('.');
-            s.push_str(b)
+            s.push_str(b);
         }
         if let Some(marker) = scientific {
             if let Some(p) = precision {
                 let existing = digits.len() - 1;
                 if p > existing {
                     if existing == 0 {
-                        s.push('.')
+                        s.push('.');
                     }
-                    s.extend(core::iter::repeat_n('0', p - existing))
+                    s.extend(core::iter::repeat_n('0', p - existing));
                 }
             }
-            write!(s, "{marker}{e}")?
+            write!(s, "{marker}{e}")?;
         } else if sci && (!engineering || e != 0) {
-            write!(s, "E{e:+}")?
+            write!(s, "E{e:+}")?;
         }
         Ok(s)
     }
+
     /// Returns engineering notation, with an exponent divisible by three.
     pub fn to_engineering_string(&self) -> String {
         let mut s = self.render(None, None, true).unwrap_or_default();
         if self.neg {
-            s.insert(0, '-')
+            s.insert(0, '-');
         }
         s
     }
+
     pub(crate) fn format_fixed(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let places = f.precision().unwrap_or(self.scale() as usize);
         let s = self.render(None, Some(places), false)?;
         f.pad_integral(!self.neg, "", &s)
     }
+
     fn format(&self, f: &mut fmt::Formatter<'_>, marker: Option<char>) -> fmt::Result {
         let s = self.render(marker, f.precision(), false)?;
         f.pad_integral(!self.neg, "", &s)
     }
 }
-impl fmt::Display for D {
+
+impl fmt::Display for Decimal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.format(f, None)
     }
 }
-impl fmt::LowerExp for D {
+
+impl fmt::LowerExp for Decimal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.format(f, Some('e'))
     }
 }
-impl fmt::UpperExp for D {
+
+impl fmt::UpperExp for Decimal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.format(f, Some('E'))
     }
 }
+
 #[cfg(feature = "serde")]
-impl serde::Serialize for D {
+impl serde::Serialize for Decimal {
     fn serialize<T: serde::Serializer>(&self, s: T) -> Result<T::Ok, T::Error> {
         s.collect_str(self)
     }
 }
+
 #[cfg(feature = "serde")]
-impl<'de> serde::Deserialize<'de> for D {
+impl<'de> serde::Deserialize<'de> for Decimal {
     fn deserialize<T: serde::Deserializer<'de>>(d: T) -> Result<Self, T::Error> {
         let s = <String as serde::Deserialize>::deserialize(d)?;
         s.parse().map_err(serde::de::Error::custom)
     }
 }
 
-impl D {
+impl Decimal {
     /// Reads a single JSON number or quoted decimal string, preserving every digit.
     /// JSON null maps to None. No intermediate binary floating-point value is used.
     pub fn from_json(input: &[u8]) -> Result<Option<Self>, ParseError> {
@@ -226,6 +248,7 @@ impl D {
             if !inner.contains('\\') {
                 return inner.parse().map(Some);
             }
+
             // Valid decimal literals are ASCII, so the only possible escapes
             // in a valid quoted value are Unicode escapes for ASCII characters.
             let mut decoded = String::with_capacity(inner.len());
@@ -253,6 +276,7 @@ impl D {
             }
             return decoded.parse().map(Some);
         }
+
         // JSON requires a canonical integer part and digits after a point.
         let unsigned = text.strip_prefix('-').unwrap_or(text);
         let bytes = unsigned.as_bytes();

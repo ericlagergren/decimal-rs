@@ -1,17 +1,21 @@
-use decimal::{Context, Decimal as D, Rounding as R, Status as S};
+//! Cross-check generated results from independent decimal implementations.
+
 use std::{env, fs};
+
+use decimal::{Context, Decimal, Rounding, Status};
+
 #[test]
 #[ignore = "requires generated oracle data"]
 fn arithmetic() {
     let modes = [
-        R::HalfEven,
-        R::HalfUp,
-        R::Down,
-        R::Up,
-        R::Floor,
-        R::Ceiling,
-        R::HalfDown,
-        R::ZeroFiveUp,
+        Rounding::HalfEven,
+        Rounding::HalfUp,
+        Rounding::Down,
+        Rounding::Up,
+        Rounding::Floor,
+        Rounding::Ceiling,
+        Rounding::HalfDown,
+        Rounding::ZeroFiveUp,
     ];
     let mut n = 0;
     let mut errors = 0;
@@ -39,8 +43,8 @@ fn arithmetic() {
         };
         let flags = c.status();
         if result.to_string() != v[6]
-            || flags.contains(S::ROUNDED) != (v[7] == "true")
-            || flags.contains(S::INEXACT) != (v[8] == "true")
+            || flags.contains(Status::ROUNDED) != (v[7] == "true")
+            || flags.contains(Status::INEXACT) != (v[8] == "true")
         {
             errors += 1;
             eprintln!("{line} | {result} {flags:?}")
@@ -51,6 +55,7 @@ fn arithmetic() {
     assert!(n > 0);
     assert_eq!(errors, 0)
 }
+
 #[test]
 #[ignore = "requires generated mpmath data"]
 fn trig() {
@@ -73,7 +78,7 @@ fn trig() {
             "acos" => c.acos(&x),
             _ => panic!(),
         };
-        if z != v[3].parse::<D>().unwrap() {
+        if z != v[3].parse::<Decimal>().unwrap() {
             errors += 1;
             eprintln!("{line} | {z}")
         }
@@ -83,10 +88,11 @@ fn trig() {
     assert!(n > 0);
     assert_eq!(errors, 0)
 }
+
 #[test]
 #[ignore = "requires GCC BID data"]
 fn bid() {
-    use decimal::{Decimal128, Decimal32, Decimal64};
+    use decimal::{Decimal32, Decimal64, Decimal128};
     let mut n = 0;
     let mut errors = 0;
     for line in fs::read_to_string(env::var("BID").unwrap())
@@ -125,10 +131,11 @@ fn bid() {
     assert!(n > 0);
     assert_eq!(errors, 0)
 }
+
 #[test]
 #[ignore = "requires Python Fraction data"]
 fn fixed() {
-    use decimal::{DotNetDecimal, Fixed128, Fixed64, Fixed96};
+    use decimal::{DotNetDecimal, Fixed64, Fixed96, Fixed128};
     let mut n = 0;
     for line in fs::read_to_string(env::var("FIXED").unwrap())
         .unwrap()
@@ -142,8 +149,8 @@ fn fixed() {
                 for (i, z) in [
                     a.checked_add(b),
                     a.checked_sub(b),
-                    a.checked_mul(b, R::HalfEven),
-                    a.checked_div(b, R::HalfEven),
+                    a.checked_mul(b, Rounding::HalfEven),
+                    a.checked_div(b, Rounding::HalfEven),
                     a.checked_rem(b),
                 ]
                 .into_iter()
@@ -158,6 +165,7 @@ fn fixed() {
                 }
             }};
         }
+
         macro_rules! scale {
             ($t:ident) => {
                 match v[1] {
@@ -191,9 +199,9 @@ fn fixed() {
                     let want = if v[i + 4] == "overflow" {
                         None
                     } else {
-                        Some(v[i + 4].parse::<D>().unwrap())
+                        Some(v[i + 4].parse::<Decimal>().unwrap())
                     };
-                    assert_eq!(z.ok().map(D::from), want, "{line} op {i}");
+                    assert_eq!(z.ok().map(Decimal::from), want, "{line} op {i}");
                     n += 1
                 }
             }

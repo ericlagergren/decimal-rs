@@ -1,0 +1,152 @@
+//! Sticky arithmetic conditions and their set operations.
+
+use core::{fmt, ops};
+
+/// A set of conditions raised during decimal arithmetic.
+///
+/// Combine conditions with `|`. [`Self::contains`] tests whether
+/// all requested conditions are set. [`Self::intersects`] tests
+/// whether at least one is set.
+///
+/// ```
+/// use decimal::{Context, Decimal, Status};
+///
+/// let mut ctx = Context::new(2)?;
+/// let x = Decimal::new(120, 2);
+/// assert_eq!(ctx.round(&x).to_string(), "1.2");
+///
+/// // Only a trailing zero was discarded.
+/// assert_eq!(ctx.status(), Status::ROUNDED);
+/// assert!(!ctx.status().contains(Status::INEXACT));
+/// # Ok::<(), decimal::InvalidContext>(())
+/// ```
+#[derive(Copy, Clone, Default, Eq, PartialEq)]
+pub struct Status(pub(crate) u16);
+
+macro_rules! flags {
+    ($(#[$doc:meta] $name:ident = $bit:literal;)*) => {
+        impl Status {
+            $(
+                #[$doc]
+                pub const $name: Self = Self(1 << $bit);
+            )*
+        }
+
+        impl fmt::Debug for Status {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                let mut d = f.debug_set();
+                $(
+                    if self.contains(Self::$name) {
+                        d.entry(&stringify!($name));
+                    }
+                )*
+                d.finish()
+            }
+        }
+    };
+}
+
+flags! {
+    /// An exponent was constrained to fit the representation.
+    CLAMPED = 0;
+
+    /// A literal was malformed.
+    CONVERSION_SYNTAX = 1;
+
+    /// A nonzero finite value was divided by zero.
+    DIVISION_BY_ZERO = 2;
+
+    /// The integer quotient does not fit the context.
+    DIVISION_IMPOSSIBLE = 3;
+
+    /// Both dividend and divisor were zero.
+    DIVISION_UNDEFINED = 4;
+
+    /// The result differs from the mathematical value.
+    INEXACT = 5;
+
+    /// An operand is outside an operation's domain.
+    INVALID_OPERATION = 6;
+
+    /// The rounded magnitude exceeds the finite range.
+    OVERFLOW = 7;
+
+    /// Digits were discarded, possibly only zeros.
+    ROUNDED = 8;
+
+    /// The adjusted exponent before rounding was below Emin.
+    SUBNORMAL = 9;
+
+    /// A tiny result was rounded inexactly.
+    UNDERFLOW = 10;
+
+    /// A calculation exceeded a configured resource bound.
+    INSUFFICIENT_STORAGE = 11;
+
+    /// A restricted mathematical function rejected the context.
+    INVALID_CONTEXT = 12;
+
+    /// Simplified arithmetic rounded an operand inexactly.
+    LOST_DIGITS = 13;
+}
+
+impl Status {
+    /// No conditions.
+    pub const EMPTY: Self = Self(0);
+
+    /// Every defined condition.
+    pub const ALL: Self = Self(16383);
+
+    /// Whether all bits in the mask are present.
+    pub const fn contains(self, mask: Self) -> bool {
+        self.0 & mask.0 == mask.0
+    }
+
+    /// Whether any bit in the mask is present.
+    pub const fn intersects(self, mask: Self) -> bool {
+        self.0 & mask.0 != 0
+    }
+
+    /// Whether there are no conditions.
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+}
+
+impl ops::BitOr for Status {
+    type Output = Self;
+
+    fn bitor(self, b: Self) -> Self {
+        Self(self.0 | b.0)
+    }
+}
+
+impl ops::BitAnd for Status {
+    type Output = Self;
+
+    fn bitand(self, b: Self) -> Self {
+        Self(self.0 & b.0)
+    }
+}
+
+impl ops::BitOrAssign for Status {
+    fn bitor_assign(&mut self, b: Self) {
+        self.0 |= b.0
+    }
+}
+
+impl ops::Not for Status {
+    type Output = Self;
+
+    fn not(self) -> Self {
+        Self(!self.0 & Self::ALL.0)
+    }
+}
+
+impl fmt::Display for Status {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self, f)
+    }
+}
+
+impl core::error::Error for Status {}

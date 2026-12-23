@@ -1,6 +1,8 @@
 //! Bit-precise checks on the implementation. Run with cargo kani.
-use crate::{ConversionError as E, DotNetDecimal as Net, Fixed96, Rounding};
+
 use core::cmp::Ordering;
+
+use crate::{ConversionError, DotNetDecimal, Fixed96, Rounding};
 
 #[kani::proof]
 fn fixed96_all_signed_inputs() {
@@ -15,7 +17,7 @@ fn fixed96_all_signed_inputs() {
         }
         Err(e) => {
             assert!(!fits);
-            assert!(matches!(e, E::Range));
+            assert!(matches!(e, ConversionError::Range));
         }
     }
 }
@@ -27,14 +29,14 @@ fn net_all_bit_patterns() {
     let sign = flags >= 1 << 31;
     let scale = (flags >> 16) as u8;
     let valid = scale <= 28 && flags == ((u32::from(sign) << 31) + (u32::from(scale) << 16));
-    let decoded = Net::from_bits(words);
+    let decoded = DotNetDecimal::from_bits(words);
     assert_eq!(decoded.is_ok(), valid);
     if let Ok(n) = decoded {
         assert_eq!(n.is_sign_negative(), sign);
         assert_eq!(n.scale(), scale);
         let m = u128::from(words[0]) + (u128::from(words[1]) << 32) + (u128::from(words[2]) << 64);
         assert_eq!(n.coefficient(), m);
-        assert_eq!(Net::new(sign, m, scale).unwrap().to_bits(), words);
+        assert_eq!(DotNetDecimal::new(sign, m, scale).unwrap().to_bits(), words);
     }
 }
 
@@ -84,13 +86,14 @@ macro_rules! narrow_arithmetic {
                     }
                     Err(e) => {
                         assert!(!fits);
-                        assert!(matches!(e, E::Range))
+                        assert!(matches!(e, ConversionError::Range))
                     }
                 }
             }
         }
     };
 }
+
 narrow_arithmetic!(add_sub_64, crate::Fixed64<2>, 64, || {
     crate::Fixed64::<2>::from_raw(kani::any())
 });
@@ -113,7 +116,7 @@ fn add_sub_128() {
     assert_eq!(
         plus,
         if plus_overflow {
-            Err(E::Range)
+            Err(ConversionError::Range)
         } else {
             Ok(sum)
         }
@@ -121,7 +124,7 @@ fn add_sub_128() {
     assert_eq!(
         minus,
         if minus_overflow {
-            Err(E::Range)
+            Err(ConversionError::Range)
         } else {
             Ok(diff)
         }

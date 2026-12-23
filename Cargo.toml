@@ -1,19 +1,76 @@
+[workspace]
+resolver = "3"
+members = [
+	".",
+	"comparison",
+]
+default-members = ["."]
+
+[workspace.package]
+authors = ["Eric Lagergren"]
+edition = "2024"
+license = "BSD-3-Clause"
+repository = "https://github.com/ericlagergren/decimal-rs"
+rust-version = "1.88"
+
+[workspace.lints.rust]
+missing_debug_implementations = "warn"
+missing_docs = "deny"
+rust_2018_idioms = { level = "deny", priority = -1 }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(verus_keep_ghost)'] }
+unsafe_code = "forbid"
+unused_lifetimes = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+alloc_instead_of_core = "warn"
+expect_used = "warn"
+implicit_saturating_sub = "warn"
+missing_panics_doc = "warn"
+panic = "warn"
+ptr_as_ptr = "warn"
+transmute_ptr_to_ptr = "warn"
+undocumented_unsafe_blocks = "warn"
+unwrap_used = "warn"
+
 [package]
 name = "decimal"
 version = "0.1.0"
-authors = ["Eric Lagergren"]
-edition = "2021"
-rust-version = "1.88"
-license = "BSD-3-Clause"
+description = "Arbitrary-precision decimal arithmetic, IEEE decimal floating point and fixed point"
+keywords = [
+	"decimal",
+	"arithmetic",
+	"bigint",
+	"numeric",
+]
+categories = [
+	"mathematics",
+	"no-std",
+]
 readme = "README.md"
-description = "Arbitrary-precision decimal floating-point arithmetic"
-keywords = ["decimal", "arithmetic", "bigint", "numeric"]
-categories = ["mathematics", "no-std"]
 publish = false
+
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
 
 [features]
 default = []
-std = ["num-bigint/std", "num-traits/std", "num-integer/std"]
+
+# Implement exact string serialization and deserialization.
+serde = ["dep:serde"]
+
+# Enable standard library support in the integer dependencies.
+std = [
+	"num-bigint/std",
+	"num-integer/std",
+	"num-traits/std",
+]
 
 [dependencies]
 num-bigint = { version = "0.4.6", default-features = false }
@@ -28,6 +85,3 @@ harness = false
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
-
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(verus_keep_ghost)'] }

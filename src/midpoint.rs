@@ -1,5 +1,6 @@
 //! Decisions shared by compact fixed-point operations. The same source
 //! is verified independently of the allocation-backed arithmetic.
+
 use core::cmp::Ordering;
 
 #[cfg(verus_keep_ghost)]
@@ -25,28 +26,56 @@ pub(crate) fn compare_half(r: u128, divisor: u128) -> Ordering {
     }
 }
 
-/// Rounding direction for discarded nonzero digits.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Selects the direction of rounding when digits are discarded.
+///
+/// For an exact result, none of these modes changes the value.
+/// For a negative result, rounding up in magnitude makes the
+/// result more negative.
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum Rounding {
+    /// IEEE 754 `roundTiesToEven`.
+    ///
     /// Choose nearest, breaking ties toward an even last digit.
     #[default]
     HalfEven,
+
+    /// IEEE 754 `roundTiesToAway`.
+    ///
     /// Choose nearest, breaking ties away from zero.
     HalfUp,
+
+    /// No IEEE 754 equivalent.
+    ///
     /// Choose nearest, breaking ties toward zero.
     HalfDown,
+
+    /// IEEE 754 `roundTowardZero`.
+    ///
     /// Toward zero.
     Down,
+
+    /// No IEEE 754 equivalent.
+    ///
     /// Away from zero.
     Up,
+
+    /// IEEE 754 `roundTowardPositive`.
+    ///
     /// Toward positive infinity.
     Ceiling,
+
+    /// IEEE 754 `roundTowardNegative`.
+    ///
     /// Toward negative infinity.
     Floor,
+
+    /// No IEEE 754 equivalent.
+    ///
     /// Away from zero if truncation leaves 0 or 5 as the last digit.
     ZeroFiveUp,
 }
+
 impl Rounding {
     #[cfg_attr(verus_keep_ghost, verus_spec(inc =>
         requires last < 10,
@@ -107,11 +136,7 @@ pub(crate) fn round_parts(
     mode: Rounding,
 ) -> Option<u128> {
     let inc = r != 0 && mode.increment(negative, (q % 10) as u8, compare_half(r, divisor));
-    if inc {
-        q.checked_add(1)
-    } else {
-        Some(q)
-    }
+    if inc { q.checked_add(1) } else { Some(q) }
 }
 
 /// Division of a nonnegative magnitude with a nonzero divisor.

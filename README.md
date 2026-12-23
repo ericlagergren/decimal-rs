@@ -1,7 +1,7 @@
 # decimal
 
 A standalone Rust port of [ericlagergren/decimal at df487615](https://github.com/ericlagergren/decimal/tree/df48761585dd48483bb0b93da7df27f2c4372c8a).
-Rust 2021, minimum Rust 1.88, `no_std` with `alloc` by default.
+Rust 2024, minimum Rust 1.88, `no_std` with `alloc` by default.
 The crate forbids unsafe code.
 
 ## Choose a representation
@@ -22,13 +22,17 @@ as four words with C# use `DotNetDecimal`. For IEEE decimal interchange use
 the numbered `Decimal` types. Widths describe storage. Wide intermediate
 products, large coefficients and formatting can allocate.
 
+The [BID](src/bid/mod.rs) types also have short names `d32`,
+`d64` and `d128`, available from `decimal::prelude`. Use
+[`Dpd`](src/dpd/mod.rs) for sign operations on raw DPD bits.
+
 ## Try it
 
-This crate is unpublished. Point a dependency at the extracted directory.
+The crate is available as a Git dependency.
 
 ```toml
 [dependencies]
-decimal = { path = "../decimal-rs" }
+decimal = { git = "https://github.com/ericlagergren/decimal-rs" }
 ```
 
 ```rust
@@ -131,7 +135,25 @@ The guard-digit algorithms for exponentials, logarithms, powers and trig have
 no general proof of correct rounding. Supply a term limit for continued fractions
 whose convergence is uncertain.
 
+The default operations use extended arithmetic. For the older simplified
+dialect use `Context::parse_simplified` and `Context::simplified`. For example,
+`ctx.simplified(Simplified::Sub(&x, &y))` rounds operands first and measures
+precision from their original leading position, including after cancellation.
+See the [GDA results](VERIFICATION.md#simplified-arithmetic) for one conflicting
+reference value and its exact rounding check.
+
 ## Development
+
+The root package is the library. The `comparison` workspace member
+keeps benchmark dependencies out of the library's dependency graph.
+Use stable Rust for builds. The formatter uses the nightly version
+in `rust-nightly.txt` for crate-level import grouping.
+
+```sh
+rustup toolchain install "$(cat rust-nightly.txt)" --profile minimal --component rustfmt
+tools/fmt.sh --check
+cargo clippy --workspace --locked --all-features --all-targets -- -D warnings
+```
 
 ```sh
 cargo test --locked --all-features
@@ -141,12 +163,5 @@ cargo doc --no-deps --all-features --open
 ```
 
 The [verification guide](VERIFICATION.md) covers external vectors, reference
-comparisons and benchmark results. The [proof guide](proofs/README.md) describes
+comparisons and [benchmarks](comparison/README.md). The [proof guide](proofs/README.md) describes
 the Kani, Verus and Lean checks and their limits. License is BSD-3-Clause. See [LICENSE](LICENSE).
-
-The default operations use extended arithmetic. For the older simplified
-dialect use `Context::parse_simplified` and `Context::simplified`. For example,
-`ctx.simplified(Simplified::Sub(&x, &y))` rounds operands first and measures
-precision from their original leading position, including after cancellation.
-See the [GDA results](VERIFICATION.md#simplified-arithmetic) for one conflicting
-reference value and its exact rounding check.

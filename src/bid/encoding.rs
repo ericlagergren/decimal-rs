@@ -1,0 +1,137 @@
+//! The BID and DPD encodings share the sign and special-value
+//! fields. Finite numbers differ in how the exponent and the
+//! leading bits of the coefficient share the combination field.
+
+use crate::{
+    Context, Decimal, Kind, Small,
+    dpd::{DECODE, ENCODE},
+};
+
+#[derive(Copy, Clone)]
+pub(super) struct Format {
+    // Total interchange width, including the sign bit.
+    pub(super) bits: u32,
+    // Includes the two bits carried by the combination field.
+    pub(super) exponent_bits: u32,
+    pub(super) ctx: Context,
+}
+
+const fn mask(n: u32) -> u128 {
+    (1u128 << n) - 1
+}
+
+impl Format {
+    // The caller has already rounded the coefficient and
+    // checked the exponent against the destination format.
+    pub(super) fn encode(self, x: &Decimal, dpd: bool) -> u128 {
+        let s = self.bits - 1;
+        let sign = u128::from(x.neg) << s;
+        if x.is_infinite() {
+            return sign | 30 << (s - 5);
+        }
+        let mut m = match x.coeff {
+            Small(n) => n,
+            _ => unreachable!("rounded interchange coefficient fits u128"),
+        };
+        let nan = x.is_nan();
+        let mut tail = 0;
+        // After the sign and five combination bits come
+        // exponent_bits - 2 continuation bits. The remaining
+        // k bits hold whole declets in DPD, or the diagnostic
+        // payload for a BID NaN.
+        let k = s - 5 - (self.exponent_bits - 2);
+        if dpd {
+            for shift in (0..k).step_by(10) {
+                tail |= u128::from(ENCODE[(m % 1000) as usize]) << shift;
+                m /= 1000;
+            }
+        }
+        if nan {
+            return sign | 31 << (s - 5) | u128::from(x.is_signaling()) << (s - 6) | tail | m;
+        }
+        let e = (x.exp - self.ctx.etiny()) as u128;
+        if dpd {
+            let high = e >> (self.exponent_bits - 2);
+            // Small leading digits use three bits. For 8 or
+            // 9, the prefix 11 frees two positions for the
+            // exponent and leaves one bit for the digit.
+            let comb = if m >= 8 {
+                24 | (high << 1) | (m & 1)
+            } else {
+                high << 3 | m
+            };
+            return sign | comb << (s - 5) | (e & mask(self.exponent_bits - 2)) << k | tail;
+        }
+
+        // BID steering bits 11 move the exponent down by two
+        // bits. The coefficient then has an implicit 100 prefix.
+        let w = s - self.exponent_bits;
+        if m <= mask(w) {
+            sign | e << w | m
+        } else {
+            sign | 3 << (s - 2) | e << (w - 2) | (m & mask(w - 2))
+        }
+    }
+
+    pub(super) fn decode(self, bits: u128, dpd: bool) -> Decimal {
+        let s = self.bits - 1;
+        let neg = bits >> s != 0;
+        let comb = (bits >> (s - 5)) & 31;
+        if comb == 30 {
+            return Decimal::INFINITY.with_sign(neg);
+        }
+        let nan = comb == 31;
+        let k = s - 5 - (self.exponent_bits - 2);
+        let mut m;
+        let e;
+        if dpd {
+            let high = if comb >= 24 {
+                (comb >> 1) & 3
+            } else {
+                comb >> 3
+            };
+            e = high << (self.exponent_bits - 2) | (bits >> k) & mask(self.exponent_bits - 2);
+            m = if nan {
+                0
+            } else if comb >= 24 {
+                8 | (comb & 1)
+            } else {
+                comb & 7
+            };
+            for i in (0..k / 10).rev() {
+                m = m * 1000 + u128::from(DECODE[((bits >> (i * 10)) & 1023) as usize]);
+            }
+        } else {
+            let w = s - self.exponent_bits;
+            if nan {
+                e = 0;
+                m = bits & mask(k);
+            } else if comb >= 24 {
+                e = bits >> (w - 2) & mask(self.exponent_bits);
+                m = 1 << w | (bits & mask(w - 2));
+            } else {
+                e = bits >> w & mask(self.exponent_bits);
+                m = bits & mask(w);
+            }
+
+            // An out-of-range coefficient denotes zero. Keep
+            // the sign and quantum of a finite input.
+            if m >= 10u128.pow(self.ctx.p as u32 - u32::from(nan)) {
+                m = 0;
+            }
+        }
+        if nan {
+            return Decimal {
+                neg,
+                kind: if bits & (1 << (s - 6)) != 0 {
+                    Kind::Signaling
+                } else {
+                    Kind::Quiet
+                },
+                exp: 0,
+                coeff: Small(m),
+            };
+        }
+        Decimal::raw(neg, Small(m), e as i64 + self.ctx.etiny())
+    }
+}

@@ -1,8 +1,14 @@
 //! Dependency-free microbenchmarks. Values are parsed outside timed loops.
-use decimal::{
-    Context, Decimal, Decimal128, Decimal64, DotNetDecimal, Fixed128, Fixed64, Fixed96, Rounding,
-};
+#![allow(
+    clippy::unwrap_used,
+    reason = "Invalid benchmark inputs must fail the run."
+)]
+
 use std::{hint::black_box, time::Instant};
+
+use decimal::{
+    Context, Decimal, Decimal64, Decimal128, DotNetDecimal, Fixed64, Fixed96, Fixed128, Rounding,
+};
 
 fn bench<T>(name: &str, mut f: impl FnMut() -> T) {
     let mut n = 1usize;
@@ -27,6 +33,7 @@ fn bench<T>(name: &str, mut f: impl FnMut() -> T) {
     ns.sort_by(f64::total_cmp);
     println!("{name:<26} {:>10.2} ns/op   (median of 9 × {n})", ns[4]);
 }
+
 fn main() {
     let x = Decimal::new(12345, 2);
     let y = Decimal::new(6789, 2);
@@ -49,6 +56,7 @@ fn main() {
             ctx.div(black_box(&a), black_box(&b))
         });
     }
+
     macro_rules! ieee {
         ($t:ty) => {
             let a = "12345678901234.56".parse::<$t>().unwrap();

@@ -40,7 +40,7 @@ for name, a, b, p in workloads:
             jobs.append((name, op, lib, a, b, str(p), expected))
 
 run(["cargo", "build", "--locked", "--release"], check=True)
-rust = Path(os.getenv("CARGO_TARGET_DIR", "target")).absolute() / "release/decimal-comparison"
+rust = Path(os.getenv("CARGO_TARGET_DIR", "../target")).absolute() / "release/decimal-comparison"
 results = defaultdict(list)
 with TemporaryDirectory() as tmp, open("samples.csv", "w", newline="") as output:
     go = Path(tmp) / "bench"

@@ -1,14 +1,18 @@
+//! Unsigned decimal coefficients and exact integer operations.
+
 use core::cmp::Ordering;
+
 use num_bigint::BigUint;
 use num_integer::Integer;
 use num_traits::ToPrimitive;
 
 // Keep the common case entirely on the stack. Large always exceeds u128::MAX.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Coeff {
     Small(u128),
     Large(BigUint),
 }
+
 use Coeff::*;
 
 pub(crate) const POW10: [u128; 39] = {
@@ -20,6 +24,7 @@ pub(crate) const POW10: [u128; 39] = {
     }
     p
 };
+
 #[inline]
 pub(crate) fn compact_digits(v: u128) -> usize {
     // Estimate the decimal length from the binary length, then
@@ -34,6 +39,7 @@ pub(crate) fn ten(n: usize) -> BigUint {
     if n < 39 {
         return POW10[n].into();
     }
+
     // Avoid repeated general-purpose exponentiation by squaring for 2^n.
     BigUint::from(5u8).pow(n as u32) << n
 }
@@ -46,6 +52,7 @@ impl From<BigUint> for Coeff {
         }
     }
 }
+
 impl Ord for Coeff {
     fn cmp(&self, b: &Self) -> Ordering {
         match (self, b) {
@@ -56,11 +63,13 @@ impl Ord for Coeff {
         }
     }
 }
+
 impl PartialOrd for Coeff {
     fn partial_cmp(&self, b: &Self) -> Option<Ordering> {
         Some(self.cmp(b))
     }
 }
+
 impl Coeff {
     pub fn big(&self) -> BigUint {
         match self {
@@ -68,6 +77,7 @@ impl Coeff {
             Large(v) => v.clone(),
         }
     }
+
     #[inline]
     pub fn digits(&self) -> usize {
         match self {
@@ -79,34 +89,38 @@ impl Coeff {
             }
         }
     }
+
     pub fn odd(&self) -> bool {
         match self {
             Small(n) => n & 1 == 1,
             Large(n) => n.bit(0),
         }
     }
+
     pub fn last(&self) -> u8 {
         match self {
             Small(n) => (n % 10) as u8,
             Large(n) => (n % 10u8).to_u8().unwrap_or(0),
         }
     }
+
     pub fn scale(&self, n: usize) -> Self {
         if n == 0 || *self == Small(0) {
             return self.clone();
         }
-        if let Small(x) = self {
-            if let Some(z) = POW10.get(n).and_then(|k| x.checked_mul(*k)) {
-                return Small(z);
-            }
+        if let Small(x) = self
+            && let Some(z) = POW10.get(n).and_then(|k| x.checked_mul(*k))
+        {
+            return Small(z);
         }
         (self.big() * ten(n)).into()
     }
+
     pub fn add(&self, b: &Self) -> Self {
-        if let (Small(x), Small(y)) = (self, b) {
-            if let Some(z) = x.checked_add(*y) {
-                return Small(z);
-            }
+        if let (Small(x), Small(y)) = (self, b)
+            && let Some(z) = x.checked_add(*y)
+        {
+            return Small(z);
         }
         match (self, b) {
             (Large(n), Small(m)) | (Small(m), Large(n)) => Large(n + *m),
@@ -114,17 +128,19 @@ impl Coeff {
             _ => (self.big() + b.big()).into(),
         }
     }
+
     pub fn sub(&self, b: &Self) -> Self {
         if let (Small(x), Small(y)) = (self, b) {
             return Small(x - y);
         }
         (self.big() - b.big()).into()
     }
+
     pub fn mul(&self, b: &Self) -> Self {
-        if let (Small(x), Small(y)) = (self, b) {
-            if let Some(z) = x.checked_mul(*y) {
-                return Small(z);
-            }
+        if let (Small(x), Small(y)) = (self, b)
+            && let Some(z) = x.checked_mul(*y)
+        {
+            return Small(z);
         }
         match (self, b) {
             (Large(n), Small(m)) | (Small(m), Large(n)) => {
@@ -140,6 +156,7 @@ impl Coeff {
             _ => (self.big() * b.big()).into(),
         }
     }
+
     // Try an exact quotient without allocating the requested precision.
     // After common factors cancel, a finite decimal denominator has only
     // twos and fives. The binary case can use a shift instead of a gcd.
@@ -190,6 +207,7 @@ impl Coeff {
             }
         }
     }
+
     // Generate the quotient in chunks when multiplying by 10^n would
     // overflow u128. Each remainder is strictly smaller than the divisor.
     pub fn scaled_div(&self, b: &Self, n: usize) -> (Self, Self) {
@@ -219,6 +237,7 @@ impl Coeff {
         }
         self.scale(n).div_rem(b)
     }
+
     pub fn div_rem(&self, b: &Self) -> (Self, Self) {
         if let (Small(x), Small(y)) = (self, b) {
             return (Small(x / y), Small(x % y));
@@ -226,10 +245,12 @@ impl Coeff {
         let (q, r) = self.big().div_rem(&b.big());
         (q.into(), r.into())
     }
+
     // Remove decimal places, retaining just enough information to round once.
     pub fn discard(&self, n: i64, sticky: bool) -> (Self, bool, Ordering) {
         self.discard_known(n, sticky, self.digits() as i64)
     }
+
     pub fn discard_known(&self, n: i64, sticky: bool, digits: i64) -> (Self, bool, Ordering) {
         if n == 0 {
             return (self.clone(), sticky, Ordering::Less);
@@ -251,6 +272,7 @@ impl Coeff {
         };
         (q, nonzero || sticky, half.then(sticky.cmp(&false)))
     }
+
     pub fn strip(&mut self, limit: usize) -> usize {
         if *self == Small(0) {
             return 0;
@@ -260,7 +282,7 @@ impl Coeff {
                 let mut i = 0;
                 while i < limit && *n % 10 == 0 {
                     *n /= 10;
-                    i += 1
+                    i += 1;
                 }
                 i
             }
@@ -277,7 +299,7 @@ impl Coeff {
                         let (q, r) = n.div_rem(&ten(k));
                         if r == BigUint::ZERO {
                             *n = q;
-                            i += k
+                            i += k;
                         }
                     }
                 }

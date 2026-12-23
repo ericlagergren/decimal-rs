@@ -1,32 +1,43 @@
-use crate::{Context, Decimal as D, Small, Status, MAX_PRECISION};
+//! Continued fractions and binary splitting.
+
 use core::ops::Range;
+
+use crate::{Context, Decimal, MAX_PRECISION, Small, Status};
 
 /// Generalized continued fraction term. The first term supplies only b₀.
 #[derive(Clone, Debug)]
 pub struct Term {
     /// Partial numerator.
-    pub a: D,
+    pub a: Decimal,
     /// Partial denominator.
-    pub b: D,
+    pub b: Decimal,
 }
+
 /// Factors for a series with term (aₙ / bₙ) ∏ᵢ₌₀ⁿ (pᵢ / qᵢ).
 #[derive(Clone, Debug)]
 pub struct Factors {
     /// Numerator of the term.
-    pub a: D,
+    pub a: Decimal,
     /// Denominator of the term.
-    pub b: D,
+    pub b: Decimal,
     /// Numerator of the cumulative product.
-    pub p: D,
+    pub p: Decimal,
     /// Denominator of the cumulative product.
-    pub q: D,
+    pub q: Decimal,
 }
+
+// For an interval [lo, hi), b, p and q are the products
+// of the corresponding factors. The partial sum is t/(b*q).
+// Merging adjacent intervals scales the right-hand sum by
+// p_left/q_left. Keeping t integral defers division until
+// the root, so no intermediate quotient needs rounding.
 struct Split {
-    b: D,
-    p: D,
-    q: D,
-    t: D,
+    b: Decimal,
+    p: Decimal,
+    q: Decimal,
+    t: Decimal,
 }
+
 impl Split {
     fn merge(self, right: Self, c: &mut Context) -> Self {
         let lp = c.mul(&self.b, &self.p);
@@ -40,6 +51,7 @@ impl Split {
             t,
         }
     }
+
     fn compute(c: &mut Context, r: Range<u64>, f: &mut impl FnMut(u64) -> Factors) -> Self {
         let n = r.end - r.start;
         if n == 1 {
@@ -53,13 +65,15 @@ impl Split {
             left.merge(right, c)
         }
     }
-    fn eval(&self, c: &mut Context) -> D {
+
+    fn eval(&self, c: &mut Context) -> Decimal {
         let mut exact = Context::UNLIMITED;
         let d = exact.mul(&self.b, &self.q);
         c.raise(exact.status());
         c.div(&self.t, &d)
     }
 }
+
 impl Context {
     fn guard(&self) -> Self {
         if self.exact {
@@ -70,16 +84,34 @@ impl Context {
             ..Self::DEFAULT
         }
     }
-    fn series_result(&mut self, c: &Self, x: &D) -> D {
+
+    fn series_result(&mut self, c: &Self, x: &Decimal) -> Decimal {
         self.flags |= c.flags & !(Status::ROUNDED | Status::INEXACT | Status::SUBNORMAL);
         self.round(x)
     }
-    /// Evaluates a finite or convergent continued fraction using Wallis recurrences.
-    /// Empty input returns None. Use an iterator limit for untrusted generators.
-    pub fn wallis(&mut self, terms: impl IntoIterator<Item = Term>) -> Option<D> {
+
+    /// Evaluates a generalized continued fraction using the
+    /// Wallis recurrence.
+    ///
+    /// The first term supplies only its denominator. An empty
+    /// iterator returns `None`. Evaluation stops when consecutive
+    /// approximants agree at the working precision or a result
+    /// is nonfinite. Agreement is a convergence heuristic.
+    /// Bound the iterator if the sequence might diverge.
+    ///
+    /// ```
+    /// use decimal::{Context, Decimal, Term};
+    ///
+    /// let mut ctx = Context::new(8)?;
+    /// let ones = core::iter::repeat_n(Term { a: Decimal::ONE, b: Decimal::ONE }, 80);
+    /// assert_eq!(ctx.wallis(ones).unwrap().to_string(), "1.6180340");
+    /// # Ok::<(), decimal::InvalidContext>(())
+    /// ```
+    pub fn wallis(&mut self, terms: impl IntoIterator<Item = Term>) -> Option<Decimal> {
         let mut iter = terms.into_iter();
         let mut c = self.guard();
-        let (mut a, mut a0, mut b, mut b0) = (iter.next()?.b, D::ONE, D::ONE, D::ZERO);
+        let (mut a, mut a0, mut b, mut b0) =
+            (iter.next()?.b, Decimal::ONE, Decimal::ONE, Decimal::ZERO);
         let mut value = a.clone();
         for t in iter {
             let u = c.mul(&a0, &t.a);
@@ -98,13 +130,14 @@ impl Context {
             }
         }
         if b.is_zero() {
-            value = c.div(&a, &b)
+            value = c.div(&a, &b);
         }
         Some(self.series_result(&c, &value))
     }
+
     /// Modified Lentz evaluation. The first partial numerator is ignored.
     /// Use an iterator limit when convergence is unknown.
-    pub fn lentz(&mut self, terms: impl IntoIterator<Item = Term>) -> Option<D> {
+    pub fn lentz(&mut self, terms: impl IntoIterator<Item = Term>) -> Option<Decimal> {
         let mut it = terms.into_iter().peekable();
         let first = it.next()?.b;
         if it.peek().is_none() {
@@ -112,26 +145,27 @@ impl Context {
         }
         let mut c = self.guard();
         let p = c.p;
-        let safe = |v: D| {
+        let safe = |v: Decimal| {
             if v.is_zero() {
-                D::raw(false, Small(1), -2 * (p as i64))
+                Decimal::raw(false, Small(1), -2 * (p as i64))
             } else {
                 v
             }
         };
         let mut f = safe(first);
         let mut a = f.clone();
-        let mut b = D::ZERO;
+        let mut b = Decimal::ZERO;
         for t in it {
             let v = safe(c.fma(&t.a, &b, &t.b));
-            b = c.div(&D::ONE, &v);
+            b = c.div(&Decimal::ONE, &v);
             let v = c.div(&t.a, &a);
             a = safe(c.add(&t.b, &v));
             let ratio = c.mul(&a, &b);
             let next = c.mul(&f, &ratio);
             let done = f == next
                 || !next.is_finite()
-                || c.sub(&ratio, &D::ONE).abs() < D::raw(false, Small(1), -(self.p as i64) - 6);
+                || c.sub(&ratio, &Decimal::ONE).abs()
+                    < Decimal::raw(false, Small(1), -(self.p as i64) - 6);
             f = next;
             if done {
                 break;
@@ -139,24 +173,48 @@ impl Context {
         }
         Some(self.series_result(&c, &f))
     }
-    /// Evaluates a factored series on a half-open interval by balanced binary splitting.
-    /// The product starts at the first index in the range.
-    pub fn binary_split(&mut self, range: Range<u64>, mut terms: impl FnMut(u64) -> Factors) -> D {
+
+    /// Evaluates a factored series over a half-open range by
+    /// balanced binary splitting.
+    ///
+    /// The product in [`Factors`] starts at the first index of
+    /// the range. An empty range returns zero. Products and sums
+    /// use [`Self::UNLIMITED`], followed by one division in the
+    /// caller's context.
+    ///
+    /// ```
+    /// use decimal::{Context, Decimal, Factors};
+    ///
+    /// let mut ctx = Context::DEFAULT;
+    /// let sum = ctx.binary_split(1..5, |i| Factors {
+    ///     a: Decimal::from(i),
+    ///     b: Decimal::ONE,
+    ///     p: Decimal::ONE,
+    ///     q: Decimal::ONE,
+    /// });
+    /// assert_eq!(sum, Decimal::from(10));
+    /// ```
+    pub fn binary_split(
+        &mut self,
+        range: Range<u64>,
+        mut terms: impl FnMut(u64) -> Factors,
+    ) -> Decimal {
         if range.is_empty() {
-            return D::ZERO;
+            return Decimal::ZERO;
         }
         let mut c = Self::UNLIMITED;
         let state = Split::compute(&mut c, range, &mut terms);
         self.flags |= c.flags;
         state.eval(self)
     }
+
     /// Doubles the prefix until two successive guarded sums agree or the limit is reached.
     /// Returns None if convergence was not detected. Terms are generated once.
     pub fn binary_split_dynamic(
         &mut self,
         limit: u64,
         mut terms: impl FnMut(u64) -> Factors,
-    ) -> Option<D> {
+    ) -> Option<Decimal> {
         if limit < 2 {
             return None;
         }
@@ -174,7 +232,7 @@ impl Context {
                 return Some(self.series_result(&work, &value));
             }
             old = value;
-            n = end
+            n = end;
         }
         None
     }

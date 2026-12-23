@@ -1,10 +1,10 @@
 //! Run with DEC_TEST_DIR pointing at the extracted GDA test archive.
-use decimal::{
-    Context, Decimal as D, Decimal128, Decimal32, Decimal64, Rounding as R, Status as S,
-};
+
 use std::{collections::BTreeMap, env, fs};
 
-fn operand(v: &str) -> Option<D> {
+use decimal::{Context, Decimal, Decimal32, Decimal64, Decimal128, Rounding, Status};
+
+fn operand(v: &str) -> Option<Decimal> {
     if let Some((width, s)) = v.split_once('#').filter(|(a, _)| !a.is_empty()) {
         return Some(match width {
             "32" => s.parse::<Decimal32>().ok()?.into(),
@@ -23,6 +23,7 @@ fn operand(v: &str) -> Option<D> {
     }
     v.parse().ok()
 }
+
 fn run(c: &mut Context, op: &str, args: &[&str], want: &str, ext: bool) -> Option<String> {
     if op == "tosci" || op == "toeng" {
         let x = if ext {
@@ -36,7 +37,7 @@ fn run(c: &mut Context, op: &str, args: &[&str], want: &str, ext: bool) -> Optio
             x.to_engineering_string()
         });
     }
-    let mut operands = [D::ZERO, D::ZERO, D::ZERO];
+    let mut operands = [Decimal::ZERO, Decimal::ZERO, Decimal::ZERO];
     assert!((1..=3).contains(&args.len()));
     for (slot, &token) in operands.iter_mut().zip(args) {
         let parsed = if token == "#" || (!ext && token == "?") {
@@ -136,14 +137,14 @@ fn run(c: &mut Context, op: &str, args: &[&str], want: &str, ext: bool) -> Optio
         "tointegral" => c.integral_value(x),
         "tointegralx" => c.round_to_int(x),
         "class" => return Some(c.class(x).into()),
-        "samequantum" => D::from(u8::from(x.same_quantum(y))),
+        "samequantum" => Decimal::from(u8::from(x.same_quantum(y))),
         "nextplus" => c.next_plus(x),
         "nextminus" => c.next_minus(x),
         "nexttoward" => c.next_toward(x, y),
         "compare" => c.compare(x, y),
         "comparesig" => c.compare_signal(x, y),
-        "comparetotal" => D::from(x.total_cmp(y) as i8),
-        "comparetotmag" => D::from(x.total_cmp_abs(y) as i8),
+        "comparetotal" => Decimal::from(x.total_cmp(y) as i8),
+        "comparetotmag" => Decimal::from(x.total_cmp_abs(y) as i8),
         "max" => c.max(x, y),
         "min" => c.min(x, y),
         "maxmag" => c.max_mag(x, y),
@@ -195,6 +196,7 @@ fn run(c: &mut Context, op: &str, args: &[&str], want: &str, ext: bool) -> Optio
     }
     Some(z.to_string())
 }
+
 fn fields(line: &str) -> Vec<&str> {
     let mut s = line.trim();
     let mut v = vec![];
@@ -212,6 +214,7 @@ fn fields(line: &str) -> Vec<&str> {
     }
     v
 }
+
 #[test]
 #[ignore = "requires the external GDA archive"]
 fn dectest() {
@@ -231,7 +234,7 @@ fn dectest() {
         }
         file_count += 1;
         let (mut p, mut min, mut max, mut r, mut clamp, mut ext) =
-            (9, -999999999, 999999999, R::HalfUp, false, true);
+            (9, -999999999, 999999999, Rounding::HalfUp, false, true);
         for line in String::from_utf8_lossy(&fs::read(&path).unwrap()).lines() {
             let v = fields(line);
             if v.len() < 2 {
@@ -247,14 +250,14 @@ fn dectest() {
                     "clamp:" => clamp = arg == "1",
                     "rounding:" => {
                         r = match arg.as_str() {
-                            "half_up" => R::HalfUp,
-                            "half_even" => R::HalfEven,
-                            "half_down" => R::HalfDown,
-                            "up" => R::Up,
-                            "down" => R::Down,
-                            "floor" => R::Floor,
-                            "ceiling" => R::Ceiling,
-                            "05up" => R::ZeroFiveUp,
+                            "half_up" => Rounding::HalfUp,
+                            "half_even" => Rounding::HalfEven,
+                            "half_down" => Rounding::HalfDown,
+                            "up" => Rounding::Up,
+                            "down" => Rounding::Down,
+                            "floor" => Rounding::Floor,
+                            "ceiling" => Rounding::Ceiling,
+                            "05up" => Rounding::ZeroFiveUp,
                             _ => panic!("{arg}"),
                         }
                     }
@@ -282,22 +285,24 @@ fn dectest() {
             let Some(got) = run(&mut c, &arg, &v[2..i], want, ext) else {
                 panic!("unhandled case in {}: {line}", path.display());
             };
-            let mut flags = S::EMPTY;
+            let mut flags = Status::EMPTY;
             for flag in &v[i + 2..] {
                 flags |= match flag.to_ascii_lowercase().as_str() {
-                    "invalid_context" => S::INVALID_CONTEXT,
-                    "clamped" => S::CLAMPED,
-                    "conversion_syntax" => S::CONVERSION_SYNTAX,
-                    "division_by_zero" => S::DIVISION_BY_ZERO,
-                    "division_impossible" => S::DIVISION_IMPOSSIBLE | S::INVALID_OPERATION,
-                    "division_undefined" => S::DIVISION_UNDEFINED | S::INVALID_OPERATION,
-                    "inexact" => S::INEXACT,
-                    "lost_digits" => S::LOST_DIGITS,
-                    "invalid_operation" => S::INVALID_OPERATION,
-                    "overflow" => S::OVERFLOW,
-                    "rounded" => S::ROUNDED,
-                    "subnormal" => S::SUBNORMAL,
-                    "underflow" => S::UNDERFLOW,
+                    "invalid_context" => Status::INVALID_CONTEXT,
+                    "clamped" => Status::CLAMPED,
+                    "conversion_syntax" => Status::CONVERSION_SYNTAX,
+                    "division_by_zero" => Status::DIVISION_BY_ZERO,
+                    "division_impossible" => {
+                        Status::DIVISION_IMPOSSIBLE | Status::INVALID_OPERATION
+                    }
+                    "division_undefined" => Status::DIVISION_UNDEFINED | Status::INVALID_OPERATION,
+                    "inexact" => Status::INEXACT,
+                    "lost_digits" => Status::LOST_DIGITS,
+                    "invalid_operation" => Status::INVALID_OPERATION,
+                    "overflow" => Status::OVERFLOW,
+                    "rounded" => Status::ROUNDED,
+                    "subnormal" => Status::SUBNORMAL,
+                    "underflow" => Status::UNDERFLOW,
                     _ => panic!("unknown flag {line}"),
                 }
             }
@@ -332,7 +337,9 @@ fn dectest() {
             }
         }
     }
-    eprintln!("Ran {tested} in {file_count} files ({conditions_only} flags only, {errata} errata), failed {failed:?}");
+    eprintln!(
+        "Ran {tested} in {file_count} files ({conditions_only} flags only, {errata} errata), failed {failed:?}"
+    );
     if env::var_os("PINNED_DEC_TEST").is_some() {
         assert_eq!(file_count, 144);
         assert_eq!(tested, 65127);

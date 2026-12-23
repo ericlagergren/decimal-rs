@@ -1,5 +1,13 @@
-use decimal::{Context, Decimal, DotNetDecimal, Fixed64, Rounding};
+//! Compare pre-parsed arithmetic kernels on matched inputs.
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "Malformed benchmark jobs are fatal."
+)]
+
 use std::{env, hint::black_box, time::Instant};
+
+use decimal::{Context, Decimal, DotNetDecimal, Fixed64, Rounding};
 
 fn measure<T: std::fmt::Display>(mut operation: impl FnMut() -> T) {
     let value = operation().to_string();
