@@ -10,7 +10,7 @@ use ruint::Uint;
 
 use super::{
     Fixed256, Scaled128,
-    products::product,
+    mixed::product,
     scaled::{candidate, remainder, runtime},
 };
 #[cfg(feature = "alloc")]
@@ -157,7 +157,7 @@ impl Scaled256 {
     /// # Errors
     ///
     /// Rejects overflow.
-    pub const fn checked_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
+    pub fn checked_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
         Self::fit(product(self.fields(), b.fields()), Some(mode))
     }
     /// Exact product at the finest compatible scale.
@@ -166,14 +166,14 @@ impl Scaled256 {
     ///
     /// Rejects inexactness and overflow.
     pub const fn checked_mul_exact(self, b: Self) -> Result<Self, ConversionError> {
-        Self::fit(product(self.fields(), b.fields()), None)
+        Self::fit(super::products::product(self.fields(), b.fields()), None)
     }
     /// Fuse multiplication and addition, rounding only the sum.
     ///
     /// # Errors
     ///
     /// Rejects overflow of the result.
-    pub const fn checked_mul_add(
+    pub fn checked_mul_add(
         self,
         b: Self,
         c: Self,

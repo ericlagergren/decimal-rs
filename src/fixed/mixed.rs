@@ -3,7 +3,7 @@
 
 use core::cmp::Ordering;
 
-use super::{Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, products::product};
+use super::{Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric};
 use crate::{
     ConversionError, Rounding,
     bounded::{Value, Wide, ten},
@@ -45,6 +45,11 @@ fn ratio(a: Value, b: Value, out: i16, mode: Rounding) -> Result<Value, Conversi
         q = q.checked_add(Wide::ONE).ok_or(ConversionError::Range)?;
     }
     Ok(Value::new(neg, q, e))
+}
+
+/// The product of two signed 256-bit magnitudes is at most 2^510.
+pub(super) fn product(a: Value, b: Value) -> Value {
+    Value::new(a.neg ^ b.neg, a.m * b.m, a.e + b.e)
 }
 
 impl<const S: i16> Fixed256<S> {
@@ -89,7 +94,7 @@ macro_rules! mixed {
                 rhs: $ty<$($p,)?B>,
                 mode: Rounding,
             ) -> Result<$ty<$($p,)?OUT>, ConversionError> {
-                $ty::fit(product(self.mixed_term(), rhs.mixed_term()), Some(mode))
+                $ty::fit(super::products::product(self.mixed_term(), rhs.mixed_term()), Some(mode))
             }
 
             /// Divide and round once to the output scale.

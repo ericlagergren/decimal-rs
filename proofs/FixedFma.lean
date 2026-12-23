@@ -4,9 +4,9 @@ namespace Decimal.FixedFma
 
 -- Expanding the product and the addend to their common finer scale
 -- preserves the signed numerator, even across complete cancellation.
-theorem numerator (a b c : Int) (s : Nat) :
-    (a * b + c * 10^s) * 10^s = a * b * 10^s + c * 10^(s+s) := by
-  rw [Int.add_mul, Int.pow_add, Int.mul_assoc c]
+theorem numerator (a b c d : Int) :
+    (a * b + c * d) * d = a * b * d + c * (d * d) := by
+  rw [Int.add_mul, Int.mul_assoc c]
 
 -- The exact four-word product is a valid input to the wide rounding
 -- kernel. For a nonzero scale the addend is combined after the cut.

@@ -88,7 +88,8 @@ compact!(Scaled128, const);
 compact!(Compact64, const);
 compact!(DotNetDecimal, const);
 
-/// The wide checked kernels already operate on four-word magnitudes.
+/// Share final rounding with the runtime paths while using four-limb
+/// multiplication in const contexts.
 macro_rules! wide {
     ($t:ident $(<$s:ident>)?) => {
         impl$(<const $s:i16>)? $t$(<$s>)? {
@@ -98,7 +99,7 @@ macro_rules! wide {
             ///
             /// Rejects overflow.
             pub const fn const_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
-                self.checked_mul(b,mode)
+                Self::fit(product(self.fields(),b.fields()),Some(mode))
             }
             /// Constant-evaluable multiply-add with one final rounding.
             ///
@@ -106,9 +107,16 @@ macro_rules! wide {
             ///
             /// Rejects overflow of the final result.
             pub const fn const_mul_add(self, b: Self, c: Self, mode: Rounding) -> Result<Self, ConversionError> {
-                self.checked_mul_add(b,c,mode)
+                let p=product(self.fields(),b.fields());
+                wide!(@finish p,c,mode $(,$s)?)
             }
         }
+    };
+    (@finish $p:ident,$c:ident,$mode:ident,$s:ident) => {
+        Self::finish_at($p,$c,Some($mode),$s as i32)
+    };
+    (@finish $p:ident,$c:ident,$mode:ident) => {
+        Self::fit(super::fused_sum($p,$c.fields(), false),Some($mode))
     };
 }
 wide!(Fixed256<S>);
@@ -148,7 +156,7 @@ where
         }
         match self
             .into_fixed()
-            .checked_mul_add(b.into_fixed(), c.into_fixed(), mode)
+            .const_mul_add(b.into_fixed(), c.into_fixed(), mode)
         {
             Ok(x) => Self::from_raw(x.raw()),
             Err(e) => Err(e),
