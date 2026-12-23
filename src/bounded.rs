@@ -7,6 +7,8 @@ pub(crate) mod compact;
 mod cut;
 mod division;
 mod limbs;
+mod root;
+pub(crate) use root::step as root_step;
 mod scaled;
 mod terms;
 
@@ -234,42 +236,6 @@ impl Value {
             self.m = q;
             self.e += 1;
         }
-    }
-
-    /// Exact root when possible, otherwise a root with a guard digit
-    /// and the nonzero remainder of the integer square root.
-    pub(crate) fn sqrt(self, precision: i64) -> Self {
-        let e = self.e.div_euclid(2);
-        if self.m.is_zero() {
-            return Self::new(self.neg, Wide::ZERO, e);
-        }
-        if precision > 75 {
-            use ruint::aliases::U1024;
-            let odd = self.e.rem_euclid(2);
-            let shift = (precision + 1 - (digits(self.m) + odd + 1) / 2).max(0);
-            let scaled = U1024::from(self.m) * U1024::from(10).pow(U1024::from(2 * shift + odd));
-            let root = isqrt(scaled);
-            let mut z = Self::new(false, Wide::from(root), e - shift);
-            z.tail = root * root != scaled || self.tail;
-            if !z.tail {
-                z.strip(shift);
-            }
-            return z;
-        }
-        let m = if self.e.rem_euclid(2) != 0 {
-            self.m * Wide::from(10)
-        } else {
-            self.m
-        };
-        let shift = (precision + 1 - (digits(m) + 1) / 2).max(0);
-        let scaled = m * ten((2 * shift) as usize);
-        let root = isqrt(scaled);
-        let mut z = Self::new(false, root, e - shift);
-        z.tail = root * root != scaled || self.tail;
-        if !z.tail {
-            z.strip(shift);
-        }
-        z
     }
 }
 

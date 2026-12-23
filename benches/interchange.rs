@@ -2,7 +2,7 @@
 
 use std::{hint::black_box, time::Instant};
 
-use decimal::{Bid32, Bid64, Bid128, DecimalRoots, DecimalTrig, Dpd32, Dpd64, Dpd128};
+use decimal::{Bid32, Bid64, Bid128, DecimalRoots, Dpd32, Dpd64, Dpd128};
 
 /// Double the batch size until timing overhead is small. Return the
 /// iterations and elapsed nanoseconds of the last batch only.
@@ -130,8 +130,8 @@ macro_rules! width {
                 black_box(p).mul_add(black_box(q), black_box(p))
             );
             compare!("sqrt", black_box(x).sqrt(), black_box(p).sqrt());
-            let bid = || black_box(x).try_sqrt();
-            let dpd = || black_box(p).try_sqrt();
+            let bid = || DecimalRoots::try_sqrt(&black_box(x));
+            let dpd = || DecimalRoots::try_sqrt(&black_box(p));
             assert_eq!(bid()?.to_bid_bits(), dpd()?.to_bid_bits());
             paired(&format!("{bits},{case},generic_sqrt"), bid, dpd);
             let bid = || black_box(x).try_sin();
@@ -214,6 +214,30 @@ macro_rules! width {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("bits,case,operation,round,bid_iterations,bid_ns,dpd_iterations,dpd_ns");
+    let a = "123.45".parse::<Bid128>()?;
+    let b = "6.79".parse::<Bid128>()?;
+    let x = "123.45".parse::<Dpd128>()?;
+    let y = "6.79".parse::<Dpd128>()?;
+    paired(
+        "128,const,div",
+        || black_box(a).const_div(black_box(b)),
+        || black_box(x).const_div(black_box(y)),
+    );
+    paired(
+        "128,runtime,div",
+        || black_box(a) / black_box(b),
+        || black_box(x) / black_box(y),
+    );
+    paired(
+        "128,const,fma",
+        || black_box(a).const_mul_add(black_box(b), black_box(a)),
+        || black_box(x).const_mul_add(black_box(y), black_box(x)),
+    );
+    paired(
+        "128,runtime,fma",
+        || black_box(a).mul_add(black_box(b), black_box(a)),
+        || black_box(x).mul_add(black_box(y), black_box(x)),
+    );
     for (case, value) in [
         ("near_half_pi", "1.570796326794897"),
         ("near_pi", "3.141592653589793"),

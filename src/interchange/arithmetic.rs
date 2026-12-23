@@ -106,6 +106,108 @@ macro_rules! product_ops {
                 Some(self.product_sum(a, b, c, d, false).compare_zero())
             }
 
+            /// Evaluate exact operands without relying on runtime fast paths.
+            pub(super) const fn const_sum(
+                self,
+                a: $word,
+                mut b: $word,
+                sub: bool,
+                r: Rounding,
+            ) -> ($word, Status) {
+                if !matches!((a.kind, b.kind), (Kind::Finite, Kind::Finite)) {
+                    if let Some(z) = nan(&[a, b]) {
+                        return z;
+                    }
+                    return infinite_sum(a, b, sub);
+                }
+                b.neg ^= sub;
+                self.round(a.wide().sum(b.wide(), matches!(r, Rounding::Floor)), r)
+            }
+
+            /// Preserve invalid-product and signaling-NaN precedence for both widths.
+            pub(super) const fn const_product(
+                self,
+                a: $word,
+                b: $word,
+                c: Option<$word>,
+                r: Rounding,
+            ) -> ($word, Status) {
+                if invalid_pair(a, b) || invalid_pair(b, a) {
+                    return INVALID;
+                }
+                let third = match c {
+                    Some(z) => z,
+                    None => a,
+                };
+                if let Some(z) = nan(&[a, b, third]) {
+                    return z;
+                }
+                if matches!(a.kind, Kind::Infinite) || matches!(b.kind, Kind::Infinite) {
+                    let neg = a.neg ^ b.neg;
+                    if let Some(z) = c
+                        && matches!(z.kind, Kind::Infinite)
+                        && z.neg != neg
+                    {
+                        return INVALID;
+                    }
+                    return ($word::special(neg, Kind::Infinite), Status::EMPTY);
+                }
+                if let Some(z) = c
+                    && matches!(z.kind, Kind::Infinite)
+                {
+                    return (z, Status::EMPTY);
+                }
+                self.round_product(a, b, c, r)
+            }
+
+            /// Truncating remainder with the IEEE integral-quotient precision bound.
+            pub(super) const fn const_remainder(
+                self,
+                a: $word,
+                b: $word,
+                p: usize,
+                r: Rounding,
+            ) -> ($word, Status) {
+                if let Some(z) = nan(&[a, b]) {
+                    return z;
+                }
+                if matches!(a.kind, Kind::Infinite) {
+                    return INVALID;
+                }
+                if matches!(b.kind, Kind::Infinite) {
+                    return self.round(a.wide(), r);
+                }
+                let (x, y) = (a.wide(), b.wide());
+                if y.exact_zero() {
+                    return if x.exact_zero() {
+                        (
+                            INVALID.0,
+                            Status(INVALID.1.0 | Status::DIVISION_UNDEFINED.0),
+                        )
+                    } else {
+                        INVALID
+                    };
+                }
+                let e = if x.e < y.e { x.e } else { y.e };
+                if x.exact_zero() {
+                    return ($word::finite(x.neg, 0, e), Status::EMPTY);
+                }
+                let delta = x.adjusted() - y.adjusted();
+                if delta < 0 {
+                    return self.round(x.sum($word::finite(x.neg, 0, e).wide(), false), r);
+                }
+                if delta <= p as i64
+                    && let (Ok(q), Ok(m)) = crate::integer::truncating(x, y)
+                    && crate::bounded::digits(q.m) <= p as i64
+                {
+                    return self.round(m, r);
+                }
+                (
+                    INVALID.0,
+                    Status(INVALID.1.0 | Status::DIVISION_IMPOSSIBLE.0),
+                )
+            }
+
             /// Handle both products' special cases before changing a sign.
             pub(super) const fn products(
                 self,
@@ -231,7 +333,7 @@ impl Format {
                     }
                     return self.round_product(a, b, c, r);
                 }
-                return self.special_or_fused(a, b, c, r);
+                return self.const_product(a, b, c, r);
             }
             // Keep the exact path inline. Once the width is known, pass only
             // the operands needed for that reduction across the call boundary.
@@ -243,7 +345,7 @@ impl Format {
             }
             return self.compact_product(neg, m, e, r);
         }
-        self.special_or_fused(a, b, c, r)
+        self.const_product(a, b, c, r)
     }
 
     /// Reduce a compact product outside the exact return bounds.
@@ -255,31 +357,12 @@ impl Format {
         self.round_exact(neg, m, e, r)
     }
 
-    /// Preserve special-value handling and the single rounding of FMA.
-    fn special_or_fused(self, a: Word, b: Word, c: Option<Word>, r: Rounding) -> (Word, Status) {
-        let inf = a.kind == Kind::Infinite || b.kind == Kind::Infinite;
-        if inf
-            && ((a.kind == Kind::Finite && a.coeff == 0)
-                || (b.kind == Kind::Finite && b.coeff == 0))
-        {
-            return INVALID;
-        }
-        if let Some(z) = nan(&[a, b, c.unwrap_or(a)]) {
+    /// Guarded division for constant expressions, without runtime dispatch.
+    pub(super) const fn const_divide(self, a: Word, b: Word, r: Rounding) -> (Word, Status) {
+        if let Some(z) = self.division_special(a, b, r) {
             return z;
         }
-        if inf {
-            let neg = a.neg ^ b.neg;
-            if c.is_some_and(|c| c.kind == Kind::Infinite && c.neg != neg) {
-                return INVALID;
-            }
-            return (Word::special(neg, Kind::Infinite), Status::EMPTY);
-        }
-        if let Some(c) = c
-            && c.kind == Kind::Infinite
-        {
-            return (c, Status::EMPTY);
-        }
-        self.round_product(a, b, c, r)
+        self.round_quotient(a, b, r)
     }
 
     /// Divide with the preferred exponent of an exact quotient.
@@ -415,14 +498,14 @@ impl Format {
     /// smaller formats the scaled radicand fits in 128 bits. For an
     /// integer root q, the midpoint is q² + q + 1/4, so no tie occurs.
     #[inline(always)]
-    pub(super) fn sqrt(self, x: Word, r: Rounding) -> (Word, Status) {
-        if x.kind >= Kind::Quiet {
+    pub(super) const fn sqrt(self, x: Word, r: Rounding) -> (Word, Status) {
+        if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
             return (
                 Word {
                     kind: Kind::Quiet,
                     ..x
                 },
-                if x.kind == Kind::Signaling {
+                if matches!(x.kind, Kind::Signaling) {
                     Status::INVALID_OPERATION
                 } else {
                     Status::EMPTY
@@ -430,13 +513,13 @@ impl Format {
             );
         }
         let e = x.exp.div_euclid(2);
-        if x.kind == Kind::Finite && x.coeff == 0 {
+        if matches!(x.kind, Kind::Finite) && x.coeff == 0 {
             return (Word::finite(x.neg, 0, e), Status::EMPTY);
         }
         if x.neg {
             return INVALID;
         }
-        if x.kind == Kind::Infinite {
+        if matches!(x.kind, Kind::Infinite) {
             return (x, Status::EMPTY);
         }
         let m = x.coeff * if x.exp % 2 != 0 { 10 } else { 1 };
@@ -459,17 +542,17 @@ impl Format {
         // At the top of the decade the radicand is at most
         // 10^(2p) - 10^p, just below the final midpoint squared.
         // Only directed rounding can carry into the next decade.
-        let mut exp = e - i64::from(shift);
-        let flags = Status::ROUNDED | Status::INEXACT;
-        if r == Rounding::HalfEven {
-            return (Word::finite(false, q + u128::from(rem > q), exp), flags);
+        let mut exp = e - shift as i64;
+        let flags = Status(Status::ROUNDED.0 | Status::INEXACT.0);
+        if matches!(r, Rounding::HalfEven) {
+            return (Word::finite(false, q + (rem > q) as u128, exp), flags);
         }
         let half = if rem > q {
             Ordering::Greater
         } else {
             Ordering::Less
         };
-        let mut z = q + u128::from(r.increment(false, (q % 10) as u8, half));
+        let mut z = q + r.increment(false, (q % 10) as u8, half) as u128;
         if z == 10u128.pow(self.p as u32) {
             z /= 10;
             exp += 1;
@@ -479,41 +562,44 @@ impl Format {
 
     /// Set a quantum without double rounding. Quantize can signal
     /// Subnormal but never Underflow.
-    pub(super) fn quantize(self, x: Word, scale: i64, r: Rounding) -> (Word, Status) {
+    pub(super) const fn quantize(self, x: Word, scale: i64, r: Rounding) -> (Word, Status) {
         if let Some(z) = nan(&[x]) {
             return z;
         }
         let e = scale.saturating_neg();
-        if x.kind == Kind::Infinite || e < self.etiny() || e > self.emax {
+        if matches!(x.kind, Kind::Infinite) || e < self.etiny() || e > self.emax {
             return INVALID;
         }
         if x.coeff == 0 {
             return self.round(Value::new(x.neg, Wide::ZERO, e), r);
         }
-        if x.exp + i64::from(x.coeff.ilog10()) - e >= self.p as i64 {
+        if x.exp + x.coeff.ilog10() as i64 - e >= self.p as i64 {
             return INVALID;
         }
         let (v, lost) = if e <= x.exp {
             (
                 Value::new(
                     x.neg,
-                    Wide::from(x.coeff * 10u128.pow((x.exp - e) as u32)),
+                    crate::integer::extend(x.coeff * 10u128.pow((x.exp - e) as u32)),
                     e,
                 ),
                 false,
             )
         } else {
-            x.round_to(e, r)
+            let (m, lost) = crate::round::rounded_cut(x.wide(), e - x.exp, r);
+            (Value::new(x.neg, m, e), lost)
         };
-        if v.m >= ten(self.p) || (!v.m.is_zero() && v.adjusted() > self.emax) {
+        if crate::bounded::digits(v.m) > self.p as i64
+            || (v.m.bit_len() != 0 && v.adjusted() > self.emax)
+        {
             return INVALID;
         }
         let (z, mut flags) = self.round(v, r);
         if e > x.exp {
-            flags |= Status::ROUNDED;
+            flags.0 |= Status::ROUNDED.0;
         }
         if lost {
-            flags |= Status::INEXACT;
+            flags.0 |= Status::INEXACT.0;
         }
         (z, flags)
     }

@@ -3,9 +3,7 @@
 //! its full bit length, evaluate at 512 bits, then round to decimal.
 //! The near-pole coefficient is a continued-fraction denominator of
 //! 2 * 10^33000 / pi. Its cosine is positive and about 1.36e-70.
-use decimal::{
-    Bid256, ConversionError, DecimalTrig, Dpd256, Rounding, Scaled96, Scaled128, Scaled256, Status,
-};
+use decimal::{Bid256, ConversionError, Dpd256, Rounding, Scaled96, Scaled128, Scaled256, Status};
 
 #[test]
 fn table_edge() {

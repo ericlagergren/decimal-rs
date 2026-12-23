@@ -31,15 +31,20 @@ mod bounded;
 mod capabilities;
 mod decompose;
 mod elementary;
+mod elementary_round;
 mod errors;
+mod fraction;
 mod fused;
+mod inherent;
 mod inspect;
 mod integer;
 mod interchange;
 mod interchange_context;
 mod interval;
 mod literal;
+mod polynomial;
 mod primitive;
+mod roots;
 
 #[cfg(feature = "alloc")]
 mod arithmetic;
@@ -66,7 +71,9 @@ mod order;
 mod serialization;
 #[cfg(feature = "serde")]
 pub use serialization::deserialize_exact;
+mod radicals;
 mod reduction;
+mod round;
 #[cfg(feature = "alloc")]
 mod series;
 #[cfg(feature = "alloc")]
@@ -113,6 +120,7 @@ pub use fixed::{
     Fixed256, Numeric, NumericPrecision, ParquetDecimal, ParquetStorage, PostgresNumeric, Scaled96,
     Scaled128, Scaled256, read_cbor_decimal, write_cbor_decimal,
 };
+pub use fraction::{ContinuedFraction, Convergents, DecimalFraction};
 pub use fused::DecimalFused;
 pub use inspect::{DecimalInspect, Digits};
 pub use integer::DecimalDivRem;
@@ -124,9 +132,14 @@ pub use midpoint::Rounding;
 pub use num_bigint::{BigInt, BigUint};
 pub use number::{
     DecimalArithmetic, DecimalConvert, DecimalExp, DecimalHyperbolic, DecimalMath, DecimalOperand,
-    DecimalRoots, DecimalTrig,
+    DecimalRoots, DecimalSpecial, DecimalTrig,
 };
-pub use reduction::{DecimalMean, DecimalNorm, DecimalWeightedMean};
+pub use polynomial::DecimalPolynomial;
+pub use reduction::{
+    DecimalInterpolate, DecimalMean, DecimalNorm, DecimalQuadrature, DecimalWeightedMean,
+    LinearTable, Quadrature,
+};
+pub use roots::{DecimalPolynomialRoot, RootBracket, RootStop};
 #[cfg(feature = "alloc")]
 pub use series::{Factors, Term};
 #[cfg(feature = "alloc")]
@@ -142,13 +155,14 @@ pub mod prelude {
     pub use crate::{
         Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DecimalArithmetic,
         DecimalClassify, DecimalConvert, DecimalDecompose, DecimalDivRem, DecimalEncoding,
-        DecimalExp, DecimalExpRound, DecimalFixed, DecimalFloat, DecimalFused, DecimalHyperbolic,
-        DecimalHyperbolicRound, DecimalInspect, DecimalInterchange, DecimalMath, DecimalMean,
-        DecimalNorm, DecimalOperand, DecimalRoots, DecimalRound, DecimalSpacing, DecimalTrig,
-        DecimalTrigRound, DecimalWeightedMean, Digits, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128,
-        Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Interval,
-        IntervalEndpoint, Numeric, NumericPrecision, Rounding, Scaled96, Scaled128, Scaled256,
-        Status, Ulps, d32, d64, d96, d128, d256,
+        DecimalExp, DecimalExpRound, DecimalFixed, DecimalFloat, DecimalFraction, DecimalFused,
+        DecimalHyperbolic, DecimalHyperbolicRound, DecimalInspect, DecimalInterchange,
+        DecimalInterpolate, DecimalMath, DecimalMean, DecimalNorm, DecimalOperand,
+        DecimalPolynomial, DecimalPolynomialRoot, DecimalQuadrature, DecimalRoots, DecimalRound,
+        DecimalSpacing, DecimalSpecial, DecimalTrig, DecimalTrigRound, DecimalWeightedMean, Digits,
+        DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128,
+        Fixed256, InterchangeContext, Interval, IntervalEndpoint, Numeric, NumericPrecision,
+        Rounding, Scaled96, Scaled128, Scaled256, Status, Ulps, d32, d64, d96, d128, d256,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};

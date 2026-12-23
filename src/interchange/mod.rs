@@ -210,6 +210,70 @@ macro_rules! numeric {
                 }
             }
 
+            /// Same-encoding `add_round` with ties to even in constant expressions.
+            pub const fn const_add(self, b: Self) -> Self {
+                self.const_add_round(b, Rounding::HalfEven).0
+            }
+            /// Same-encoding `add_round` with explicit rounding and flags.
+            pub const fn const_add_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.const_sum(self.fields(), b.fields(), false, mode))
+            }
+
+            /// Same-encoding `sub_round` with ties to even in constant expressions.
+            pub const fn const_sub(self, b: Self) -> Self {
+                self.const_sub_round(b, Rounding::HalfEven).0
+            }
+            /// Same-encoding `sub_round` with explicit rounding and flags.
+            pub const fn const_sub_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.const_sum(self.fields(), b.fields(), true, mode))
+            }
+
+            /// Same-encoding `mul_round` with ties to even in constant expressions.
+            pub const fn const_mul(self, b: Self) -> Self {
+                self.const_mul_round(b, Rounding::HalfEven).0
+            }
+            /// Same-encoding `mul_round` with explicit rounding and flags.
+            pub const fn const_mul_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.const_product(self.fields(), b.fields(), None, mode))
+            }
+
+            /// Same-encoding `mul_add_round` with ties to even in constant expressions.
+            pub const fn const_mul_add(self, b: Self, c: Self) -> Self {
+                self.const_mul_add_round(b, c, Rounding::HalfEven).0
+            }
+            /// Same-encoding `mul_add_round` with explicit rounding and flags.
+            pub const fn const_mul_add_round(
+                self,
+                b: Self,
+                c: Self,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.const_product(
+                    self.fields(),
+                    b.fields(),
+                    Some(c.fields()),
+                    mode,
+                ))
+            }
+
+            /// Same-encoding `div_round` with ties to even in constant expressions.
+            pub const fn const_div(self, b: Self) -> Self {
+                self.const_div_round(b, Rounding::HalfEven).0
+            }
+            /// Same-encoding `div_round` with explicit rounding and flags.
+            pub const fn const_div_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.const_divide(self.fields(), b.fields(), mode))
+            }
+
+            /// Same-encoding `rem_round` with ties to even in constant expressions.
+            pub const fn const_rem(self, b: Self) -> Self {
+                self.const_rem_round(b, Rounding::HalfEven).0
+            }
+            /// Same-encoding `rem_round` with explicit rounding and flags.
+            pub const fn const_rem_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.const_remainder(self.fields(), b.fields(), $p, mode))
+            }
+
             /// Adds with explicit rounding and flags.
             pub fn add_round(
                 self,
@@ -499,13 +563,23 @@ macro_rules! numeric {
 
             /// Square root rounded to nearest, ties to even.
             #[inline]
-            pub fn sqrt(self) -> Self {
+            pub const fn sqrt(self) -> Self {
                 self.sqrt_round(Rounding::HalfEven).0
+            }
+
+            /// Square root with the same signature as [`crate::DecimalRoots::try_sqrt`].
+            ///
+            /// # Errors
+            ///
+            /// Invalid operands produce an IEEE NaN inside `Ok`.
+            #[inline]
+            pub const fn try_sqrt(&self) -> Result<Self, crate::ConversionError> {
+                Ok(self.sqrt())
             }
 
             /// Square root in the requested rounding direction, with conditions.
             #[inline]
-            pub fn sqrt_round(self, mode: Rounding) -> (Self, Status) {
+            pub const fn sqrt_round(self, mode: Rounding) -> (Self, Status) {
                 Self::result(Self::FORMAT.sqrt(self.fields(), mode))
             }
 
@@ -519,25 +593,27 @@ macro_rules! numeric {
             }
 
             /// Multiply by a power of ten and round once to the word format.
-            pub fn scaleb_round(self, power: i32, mode: Rounding) -> (Self, Status) {
+            pub const fn scaleb_round(self, power: i32, mode: Rounding) -> (Self, Status) {
                 let x = self.fields();
-                if x.kind != Kind::Finite {
+                if !matches!(x.kind, Kind::Finite) {
                     return self.round_to_int(mode);
                 }
                 let mut v = x.wide();
-                v.e += i64::from(power);
+                v.e += power as i64;
                 Self::result(Self::FORMAT.round(v, mode))
             }
 
             /// Round to the requested number of fractional places.
-            pub fn quantize_round(self, scale: i64, mode: Rounding) -> (Self, Status) {
+            pub const fn quantize_round(self, scale: i64, mode: Rounding) -> (Self, Status) {
                 Self::result(Self::FORMAT.quantize(self.fields(), scale, mode))
             }
 
             /// Round to an integer, preserving positive exponents and infinities.
-            pub fn round_to_int(self, mode: Rounding) -> (Self, Status) {
+            pub const fn round_to_int(self, mode: Rounding) -> (Self, Status) {
                 let x = self.fields();
-                if x.kind == Kind::Infinite || (x.kind == Kind::Finite && x.exp >= 0) {
+                if matches!(x.kind, Kind::Infinite)
+                    || (matches!(x.kind, Kind::Finite) && x.exp >= 0)
+                {
                     return (Self::encode(x), Status::EMPTY);
                 }
                 Self::result(Self::FORMAT.quantize(x, 0, mode))
