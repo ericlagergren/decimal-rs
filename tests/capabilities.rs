@@ -28,6 +28,10 @@ where
     let n = |s: &str| s.parse::<T>().unwrap();
     let (a, b, c) = (n("2"), n("3"), n("6"));
     let (zero, one) = (n("0"), n("1"));
+    assert_eq!(
+        T::try_from_rounded(&Bid32::ONE, Rounding::Down),
+        Ok(one.clone())
+    );
     assert_eq!(a.try_copy_sign(&n("-1")), Ok(n("-2")));
     assert_eq!(a.try_scaleb(-1, Rounding::HalfEven), Ok(n("0.2")));
     assert_eq!(square(&a), Ok(n("4")));

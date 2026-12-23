@@ -128,7 +128,7 @@ impl<T> DecimalMath for T where
 {
 }
 
-/// Exact conversion from any supported representation.
+/// Exact and rounded conversion from any supported representation.
 pub trait DecimalConvert: DecimalOperand + Sized {
     /// Convert an operand without changing its numerical value.
     ///
@@ -150,6 +150,25 @@ pub trait DecimalConvert: DecimalOperand + Sized {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     fn try_from_exact(x: &impl DecimalOperand) -> Result<Self, ConversionError>;
+
+    /// Round once to the destination precision and scale. IEEE destinations
+    /// preserve signaling NaNs and keep the low digits of oversized payloads.
+    /// An unbounded destination preserves the input exactly.
+    ///
+    /// # Errors
+    ///
+    /// Fixed-point types reject nonfinite inputs and overflow. An operand
+    /// must provide a representation available in the current build.
+    ///
+    /// ```
+    /// use decimal::{DecimalConvert, Dpd64, Fixed64, Rounding};
+    ///
+    /// let price = "1.245".parse::<Dpd64>()?;
+    /// let cents = Fixed64::<2>::try_from_rounded(&price, Rounding::HalfEven)?;
+    /// assert_eq!(cents.raw(), 124);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    fn try_from_rounded(x: &impl DecimalOperand, mode: Rounding) -> Result<Self, ConversionError>;
 }
 
 /// Checked, same-representation arithmetic. Floating formats can return
@@ -348,7 +367,7 @@ pub trait DecimalHyperbolic: Sized {
 }
 
 /// Decode a wide signed coefficient for allocation-free cross-format conversions.
-fn extended(x: &impl DecimalOperand) -> Option<Value> {
+pub(crate) fn extended(x: &impl DecimalOperand) -> Option<Value> {
     let (words, scale) = x.extended()?;
     let mut v = Fixed256::<0>::from_raw(words).fields();
     v.e = -i64::from(scale);
@@ -483,6 +502,10 @@ macro_rules! floating {
                     Err(ConversionError::Range)
                 }
             }
+
+            fn try_from_rounded(x: &impl DecimalOperand, mode: Rounding) -> Result<Self, ConversionError> {
+                Self::try_from_with_status(x, mode).map(|(z, _)| z)
+            }
         }
 
         impl DecimalArithmetic for $t {
@@ -554,6 +577,10 @@ math!(@impl context, context_root, Decimal);
 impl DecimalConvert for Decimal {
     fn try_from_exact(x: &impl DecimalOperand) -> Result<Self, ConversionError> {
         Ok(x.as_decimal().into_owned())
+    }
+
+    fn try_from_rounded(x: &impl DecimalOperand, _: Rounding) -> Result<Self, ConversionError> {
+        Self::try_from_exact(x)
     }
 }
 
@@ -644,18 +671,34 @@ macro_rules! fixed {
 
         impl$(<const $scale: i16>)? DecimalConvert for $t$(<$scale>)? {
             fn try_from_exact(x: &impl DecimalOperand) -> Result<Self, ConversionError> {
+                Self::from_operand(x, None)
+            }
+
+            fn try_from_rounded(x: &impl DecimalOperand, mode: Rounding) -> Result<Self, ConversionError> {
+                Self::from_operand(x, Some(mode))
+            }
+        }
+
+        impl$(<const $scale: i16>)? $t$(<$scale>)? {
+            /// Keep the original coefficient until the destination has chosen
+            /// a scale. In particular, a Fixed256 input may need all four limbs.
+            fn from_operand(x: &impl DecimalOperand, mode: Option<Rounding>) -> Result<Self, ConversionError> {
                 if let Some(v) = x.bounded() {
                     if v.kind != Kind::Finite {
                         return Err(ConversionError::NonFinite);
                     }
-                    return Self::fit(v.wide(), None);
+                    return Self::fit(v.wide(), mode);
                 }
                 if let Some(v) = extended(x) {
-                    return Self::fit(v, None);
+                    return Self::fit(v, mode);
                 }
                 #[cfg(feature = "alloc")]
                 {
-                    Self::try_from(x.as_decimal().as_ref())
+                    let value = x.as_decimal();
+                    match mode {
+                        Some(r) => Self::round_from(value.as_ref(), r),
+                        None => Self::try_from(value.as_ref()),
+                    }
                 }
                 #[cfg(not(feature = "alloc"))]
                 {

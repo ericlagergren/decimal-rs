@@ -13,6 +13,7 @@ The default build uses `core` and fixed-size integer storage. The two opt-ins
 | `alloc, std` | Also enables standard library support in the arbitrary-precision integer dependencies |
 | `alloc, serde` | String serialization for all fifteen numeric types |
 | `serde` without `alloc` | String serialization for all fourteen fixed-width numeric types |
+| `large-dpd-tables` | Use 8 KiB of additional read-only lookup tables when decoding DPD64 and DPD128 |
 | `num-traits` | `Bounded` on fixed-width types. `Zero`, `One` and `MulAdd` on floating types |
 
 Cargo unifies features across dependents. The benchmark comparison package
@@ -54,7 +55,7 @@ representation. `try_powi` takes an `i32` and `try_sin_cos` returns a pair.
 
 | Trait | Methods |
 |---|---|
-| `DecimalConvert` | `try_from_exact` from any `DecimalOperand` |
+| `DecimalConvert` | `try_from_exact` and `try_from_rounded` from any `DecimalOperand` |
 | `DecimalClassify` | `is_sign_negative`, `is_finite`, `is_infinite`, `is_nan`, `is_signaling`, `is_zero`, `is_integer`, `exponent`, `precision`, `adjusted`, `same_quantum`, `total_cmp`, `total_cmp_abs` |
 | `DecimalArithmetic` | `try_abs`, `try_neg`, `try_copy_sign`, `try_add`, `try_sub`, `try_mul`, `try_div`, `try_rem`, `try_mul_add` |
 | `DecimalRound` | `try_quantize`, `try_scaleb`, `try_round_to_int`, `try_floor`, `try_ceil`, `try_trunc` |
@@ -69,8 +70,13 @@ whose semantics depend on the representation.
 - `DecimalFloat` adds `next_up`, `next_down` and `next_toward`. For
   `Decimal` these use `Context::DEFAULT`. Choose `Context::next_plus`,
   `next_minus` or `next_toward` to specify a precision.
-- `DecimalInterchange` adds a native `Bits` type, `from_bits`, `to_bits`,
-  `DIGITS`, `EMIN`, `EMAX` and the flag-returning IEEE operations below.
+- `DecimalEncoding` exposes the native `Bits` and `Bytes` types, bit and
+  byte access, canonicalization and conversion between BID and DPD.
+- `DecimalInterchange` extends `DecimalEncoding` with the format limits,
+  numeric constants, `try_from_with_status` and flag-returning IEEE
+  operations. Use `T: DecimalEncoding<Bits = U::Bits>` to require words of
+  equal width. For concrete types, import `DecimalEncoding` to use its
+  methods through trait syntax.
 - `DecimalFixed` adds `scale`, `try_mul_round`, `try_div_round`,
   `try_mul_add_round` and `try_sqrt_round`. All eight fixed-point types
   expose a signed scale as an `i32` through the trait and keep checked arithmetic because finite coefficients can overflow.
@@ -79,6 +85,10 @@ Floating-point arithmetic can return `Ok(NaN)` or `Ok(Infinity)`. Fixed-point
 destinations reject nonfinite results and overflow. Checked division and
 remainder reject zero divisors. Exact conversion rejects numerical rounding
 and can change the representation, including the scale of zero.
+Rounded conversions preserve signaling NaNs in IEEE formats and keep
+the low payload digits that fit. Overflow follows the requested rounding
+direction. Use `try_from_with_status` to distinguish an overflow from an
+infinite input. An arbitrary-precision destination keeps the exact value.
 
 For example, this computes a norm in cents and converts it to decimal64
 without an allocator.
@@ -101,8 +111,12 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
 
 - [Floating-point operators](src/operators.rs) on `Decimal` and the six
   IEEE types cover `+`, `-`, `*`, `/`, `%`, unary negation, the five compound
-  assignments, `Sum` and `Product`, including borrowed inputs. There are no
-  mixed-type operator overloads. All seven support signed zero, infinities,
+  assignments, `Sum` and `Product`, including borrowed inputs. Binary operators,
+  assignments, fused multiply-add and their explicit rounding variants take
+  either encoding of a given IEEE width. The left operand determines the
+  result encoding. For different widths or fixed-point scales, choose a
+  destination with `DecimalConvert` or use a context. All seven floating
+  types support signed zero, infinities,
   quiet and signaling NaNs, `abs`, `copy_sign`, `with_sign`, `is_sign_negative`,
   `is_finite`, `is_infinite`, `is_zero`, `is_nan` and `is_signaling`.
 - [BID and DPD](src/interchange/mod.rs) operators use the format precision and nearest-even
