@@ -516,3 +516,13 @@ type Cents = Fixed64<2>;
 const ROOT: Result<Cents, ConversionError> = Cents::from_raw(200).try_sqrt();
 assert_eq!(ROOT, Ok(Cents::from_raw(141)));
 ```
+
+## Two- and three-dimensional lengths
+
+`try_hypot(&y)` and `try_hypot3(&y, &z)` are inherent const methods on
+all fixed-width numbers. Fixed-point numbers also accept an explicit final
+mode through `try_hypot_round` and `try_hypot3_round`. IEEE numbers expose
+`hypot(y)`, `hypot3(y, z)` and their flag-returning `_round` variants.
+A signaling NaN takes precedence over infinity, which in turn takes
+precedence over a quiet NaN. For finite inputs the preferred exponent
+is the finest input exponent, as for the Euclidean slice norm.

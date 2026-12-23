@@ -169,3 +169,46 @@ fn custom_context() -> Result {
     );
     Ok(())
 }
+
+#[test]
+fn constant_lengths() -> Result {
+    type C = Fixed64<2>;
+    const A: C = C::from_raw(300);
+    const B: C = C::from_raw(400);
+    const C2: Checked<C> = A.try_hypot(&B);
+    const C3: Checked<C> = A.try_hypot3(&B, &C::from_raw(1200));
+    assert_eq!(C2?, C::from_raw(500));
+    assert_eq!(C3?, C::from_raw(1300));
+    const UP: Checked<C> = A.try_hypot_round(&A, Rounding::Ceiling);
+    const DOWN: Checked<C> = A.try_hypot3_round(&A, &C::ZERO, Rounding::Floor);
+    assert_eq!(UP?.raw(), 425);
+    assert_eq!(DOWN?.raw(), 424);
+    const D: Bid64 = Bid64::ONE;
+    const R: Bid64 = D.hypot(D);
+    const T: (Bid64, Status) = D.hypot3_round(D, D, Rounding::Ceiling);
+    assert_eq!(R, "1.414213562373095".parse()?);
+    assert_eq!(T.0, "1.732050807568878".parse()?);
+    assert_eq!(T.1, Status::INEXACT | Status::ROUNDED);
+    const INVALID: (Dpd256, Status) =
+        Dpd256::NAN.hypot3_round(Dpd256::INFINITY, Dpd256::SNAN, Rounding::Down);
+    assert!(INVALID.0.is_nan() && !INVALID.0.is_signaling());
+    assert_eq!(INVALID.1, Status::INVALID_OPERATION);
+    assert_eq!(Dpd256::NAN.hypot(Dpd256::NEG_INFINITY), Dpd256::INFINITY);
+    Ok(())
+}
+
+#[test]
+fn distant_square_breaks_tie() -> Result {
+    let tiny = Bid256::MIN_POSITIVE_SUBNORMAL;
+    let one = Bid256::ONE;
+    let (up, flags) = one.hypot_round(tiny, Rounding::Up);
+    assert!(up > one);
+    assert_eq!(flags, Status::ROUNDED | Status::INEXACT);
+    assert_eq!(one.hypot_round(tiny, Rounding::Floor).0, one);
+    let x = Scaled256::from_i128(3, i32::MIN);
+    let y = Scaled256::from_i128(4, i32::MIN);
+    let z = Scaled256::from_i128(1, i32::MAX);
+    assert_eq!(x.try_hypot3(&y, &z)?, Scaled256::from_i128(5, i32::MIN));
+    assert!(x.try_hypot3_round(&y, &z, Rounding::Up)? > x.try_hypot(&y)?);
+    Ok(())
+}
