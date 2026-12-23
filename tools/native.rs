@@ -1,0 +1,181 @@
+//! Compare two decimal builds in one process, alternating their order.
+use std::{hint::black_box, time::Instant};
+
+const N: usize = 4096;
+
+struct Stream(u64);
+impl Stream {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
+        let mut x = self.0;
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+        x ^ (x >> 31)
+    }
+    fn value(&mut self, p: u32, case: &str) -> String {
+        let (digits, e, neg) = match case {
+            "short" => (1 + (self.next() % 3) as u32, -2, false),
+            "full" => (p, 0, false),
+            _ => (
+                1 + (self.next() % u64::from(p)) as u32,
+                (self.next() % 19) as i32 - 9,
+                self.next() & 1 != 0,
+            ),
+        };
+        let low = 10u128.pow(digits - 1);
+        let m = low + ((u128::from(self.next()) << 64) | u128::from(self.next())) % (9 * low);
+        format!("{}{m}e{e}", if neg { "-" } else { "" })
+    }
+}
+
+#[inline(never)]
+fn timed<T: Copy, R>(src: &[T], reps: usize, f: &impl Fn(T) -> R) -> u128 {
+    let start = Instant::now();
+    for _ in 0..reps {
+        for &x in black_box(src) {
+            black_box(f(black_box(x)));
+        }
+    }
+    start.elapsed().as_nanos()
+}
+
+fn pair<T: Copy, R: Eq + std::fmt::Debug>(
+    name: &str,
+    src: &[T],
+    a: impl Fn(T) -> R,
+    b: impl Fn(T) -> R,
+) {
+    for &x in src {
+        assert_eq!(a(x), b(x), "{name}");
+    }
+    let warm = timed(src, 3, &a).max(timed(src, 3, &b)).max(1);
+    let reps = (6_000_000 / warm).clamp(4, 2048) as usize;
+    for i in 0..24 {
+        let (l, r) = if i % 2 == 0 {
+            (timed(src, reps, &a), timed(src, reps, &b))
+        } else {
+            let z = timed(src, reps, &b);
+            (timed(src, reps, &a), z)
+        };
+        println!("PAIR,{name},{i},{},{l},{r}", reps * src.len());
+    }
+}
+
+// Measure short bursts of conversions after reading 4 MiB of unrelated
+// memory. This adds cache pressure without asserting a particular miss rate.
+// Only the decode burst and clock overhead contribute to the time.
+fn pressure<T: Copy, R: Eq + std::fmt::Debug>(
+    name: &str,
+    src: &[T],
+    a: impl Fn(T) -> R,
+    b: impl Fn(T) -> R,
+) {
+    let buffer = vec![7u8; 4 * 1024 * 1024];
+    let evict = || {
+        let checksum = black_box(&buffer)
+            .iter()
+            .step_by(64)
+            .fold(0usize, |v, &x| v + usize::from(x));
+        black_box(checksum);
+    };
+    for &x in src {
+        assert_eq!(a(x), b(x), "{name}");
+    }
+    for i in 0..24 {
+        let (mut l, mut r) = (0, 0);
+        for chunk in src.chunks_exact(128) {
+            evict();
+            if i % 2 == 0 {
+                l += timed(chunk, 1, &a);
+                evict();
+                r += timed(chunk, 1, &b);
+            } else {
+                r += timed(chunk, 1, &b);
+                evict();
+                l += timed(chunk, 1, &a);
+            }
+        }
+        println!("PAIR,{name},{i},{},{l},{r}", src.len());
+    }
+}
+
+macro_rules! width {
+    ($bid:ident,$dpd:ident,$p:literal,$bits:literal) => {{
+        for case in ["short", "full", "mixed"] {
+            let mut rng = Stream(0x2f23000000001 + $bits);
+            let mut bid = Vec::with_capacity(N);
+            let mut dpd = Vec::with_capacity(N);
+            for _ in 0..N {
+                let x = rng.value($p, case).parse::<base::$bid>().unwrap();
+                let y = rng.value($p, case).parse::<base::$bid>().unwrap();
+                bid.push((x.to_bits(), y.to_bits()));
+                dpd.push((x.to_dpd_bits(), y.to_dpd_bits()));
+            }
+            macro_rules! product {
+                ($ty:ident,$src:ident) => {
+                    pair(
+                        &format!("{},{case},{},mul", $bits, stringify!($ty)),
+                        &$src,
+                        |(x, y)| (base::$ty::from_bits(x) * base::$ty::from_bits(y)).to_bits(),
+                        |(x, y)| (trial::$ty::from_bits(x) * trial::$ty::from_bits(y)).to_bits(),
+                    );
+                };
+            }
+            product!($bid, bid);
+            product!($dpd, dpd);
+            let words: Vec<_> = dpd.iter().map(|x| x.0).collect();
+            if case == "full" {
+                pressure(
+                    &format!("{},pressure,{},decode", $bits, stringify!($dpd)),
+                    &words,
+                    |x| base::$dpd::from_bits(x).to_bid_bits(),
+                    |x| trial::$dpd::from_bits(x).to_bid_bits(),
+                );
+            }
+            pair(
+                &format!("{},{case},{},decode", $bits, stringify!($dpd)),
+                &words,
+                |x| base::$dpd::from_bits(x).to_bid_bits(),
+                |x| trial::$dpd::from_bits(x).to_bid_bits(),
+            );
+        }
+    }};
+}
+
+fn main() {
+    width!(Bid32, Dpd32, 7, 32);
+    width!(Bid64, Dpd64, 16, 64);
+    width!(Bid128, Dpd128, 34, 128);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{N, Stream};
+
+    /// The short benchmark must hit the exact path even on decimal32.
+    #[test]
+    fn short_inputs_multiply_without_rounding() {
+        let mut rng = Stream(0x2f23000000001 + 32);
+        for _ in 0..N {
+            let x = rng.value(7, "short").parse::<trial::Bid32>().unwrap();
+            let y = rng.value(7, "short").parse::<trial::Bid32>().unwrap();
+            assert_eq!(
+                x.mul_round(y, trial::Rounding::HalfEven).1,
+                trial::Status::EMPTY
+            );
+        }
+    }
+
+    /// Full coefficients have exactly p decimal digits at quantum zero.
+    #[test]
+    fn full_inputs_keep_their_width() {
+        for p in [7, 16, 34] {
+            let mut rng = Stream(1);
+            for _ in 0..N {
+                let s = rng.value(p, "full");
+                let n = s.strip_suffix("e0").unwrap().parse::<u128>().unwrap();
+                assert_eq!(n.ilog10() + 1, p);
+            }
+        }
+    }
+}
