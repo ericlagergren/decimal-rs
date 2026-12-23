@@ -141,6 +141,17 @@ impl Decoded {
 }
 
 impl Value {
+    /// Order an unrounded signed magnitude, collapsing both zero signs.
+    pub(crate) fn compare_zero(self) -> Ordering {
+        if self.exact_zero() {
+            Ordering::Equal
+        } else if self.neg {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        }
+    }
+
     /// An exact signed integer multiplied by a power of ten.
     pub(crate) const fn new(neg: bool, m: Wide, e: i64) -> Self {
         Self {

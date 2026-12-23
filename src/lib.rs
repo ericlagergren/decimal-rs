@@ -27,6 +27,7 @@ mod bounded;
 mod capabilities;
 mod elementary;
 mod errors;
+mod fused;
 mod interchange;
 mod interchange_context;
 mod literal;
@@ -93,6 +94,7 @@ pub use fixed::{
     DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, PostgresNumeric, Scaled96,
     Scaled128,
 };
+pub use fused::DecimalFused;
 pub use interchange::{DecimalExpRound, DecimalHyperbolicRound, DecimalTrigRound};
 pub use interchange_context::InterchangeContext;
 pub use midpoint::Rounding;
@@ -115,7 +117,7 @@ pub use crate::interchange::{Accumulate, ExactDot, ExactSum};
 pub mod prelude {
     pub use crate::{
         Bid32, Bid64, Bid128, ConversionError, DecimalArithmetic, DecimalClassify, DecimalConvert,
-        DecimalEncoding, DecimalExp, DecimalExpRound, DecimalFixed, DecimalFloat,
+        DecimalEncoding, DecimalExp, DecimalExpRound, DecimalFixed, DecimalFloat, DecimalFused,
         DecimalHyperbolic, DecimalHyperbolicRound, DecimalInterchange, DecimalMath, DecimalOperand,
         DecimalRoots, DecimalRound, DecimalTrig, DecimalTrigRound, DotNetDecimal, Dpd32, Dpd64,
         Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Rounding,

@@ -67,6 +67,9 @@ fn exercise<T: DecimalMath + Display + FromStr + fmt::LowerExp + fmt::UpperExp>(
     ));
     let _ = black_box(T::try_pi());
     let _ = black_box(T::try_e());
+    let _ = black_box(a.try_mul_add_mul(&b, &a, &b));
+    let _ = black_box(a.try_mul_sub_mul(&b, &a, &b));
+    let _ = black_box(a.cmp_products(&b, &a, &b));
     let _ = black_box(a.try_mul_add(&b, &a));
     for op in [
         T::try_add,

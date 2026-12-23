@@ -133,6 +133,7 @@ macro_rules! functions {
 pub trait DecimalMath:
     DecimalConvert
     + DecimalArithmetic
+    + crate::DecimalFused
     + DecimalRoots
     + DecimalExp
     + DecimalTrig
@@ -143,6 +144,7 @@ pub trait DecimalMath:
 impl<T> DecimalMath for T where
     T: DecimalConvert
         + DecimalArithmetic
+        + crate::DecimalFused
         + DecimalRoots
         + DecimalExp
         + DecimalTrig

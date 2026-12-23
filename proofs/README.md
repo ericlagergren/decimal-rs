@@ -270,3 +270,13 @@ Callers that round such a tail must retain at least one explicit guard digit.
 4. For elementary functions, bound argument reduction, series tails and
    intermediate errors. The interval rule requires valid bounds and a way to
    refine ambiguous cases. Extra guard digits alone give no such guarantee.
+
+### Two-product arithmetic
+
+Verus checks that the two calls to `Value::product` meet the input
+contract of the signed alignment kernel and that the result meets
+`Format::round`'s guard requirements. [DoubleProducts.lean](DoubleProducts.lean)
+checks the separate Fixed256 model for capacity, combination of signed
+magnitudes and comparison against zero. This model assumes correct limb
+multiplication and sign decoding. The correspondence to Rust, special
+values, and the allocating context are outside these proofs.

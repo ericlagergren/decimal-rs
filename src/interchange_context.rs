@@ -123,6 +123,10 @@ impl InterchangeContext {
         rem(y:T) => rem_round;
         /// Fused multiply-add with a single rounding.
         fma(y:T,z:T) => mul_add_round;
+        /// Compute `x * y + z * w` with a single rounding.
+        mul_add_mul(y:T,z:T,w:T) => mul_add_mul_round;
+        /// Compute `x * y - z * w` with a single rounding.
+        mul_sub_mul(y:T,z:T,w:T) => mul_sub_mul_round;
         /// Square root in the selected direction.
         sqrt() => sqrt_round;
         /// Scale by a power of ten.

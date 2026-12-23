@@ -32,7 +32,58 @@ fn nan(args: &[Word]) -> Option<(Word, Status)> {
     ))
 }
 
+/// Classify products without rounding. When either product is infinite,
+/// only the sign and infinity class of the other product matter.
+fn special_pair([a, b, c, d]: [Word; 4]) -> Option<Result<(Word, Word), (Word, Status)>> {
+    if [a, b, c, d].iter().all(|x| x.kind == Kind::Finite) {
+        return None;
+    }
+    let invalid =
+        |x: Word, y: Word| x.kind == Kind::Infinite && y.kind == Kind::Finite && y.coeff == 0;
+    if invalid(a, b) || invalid(b, a) || invalid(c, d) || invalid(d, c) {
+        return Some(Err(INVALID));
+    }
+    if let Some(n) = nan(&[a, b, c, d]) {
+        return Some(Err(n));
+    }
+    let classify = |x: Word, y: Word| {
+        if x.kind == Kind::Infinite || y.kind == Kind::Infinite {
+            Word::special(x.neg ^ y.neg, Kind::Infinite)
+        } else {
+            Word::finite(false, 0, 0)
+        }
+    };
+    Some(Ok((classify(a, b), classify(c, d))))
+}
+
+/// Compare before rounding, including products outside the format range.
+pub(super) fn compare_products([a, b, c, mut d]: [Word; 4]) -> Option<Ordering> {
+    if let Some(pair) = special_pair([a, b, c, d]) {
+        let (x, y) = pair.ok()?;
+        return x.compare(y);
+    }
+    d.neg = !d.neg;
+    Some(Value::products(a, b, c, d, false).compare_zero())
+}
+
 impl Format {
+    /// Handle both products' special cases before changing a sign.
+    pub(super) fn products(
+        self,
+        [a, b, c, mut d]: [Word; 4],
+        sub: bool,
+        r: Rounding,
+    ) -> (Word, Status) {
+        if let Some(pair) = special_pair([a, b, c, d]) {
+            return match pair {
+                Err(z) => z,
+                Ok((x, y)) => self.add(x, y, sub, r),
+            };
+        }
+        d.neg ^= sub;
+        self.round_products(a, b, c, d, r)
+    }
+
     /// Align coefficients in one word when the exponent gap permits it.
     #[inline]
     pub(super) fn add(self, a: Word, mut b: Word, sub: bool, r: Rounding) -> (Word, Status) {

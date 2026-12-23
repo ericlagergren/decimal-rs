@@ -52,6 +52,16 @@ impl Value {
         }
     }
 
+    /// Combine two exact products. Subtraction is folded into the last sign
+    /// by the caller, after inspecting special values.
+    #[cfg_attr(verus_keep_ghost, verus_spec(z =>
+        requires math::operand(a), math::operand(b), math::operand(c), math::operand(d),
+        ensures math::guarded(z,79),
+    ))]
+    pub(crate) fn products(a: Decoded, b: Decoded, c: Decoded, d: Decoded, floor: bool) -> Self {
+        Self::product(a, b).sum(Self::product(c, d), floor)
+    }
+
     /// A zero term constrains the preferred exponent but has no leading digit.
     #[cfg_attr(verus_keep_ghost, verus_spec(z =>
         requires math::exact(self), ensures z == math::lead(self),
