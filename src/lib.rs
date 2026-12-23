@@ -86,6 +86,8 @@ pub use context::{Context, InvalidContext};
 pub use convert::Parts;
 #[doc(inline)]
 pub use dpd::{Dpd, Dpd32, Dpd64, Dpd128};
+#[cfg(feature = "alloc")]
+pub use errors::ExactDivisionError;
 pub use errors::{ConversionError, ParseError};
 #[cfg(feature = "alloc")]
 pub use expression::Expression;
