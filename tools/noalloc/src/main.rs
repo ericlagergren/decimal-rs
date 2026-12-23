@@ -151,6 +151,15 @@ pub extern "C" fn exercise_decimals() {
     exercise::<Fixed128<18>>();
     exercise::<Scaled96>();
     exercise::<Scaled128>();
+    let mut sum = decimal::ExactSum::<d64>::new();
+    let _ = black_box(sum.push(black_box(d64::ONE)));
+    let _ = black_box(sum.finish_round(decimal::Rounding::HalfEven));
+    let mut dot = decimal::ExactDot::<Dpd128>::new();
+    let _ = black_box(dot.add_product(black_box(Dpd128::ONE), black_box(Dpd128::ONE)));
+    let _ = black_box(dot.finish_round(decimal::Rounding::HalfEven));
+    let mut fixed = decimal::ExactDot::<Fixed256<2>>::new();
+    let _ = black_box(fixed.add_product(black_box(Fixed256::MIN), black_box(Fixed256::MAX)));
+    let _ = black_box(fixed.finish_round::<2>(decimal::Rounding::HalfEven));
     exercise::<DotNetDecimal>();
     let _ = black_box(d64::try_from_exact(&Dpd(black_box(1u32))));
     let _ = black_box(d128::try_from_exact(&Dpd(black_box(1u64))));

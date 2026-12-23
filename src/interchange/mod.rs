@@ -16,6 +16,8 @@ mod arithmetic;
 mod coefficient;
 mod encoding;
 mod reciprocal;
+mod reductions;
+pub use reductions::{Accumulate, ExactDot, ExactSum};
 mod rounding;
 mod terms;
 
