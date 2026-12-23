@@ -400,12 +400,15 @@ fn reduce(x: Input) -> (u8, Int) {
 }
 
 /// Extend the fixed kernel with a packed reciprocal window when enabled.
-pub(crate) fn radians(x: Input) -> Option<(u8, Int)> {
+pub(crate) fn radians<const EXTENDED: bool>(x: Input) -> Option<(u8, Int)> {
     if can_reduce(x) {
         return Some(reduce(x));
     }
     #[cfg(feature = "alloc")]
     {
+        if !EXTENDED {
+            return None;
+        }
         let m = crate::math::window::fixed(x.exp)?;
         // The leading overlap contributes only whole turns. The modulo
         // operation in from_turns discards them after multiplication.
@@ -452,7 +455,7 @@ fn large_output(pair: &crate::math::Reduced, op: Trig) -> Output {
 
 /// Simultaneous sine and cosine. Reflect about pi/4 to avoid cancellation
 /// at odd multiples of pi/2.
-fn trig(op: Trig, x: Input) -> Output {
+fn trig<const EXTENDED: bool>(op: Trig, x: Input) -> Output {
     if x.kind >= Kind::Quiet {
         return quiet(x);
     }
@@ -462,7 +465,7 @@ fn trig(op: Trig, x: Input) -> Output {
     // A runtime scale can exceed the stored range reduction digits.
     if !x.coeff.is_zero() && !can_reduce(x) {
         #[cfg(feature = "alloc")]
-        if let Some(pair) = x.large(100) {
+        if EXTENDED && let Some(pair) = x.large(100) {
             return large_output(&pair, op);
         }
         return Output::Range;
@@ -739,18 +742,18 @@ pub(crate) fn log10(x: Input) -> Output {
 }
 
 /// Sine in radians.
-pub(crate) fn sin(x: Input) -> Output {
-    trig(Trig::Sin, x)
+pub(crate) fn sin<const EXTENDED: bool>(x: Input) -> Output {
+    trig::<EXTENDED>(Trig::Sin, x)
 }
 
 /// Cosine in radians.
-pub(crate) fn cos(x: Input) -> Output {
-    trig(Trig::Cos, x)
+pub(crate) fn cos<const EXTENDED: bool>(x: Input) -> Output {
+    trig::<EXTENDED>(Trig::Cos, x)
 }
 
 /// Tangent in radians.
-pub(crate) fn tan(x: Input) -> Output {
-    trig(Trig::Tan, x)
+pub(crate) fn tan<const EXTENDED: bool>(x: Input) -> Output {
+    trig::<EXTENDED>(Trig::Tan, x)
 }
 
 /// Inverse sine in radians.
@@ -1074,10 +1077,10 @@ pub(crate) fn series(negative: bool, q: u8, mut a: Int) -> (bool, Int, bool, Int
 }
 
 /// One reduction and one series evaluation supply both results.
-pub(crate) fn sin_cos(x: Input) -> (Output, Output) {
+pub(crate) fn sin_cos<const EXTENDED: bool>(x: Input) -> (Output, Output) {
     if x.kind == Kind::Finite && !x.coeff.is_zero() && !can_reduce(x) {
         #[cfg(feature = "alloc")]
-        if let Some(pair) = x.large(100) {
+        if EXTENDED && let Some(pair) = x.large(100) {
             return (
                 large_output(&pair, Trig::Sin),
                 large_output(&pair, Trig::Cos),
@@ -1086,7 +1089,7 @@ pub(crate) fn sin_cos(x: Input) -> (Output, Output) {
         return (Output::Range, Output::Range);
     }
     if x.kind != Kind::Finite || x.coeff.is_zero() || x.wide().adjusted() < -45 {
-        return (sin(x), cos(x));
+        return (sin::<EXTENDED>(x), cos::<EXTENDED>(x));
     }
     let (q, a) = reduce(x);
     let (sn, s, cn, c) = series(x.neg, q, a);

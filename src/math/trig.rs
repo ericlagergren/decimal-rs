@@ -194,17 +194,17 @@ impl Context {
 
     /// Sine of an angle in radians.
     pub fn sin(&mut self, x: &impl DecimalOperand) -> Decimal {
-        self.trig(&x.as_decimal(), Trig::Sin)
+        self.trig::<true>(&x.as_decimal(), Trig::Sin)
     }
 
     /// Cosine of an angle in radians.
     pub fn cos(&mut self, x: &impl DecimalOperand) -> Decimal {
-        self.trig(&x.as_decimal(), Trig::Cos)
+        self.trig::<true>(&x.as_decimal(), Trig::Cos)
     }
 
     /// Tangent of an angle in radians.
     pub fn tan(&mut self, x: &impl DecimalOperand) -> Decimal {
-        self.trig(&x.as_decimal(), Trig::Tan)
+        self.trig::<true>(&x.as_decimal(), Trig::Tan)
     }
 
     /// Sine and cosine in radians with the conditions of both calls.
@@ -219,7 +219,10 @@ impl Context {
                 pair.round(self, Component::Cos),
             );
         }
-        (self.trig(&x, Trig::Sin), self.trig(&x, Trig::Cos))
+        (
+            self.trig::<true>(&x, Trig::Sin),
+            self.trig::<true>(&x, Trig::Cos),
+        )
     }
 
     /// Avoid carrying all the integer digits through Machin and Taylor.
@@ -232,21 +235,21 @@ impl Context {
 
     /// Inverse sine in radians.
     pub fn asin(&mut self, x: &impl DecimalOperand) -> Decimal {
-        self.trig(&x.as_decimal(), Trig::Asin)
+        self.trig::<false>(&x.as_decimal(), Trig::Asin)
     }
 
     /// Inverse cosine in radians.
     pub fn acos(&mut self, x: &impl DecimalOperand) -> Decimal {
-        self.trig(&x.as_decimal(), Trig::Acos)
+        self.trig::<false>(&x.as_decimal(), Trig::Acos)
     }
 
     /// Inverse tangent in radians.
     pub fn atan(&mut self, x: &impl DecimalOperand) -> Decimal {
-        self.trig(&x.as_decimal(), Trig::Atan)
+        self.trig::<false>(&x.as_decimal(), Trig::Atan)
     }
 
     /// Handle special values and choose enough places for argument reduction.
-    fn trig(&mut self, x: &Decimal, kind: Trig) -> Decimal {
+    fn trig<const DIRECT: bool>(&mut self, x: &Decimal, kind: Trig) -> Decimal {
         if let Some(n) = self.nan(&[x]) {
             return n;
         }
@@ -267,7 +270,7 @@ impl Context {
             };
         }
         let adj = x.adjusted();
-        if adj >= 1024 && matches!(kind, Trig::Sin | Trig::Cos | Trig::Tan) {
+        if DIRECT && adj >= 1024 {
             let Some(pair) = self.reduce_large(x) else {
                 return self.limit();
             };
