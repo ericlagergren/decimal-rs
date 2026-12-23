@@ -203,6 +203,24 @@ macro_rules! width {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("bits,case,operation,round,bid_iterations,bid_ns,dpd_iterations,dpd_ns");
+    for (case, value) in [
+        ("near_half_pi", "1.570796326794897"),
+        ("near_pi", "3.141592653589793"),
+    ] {
+        let x = value.parse::<Bid64>()?;
+        let y = value.parse::<Dpd64>()?;
+        let bid = || black_box(x).try_tan();
+        let dpd = || black_box(y).try_tan();
+        assert_eq!(bid()?.to_bits(), dpd()?.to_bid_bits());
+        paired(&format!("64,{case},tan"), bid, dpd);
+        let bid = || black_box(x).try_sin_cos();
+        let dpd = || black_box(y).try_sin_cos();
+        let (s, c) = bid()?;
+        let (u, v) = dpd()?;
+        assert_eq!(s.to_bits(), u.to_bid_bits());
+        assert_eq!(c.to_bits(), v.to_bid_bits());
+        paired(&format!("64,{case},sin_cos"), bid, dpd);
+    }
     width!(Bid32, Dpd32, "9.876543", "1.234567");
     width!(Bid64, Dpd64, "9.876543210987654", "1.234567890123456");
     width!(

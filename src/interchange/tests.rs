@@ -210,3 +210,60 @@ fn normal_shortcuts() {
         }
     }
 }
+
+/// The coefficient and exponent of exact roots must retain their
+/// preferred quantum. Inexact roots must match every wide rounding flag.
+#[test]
+fn decimal128_root_and_status() {
+    use super::{Bid128, Decoded, Dpd128};
+
+    let f = Bid128::FORMAT;
+    let max = Bid128::MAX_COEFFICIENT;
+    for e in [
+        f.etiny(),
+        f.etiny() + 1,
+        -3,
+        -2,
+        0,
+        1,
+        f.etop() - 1,
+        f.etop(),
+    ] {
+        for m in [
+            1,
+            2,
+            3,
+            4,
+            10,
+            25,
+            101,
+            144,
+            999,
+            10u128.pow(33) - 1,
+            max - 1,
+            max,
+        ] {
+            let x = Decoded::finite(false, m, e);
+            let wide = x.wide().sqrt(34);
+            let bid = Bid128::encode(x);
+            let dpd = Dpd128::encode(x);
+            for mode in [
+                Rounding::HalfEven,
+                Rounding::HalfUp,
+                Rounding::HalfDown,
+                Rounding::Up,
+                Rounding::Down,
+                Rounding::Floor,
+                Rounding::Ceiling,
+                Rounding::ZeroFiveUp,
+            ] {
+                let (expected, flags) = f.round(wide, mode);
+                let want = (Bid128::encode(expected).to_bits(), flags);
+                let (y, status) = bid.sqrt_round(mode);
+                assert_eq!((y.to_bits(), status), want, "{m}e{e} {mode:?}");
+                let (z, status) = dpd.sqrt_round(mode);
+                assert_eq!((z.to_bid_bits(), status), want, "{m}e{e} {mode:?}");
+            }
+        }
+    }
+}

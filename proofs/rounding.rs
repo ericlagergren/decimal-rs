@@ -35,6 +35,7 @@ mod fast_math;
 mod interchange_terms;
 #[path = "../src/interchange/reciprocal.rs"]
 mod reciprocal;
+mod reciprocal_math;
 #[path = "../src/interchange/rounding.rs"]
 mod rounding;
 #[path = "../src/status.rs"]

@@ -4,61 +4,57 @@ use ruint::aliases::U256;
 
 use super::{
     encoding::{Decoded as Word, Format},
-    reciprocal::{Reciprocal, power, split},
+    reciprocal::{power, product_words, split, split_words},
 };
 use crate::{Rounding, Status};
 
 /// Exact product, including the high half.
 #[inline]
 const fn widening_mul(a: u128, b: u128) -> U256 {
-    const LOW: u128 = u64::MAX as u128;
-    let (al, ah) = (a & LOW, a >> 64);
-    let (bl, bh) = (b & LOW, b >> 64);
-    let ll = al * bl;
-    let mid1 = ah * bl + (ll >> 64);
-    let mid2 = al * bh + (mid1 & LOW);
-    let hi = ah * bh + (mid1 >> 64) + (mid2 >> 64);
-    U256::from_limbs([ll as u64, mid2 as u64, hi as u64, (hi >> 64) as u64])
+    U256::from_limbs(product_words(a, b))
+}
+
+/// Integer root and remainder of N = m·10^(2·shift), normalized to
+/// 10^66 <= N < 10^68. Split the decimal scaling at 34 so each factor
+/// fits in u128. Only their product needs four limbs.
+///
+/// Use one divide-and-conquer square root step in radix B = 2^52.
+/// Write N = a·B² + b·B + c, h = floor(sqrt(a)), and
+/// (a - h²)·B + b = 2h·q + r. Then N - (h·B + q)² = r·B + c - q².
+/// Here 2^57 <= h < 2^61. Since a - h² <= 2h, q <= B. The estimate
+/// cannot be low (r·B + c < 2h·B), and a deficit of at most B² fits
+/// in one downward correction since 2h·B - 1 > B².
+#[inline]
+pub(super) fn sqrt128(m: u128, shift: usize) -> (u128, u128) {
+    const K: usize = 52;
+    const MASK: u128 = (1 << K) - 1;
+    let k = 2 * shift;
+    let n = widening_mul(
+        m * power(k.saturating_sub(34)).divisor,
+        power(k.min(34)).divisor,
+    );
+    let a = (n >> (2 * K)).wrapping_to::<u128>();
+    let low = n.wrapping_to::<u128>();
+    let b = (low >> K) & MASK;
+    let c = low & MASK;
+    let h = a.isqrt();
+    let t = ((a - h * h) << K) | b;
+    let q = t / (2 * h);
+    let r = t % (2 * h);
+    let x = (h << K) + q;
+    let residual = (r << K) | c;
+    let square = q * q;
+    if residual < square {
+        (x - 1, residual + 2 * x - 1 - square)
+    } else {
+        (x, residual - square)
+    }
 }
 
 /// Split off k digits, 1 <= k <= 34, with a quotient below 10^34.
 #[inline]
-fn split_wide(m: U256, k: usize) -> (u128, u128) {
-    let params = power(k);
-    // Two full decimal128 coefficients need a cut of 33 or 34 digits.
-    // Both shifts can start at 109 bits. Even (10^68 - 1) >> 109
-    // fits in 117 bits, so the last three bits can be shifted in u128.
-    // Keep the variable-width U256 shift off this path.
-    let n = if k >= 33 {
-        const FIRST: usize = power(33).shift;
-        let high = (m >> FIRST).wrapping_to::<u128>();
-        if k == 34 {
-            high >> (power(34).shift - FIRST)
-        } else {
-            high
-        }
-    } else {
-        (m >> params.shift).wrapping_to::<u128>()
-    };
-    split_normalized(m.wrapping_to::<u128>(), n, params)
-}
-
-/// Given the low word and the shifted dividend, apply the same exact
-/// reciprocal correction for compact and wide decimal128 products.
-#[inline]
-fn split_normalized(low: u128, n: u128, params: Reciprocal) -> (u128, u128) {
-    let Reciprocal {
-        divisor,
-        multiplier,
-        ..
-    } = params;
-    let q = (widening_mul(n, multiplier) >> 128usize).wrapping_to::<u128>();
-    let r = low.wrapping_sub(q.wrapping_mul(divisor));
-    if r >= divisor {
-        (q + 1, r - divisor)
-    } else {
-        (q, r)
-    }
+const fn split_wide(m: U256, k: usize) -> (u128, u128) {
+    split_words(m.into_limbs(), power(k))
 }
 
 impl Format {
@@ -165,7 +161,7 @@ impl Format {
                 + usize::from(m >= 10u128.pow(37))
                 + usize::from(m >= 10u128.pow(38));
             let params = power(k);
-            let (q, rem) = split_normalized(m, m >> params.shift, params);
+            let (q, rem) = split_wide(U256::from(m), k);
             return self.round_reduced(neg, e + k as i64, q, rem, params.divisor, mode);
         }
         let k = if m >= (limit / 10) * (limit / 10) {
@@ -233,6 +229,23 @@ mod tests {
 
     use super::{product_cut, split, split_wide};
 
+    /// Check the defining identity and floor bound across all input
+    /// widths. Include exact squares and the correction immediately
+    /// below the next power of ten.
+    #[test]
+    fn normalized_roots() {
+        for digits in 1..=35 {
+            let base = 10u128.pow(digits - 1);
+            let shift = 33 - (digits as usize - 1) / 2;
+            for m in [base, base + 1, 2 * base, 5 * base, 10 * base - 1] {
+                let (q, rem) = super::sqrt128(m, shift);
+                let n = U256::from(m) * U256::from(10).pow(U256::from(2 * shift));
+                assert_eq!(U256::from(q) * U256::from(q) + U256::from(rem), n);
+                assert!(rem <= 2 * q);
+            }
+        }
+    }
+
     /// Cross-products with a carry through one or both middle limbs.
     #[test]
     fn product_limbs() {
@@ -277,6 +290,26 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// A dividend exactly at the word boundary has a zero low word.
+    /// Subtracting the estimated product must wrap to a small residual.
+    #[test]
+    fn residual_across_word_boundary() {
+        let small = 1u128 << 64;
+        for k in 4..=18 {
+            let d = 10u128.pow(k);
+            assert_eq!(
+                split(small, k as usize),
+                ((small / d) as u64, (small % d) as u64)
+            );
+        }
+        let large = U256::from_limbs([0, 0, 1, 0]);
+        for k in 5..=34 {
+            let d = U256::from(10u128.pow(k));
+            let (q, r) = split_wide(large, k as usize);
+            assert_eq!((U256::from(q), U256::from(r)), large.div_rem(d));
         }
     }
 

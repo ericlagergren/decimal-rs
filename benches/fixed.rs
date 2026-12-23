@@ -101,6 +101,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         black_box(price).mul_add(black_box(rate), black_box(price))
     });
     measure("d64 div", || black_box(x) / black_box(y));
+    let data = [x, y, -x, -y, x, y, -x, -y];
+    measure("d64 sequential sum 8", || {
+        black_box(data).into_iter().sum::<d64>()
+    });
+    measure("d64 exact sum 8", || {
+        let mut acc = decimal::ExactSum::<d64>::new();
+        for t in black_box(data) {
+            acc.push(t)?;
+        }
+        Ok::<_, decimal::ConversionError>(acc.finish_round(Rounding::HalfEven))
+    });
+    measure("d64 exact dot 8", || {
+        let mut acc = decimal::ExactDot::<d64>::new();
+        for t in black_box(data) {
+            acc.add_product(t, t)?;
+        }
+        Ok::<_, decimal::ConversionError>(acc.finish_round(Rounding::HalfEven))
+    });
+    measure("Fixed64 exact dot 8", || {
+        let mut acc = decimal::ExactDot::<Fixed64<2>>::new();
+        for n in black_box([100, 20, 50, 10, -40, 70, 80, 90]) {
+            let v = Fixed64::from_raw(n);
+            acc.add_product(v, v)?;
+        }
+        acc.finish_round::<2>(Rounding::HalfEven)
+    });
     measure("d64 overflow", || {
         black_box(m).add_round(black_box(m), Rounding::Down)
     });
@@ -113,6 +139,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("d128 add", || black_box(a) + black_box(b));
     measure("d128 generic add", || black_box(a).try_add(&black_box(b)));
     measure("d128 sqrt", || black_box(z).sqrt());
+    measure("d128 full sqrt", || black_box(a).sqrt());
+    let square = "15239.9025".parse::<d128>()?;
+    measure("d128 exact sqrt", || black_box(square).sqrt());
+    let tiny = "2e-6176".parse::<d128>()?;
+    measure("d128 tiny sqrt", || black_box(tiny).sqrt());
     measure("d128 fma", || {
         black_box(a).mul_add(black_box(b), black_box(z))
     });
@@ -169,6 +200,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("Fixed32 div", || black_box(x).try_div(&black_box(y)));
     let x = Fixed64::<2>::from_raw(12345);
     measure("Fixed64 add", || black_box(x).try_add(&black_box(x)));
+    measure("Fixed64 cents sqrt", || black_box(x).try_sqrt());
+    let exact = Fixed64::<2>::from_raw(225);
+    measure("Fixed64 exact sqrt", || black_box(exact).try_sqrt());
+    let wide = Fixed128::<18>::from_raw(10i128.pow(18) + 1);
+    measure("Fixed128 compact sqrt", || black_box(wide).try_sqrt());
     let price = Fixed64::<4>::from_raw(12300);
     let units = Fixed64::<3>::from_raw(1004);
     measure("Fixed64 mixed product", || {

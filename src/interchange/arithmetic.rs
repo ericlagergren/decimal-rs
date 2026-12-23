@@ -356,37 +356,33 @@ impl Format {
         if root * root == m {
             return (Word::finite(false, root, e), Status::EMPTY);
         }
-        if self.p <= 16 {
-            let shift = self.p as u32 - 1 - root.ilog10();
+        let shift = self.p as u32 - 1 - root.ilog10();
+        let (q, rem) = if self.p <= 16 {
             let scaled = m * 10u128.pow(shift * 2);
             let q = scaled.isqrt();
-            // At the top of the decade the radicand is at most
-            // 10^(2p) - 10^p, just below the final midpoint squared.
-            // Only directed rounding can carry into the next decade.
-            if r == Rounding::HalfEven {
-                let z = q + u128::from(scaled - q * q > q);
-                return (
-                    Word::finite(false, z, e - i64::from(shift)),
-                    Status::ROUNDED | Status::INEXACT,
-                );
-            }
-            let half = if scaled - q * q > q {
-                Ordering::Greater
-            } else {
-                Ordering::Less
-            };
-            let mut z = q + u128::from(r.increment(false, (q % 10) as u8, half));
-            let mut exp = e - i64::from(shift);
-            if z == 10u128.pow(self.p as u32) {
-                z /= 10;
-                exp += 1;
-            }
-            return (
-                Word::finite(false, z, exp),
-                Status::ROUNDED | Status::INEXACT,
-            );
+            (q, scaled - q * q)
+        } else {
+            super::coefficient::sqrt128(m, shift as usize)
+        };
+        // At the top of the decade the radicand is at most
+        // 10^(2p) - 10^p, just below the final midpoint squared.
+        // Only directed rounding can carry into the next decade.
+        let mut exp = e - i64::from(shift);
+        let flags = Status::ROUNDED | Status::INEXACT;
+        if r == Rounding::HalfEven {
+            return (Word::finite(false, q + u128::from(rem > q), exp), flags);
         }
-        self.round(x.wide().sqrt(self.p as i64), r)
+        let half = if rem > q {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        };
+        let mut z = q + u128::from(r.increment(false, (q % 10) as u8, half));
+        if z == 10u128.pow(self.p as u32) {
+            z /= 10;
+            exp += 1;
+        }
+        (Word::finite(false, z, exp), flags)
     }
 
     /// Set a quantum without double rounding. Quantize can signal

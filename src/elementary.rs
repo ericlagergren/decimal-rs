@@ -531,16 +531,6 @@ pub(crate) fn e() -> Output {
     result(false, E, 0)
 }
 
-/// Square root of a finite fixed-point operand. Interchange types
-/// use the width-specific integer square root directly.
-pub(crate) fn sqrt(x: Input) -> Output {
-    if x.neg && !x.coeff.is_zero() {
-        INVALID
-    } else {
-        Output::Finite(x.wide().sqrt(x.precision))
-    }
-}
-
 /// A norm is infinite when one operand is infinite, even when the
 /// other is a quiet NaN. Signaling diagnostics still take precedence.
 pub(crate) fn hypot(x: Input, y: Input) -> Output {
