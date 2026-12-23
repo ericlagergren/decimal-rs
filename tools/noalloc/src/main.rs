@@ -59,6 +59,13 @@ fn exercise<T: DecimalMath + Display + FromStr + fmt::LowerExp + fmt::UpperExp>(
     let _ = black_box(a.total_cmp_abs(&b));
     let _ = black_box(a.same_quantum(&b));
     let _ = black_box(a.is_integer());
+    let _ = black_box(a.try_quantum());
+    let _ = black_box(a.try_ulp());
+    let _ = black_box(a.try_spacing_up());
+    let _ = black_box(a.try_spacing_down());
+    let _ = black_box(a.try_ulp_distance(&b));
+    let _ = black_box(a.try_next_up_by(17));
+    let _ = black_box(a.try_next_down_by(23));
     let _ = black_box(a.try_split());
     let _ = black_box(a.try_fract());
     let _ = black_box(a.try_reduce());

@@ -33,13 +33,13 @@ const fn short(x: Wide) -> u128 {
 }
 
 /// Widen a native unsigned integer.
-const fn extend(n: u128) -> Wide {
+pub(crate) const fn extend(n: u128) -> Wide {
     Wide::from_limbs([n as u64, (n >> 64) as u64, 0, 0, 0, 0, 0, 0])
 }
 
 /// Subtract the divisor starting at the most significant quotient bit.
 /// Before each step the residual is less than twice the shifted divisor.
-const fn divide(mut n: Wide, d: Wide) -> (Wide, Wide) {
+pub(crate) const fn divide(mut n: Wide, d: Wide) -> (Wide, Wide) {
     if greater(d, n) {
         return (Wide::ZERO, n);
     }

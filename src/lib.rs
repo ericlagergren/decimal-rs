@@ -64,6 +64,7 @@ pub use serialization::deserialize_exact;
 mod series;
 #[cfg(feature = "alloc")]
 mod simplified;
+mod spacing;
 mod status;
 #[cfg(feature = "alloc")]
 mod text;
@@ -114,6 +115,7 @@ pub use number::{
 pub use series::{Factors, Term};
 #[cfg(feature = "alloc")]
 pub use simplified::Simplified;
+pub use spacing::{DecimalSpacing, Ulps};
 pub use status::Status;
 
 #[doc(inline)]
@@ -126,9 +128,9 @@ pub mod prelude {
         DecimalConvert, DecimalDecompose, DecimalDivRem, DecimalEncoding, DecimalExp,
         DecimalExpRound, DecimalFixed, DecimalFloat, DecimalFused, DecimalHyperbolic,
         DecimalHyperbolicRound, DecimalInspect, DecimalInterchange, DecimalMath, DecimalOperand,
-        DecimalRoots, DecimalRound, DecimalTrig, DecimalTrigRound, Digits, DotNetDecimal, Dpd32,
-        Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Rounding,
-        Scaled96, Scaled128, Scaled256, Status, d32, d64, d128,
+        DecimalRoots, DecimalRound, DecimalSpacing, DecimalTrig, DecimalTrigRound, Digits,
+        DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
+        InterchangeContext, Rounding, Scaled96, Scaled128, Scaled256, Status, Ulps, d32, d64, d128,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};
