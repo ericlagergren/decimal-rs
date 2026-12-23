@@ -3,10 +3,10 @@
 use core::{fmt::Debug, str::FromStr};
 
 use decimal::{
-    Bid32, Bid64, Bid128, ConversionError, DecimalArithmetic, DecimalExp, DecimalFixed,
-    DecimalFloat, DecimalHyperbolic, DecimalInterchange, DecimalMath, DecimalRoots, DecimalRound,
-    DecimalTrig, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128,
-    Fixed256, Rounding, Scaled96, Scaled128, Status,
+    Bid32, Bid64, Bid128, ConversionError, DecimalArithmetic, DecimalClassify, DecimalExp,
+    DecimalFixed, DecimalFloat, DecimalHyperbolic, DecimalInterchange, DecimalMath, DecimalRoots,
+    DecimalRound, DecimalTrig, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96,
+    Fixed128, Fixed256, Rounding, Scaled96, Scaled128, Status,
 };
 
 fn square<T: DecimalArithmetic>(x: &T) -> Result<T, ConversionError> {
@@ -83,6 +83,13 @@ fn shared_contract() {
     common::<Fixed128<18>>();
     common::<Fixed256<60>>();
     common::<DotNetDecimal>();
+    common::<decimal::Bid96>();
+    common::<decimal::Bid256>();
+    common::<decimal::Dpd96>();
+    common::<decimal::Dpd256>();
+    common::<decimal::Scaled256>();
+    common::<decimal::Compact64>();
+    common::<decimal::Numeric<12, 4>>();
     #[cfg(feature = "alloc")]
     common::<decimal::Decimal>();
 }
@@ -125,7 +132,7 @@ fn ieee_boundaries() {
                 one.quantize_round(i64::MIN, Rounding::HalfEven).1,
                 Status::INVALID_OPERATION
             );
-            assert!(one.same_quantum(&zero));
+            assert!(DecimalClassify::same_quantum(&one, &zero));
             assert!(!one.same_quantum(&"1.00".parse().unwrap()));
             assert!(one.try_log(&one).unwrap().is_nan());
             assert_eq!(one.try_atanh(), Ok(<$t>::INFINITY));
