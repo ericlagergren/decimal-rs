@@ -67,5 +67,9 @@ fn main() -> Result<(), decimal::ConversionError> {
     });
     let square = decimal::Rational128::new(15241578750190521, 49)?;
     measure("128/sqrt", || black_box(square).sqrt_exact());
+    let cx = decimal::RationalContext::new(31, 32, decimal::RationalRounding::Nearest)?;
+    measure("128/context-mul", || {
+        black_box(x).mul_round(black_box(x), cx)
+    });
     Ok(())
 }
