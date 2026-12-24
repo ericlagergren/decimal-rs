@@ -71,5 +71,37 @@ fn main() -> Result<(), decimal::ConversionError> {
     measure("128/context-mul", || {
         black_box(x).mul_round(black_box(x), cx)
     });
+    let mixed = decimal::Fixed256::from_raw([
+        0x9128301782,
+        0xb01948729283,
+        0x157982667820235,
+        0x741283764302abf0,
+    ]);
+    let den = [
+        0x199cb457a0b2d9b3,
+        0x310872620af11c72,
+        0x2217c82a4dab0033,
+        0xd136682097b03857,
+    ];
+    measure("256/mixed-reduce", || {
+        decimal::Rational256::new(black_box(mixed), black_box(den))
+    });
+    measure("256/short-denominator", || {
+        decimal::Rational256::new(black_box(mixed), black_box([1000000007, 0, 0, 0]))
+    });
+    #[cfg(feature = "alloc")]
+    {
+        use decimal::{BigInt, BigUint, Rational};
+        let p = Rational::from_ratio(
+            (BigInt::from(1u8) << 4096usize) + 1u8,
+            BigUint::from(1u8) << 4096usize,
+        )?;
+        let q = p.checked_recip()?;
+        measure("arbitrary/4096-cancel", || black_box(&p) * black_box(&q));
+    }
+    let other = decimal::Rational128::new(67891, 1337)?;
+    measure("128/unequal-div", || {
+        black_box(x).checked_div(black_box(other))
+    });
     Ok(())
 }
