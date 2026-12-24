@@ -99,5 +99,9 @@ fn main() -> Result<(), decimal::ConversionError> {
         let q = p.checked_recip()?;
         measure("arbitrary/4096-cancel", || black_box(&p) * black_box(&q));
     }
+    let other = decimal::Rational128::new(67891, 1337)?;
+    measure("128/unequal-div", || {
+        black_box(x).checked_div(black_box(other))
+    });
     Ok(())
 }

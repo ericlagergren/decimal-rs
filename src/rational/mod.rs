@@ -362,7 +362,7 @@ macro_rules! arithmetic {
                 rhs: Self,
                 cx: RationalContext,
             ) -> Result<(Self, crate::Status), ConversionError> {
-                Self::finish(self.parts().sum(rhs.parts(), false), cx)
+                Self::finish(self.sum_parts(rhs, false), cx)
             }
             /// Subtract and round once.
             ///
@@ -374,7 +374,7 @@ macro_rules! arithmetic {
                 rhs: Self,
                 cx: RationalContext,
             ) -> Result<(Self, crate::Status), ConversionError> {
-                Self::finish(self.parts().sum(rhs.parts(), true), cx)
+                Self::finish(self.sum_parts(rhs, true), cx)
             }
             /// Multiply and round once.
             ///
@@ -409,7 +409,7 @@ macro_rules! arithmetic {
             ///
             /// Returns Range if the reduced result does not fit.
             pub const fn checked_add(self, rhs: Self) -> Result<Self, ConversionError> {
-                Self::fit(self.parts().sum(rhs.parts(), false))
+                Self::fit(self.sum_parts(rhs, false))
             }
             /// Exact difference, including subtraction of a minimum numerator.
             ///
@@ -417,7 +417,7 @@ macro_rules! arithmetic {
             ///
             /// Returns Range if the reduced result does not fit.
             pub const fn checked_sub(self, rhs: Self) -> Result<Self, ConversionError> {
-                Self::fit(self.parts().sum(rhs.parts(), true))
+                Self::fit(self.sum_parts(rhs, true))
             }
             /// Exact product after cross-cancellation.
             ///
@@ -435,6 +435,9 @@ macro_rules! arithmetic {
             pub const fn checked_div(self, rhs: Self) -> Result<Self, ConversionError> {
                 if rhs.parts().n.bit_len() == 0 {
                     return Err(ConversionError::DivisionByZero);
+                }
+                if self.same(rhs) {
+                    return Ok(Self::ONE);
                 }
                 Self::fit(self.parts().product(rhs.parts(), true))
             }
@@ -458,6 +461,29 @@ macro_rules! arithmetic {
             }
         }
     };
+}
+
+/// Single-word specialization of the same denominator-GCD recurrence.
+/// The sum of magnitudes is at most 2^64 * (2^64 - 1), even when
+/// subtracting the signed minimum. No temporary requires a signed cast.
+const fn word_sum(a: i64, b: u64, c: i64, d: u64, sub: bool) -> Parts {
+    let (u, v, g) = cancel::cancel(b as u128, d as u128);
+    let x = a.unsigned_abs() as u128 * v;
+    let y = c.unsigned_abs() as u128 * u;
+    let sign = a < 0;
+    let (neg, t) = if sign == ((c < 0) ^ sub) {
+        (sign, x + y)
+    } else if x < y {
+        (!sign, y - x)
+    } else {
+        (sign, x - y)
+    };
+    let h = if g == 1 { 1 } else { cancel::gcd(t, g) };
+    Parts {
+        neg,
+        n: extend(cancel::exact(t, h)),
+        d: extend(u * cancel::exact(d as u128, h)),
+    }
 }
 
 /// Primitive signed numerator and unsigned denominator storage.
@@ -492,6 +518,16 @@ macro_rules! native {
             pub const fn widen(self) -> Rational256 {
                 let d=self.d as u128;
                 Rational256{n:Fixed256::from_i128(self.n as i128),d:[d as u64,(d>>64) as u64,0,0]}
+            }
+            /// Equality of reduced stored components.
+            const fn same(self,rhs:Self)->bool { self.n==rhs.n && self.d==rhs.d }
+            /// Select the minimum intermediate width at compile time.
+            const fn sum_parts(self,rhs:Self,sub:bool)->Parts {
+                if <$u>::BITS<=64 {
+                    word_sum(self.n as i64,self.d as u64,rhs.n as i64,rhs.d as u64,sub)
+                }else{
+                    self.parts().sum(rhs.parts(),sub)
+                }
             }
             /// Widen without negating a signed minimum.
             const fn parts(self)->Parts {
@@ -551,6 +587,19 @@ impl Rational256 {
         }
         Self::fit(Self { n, d }.parts().reduced())
     }
+    /// Equality of reduced stored components.
+    const fn same(self, rhs: Self) -> bool {
+        let [a, b, c, d] = self.n.raw();
+        let [e, f, g, h] = rhs.n.raw();
+        let [i, j, k, l] = self.d;
+        let [m, n, o, p] = rhs.d;
+        (a ^ e) | (b ^ f) | (c ^ g) | (d ^ h) | (i ^ m) | (j ^ n) | (k ^ o) | (l ^ p) == 0
+    }
+    /// Use the full intermediate width for both operations.
+    const fn sum_parts(self, rhs: Self, sub: bool) -> Parts {
+        self.parts().sum(rhs.parts(), sub)
+    }
+
     /// Expand to the shared double-width workspace.
     const fn parts(self) -> Parts {
         let [a, b, c, d] = self.d;

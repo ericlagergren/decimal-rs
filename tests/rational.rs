@@ -424,3 +424,24 @@ fn wide_common_power() -> Result<(), ConversionError> {
     );
     Ok(())
 }
+
+#[test]
+fn word_sum_reduces_before_narrowing() -> Result<(), ConversionError> {
+    type R = Rational64;
+    let x = R::new(i64::MIN, u64::MAX)?;
+    let y = R::new(i64::MIN, u64::MAX - 2)?;
+    assert_eq!(x.checked_add(y), Err(ConversionError::Range));
+    assert_eq!(x.checked_sub(y), Err(ConversionError::Range));
+    assert_eq!(x.checked_div(x)?, R::ONE);
+    assert_eq!(
+        R::ZERO.checked_div(R::ZERO),
+        Err(ConversionError::DivisionByZero)
+    );
+    assert_eq!(
+        R::new(1, 3)?.checked_div(R::new(-1, 3)?)?,
+        R::from_integer(-1)
+    );
+    let a = R::new(i64::MAX, 6)?;
+    assert_eq!(a.checked_add(a)?, R::new(i64::MAX, 3)?);
+    Ok(())
+}
