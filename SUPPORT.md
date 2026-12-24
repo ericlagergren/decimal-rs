@@ -747,3 +747,12 @@ signed zeros and flags just as their scalar counterparts do.
 Lengths are checked before writing. On a scalar error, `batch::BatchError::Row`
 identifies the first failure. Output at and after this index is unchanged.
 See [the module example](src/batch.rs) and `cargo bench --bench batch`.
+
+## Batch parsing
+
+Pass borrowed fields and a mutable output slice to `T::batch_parse_exact`,
+`T::batch_parse_quantum` or `T::batch_parse_round`. The first two preserve
+the value or both value and quantum respectively. For rounded input, pass
+a rounding mode last. IEEE destinations use a slice of `(T, Status)` pairs
+and map malformed input to `ConversionError::Invalid`. All methods are
+`const fn` and use the same length and prefix rules as batch arithmetic.

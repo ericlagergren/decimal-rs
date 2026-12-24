@@ -191,6 +191,11 @@ pub extern "C" fn exercise_decimals() {
         decimal::Rounding::HalfEven,
     ));
     black_box(cents);
+    let _ = black_box(Fixed64::batch_parse_exact(
+        black_box(&["1.20", "2", "-0.01"]),
+        &mut cents,
+    ));
+    black_box(cents);
     #[cfg(feature = "serde")]
     {
         use serde::{
