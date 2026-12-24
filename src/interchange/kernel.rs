@@ -1178,184 +1178,141 @@ const fn exact_result<T: Layout<N>, const N: usize>(
 
 #[cfg(test)]
 mod tests {
-    use std::{format, string::String, vec::Vec};
+    use std::format;
 
     use super::{
         Far, Finite, K32, K64, K96, K128, K256, Layout, Limbs, Ordering, Pair, Reciprocal,
         Rounding, Status, Tables, compare, compare_products, encode, far, fused, limbs, product,
         products, quantize, quotient, reciprocals, remainder, scaled, sqrt, sub, sum, total_order,
     };
-    use crate::{Bid32, Bid64, Bid96, Bid128, Bid256, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256};
+    use crate::{
+        Bid32, Bid64, Bid96, Bid128, Bid256, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256,
+        interchange::reference::{Case, MODES, Number, Word},
+    };
 
-    /// Coefficients at ties, carries and the ends of the precision.
-    fn coefficients(p: usize) -> Vec<String> {
-        let nines = "9".repeat(p);
-        let zeros = |n| "0".repeat(n);
-        [
-            "0".into(),
-            "1".into(),
-            "5".into(),
-            "25".into(),
-            format!("1{}", zeros(p - 1)),
-            format!("5{}", zeros(p - 1)),
-            format!("5{}1", zeros(p - 2)),
-            format!("4{}", &nines[1..]),
-            format!("{}8", &nines[1..]),
-            format!("{}5", zeros(p - 1).replace('0', "3")),
-            nines,
-        ]
-        .into()
+    /// Compare a result with the reference in bits and flags. Take it from
+    /// the public method if the kernel declines, and count both cases.
+    macro_rules! same {
+        ($counts:expr, $m:ident $a:ident $case:expr, $fast:expr, $public:expr, $want:expr) => {{
+            let (z, f) = match $fast {
+                Some(z) => {
+                    $counts.0 += 1;
+                    $a::native(z)
+                }
+                None => {
+                    $counts.1 += 1;
+                    $public
+                }
+            };
+            assert_eq!((z.raw(), f), $m.expect::<$a>($want), "{:?}", $case);
+        }};
     }
 
-    /// Every kernel result must match the general code in bits and flags.
-    macro_rules! matches_general {
-        ($($test:ident $layout:ident $a:ident $b:ident $p:literal $emax:literal;)+) => {$(
+    /// Every operation with one or two operands.
+    macro_rules! matches_reference {
+        ($($test:ident $layout:ident $a:ident $b:ident;)+) => {$(
             #[test]
             fn $test() {
-                let (p, mut hits) = ($p as i64, [0; 9]);
-                let mut exps: Vec<i64> = Vec::new();
-                for base in [0, 1 - $emax, 2 - $emax - p, $emax + 1 - p, -$emax / 2] {
-                    exps.extend([-p - 3, -p - 2, -p - 1, -p, -20, -19, -2, -1, 0, 1, 2, p + 1, p + 2]
-                        .map(|d| base + d));
-                }
-                exps.retain(|e| (2 - $emax - p..=$emax + 1 - p).contains(e));
-                let modes = [Rounding::HalfEven, Rounding::HalfUp, Rounding::Floor, Rounding::ZeroFiveUp];
-                let coeffs = coefficients($p);
-                let pairs = coeffs.iter().flat_map(|x| coeffs.iter().map(move |y| (x, y)));
-                for (i, (x, y)) in pairs.enumerate() {
-                    for (j, (d, e)) in exps.iter().flat_map(|d| exps.iter().map(move |e| (d, e))).enumerate() {
-                        // Without optimization, take a sample.
-                        if cfg!(debug_assertions) && (i * 5 + j) % 11 != 0 {
-                            continue;
-                        }
-                        let sign = ["", "-"][(i + j) % 2];
-                        let a: $a = format!("{sign}{x}e{d}").parse().unwrap();
-                        let b: $a = format!("{y}e{e}").parse().unwrap();
-                        let (c, mode, minus) = ($b::from(b), modes[(i + j / 2) % 4], j % 3 == 0);
-                        macro_rules! same {
-                            ($n:literal, $fast:expr, $slow:expr) => {
-                                if let Some(z) = $fast {
-                                    let (z, f) = $a::native(z);
-                                    let (w, g) = $slow;
-                                    assert_eq!((z.to_bits(), f), (w.to_bits(), g), "{a} {b} {mode:?}");
-                                    hits[$n] += 1;
-                                }
-                            };
-                        }
-                        let general = c.tag_bits();
-                        same!(0, sum::<$layout, _>(a.tagged(), c.tagged(), minus, mode), a.rare_sum(general, minus, mode));
-                        same!(1, product::<$layout, _>(a.tagged(), c.tagged(), mode), a.rare_product(general, mode));
-                        same!(6, quotient::<$layout, _>(a.tagged(), c.tagged(), mode), a.rare_quotient(general, mode));
-                        same!(7, remainder::<$layout, _>(a.tagged(), c.tagged()), a.rare_remainder(general, mode));
-                        let square = b.mul_round(b, mode).0;
-                        for x in [a.abs(), $a::from(square)] {
-                            same!(8, sqrt::<$layout, _>(x.tagged(), mode), x.rare_sqrt(mode));
-                        }
-                        same!(3, scaled::<$layout, _>(a.tagged(), e - d), a.rare_scaleb((e - d) as i32, mode));
-                        same!(4, quantize::<$layout, _>(a.tagged(), -e, mode), a.rare_quantize(-e, mode));
-                        if let Some(z) = compare::<$layout, _>(a.tagged(), c.tagged()) {
-                            assert_eq!(Some(z), a.rare_compare(b), "{a} {b}");
-                            hits[2] += 1;
-                        }
-                        // The second operand is positive, so negate both for
-                        // the reversed order.
-                        for (a, b) in [(a, b), (-a, -b), (a.abs(), b)] {
-                            let z = total_order::<$layout, _>(a.tagged(), $b::from(b).tagged());
-                            assert_eq!(z, Some(a.rare_total_order(b)), "{a} {b}");
-                            hits[5] += 1;
-                        }
+                let (m, mut hits) = ($a::model(), [(0, 0); 9]);
+                for case in m.pairs() {
+                    let Case { args: [x, y], minus, mode } = case;
+                    let (a, b): ($a, $a) = (m.write(x), m.write(y));
+                    let c: $b = m.write(y);
+                    same!(hits[0], m $a case, sum::<$layout, _>(a.tagged(), c.tagged(), minus, mode),
+                        if minus { a.sub_round(c, mode) } else { a.add_round(c, mode) }, m.add(x, y, minus, mode));
+                    same!(hits[1], m $a case, product::<$layout, _>(a.tagged(), c.tagged(), mode),
+                        a.mul_round(c, mode), m.multiply(x, y, mode));
+                    same!(hits[6], m $a case, quotient::<$layout, _>(a.tagged(), c.tagged(), mode),
+                        a.div_round(c, mode), m.divide(x, y, mode));
+                    same!(hits[7], m $a case, remainder::<$layout, _>(a.tagged(), c.tagged()),
+                        a.rem_round(c, mode), m.remainder(x, y, mode));
+                    let square = m.multiply(y, y, mode).0;
+                    for x in [x.abs(), square] {
+                        let a: $a = m.write(x);
+                        same!(hits[8], m $a case, sqrt::<$layout, _>(a.tagged(), mode), a.sqrt_round(mode), m.sqrt(x, mode));
+                    }
+                    let (Number::Finite { exp: d, .. }, Number::Finite { exp: e, .. }) = (x, y) else {
+                        unreachable!("the pairs are finite");
+                    };
+                    same!(hits[3], m $a case, scaled::<$layout, _>(a.tagged(), e - d),
+                        a.scaleb_round((e - d) as i32, mode), m.scaleb(x, e - d, mode));
+                    same!(hits[4], m $a case, quantize::<$layout, _>(a.tagged(), -e, mode),
+                        a.quantize_round(-e, mode), m.quantize(x, -e, mode));
+                    assert_eq!(compare::<$layout, _>(a.tagged(), c.tagged()), m.compare(x, y), "{case:?}");
+                    hits[2].0 += 1;
+                    // The second operand is positive, so negate both for
+                    // the reversed order.
+                    for (x, y, a, b) in [(x, y, a, b), (x.negated(), y.negated(), -a, -b), (x.abs(), y, a.abs(), b)] {
+                        let z = total_order::<$layout, _>(a.tagged(), $b::from(b).tagged());
+                        assert_eq!(z, Some(m.total_order(x, y)), "{x:?} {y:?}");
+                        hits[5].0 += 1;
                     }
                 }
-                assert!(hits.iter().all(|n| *n > if cfg!(debug_assertions) { 900 } else { 10_000 }), "{hits:?}");
+                let least = if cfg!(debug_assertions) { 900 } else { 10_000 };
+                assert!(hits.iter().all(|n| n.0 > least), "{hits:?}");
+                // Sums stay in the kernel. Comparisons have no other path.
+                assert!([1, 3, 4, 6, 7, 8].iter().all(|i| hits[*i].1 > 1000), "{hits:?}");
             }
         )+};
     }
-    matches_general! {
-        decimal32 K32 Bid32 Dpd32 7 96;
-        densely_packed32 K32 Dpd32 Bid32 7 96;
-        decimal64 K64 Bid64 Dpd64 16 384;
-        densely_packed64 K64 Dpd64 Bid64 16 384;
-        decimal96 K96 Bid96 Dpd96 25 1536;
-        densely_packed96 K96 Dpd96 Bid96 25 1536;
-        decimal128 K128 Bid128 Dpd128 34 6144;
-        densely_packed128 K128 Dpd128 Bid128 34 6144;
-        decimal256 K256 Bid256 Dpd256 70 1_572_864;
-        densely_packed256 K256 Dpd256 Bid256 70 1_572_864;
+    matches_reference! {
+        decimal32 K32 Bid32 Dpd32;
+        densely_packed32 K32 Dpd32 Bid32;
+        decimal64 K64 Bid64 Dpd64;
+        densely_packed64 K64 Dpd64 Bid64;
+        decimal96 K96 Bid96 Dpd96;
+        densely_packed96 K96 Dpd96 Bid96;
+        decimal128 K128 Bid128 Dpd128;
+        densely_packed128 K128 Dpd128 Bid128;
+        decimal256 K256 Bid256 Dpd256;
+        densely_packed256 K256 Dpd256 Bid256;
     }
 
-    /// Products beside a third and a fourth operand at every distance that
-    /// selects another path, with cancellation and the exponent limits.
-    macro_rules! fused_matches_general {
-        ($($test:ident $layout:ident $a:ident $b:ident $p:literal $emax:literal;)+) => {$(
+    /// Products beside a third and a fourth operand.
+    macro_rules! fused_matches_reference {
+        ($($test:ident $layout:ident $a:ident $b:ident;)+) => {$(
             #[test]
             fn $test() {
-                let (p, mut hits) = ($p as i64, [0; 3]);
-                let modes = [Rounding::HalfEven, Rounding::HalfDown, Rounding::Floor, Rounding::ZeroFiveUp];
-                let coeffs = coefficients($p);
-                let gaps = [-2 * p - 2, -2 * p, -p - 2, -p, -p + 1, -1, 0, 1, p - 1, p + 1, p + 2,
-                    p + 3, 2 * p - 1, 2 * p, 2 * p + 1, 2 * p + 2, 3 * p + 2];
-                let bases = [0, 2 - $emax - p, 2 - $emax, $emax - 3 * p, $emax + 1 - p];
-                let mut i = 0usize;
-                for x in &coeffs {
-                    for y in &coeffs {
-                        for z in &coeffs {
-                            for (gap, base) in gaps.iter().flat_map(|g| bases.iter().map(move |b| (g, b))) {
-                                i += 1;
-                                let sign = |n: u32| ["", "-"][i >> n & 1];
-                                let e = base + gap;
-                                let in_range = 2 - $emax - p..=$emax + 1 - p;
-                                if !in_range.contains(&e) {
-                                    continue;
-                                }
-                                let a: $a = format!("{}{x}e{}", sign(0), base / 2).parse().unwrap();
-                                let b: $a = format!("{y}e{}", base - base / 2).parse().unwrap();
-                                let c: $a = format!("{}{z}e{e}", sign(1)).parse().unwrap();
-                                let d: $a = coeffs[i % coeffs.len()].parse().unwrap();
-                                let (m, mode, minus) = ($b::from(b), modes[(i / 4) % 4], i % 3 == 0);
-                                let [t, u, v, w] = [a.tagged(), m.tagged(), c.tagged(), d.tagged()];
-                                let rest = [m.tag_bits(), c.tag_bits(), d.tag_bits()];
-                                if let Some(z) = fused::<$layout, _>(t, u, v, mode) {
-                                    let (z, f) = $a::native(z);
-                                    let (w, g) = a.rare_fused(rest[0], rest[1], mode);
-                                    assert_eq!((z.to_bits(), f), (w.to_bits(), g), "{a} * {b} + {c} {mode:?}");
-                                    hits[0] += 1;
-                                }
-                                if let Some(z) = products::<$layout, _>([t, u, v, w], minus, mode) {
-                                    let (z, f) = $a::native(z);
-                                    let (w, g) = a.rare_products(rest, minus, mode);
-                                    assert_eq!((z.to_bits(), f), (w.to_bits(), g), "{a} * {b}, {c} * {d} {minus} {mode:?}");
-                                    hits[1] += 1;
-                                }
-                                let z = compare_products::<$layout, _>([t, u, v, w]);
-                                assert_eq!(z, a.rare_compare_products(rest), "{a} * {b}, {c} * {d}");
-                                hits[2] += 1;
-                            }
-                        }
-                    }
+                let (m, mut hits) = ($a::model(), [(0, 0); 3]);
+                for case in m.products_of_four() {
+                    let Case { args: [x, y, z, w], minus, mode } = case;
+                    let (a, [b, c, d]) = (m.write::<$a>(x), [y, z, w].map(|x| m.write::<$b>(x)));
+                    let [t, u, v, s] = [a.tagged(), b.tagged(), c.tagged(), d.tagged()];
+                    same!(hits[0], m $a case, fused::<$layout, _>(t, u, v, mode),
+                        a.mul_add_round(b, c, mode), m.fused(x, y, z, mode));
+                    same!(hits[1], m $a case, products::<$layout, _>([t, u, v, s], minus, mode),
+                        if minus { a.mul_sub_mul_round(b, c, d, mode) } else { a.mul_add_mul_round(b, c, d, mode) },
+                        m.products(case.args, minus, mode));
+                    let order = compare_products::<$layout, _>([t, u, v, s]);
+                    assert_eq!(order, m.compare_products(case.args), "{case:?}");
+                    hits[2].0 += 1;
                 }
-                assert!(hits.iter().all(|n| *n > 20_000), "{hits:?}");
+                let least = if cfg!(debug_assertions) { 2_000 } else { 20_000 };
+                assert!(hits.iter().all(|n| n.0 > least), "{hits:?}");
+                assert!(hits[..2].iter().all(|n| n.1 > 100), "{hits:?}");
             }
         )+};
     }
-    fused_matches_general! {
-        fused32 K32 Bid32 Dpd32 7 96;
-        fused_densely_packed32 K32 Dpd32 Bid32 7 96;
-        fused64 K64 Bid64 Dpd64 16 384;
-        fused_densely_packed64 K64 Dpd64 Bid64 16 384;
-        fused96 K96 Bid96 Dpd96 25 1536;
-        fused_densely_packed96 K96 Dpd96 Bid96 25 1536;
-        fused128 K128 Bid128 Dpd128 34 6144;
-        fused_densely_packed128 K128 Dpd128 Bid128 34 6144;
-        fused256 K256 Bid256 Dpd256 70 1_572_864;
-        fused_densely_packed256 K256 Dpd256 Bid256 70 1_572_864;
+    fused_matches_reference! {
+        fused32 K32 Bid32 Dpd32;
+        fused_densely_packed32 K32 Dpd32 Bid32;
+        fused64 K64 Bid64 Dpd64;
+        fused_densely_packed64 K64 Dpd64 Bid64;
+        fused96 K96 Bid96 Dpd96;
+        fused_densely_packed96 K96 Dpd96 Bid96;
+        fused128 K128 Bid128 Dpd128;
+        fused_densely_packed128 K128 Dpd128 Bid128;
+        fused256 K256 Bid256 Dpd256;
+        fused_densely_packed256 K256 Dpd256 Bid256;
     }
 
-    // Assert that these cases stay in the limb kernel. The general
-    // oracle independently selects infinity or maximum finite and flags.
+    // Assert that these cases stay in the limb kernel. The reference
+    // independently selects infinity or maximum finite and flags.
     #[test]
     fn boundary_sums() {
         macro_rules! check {
             ($ty:ident, $layout:ident) => {{
+                let m = $ty::model();
                 let t = $ty::MIN_POSITIVE_SUBNORMAL;
                 let n = $ty::MIN_POSITIVE;
                 let top = $ty::MAX;
@@ -1375,21 +1332,12 @@ mod tests {
                     (top, half),
                     (top, -half),
                 ] {
-                    for r in [
-                        Rounding::HalfEven,
-                        Rounding::HalfUp,
-                        Rounding::HalfDown,
-                        Rounding::Floor,
-                        Rounding::Ceiling,
-                        Rounding::Up,
-                        Rounding::Down,
-                        Rounding::ZeroFiveUp,
-                    ] {
+                    for r in MODES {
                         for (x, y) in [(a, b), (-a, -b)] {
                             let got = sum::<$layout, _>(x.tagged(), y.tagged(), false, r).unwrap();
                             let (z, f) = $ty::native(got);
-                            let (w, g) = x.rare_sum(y.tag_bits(), false, r);
-                            assert_eq!((z.to_bits(), f), (w.to_bits(), g), "{x} + {y} {r:?}");
+                            let want = m.expect::<$ty>(m.add(m.read(x), m.read(y), false, r));
+                            assert_eq!((z.raw(), f), want, "{x} + {y} {r:?}");
                         }
                     }
                 }

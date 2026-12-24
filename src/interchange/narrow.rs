@@ -169,19 +169,14 @@ pub(super) const fn rounded_value(
 
 #[cfg(test)]
 mod tests {
-    use super::{Format, Rounding, Status, Value, Word, extend};
-    use crate::bounded::{Wide, ten};
+    use ruint::Uint;
 
-    const MODES: [Rounding; 8] = [
-        Rounding::HalfEven,
-        Rounding::HalfUp,
-        Rounding::HalfDown,
-        Rounding::Down,
-        Rounding::Up,
-        Rounding::Floor,
-        Rounding::Ceiling,
-        Rounding::ZeroFiveUp,
-    ];
+    use super::{Format, Rounding, Status, Value, Word, extend};
+    use crate::{
+        bounded::{Wide, ten},
+        interchange::reference::{Answer, Exact, MODES, Model},
+    };
+
     const FORMATS: [(u32, u32, usize, i64); 4] = [
         (32, 8, 7, 96),
         (64, 10, 16, 384),
@@ -205,8 +200,14 @@ mod tests {
         })
     }
 
+    /// The fields in the form of the reference.
+    fn answer((x, flags): (Word, Status)) -> Answer {
+        (x.into(), flags)
+    }
+
     #[test]
-    fn scanned_input_matches_general_rounding() {
+    fn scanned_input_matches_reference() {
+        let mut i = 0u32;
         for (bits, exponent_bits, p, emax) in FORMATS {
             let f = Format {
                 bits,
@@ -214,18 +215,25 @@ mod tests {
                 p,
                 emax,
             };
+            let model = Model::<1024, 16>::new(bits as usize);
             let ends = [0, f.etiny(), 1 - emax, f.etop(), emax];
             for m in core::iter::once(0).chain(coefficients(37)) {
                 for e in ends.into_iter().flat_map(|x| x - 40..=x + 3) {
                     for r in MODES {
                         for neg in [false, true] {
-                            let (x, a) = f.scanned(neg, m, e, r);
-                            let (y, b) = f.round(Value::new(neg, extend(m), e), r);
-                            assert_eq!(
-                                (x.neg, x.kind, x.coeff, x.exp, a),
-                                (y.neg, y.kind, y.coeff, y.exp, b),
-                                "{p} {m}e{e} {r:?}"
-                            );
+                            // Without optimization, take a sample.
+                            i += 1;
+                            if cfg!(debug_assertions) && !i.is_multiple_of(7) {
+                                continue;
+                            }
+                            let exact = Exact {
+                                neg,
+                                coeff: Uint::from(m),
+                                exp: e,
+                                tail: false,
+                            };
+                            let got = answer(f.scanned(neg, m, e, r));
+                            assert_eq!(got, model.finish(exact, e, r), "{p} {m}e{e} {r:?}");
                         }
                     }
                 }
@@ -235,7 +243,7 @@ mod tests {
 
     /// The same for longer numbers, with and without a tail.
     #[test]
-    fn long_input_matches_general_rounding() {
+    fn long_input_matches_reference() {
         let mut values = std::vec![Wide::MAX >> 2, Wide::ONE << 128, Wide::ONE << 256];
         for k in 1..150 {
             let unit = ten(k);
@@ -254,6 +262,7 @@ mod tests {
                 p,
                 emax,
             };
+            let model = Model::<1024, 16>::new(bits as usize);
             for m in &values {
                 let n = crate::bounded::digits(*m) - p as i64;
                 for e in [
@@ -267,12 +276,18 @@ mod tests {
                         for tail in [false, true] {
                             let mut v = Value::new(i % 2 == 0, *m, e);
                             v.tail = tail;
-                            let ((x, a), (y, b)) = (f.round_value(v, r), f.round(v, r));
-                            assert_eq!(
-                                (x.neg, x.kind, x.coeff, x.exp, a),
-                                (y.neg, y.kind, y.coeff, y.exp, b),
-                                "{p} {m}e{e} {tail} {r:?}"
-                            );
+                            if tail && n < 1 {
+                                // A tail needs a digit to discard before it.
+                                continue;
+                            }
+                            let exact = Exact {
+                                neg: v.neg,
+                                coeff: Uint::from(*m),
+                                exp: e,
+                                tail,
+                            };
+                            let got = answer(f.round_value(v, r));
+                            assert_eq!(got, model.finish(exact, e, r), "{p} {m}e{e} {tail} {r:?}");
                         }
                     }
                 }
