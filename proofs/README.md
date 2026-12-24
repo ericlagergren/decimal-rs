@@ -522,3 +522,8 @@ errors. It proves length rejection, complete success and preservation of
 the old suffix starting at the first error, with its exact index. This is
 a traversal model. Rust regression tests check the connection to the
 slice loop, scalar results and per-row IEEE flags.
+
+[BatchFormat.lean](BatchFormat.lean) models each rendered field as bytes.
+It checks prefix replacement, preservation of a short destination, offset
+bounds and recovery of any field using consecutive offsets. Rendering
+itself remains the scalar Rust formatter.

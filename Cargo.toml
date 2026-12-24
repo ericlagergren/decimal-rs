@@ -228,3 +228,7 @@ harness = false
 [[bench]]
 name = "batch_parse"
 harness = false
+
+[[bench]]
+name = "batch_format"
+harness = false

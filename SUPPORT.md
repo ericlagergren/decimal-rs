@@ -679,3 +679,12 @@ the value or both value and quantum respectively. For rounded input, pass
 a rounding mode last. IEEE destinations use a slice of `(T, Status)` pairs
 and map malformed input to `ConversionError::Invalid`. All methods are
 `const fn` and use the same length and prefix rules as batch arithmetic.
+
+## Packed text output
+
+`batch::format(&values, &mut bytes, &mut offsets)` packs the existing
+`Display` representation without delimiters. Reserve one more offset than
+the number of rows. A successful call returns the byte count. On a short
+buffer `batch::FormatError::Capacity` gives the first uncommitted row and
+the number of usable bytes. The unused part of each buffer stays unchanged.
+Formatting uses runtime `core::fmt` and a fixed 128-byte staging buffer.

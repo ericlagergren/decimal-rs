@@ -221,3 +221,5 @@ mixed!(Fixed256);
 mixed!(Numeric<P>);
 
 mod parse;
+mod text;
+pub use text::{FormatError, format};
