@@ -60,6 +60,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             black_box(x).try_gamma()
         });
     }
+    // Same inputs and guard precision, with each divider forced at runtime.
+    for input in ["7.999969482421875", "8", "10", "63.999", "64", "100"] {
+        let x = input.parse::<Bid256>()?;
+        sample(&format!("Bid256 erfc {input}"), || black_box(x).try_erfc());
+        sample(&format!("Bid256 const erfc {input}"), || {
+            black_box(x).const_try_erfc()
+        });
+    }
     for (input, n) in [
         ("1.987654321", 2),
         ("2", 200),

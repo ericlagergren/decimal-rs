@@ -8,7 +8,7 @@ mod gaussian;
 mod stirling;
 pub(crate) use compact::{try_sin_cos, try_trig};
 pub(crate) use gamma::gamma;
-pub(crate) use gaussian::{erf, erfc};
+pub(crate) use gaussian::{const_erf, const_erfc, erf, erfc};
 
 /// Function evaluation with an error bound and a rounding test.
 pub(crate) mod approx;
