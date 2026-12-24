@@ -355,24 +355,7 @@ const fn increments<const N: usize>(
     } else {
         Ordering::Greater
     };
-    r.increment(neg, last_digit(q), half)
-}
-
-/// Last decimal digit from its residues modulo two and five. The radix
-/// 2^64 is one modulo five.
-#[cfg_attr(not(debug_assertions), inline(always))]
-const fn last_digit<const N: usize>(a: &[u64; N]) -> u8 {
-    let (mut five, mut i) = (0, 0);
-    while i < N {
-        five += a[i] % 5;
-        i += 1;
-    }
-    let five = (five % 5) as u8;
-    if five % 2 == (a[0] % 2) as u8 {
-        five
-    } else {
-        five + 5
-    }
+    r.increment(neg, limbs::last_digit(q), half)
 }
 
 /// Align the operand with the smaller exponent to at most P + 1 places
@@ -389,7 +372,7 @@ const fn jam<T: Layout<N>, const N: usize>(x: Finite<N>, places: i64) -> Finite<
         return Finite { coeff, exp, ..x };
     }
     let (q, rem) = split((x.coeff, [0; N]), &T::CUT[places as usize]);
-    let sticky = !is_zero(&rem) && matches!(last_digit(&q), 0 | 5);
+    let sticky = !is_zero(&rem) && matches!(limbs::last_digit(&q), 0 | 5);
     let coeff = add(q, [0; N], sticky).0;
     Finite { coeff, exp, ..x }
 }
@@ -541,7 +524,7 @@ const fn crop<T: Layout<N>, const N: usize>(y: Exact<N>, places: i64) -> Exact<N
     // Both halves count for the last digit, since 2^64 is one modulo five.
     let mut sticky = false;
     if !exact {
-        let five = (last_digit(&m.0) % 5 + last_digit(&m.1) % 5) % 5;
+        let five = (limbs::last_digit(&m.0) % 5 + limbs::last_digit(&m.1) % 5) % 5;
         sticky = five == 0;
     }
     let (lo, c) = add(m.0, [0; N], sticky);
