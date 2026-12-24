@@ -117,24 +117,39 @@ fn trim(words: &mut Vec<u64>) {
     }
 }
 
-/// Evaluate both rows before overwriting either input. The signed carry
-/// is the floor quotient by 2^64. Even including the carry each linear
-/// combination has magnitude at most 2^63 * 2^64.
+/// Accumulate a positive product minus a negative product and the
+/// previous signed carry. Both products are unsigned 64-by-64. Their
+/// difference plus the carry fits i128 because each multiplier is
+/// below 2^63 and each input limb is below 2^64.
+#[inline]
+const fn difference(x: u64, a: u64, y: u64, b: u64, carry: i64) -> i128 {
+    (x as u128 * a as u128) as i128 - (y as u128 * b as u128) as i128 + carry as i128
+}
+
+/// Consecutive rows have opposite sign patterns. Normalize their
+/// orientation once, then store each output over its positive input.
+/// Restore the logical row order with a vector swap.
 fn apply(a: &mut Vec<u64>, b: &mut Vec<u64>, f: Row, s: Row) {
+    let reverse = f.1 > 0;
+    let (f, s) = if reverse { (s, f) } else { (f, s) };
+    debug_assert!(f.0 >= 0 && f.1 <= 0 && s.0 <= 0 && s.1 >= 0);
+    let (u, v, w, z) = (f.0 as u64, (-f.1) as u64, (-s.0) as u64, s.1 as u64);
     b.resize(a.len(), 0);
-    let (mut c, mut d) = (0_i128, 0_i128);
+    let (mut c, mut d) = (0_i64, 0_i64);
     for (x, y) in a.iter_mut().zip(b.iter_mut()) {
-        let (p, q) = (*x as i128, *y as i128);
-        c += f.0 * p + f.1 * q;
-        d += s.0 * p + s.1 * q;
-        *x = c as u64;
-        *y = d as u64;
-        c >>= 64;
-        d >>= 64;
+        let left = difference(*x, u, *y, v, c);
+        let right = difference(*y, z, *x, w, d);
+        *x = left as u64;
+        *y = right as u64;
+        c = (left >> 64) as i64;
+        d = (right >> 64) as i64;
     }
     debug_assert_eq!((c, d), (0, 0));
     trim(a);
     trim(b);
+    if reverse {
+        swap(a, b);
+    }
 }
 
 /// Euclidean fallback for very unequal operands and ambiguous prefixes.
@@ -261,5 +276,25 @@ mod tests {
                 check(&a, &b);
             }
         }
+    }
+
+    #[test]
+    fn carry_extremes_and_row_order() {
+        use super::{Row, apply, difference, pack};
+        let k = i64::MAX as u64;
+        let bound = (k as i128) << 64;
+        assert_eq!(difference(u64::MAX, k, 0, 0, k as i64), bound);
+        assert_eq!(difference(0, 0, u64::MAX, k, -(k as i64)), -bound);
+        let b = (BigUint::from(1u8) << 256usize) - 1u8;
+        let k = k - 1;
+        let a = &b * k + 13u8;
+        let (mut x, mut y) = (a.to_u64_digits(), b.to_u64_digits());
+        apply(&mut x, &mut y, Row(0, 1), Row(1, -(k as i128)));
+        assert_eq!(pack(&x), b);
+        assert_eq!(pack(&y), BigUint::from(13u8));
+        let (mut x, mut y) = (a.to_u64_digits(), b.to_u64_digits());
+        apply(&mut x, &mut y, Row(1, -(k as i128)), Row(-1, k as i128 + 1));
+        assert_eq!(pack(&x), BigUint::from(13u8));
+        assert_eq!(pack(&y), &b - 13u8);
     }
 }
