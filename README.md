@@ -565,13 +565,15 @@ reference value and its exact rounding check.
 The root package is the library. The `comparison` workspace member
 keeps benchmark dependencies out of the library's dependency graph.
 Use stable Rust for builds. The formatter uses the nightly version
-in `rust-nightly.txt` for crate-level import grouping.
+in `rust-nightly.txt` for crate-level import grouping. The linter uses the
+stable version in `rust-lint.txt`.
 
 ```sh
 rustup toolchain install "$(cat rust-nightly.txt)" --profile minimal --component rustfmt
 tools/fmt.sh --check
-rustup target add wasm32-unknown-unknown
+rustup toolchain install "$(cat rust-lint.txt)" --profile minimal --component clippy --target wasm32-unknown-unknown
 tools/lint.sh
+python3 tools/links.py
 ```
 
 ```sh
