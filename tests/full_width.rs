@@ -118,3 +118,56 @@ fn compact_product_limits() -> Result<(), ConversionError> {
     }
     Ok(())
 }
+
+/// Products on either side of one and two words agree with the independent
+/// kernel for constant expressions.
+#[test]
+fn compact_product_widths() -> Result<(), ConversionError> {
+    use decimal::{Fixed96, Fixed128};
+    let raws = [
+        0,
+        1,
+        5,
+        999_999_999,
+        1_000_000_000,
+        1_500_000_000,
+        (1 << 32) - 1,
+        1 << 32,
+        i128::from(u64::MAX),
+        1 << 64,
+        500_000_000_000_000_000_000_000_005,
+        (1 << 95) - 1,
+    ];
+    for mode in [
+        EVEN,
+        Rounding::HalfUp,
+        Rounding::HalfDown,
+        Rounding::Floor,
+        Rounding::Ceiling,
+        Rounding::Up,
+        Rounding::Down,
+        Rounding::ZeroFiveUp,
+    ] {
+        for a in raws {
+            for b in raws {
+                for (a, b) in [(a, b), (-a, b), (-a, -b)] {
+                    macro_rules! check {
+                        ($x:expr, $y:expr, $($b:literal $out:literal),*) => {$({
+                            let (x, y) = ($x, $y);
+                            assert_eq!(
+                                x.checked_mul_to::<$b, $out>(y, mode),
+                                x.const_mul_to::<$b, $out>(y, mode),
+                                "{a} {b} {mode:?}"
+                            );
+                        })*};
+                    }
+                    check!(Fixed96::<9>::from_raw(a)?, Fixed96::from_raw(b)?, 9 9, 9 0, 2 1, 19 9);
+                    check!(Fixed128::<18>::from_raw(a), Fixed128::from_raw(b), 18 18, 1 0, 19 18);
+                    // This cut leaves room for products above 128 bits.
+                    check!(Fixed128::<19>::from_raw(a), Fixed128::from_raw(b), 19 19);
+                }
+            }
+        }
+    }
+    Ok(())
+}
