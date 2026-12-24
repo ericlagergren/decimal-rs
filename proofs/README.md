@@ -539,3 +539,8 @@ of pairwise differences and exercise both compact and windowed paths.
 The standard-deviation lemmas bound the prefix remaining after two count
 divisions and characterize the floor root and the division and root
 remainders. [Norms.lean](Norms.lean) covers the shared root digit step.
+
+The streaming model proves associativity, commutativity and equivalence
+to concatenating the observations. It bounds each signed slot after a
+count-checked merge and the space for a single aligned product. Position
+lookup, transactional failure and Rust decoding are covered by tests.
