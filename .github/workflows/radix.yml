@@ -8,6 +8,7 @@ on:
       - src/coeff/radix/**
       - proofs/radix_*.py
       - tools/radix-native.*
+      - tools/limb-bench.rs
       - .github/workflows/radix.yml
   workflow_dispatch:
     inputs:
@@ -54,8 +55,14 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || inputs.baseline }}
           persist-credentials: false
           path: before
+      - name: Identify focused before/after driver
+        id: mode
+        run: |
+          if ! cmp -s before/tools/limb-bench.rs after/tools/limb-bench.rs && [[ -f after/tools/limb-bench.rs ]]; then
+            echo "focused=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
-        if: github.event_name == 'pull_request' && github.base_ref != github.event.repository.default_branch
+        if: steps.mode.outputs.focused != 'true' && github.event_name == 'pull_request' && github.base_ref != github.event.repository.default_branch
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
@@ -63,6 +70,7 @@ jobs:
       - name: Compare public operations with the PR base
         env:
           SUITE: ${{ inputs.suite }}
+          FOCUSED: ${{ steps.mode.outputs.focused }}
         run: |
           test "$(uname -m)" = "${{ matrix.arch }}"
           lscpu | head -25
@@ -71,9 +79,11 @@ jobs:
             SUITE=storage
             if [[ -f after/src/coeff/radix/ntt.rs ]]; then SUITE=large; fi
           fi
+          driver=radix-native
+          if [[ "$FOCUSED" == true ]]; then driver=limb-bench; fi
           for dir in before after; do
             git -C "$dir" rev-parse HEAD
-            cp after/tools/radix-native.rs "$dir/examples/radix_native.rs"
+            cp "after/tools/$driver.rs" "$dir/examples/radix_native.rs"
             (cd "$dir" && cargo build --release --features alloc --locked --example radix_native)
           done
           cpu=$(python3 -c 'import os;print(min(os.sched_getaffinity(0)))')

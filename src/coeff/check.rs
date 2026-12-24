@@ -146,3 +146,18 @@ fn barrett_partial_then_full_windows() {
         assert_eq!(a.div_rem(&d), (q, r));
     }
 }
+
+#[test]
+fn columns_and_paired_subtract() {
+    for n in [13usize, 14, 15, 16, 23, 24, 31, 47, 48, 49, 95, 96] {
+        let x = ten(19 * n) - 1u8;
+        let y = ten(19 * (n + 3)) - 3u8;
+        let a = Coeff::from(x.clone());
+        let b = Coeff::from(y.clone());
+        assert_eq!(a.mul(&b).big(), &x * &y);
+        for d in [1, 2, BASE - 1] {
+            let u = Coeff::from(&x * d + (&x - 1u8));
+            assert_eq!(u.div_rem(&a), (Small(d as u128), a.sub(&Small(1))));
+        }
+    }
+}

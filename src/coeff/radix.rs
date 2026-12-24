@@ -30,11 +30,7 @@ pub(super) const BASE: u64 = 10_000_000_000_000_000_000;
 /// Widened radix.
 const B: u128 = BASE as u128;
 /// Karatsuba entry in equal-sized words.
-const KAR: usize = if cfg!(target_arch = "aarch64") {
-    24
-} else {
-    16
-};
+const KAR: usize = 48;
 /// Recursive division entry in quotient words.
 const RECURSIVE: usize = if cfg!(target_arch = "aarch64") {
     128
@@ -298,8 +294,42 @@ const fn difference(dst: &mut [u64], lo: &[u64], hi: &[u64]) -> bool {
     }
     neg
 }
-/// Split x*y+slot independently of the previous limb's carry.
+/// Sum one diagonal before normalizing. Each partial sum is a pair
+/// (wraps, low) in radix 2^128. There are at most min(a.len(),b.len())
+/// products per column. Two reciprocal divisions recover the carry and digit.
+const fn diagonal(z: &mut [u64], a: &[u64], b: &[u64]) {
+    let mut carry = 0u128;
+    let mut k = 0;
+    while k < z.len() - 1 {
+        let start = (k + 1).saturating_sub(b.len());
+        let end = if k < a.len() { k + 1 } else { a.len() };
+        let mut wraps = 0u64;
+        let mut i = start;
+        let mut low = carry;
+        while i < end {
+            let (v, c) = low.overflowing_add(mul(a[i], b[k - i]));
+            wraps += c as u64;
+            low = v;
+            i += 1;
+        }
+        let (qh, rh) = divide(((wraps as u128) << 64) | (low >> 64), BASE, inverse(BASE));
+        let (ql, r) = divide(
+            ((rh as u128) << 64) | low as u64 as u128,
+            BASE,
+            inverse(BASE),
+        );
+        carry = ((qh as u128) << 64) | ql as u128;
+        z[k] = r;
+        k += 1;
+    }
+    debug_assert!(carry < B);
+    z[k] = carry as u64;
+}
+/// Use a row product for narrow factors.
 const fn school(z: &mut [u64], a: &[u64], b: &[u64]) {
+    if a.len() >= 14 && b.len() >= 14 {
+        return diagonal(z, a, b);
+    }
     let n = b.len();
     clear(z.split_at_mut(n).0);
     let mut i = 0;
@@ -462,13 +492,25 @@ const fn estimate(x: u128, digit: u64, prefix: u128, k: u32, d: u64, inv: u64) -
 const fn submul(u: &mut [u64], v: &[u64], digit: u64) -> u64 {
     let mut carry = 0;
     let mut i = 0;
-    while i < v.len() {
-        // Split the product independently of the previous borrow.
+    let u = u.split_at_mut(v.len()).0;
+    if digit == 1 {
+        return update::<true>(u, v) as u64;
+    }
+    while i + 1 < v.len() {
+        let (h0, l0) = split(mul(digit, v[i]) + (BASE - 1 - u[i]) as u128);
+        let (h1, l1) = split(mul(digit, v[i + 1]) + (BASE - 1 - u[i + 1]) as u128);
+        let (d0, c0) = (BASE - 1 - l0).overflowing_sub(carry);
+        let (d1, c1) = (BASE - 1 - l1).overflowing_sub(h0 + c0 as u64);
+        u[i] = if c0 { d0.wrapping_add(BASE) } else { d0 };
+        u[i + 1] = if c1 { d1.wrapping_add(BASE) } else { d1 };
+        carry = h1 + c1 as u64;
+        i += 2;
+    }
+    if i < v.len() {
         let (hi, lo) = split(mul(digit, v[i]) + (BASE - 1 - u[i]) as u128);
         let (z, borrow) = (BASE - 1 - lo).overflowing_sub(carry);
         u[i] = if borrow { z.wrapping_add(BASE) } else { z };
         carry = hi + borrow as u64;
-        i += 1;
     }
     carry
 }
