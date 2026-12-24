@@ -451,7 +451,21 @@ Every feature has the name of the package that defines the traits.
 
 | Feature | Provides |
 | --- | --- |
+| `bytemuck` | `Pod` for IEEE words, `Fixed*`, `Compact64`, `Dpd` and `Bits96`. `NoUninit` and `Zeroable` for `DotNetDecimal`, which has invalid bit patterns |
+| `ctutils` | `CtAssign` and `CtSelect` for all fixed-width types. `CtEq`, `CtGt` and `CtLt` for `Fixed*` and `Numeric`. `CtEq` for the raw words `Dpd` and `Bits96` |
 | `postgres-types` | `ToSql` and `FromSql` between NUMERIC and all numeric types, for the `postgres` and `tokio-postgres` drivers. Enables `std` |
+| `zeroize` | `Zeroize` for all fixed-width types |
+
+`Numeric` is not `Pod` because its bytes must stay within the declared
+precision. Cast slices use the native byte order.
+
+Only the `ctutils` operations avoid branches on the operands. Arithmetic,
+conversion, parsing and formatting take variable time. The types without
+`CtEq` have several encodings of equal numbers. Compare their raw bits
+instead if that is the intended meaning.
+
+`zeroize` clears the value itself, not copies left by arithmetic. `Decimal`
+has no implementation because `BigUint` does not expose its buffer.
 
 NUMERIC conversions never round. A value with more digits than the
 destination is an error in both directions. A fixed scale cannot hold NaN
