@@ -70,12 +70,32 @@ pub(super) const fn table<const M: u64, const G: u64>(w: &mut [u64]) {
         }
     }
 }
+
+/// At h = 1 the only twiddle is Montgomery one. Both directions
+/// reduce to the same independent sums and differences.
+const fn pairs<const M: u64>(a: &mut [u64]) {
+    let (rows, rest) = a.as_chunks_mut::<2>();
+    debug_assert!(rest.is_empty());
+    let mut i = 0;
+    while i < rows.len() {
+        let [x, y] = rows[i];
+        rows[i] = [red::<M>(x + y), sub::<M>(x, y)];
+        i += 1;
+    }
+}
+
 /// DIF forward and DIT backward share roots. The latter computes the
 /// positive-exponent transform, so the final read negates the index.
 pub(super) const fn transform<const M: u64, const BACK: bool>(a: &mut [u64], w: &[u64]) {
     let n = a.len();
-    let mut h = if BACK { 1 } else { n / 2 };
-    while h != 0 && h < n {
+    if n < 2 {
+        return;
+    }
+    if BACK {
+        pairs::<M>(a);
+    }
+    let mut h = if BACK { 2 } else { n / 2 };
+    while h > 1 && h < n {
         let roots = w.split_at(h).1.split_at(h).0;
         let mut j = 0;
         while j < n {
@@ -102,4 +122,30 @@ pub(super) const fn transform<const M: u64, const BACK: bool>(a: &mut [u64], w: 
             h /= 2;
         }
     }
+    if !BACK {
+        pairs::<M>(a);
+    }
+}
+
+/// At length two the entire transform is the unit-twiddle stage.
+/// Compare both directions with the original Montgomery butterflies.
+#[test]
+fn unit_twiddle() {
+    fn check<const M: u64>() {
+        let one = scaled(1, M);
+        for x in [0, 1, M / 2, M - 1] {
+            for y in [0, 1, M / 2, M - 1] {
+                let mut forward = [x, y];
+                let mut backward = forward;
+                transform::<M, false>(&mut forward, &[0, one]);
+                transform::<M, true>(&mut backward, &[0, one]);
+                let v = mont::<M>(y, one);
+                assert_eq!(forward, [red::<M>(x + y), mont::<M>(sub::<M>(x, y), one)]);
+                assert_eq!(backward, [red::<M>(x + v), sub::<M>(x, v)]);
+            }
+        }
+    }
+    check::<P>();
+    check::<Q>();
+    check::<R>();
 }
