@@ -75,6 +75,32 @@ fn main() -> Result<(), ConversionError> {
             })?;
         }};
     }
+    // A full-width block times another. Scale 10 also admits MIN × MIN.
+    type Row = Fixed32<10>;
+    let mut rows =
+        || core::array::from_fn::<_, COUNT, _>(|_| Row::from_raw(signed(&mut seed, 32) as i32));
+    let (mut a, mut b) = (rows(), rows());
+    let mut out = [Row::ZERO; COUNT];
+    for name in ["batch32/full", "batch32/min"] {
+        if name == "batch32/min" {
+            for (x, y) in a.iter_mut().zip(&mut b).step_by(8) {
+                *x = Row::MIN;
+                *y = Row::MIN;
+            }
+        }
+        let mut times = [0u128; 11];
+        for time in &mut times {
+            let start = Instant::now();
+            for _ in 0..128 {
+                Row::batch_mul(black_box(&a), black_box(&b), black_box(&mut out), MODE)
+                    .map_err(|_| ConversionError::Range)?;
+                black_box(&out);
+            }
+            *time = start.elapsed().as_nanos();
+        }
+        times.sort_unstable();
+        println!("{name} {:.3}", times[5] as f64 / (128 * COUNT) as f64);
+    }
     both!(
         "fixed32s9",
         Fixed32::<9>::from_raw(signed(&mut seed, 32) as i32)
