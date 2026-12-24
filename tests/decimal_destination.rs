@@ -3,17 +3,28 @@
 #![allow(clippy::unwrap_used, reason = "test literals and valid contexts")]
 
 use core::cmp::Ordering;
+
 use decimal::{Context, Decimal, DecimalBuffer, DecimalDestination, Rounding};
 
 fn check(out: &mut impl DecimalDestination, ctx: Context, x: &Decimal, y: &Decimal, z: &Decimal) {
     macro_rules! compare {
         ($method:ident, $into:ident, $($arg:expr),+) => {{
-            let mut a=ctx;
-            let mut b=ctx;
-            let expected=a.$method($($arg),+);
-            let result=b.$into(out,$($arg),+);
-            assert_eq!(expected.total_cmp(result),Ordering::Equal,"{} {:?} {x} {y} {z} returned {result} vs {expected}",stringify!($method),ctx);
-            assert_eq!(a.status(),b.status(),"{} {:?} {x} {y} {z}",stringify!($method),ctx);
+            let mut a = ctx;
+            let mut b = ctx;
+            let expected = a.$method($($arg),+);
+            let result = b.$into(out, $($arg),+);
+            assert_eq!(
+                expected.total_cmp(result),
+                Ordering::Equal,
+                "{} {ctx:?} {x} {y} {z} returned {result} vs {expected}",
+                stringify!($method),
+            );
+            assert_eq!(
+                a.status(),
+                b.status(),
+                "{} {ctx:?} {x} {y} {z}",
+                stringify!($method),
+            );
         }}
     }
     compare!(add, add_into, x, y);
