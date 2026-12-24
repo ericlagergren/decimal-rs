@@ -10,8 +10,8 @@
 //! With `alloc`, radian functions on
 //! decimal256 and runtime-scaled formats can use heap storage for arguments
 //! beyond the built-in reduction table. Enable `std` for the standard library
-//! and all `alloc` functionality. Enable `serde` for string serialization
-//! of all numeric types. Enable `num-traits` for numeric identities, bounds
+//! and all `alloc` functionality. Enable `serde` to serialize
+//! all numeric types as strings or, in binary formats, as bytes. Enable `num-traits` for numeric identities, bounds
 //! and fused multiply-add where supported.
 //!
 #![cfg_attr(feature = "alloc", doc = include_str!("arbitrary.md"))]

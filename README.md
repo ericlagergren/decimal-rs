@@ -60,7 +60,7 @@ decimal = { git = "https://github.com/ericlagergren/decimal-rs" }
 
 Enable `alloc` to use `Decimal` and `Context` in a `no_std` build with an
 allocator. Enable `std` for the standard library and everything in `alloc`.
-Use `serde` for string serialization of any numeric type. The optional
+Use `serde` to serialize any numeric type as a string or, in binary formats, as bytes. The optional
 `num-traits` feature supplies floating identities and fused multiply-add,
 plus bounds for each fixed-width format.
 Cargo combines features across dependencies. Check `cargo tree -e features`
@@ -396,7 +396,8 @@ workspace grows quadratically. Correct rounding is not guaranteed.
   [Decimal.GetBits](https://learn.microsoft.com/dotnet/api/System.Decimal.GetBits).
 - `From<f64>` preserves the exact binary value. Parse `"0.1"` to express
   one tenth. `to_f64()` returns a binary64 and an exactness bit.
-- The optional `serde` feature reads and writes decimal values as strings.
+- The optional `serde` feature reads and writes decimal values as strings in
+  human-readable formats and as [bytes](SUPPORT.md#serde-representation) elsewhere.
   `Decimal::from_json` reads a raw JSON number, quoted decimal or null exactly.
   The `std` feature enables standard-library support in integer dependencies.
 

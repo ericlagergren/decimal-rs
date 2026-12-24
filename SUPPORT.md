@@ -10,8 +10,8 @@ The default build uses `core` and fixed-size integer storage. Enabling
 | None | All twenty-one fixed-width numeric types, DPD words, generic arithmetic, rounding and status types |
 | `std` | All of `alloc` plus standard library support in the crate and its arbitrary-precision dependencies |
 | `alloc` | Adds `Decimal`, `Context`, arbitrary-precision conversions and series, and adaptive decimal256 exact reductions. Works with `no_std` |
-| `alloc, serde` | String serialization for all twenty-two numeric types |
-| `serde` without `alloc` | String serialization for all twenty-one fixed-width numeric types |
+| `alloc, serde` | [Serialization](#serde-representation) for all twenty-two numeric types |
+| `serde` without `alloc` | [Serialization](#serde-representation) for all twenty-one fixed-width numeric types |
 | `large-dpd-tables` | Use 8 KiB of additional read-only lookup tables when decoding DPD64, DPD96 and DPD128 |
 | `num-traits` | `Bounded` on fixed-width types. `Zero`, `One` and `MulAdd` on floating types |
 
@@ -443,6 +443,31 @@ slice operations above.
 The caller supplies buffers and handles nulls, transport and framing.
 With `serde`, use `deserialize_exact` on BID or DPD fields to reject
 loss of numerical precision during string deserialization.
+
+## Serde representation
+
+A human-readable format such as JSON holds the `Display` string. Any other
+format holds a byte string. Both preserve signed zeros, trailing zeros and
+NaN diagnostics.
+
+| Types | Bytes, most significant first |
+| --- | --- |
+| `Bid*`, `Dpd*` | Raw interchange word, equal to `to_be_bytes` |
+| `Compact64` | `to_bits` |
+| `DotNetDecimal` | The four `to_bits` words, flags first |
+| `Fixed*`, `Numeric`, `Scaled*`, `Decimal` | Header, exponent, coefficient |
+
+In the header, bits 0–3 count the exponent bytes. Bits 4–5 are 0 for
+finite, 1 for infinity, 2 for a quiet NaN and 3 for a signaling NaN. Bit 6
+must be zero and bit 7 is the sign. The exponent is in two's complement and
+the coefficient, or NaN payload, is unsigned. Both use as few bytes as
+possible, and zero uses none. The value 123.45 as a `Fixed64<2>` takes four
+bytes, `01 fe 30 39`.
+
+Because the exponent is always present, a field can move to a different
+scale or to another type in the last row. A value that does not fit exactly
+is an error. BID and DPD words do not identify their encoding or width.
+Readers must use the same type as the writer.
 
 ## Decimal256 resource bounds
 
