@@ -706,7 +706,7 @@ const SEED: [u16; 256] = {
 /// set. See Möller and Granlund, Improved division by invariant integers,
 /// algorithm 2.
 #[cfg_attr(not(debug_assertions), inline(always))]
-const fn inverse(d: u64) -> u64 {
+pub(crate) const fn inverse(d: u64) -> u64 {
     let odd = d & 1;
     let v0 = SEED[(d >> 55) as usize - 256] as u64;
     let d40 = (d >> 24) + 1;
@@ -793,7 +793,7 @@ pub(crate) const fn three_by_two(u: u128, low: u64, d: u128, v: u64) -> (u64, u1
 /// top bit is set. The remainder must be below the divisor. Limbs above the
 /// length are zero in both.
 #[cfg_attr(not(debug_assertions), inline(always))]
-const fn digit<const N: usize>(
+pub(crate) const fn digit<const N: usize>(
     rem: [u64; N],
     next: u64,
     d: &[u64; N],

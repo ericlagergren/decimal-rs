@@ -183,6 +183,7 @@ impl Fields {
         header(bits, sign | h | high(bits))
     }
     /// Exact term for the common arithmetic kernels.
+    #[inline]
     pub(crate) const fn wide(self) -> Value {
         let [a, b, c, d] = self.coeff.into_limbs();
         Value::new(

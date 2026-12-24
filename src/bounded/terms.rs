@@ -12,6 +12,7 @@ use crate::{limb_math::high, term_math as math};
 
 impl Decoded {
     /// Convert a finite word to an exact term.
+    #[inline]
     #[cfg_attr(verus_keep_ghost, verus_spec(z =>
         requires -2500000000 <= self.exp <= 2500000000,
         ensures math::exact(z), z.neg == self.neg, z.e == self.exp, math::mag(z) == self.coeff,

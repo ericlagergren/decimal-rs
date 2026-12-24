@@ -2,7 +2,11 @@
 
 use core::cmp::Ordering;
 
-use super::{Bins, Rounded, bins::trim};
+use super::{
+    Bins, Rounded,
+    bins::trim,
+    total::{Total, ratio},
+};
 use crate::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64,
     Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext,
@@ -10,6 +14,7 @@ use crate::{
     bounded::{Value, Wide, digits, div_small, product_256, scale_256},
     decompose::formats,
     integer::{divide, extend},
+    limbs::{self, is_zero},
 };
 #[cfg(feature = "alloc")]
 use crate::{Context, Decimal};
@@ -112,8 +117,14 @@ const fn residual(bins: &mut Bins, x: Value, w: Value, q: Value) {
 }
 
 /// Exact product of two bounded terms.
+#[inline]
 const fn product(x: Value, y: Value) -> Value {
-    Value::new(x.neg ^ y.neg, product_256(x.m, y.m), x.e + y.e)
+    let (neg, e) = (x.neg ^ y.neg, x.e + y.e);
+    if let ([a, b, 0, 0, ..], [c, d, 0, 0, ..]) = (x.m.into_limbs(), y.m.into_limbs()) {
+        let ([a, b], [c, d]) = limbs::mul([a, b], [c, d]);
+        return Value::new(neg, Wide::from_limbs([a, b, c, d, 0, 0, 0, 0]), e);
+    }
+    Value::new(neg, product_256(x.m, y.m), e)
 }
 
 /// Select which sum to replay.
@@ -204,11 +215,65 @@ macro_rules! bounded {
                 Self::signed_mean::<false>(xs, weights, mode)
             }
 
+            /// One pass over exponents that are close together. None if the
+            /// exact sums need more than L limbs.
+            const fn near_mean<const ALTERNATE: bool,const L: usize>(
+                xs: &[Self], weights: &[Self], mode: Rounding,
+            ) -> Option<Rounded<Self>> {
+                let (mut n,mut d)=(Total::<L>::ZERO,Total::<L>::ZERO);
+                let (mut dot,mut low)=(i64::MAX,i64::MAX);
+                let mut signs=0;
+                let mut subtract=false;
+                let (mut a,mut b)=(xs,weights);
+                while let ([x,xt @ ..],[w,wt @ ..])=(a,b) {
+                    a=xt;
+                    b=wt;
+                    let (Some(x),Some(mut w))=(x.finite_value(),w.finite_value()) else {
+                        return Some(Err(ConversionError::NonFinite));
+                    };
+                    if ALTERNATE {
+                        w.neg^=subtract;
+                        subtract=!subtract;
+                    }
+                    if w.exact_zero(){continue;}
+                    let term=product(x,w);
+                    if w.e<low {low=w.e;}
+                    if term.e<dot {dot=term.e;}
+                    signs |= if term.neg {2}else{1};
+                    if !d.add(&w) || !n.add(&term) {return None;}
+                }
+                if low==i64::MAX {return Some(Err(ConversionError::DivisionByZero));}
+                let ((num,neg),(den,minus))=(n.finish(),d.finish());
+                if is_zero(&den){return Some(Err(ConversionError::DivisionByZero));}
+                if is_zero(&num){
+                    let neg=signs==2 || (signs==3 && matches!(mode,Rounding::Floor));
+                    let v=Value::new(neg^minus,Wide::ZERO,dot-low);
+                    return Some(Self::finish_reduction(v,mode));
+                }
+                let v=ratio(&num,&den,n.exponent()-d.exponent(),neg^minus,dot-low);
+                Some(Self::finish_reduction(v,mode))
+            }
+
             /// Interpolation subtracts every other term in both sums.
             pub(super) const fn signed_mean<const ALTERNATE: bool>(
                 xs: &[Self], weights: &[Self], mode: Rounding,
             ) -> Rounded<Self> {
                 if xs.is_empty() || xs.len()!=weights.len(){return Err(ConversionError::Invalid);}
+                let z=if size_of::<Self>()<=20 {
+                    Self::near_mean::<ALTERNATE,8>(xs,weights,mode)
+                } else {
+                    Self::near_mean::<ALTERNATE,16>(xs,weights,mode)
+                };
+                match z {
+                    Some(z)=>z,
+                    None=>Self::far_mean::<ALTERNATE>(xs,weights,mode),
+                }
+            }
+
+            /// Replay the inputs in windows, whatever their exponents.
+            const fn far_mean<const ALTERNATE: bool>(
+                xs: &[Self], weights: &[Self], mode: Rounding,
+            ) -> Rounded<Self> {
                 let (mut a,mut b)=(xs,weights);
                 let (mut dot,mut low)=(i64::MAX,i64::MAX);
                 while let ([x,xt @ ..],[w,wt @ ..])=(a,b) {
@@ -329,5 +394,105 @@ impl Decimal {
     pub fn weighted_mean_exact(xs: &[Self], weights: &[Self]) -> Result<Self, ConversionError> {
         let mut cx = Context::UNLIMITED;
         cx.weighted_mean(xs, weights)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::vec::Vec;
+
+    use crate::{Bid32, Bid128, Bid256, Compact64, Dpd64, Fixed64, Fixed256, Rounding, Scaled256};
+
+    const MODES: [Rounding; 4] = [
+        Rounding::HalfEven,
+        Rounding::Floor,
+        Rounding::Up,
+        Rounding::ZeroFiveUp,
+    ];
+
+    /// Compare one pass with the windows on the same inputs. Return how many
+    /// samples fit the buffer.
+    macro_rules! compare {
+        ($t:ty, $limbs:literal, $digits:literal, $spread:literal) => {{
+            let mut state = 9u64;
+            let mut next = |n: u64| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state % n
+            };
+            let (mut near, mut total) = (0, 0);
+            for i in 0..3000usize {
+                let rows = 1 + next(6) as usize;
+                let mut sample = || {
+                    let digits = 1 + next($digits) as usize;
+                    let text = match next(5) {
+                        0 => "0".into(),
+                        1 => "9".repeat(digits),
+                        2 => std::format!("1{}", "0".repeat(digits - 1)),
+                        _ => (0..digits)
+                            .map(|_| (b'1' + next(9) as u8) as char)
+                            .collect(),
+                    };
+                    let sign = if next(3) == 0 { "-" } else { "" };
+                    let e = next($spread) as i64 - $spread / 2;
+                    std::format!("{sign}{text}e{e}").parse::<$t>().ok()
+                };
+                let xs: Option<Vec<$t>> = (0..rows).map(|_| sample()).collect();
+                let ws: Option<Vec<$t>> = (0..rows).map(|_| sample()).collect();
+                let (Some(xs), Some(ws)) = (xs, ws) else {
+                    continue;
+                };
+                let mode = *MODES.get(i % 4).unwrap();
+                total += 1;
+                let mut check = |z: Option<_>, want| {
+                    if let Some(z) = z {
+                        near += 1;
+                        assert_eq!(std::format!("{z:?}"), want, "{xs:?} {ws:?} {mode:?}");
+                    }
+                };
+                check(
+                    <$t>::near_mean::<false, $limbs>(&xs, &ws, mode),
+                    std::format!("{:?}", <$t>::far_mean::<false>(&xs, &ws, mode)),
+                );
+                check(
+                    <$t>::near_mean::<true, $limbs>(&xs, &ws, mode),
+                    std::format!("{:?}", <$t>::far_mean::<true>(&xs, &ws, mode)),
+                );
+                check(
+                    <$t>::mean_near::<$limbs>(&xs, mode),
+                    std::format!("{:?}", <$t>::mean_far(&xs, mode)),
+                );
+            }
+            (near, 3 * total)
+        }};
+    }
+
+    #[test]
+    fn one_pass_matches_windows() {
+        // Every sample fits if the exponents are close.
+        macro_rules! close {
+            ($($t:ty, $limbs:literal, $digits:literal, $spread:literal;)+) => {$(
+                let (near, total) = compare!($t, $limbs, $digits, $spread);
+                assert!(near == total && total > 1000, "{near} of {total}");
+            )+};
+        }
+        close!(
+            Bid32, 8, 7, 20;
+            Dpd64, 8, 16, 20;
+            Bid128, 8, 34, 12;
+            Bid256, 16, 70, 40;
+            Compact64, 8, 16, 20;
+            Scaled256, 16, 76, 40;
+        );
+        let (near, total) = compare!(Fixed64<2>, 8, 8, 2);
+        assert!(near == total && total > 1000, "{near} of {total}");
+        let (near, total) = compare!(Fixed256<40>, 16, 30, 8);
+        assert!(near == total && total > 1000, "{near} of {total}");
+        // Some samples need the windows if they are not.
+        let (near, total) = compare!(Bid128, 8, 34, 160);
+        assert!(near > 1000 && near < total, "{near} of {total}");
+        let (near, total) = compare!(Bid256, 16, 70, 300);
+        assert!(near > 1000 && near < total, "{near} of {total}");
     }
 }
