@@ -121,7 +121,7 @@ pub(crate) fn root(n: &BigUint) -> (BigUint, bool) {
         let (q, u) = ((r << l) + mid).div_rem(&(&s << 1usize));
         let mut root = (s << l) + &q;
         let mut rest = (u << l) + low;
-        let square = &q * &q;
+        let square = wide::square(&q);
         if rest < square {
             // One correction suffices for a normalized argument.
             rest += (&root << 1usize) - 1u8;

@@ -2,7 +2,7 @@
 use super::{KAR, clear, divide_digit, len, less, product, school, split, sub, update};
 
 /// |lo-hi| in a single pass after comparison. The high half may be one shorter.
-const fn difference(dst: &mut [u64], lo: &[u64], hi: &[u64]) -> bool {
+pub(super) const fn difference(dst: &mut [u64], lo: &[u64], hi: &[u64]) -> bool {
     let n = lo.len();
     let m = hi.len();
     let neg = (n == m || lo[n - 1] == 0) && less(lo.split_at(m).0, hi);
@@ -39,6 +39,14 @@ pub(super) const fn kar(z: &mut [u64], a: &[u64], b: &[u64], s: &mut [u64]) {
     let (da, db) = mid.split_at_mut(2 * h).0.split_at_mut(h);
     let neg = difference(da, a0, a1) ^ difference(db, b0, b1);
     kar(d.split_at_mut(2 * h).0, da, db, s);
+    combine(z,mid,d,h,neg);
+}
+
+/// Recompose the middle term from the two outer products and the
+/// signed product of differences. A square always has a positive sign.
+#[inline]
+pub(super) const fn combine(z:&mut [u64],mid:&mut [u64],d:&mut [u64],h:usize,neg:bool) {
+    let (z0,z1) = z.split_at(2*h);
     d[2 * h] = 0;
     mid.split_at_mut(2 * h).0.copy_from_slice(z0);
     mid[2 * h] = 0;
@@ -52,7 +60,7 @@ pub(super) const fn kar(z: &mut [u64], a: &[u64], b: &[u64], s: &mut [u64]) {
 }
 
 /// Evaluate one operand. The point -1 returns its sign separately.
-const fn eval<const POINT: i8>(dst: &mut [u64], x: &[u64], h: usize) -> bool {
+pub(super) const fn eval<const POINT: i8>(dst: &mut [u64], x: &[u64], h: usize) -> bool {
     let (lo, rest) = x.split_at(h);
     let (mid, hi) = rest.split_at(h);
     let mut i = 0;
@@ -139,6 +147,17 @@ pub(super) const fn toom(z: &mut [u64], a: &[u64], b: &[u64], s: &mut [u64]) {
     eval::<2>(x, a, h);
     eval::<2>(y, b, h);
     product(two, x, y, s);
+    let (lo, rest) = z.split_at_mut(2 * h);
+    let hi = rest.split_at_mut(2 * h).1;
+    product(lo, a.split_at(h).0, b.split_at(h).0, s);
+    product(hi, a.split_at(2 * h).1, b.split_at(2 * h).1, s);
+    interpolate(z,h,odd,even,two,neg);
+}
+
+/// Exact interpolation shared by products and squares. The output
+/// already holds the values at zero and infinity at the two ends.
+#[inline]
+pub(super) const fn interpolate(z:&mut [u64],h:usize,odd:&mut [u64],even:&mut [u64],two:&mut [u64],neg:bool) {
     // even = (F(1)+F(-1))/2. For a negative evaluation form
     // F(1)-|F(-1)| by reverse subtraction in place.
     if neg {
@@ -160,8 +179,6 @@ pub(super) const fn toom(z: &mut [u64], a: &[u64], b: &[u64], s: &mut [u64]) {
     let (lo, rest) = z.split_at_mut(2 * h);
     let (gap, hi) = rest.split_at_mut(2 * h);
     clear(gap);
-    product(lo, a.split_at(h).0, b.split_at(h).0, s);
-    product(hi, a.split_at(2 * h).1, b.split_at(2 * h).1, s);
     update::<true>(even, lo);
     update::<true>(even, hi);
     // (F(2)-c0-16c4)/2 - 2c2 - (c1+c3) = 3c3.

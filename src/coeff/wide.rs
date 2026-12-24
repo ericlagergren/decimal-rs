@@ -86,6 +86,30 @@ pub(crate) fn multiply(a: &BigUint, b: &BigUint) -> BigUint {
     integer(out)
 }
 
+/// Share a single transform input for a dense binary square. Retain
+/// the original sparse, small and near-padding-cliff algorithms.
+pub(crate) fn square(a: &BigUint) -> BigUint {
+    let width = a.bits().div_ceil(64);
+    if width < NTT as u64 || !eligible(width) || a.trailing_zeros().is_some_and(|k| k >= 64) {
+        return multiply(a, a);
+    }
+    let n = width as usize;
+    if overhang(n) || !use_transform(n) {
+        return multiply(a, a);
+    }
+    let t = (2 * n).next_power_of_two();
+    let Some(mut s) = workspace(7 * n + 2 * t) else {
+        return a * a;
+    };
+    let (input, s) = s.split_at_mut(n);
+    let (out, s) = s.split_at_mut(2 * n);
+    for (slot, v) in input.iter_mut().zip(a.iter_u64_digits()) {
+        *slot = v;
+    }
+    ntt::apply::<true>(out, input, input, s, t);
+    integer(out)
+}
+
 /// Scratch words for a balanced product, including recursive temporaries.
 const fn space(n: usize) -> usize {
     if n >= NTT {
@@ -100,14 +124,24 @@ const fn split(x: u128) -> (u64, u64) {
     ((x >> 64) as u64, x as u64)
 }
 
+/// A short overhang can reuse the preceding power-of-two product.
+const fn overhang(n: usize) -> bool {
+    n > NTT && !n.is_power_of_two() && n - (1 << n.ilog2()) <= 4
+}
+
+/// Keep the existing gap immediately after the first transform.
+const fn use_transform(n: usize) -> bool {
+    (n == NTT || n >= 5120) && n <= ntt::LIMIT
+}
+
 /// Multiply equal widths. The output has twice as many words as either input.
 const fn product(out: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64]) {
     let n = a.len();
     // Avoid doubling the transform for a few extra words. Near the
     // first jump in transform size, Toom can still be cheaper.
-    if n > NTT && !n.is_power_of_two() && n - (1 << n.ilog2()) <= 4 {
+    if overhang(n) {
         extended(out, a, b, 1 << n.ilog2(), scratch);
-    } else if n >= NTT && (n <= 4096 || n >= 5120) && n <= ntt::LIMIT && scratch.len() >= space(n) {
+    } else if use_transform(n) && scratch.len() >= space(n) {
         ntt::multiply(out, a, b, scratch, (2 * n).next_power_of_two());
     } else if n >= TOOM {
         recursive::toom(out, a, b, scratch);

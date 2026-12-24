@@ -27,7 +27,10 @@ pub(super) fn square(a: &Coeff) -> Coeff {
         }
         return Coeff::Large(super::karatsuba::square(n).unwrap_or_else(|| triangle(n)));
     }
-    a.mul(a)
+    match a {
+        Coeff::Large(n) => Coeff::Large(crate::coeff::wide::square(n)),
+        Coeff::Small(_) => a.mul(a),
+    }
 }
 
 /// Accumulate one copy of each product x[i] * x[j] with i < j.
