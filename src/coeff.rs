@@ -325,12 +325,19 @@ impl Coeff {
     }
 
     /// Add magnitudes without rounding.
+    #[inline]
     pub fn add(&self, b: &Self) -> Self {
         if let (Small(x), Small(y)) = (self, b)
             && let Some(z) = x.checked_add(*y)
         {
             return Small(z);
         }
+        self.add_words(b)
+    }
+
+    /// Add beyond one native integer, outside the caller's short path.
+    #[inline(never)]
+    fn add_words(&self, b: &Self) -> Self {
         radix::sum::<false>(self.words(&mut [0; 3]), b.words(&mut [0; 3]))
     }
 
