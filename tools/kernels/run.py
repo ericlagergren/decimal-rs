@@ -6,6 +6,7 @@ import statistics
 import subprocess as sp
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -26,11 +27,34 @@ def build(src, root, alloc):
     flags = ['--cfg', 'feature="alloc"'] if alloc else []
     command = ['rustc', '--edition=2024', '-Dwarnings', '-O', *flags,
                *[f'-Ldependency={d}' for d in sorted(paths)],
-               '--extern', f'decimal={lib}/libdecimal.rlib', HERE / 'probe.rs']
+               '--extern', f'decimal={lib}/libdecimal.rlib']
     for counted in [False, True]:
         name = root / ('counted' if counted else 'probe')
-        sp.run(command + (['--cfg', 'count'] if counted else []) +
+        sp.run(command + [HERE / 'probe.rs'] + (['--cfg', 'count'] if counted else []) +
                ['-o', name], check=True)
+    return command
+
+
+def const_eval(commands, output):
+    # Time the compiler separately from runtime calls to const methods.
+    # Metadata only, no linking or dependency builds. Each process starts fresh.
+    pairs = []
+    with (output / 'ctfe.csv').open('w') as f:
+        print('pair,base_ns,candidate_ns', file=f)
+        for i in range(6):
+            times = [0, 0]
+            for j in [i % 2, 1-i % 2]:
+                cmd = commands[j] + [HERE / 'ctfe.rs', '--crate-type=lib',
+                                      '--emit=metadata', '-o', output / 'ctfe.rmeta']
+                start = time.perf_counter_ns()
+                sp.run(cmd, check=True)
+                times[j] = time.perf_counter_ns() - start
+            pairs.append(times)
+            print(i, *times, sep=',', file=f)
+    (output / 'ctfe.rmeta').unlink()
+    a, b = map(statistics.median, zip(*pairs))
+    speed = statistics.median(x/y for x,y in pairs)
+    print(f'ctfe-erfc-32.25 {a:.0f} {b:.0f} {speed:.3f}x')
 
 
 def stack(binary):
@@ -112,14 +136,17 @@ def main(base, head, *suites):
             selected = [s for s in suites if (s == 'ntt') == alloc]
             if not selected and 'storage' not in suites:
                 continue
+            commands = []
             for root in roots:
-                build(root, root, alloc)
+                commands.append(build(root, root, alloc))
                 binary = root/'probe'
                 sections = [l for l in run('size','-A',binary).splitlines()
                             if l.startswith(('.text ', '.rodata '))]
                 print(root.name, 'alloc' if alloc else 'core', run(binary,'sizes','0'),
                       'stack_KiB', stack(binary), sections)
             os.sched_setaffinity(0, {min(cpus)})
+            if 'scalar' in selected:
+                const_eval(commands, output)
             for suite in selected:
                 if suite != 'storage':
                     compare(roots, suite, output)

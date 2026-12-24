@@ -135,7 +135,9 @@ fn scalar(s: &mut u128) {
             (a * b).to_bits()
         });
     }
-    for arg in ["1.25", "8.25", "16.25", "65.25"] {
+    for arg in [
+        "1.25", "8.25", "10.25", "12.25", "16.25", "24.25", "32.25", "65.25",
+    ] {
         let xs = [arg.parse::<D>().unwrap()];
         measure(&format!("erfc-{arg}"), &xs, 10, |a| {
             a.try_erfc().unwrap().to_bits()
