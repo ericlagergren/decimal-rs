@@ -434,7 +434,7 @@ macro_rules! bounded {
         }
     };
 }
-crate::decompose::formats!(bounded);
+crate::traits::decompose::formats!(bounded);
 
 /// Record the flags of the final operation alone.
 macro_rules! ieee {

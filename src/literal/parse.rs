@@ -429,7 +429,7 @@ pub(crate) const fn parse(s: &str) -> Result<(Kind, Value), ParseError> {
 /// Extend the result of [`short`].
 #[inline]
 const fn number((neg, m, e): (bool, u128, i64)) -> Value {
-    Value::new(neg, crate::integer::extend(m), e)
+    Value::new(neg, crate::traits::integer::extend(m), e)
 }
 
 /// Scan every byte, keeping only enough leading digits for any destination.
@@ -613,7 +613,7 @@ macro_rules! fixed_parser {
         }
     };
 }
-crate::decompose::formats!(fixed_parser);
+crate::traits::decompose::formats!(fixed_parser);
 
 #[cfg(test)]
 mod tests;

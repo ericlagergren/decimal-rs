@@ -204,7 +204,7 @@ macro_rules! dispatch {
         }
     };
 }
-crate::decompose::formats!(dispatch);
+crate::traits::decompose::formats!(dispatch);
 
 #[cfg(feature = "alloc")]
 impl DecimalPolynomial for Decimal {

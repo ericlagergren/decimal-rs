@@ -144,7 +144,7 @@ macro_rules! bounded {
         }
     };
 }
-crate::decompose::formats!(bounded);
+crate::traits::decompose::formats!(bounded);
 
 impl InterchangeContext {
     /// Evaluate a line and record the final quotient flags.

@@ -43,7 +43,7 @@ pub(crate) fn ten(n: usize) -> BigUint {
         return v.into();
     }
 
-    if let Some(v) = crate::quad::ten(n) {
+    if let Some(v) = crate::decimal::quad::ten(n) {
         return v;
     }
 

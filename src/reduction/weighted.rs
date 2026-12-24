@@ -12,9 +12,11 @@ use crate::{
     Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext,
     Numeric, Rounding, Scaled96, Scaled128, Scaled256, Status,
     bounded::{Value, Wide, digits, div_small, product_256, scale_256},
-    decompose::formats,
-    integer::{divide, extend},
     limbs::{self, is_zero},
+    traits::{
+        decompose::formats,
+        integer::{divide, extend},
+    },
 };
 #[cfg(feature = "alloc")]
 use crate::{Context, Decimal};

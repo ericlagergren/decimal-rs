@@ -9,9 +9,9 @@ use super::{
 use crate::{
     Rounding, Status,
     bounded::{Value, compact::compact_digits},
-    integer::extend,
     limbs::{self, Limbs, Tables},
     midpoint::compare_half,
+    traits::integer::extend,
 };
 
 /// Split off 18 digits.
@@ -315,7 +315,7 @@ mod tests {
                 false,
             )
         } else {
-            crate::round::rounded_cut(Value::new(true, extend(m), exp), e - exp, r)
+            crate::traits::round::rounded_cut(Value::new(true, extend(m), exp), e - exp, r)
         };
         let digits = crate::bounded::digits(q);
         let fits =

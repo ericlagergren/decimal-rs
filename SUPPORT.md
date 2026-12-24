@@ -45,7 +45,7 @@ default dependency independently of other workspace packages.
 | `Decimal` (alloc) | Inline `u128` or `BigUint`, signed exponent | Operators, generic math, configurable `Context` | Partial, `total_cmp`, `total_cmp_abs` |
 
 All twenty-two implement `Clone`, `Debug`, `Default`, `PartialEq`, `PartialOrd`,
-`FromStr`, `Display`, [`DecimalOperand` and `DecimalMath`](src/number.rs).
+`FromStr`, `Display`, [`DecimalOperand` and `DecimalMath`](src/traits/number.rs).
 The twenty-one fixed-width numeric types are also `Copy`. All twenty-two implement
 `LowerExp` and `UpperExp`. All fixed-width numbers support exact
 `TryFrom` conversions to and from every primitive integer width.
@@ -90,7 +90,7 @@ For constant expressions, all bounded types expose `const_try_erf` and
 `const_try_erfc`. Use the ordinary `try_erf` and `try_erfc` methods at
 runtime. The inherent `try_gamma` works in both settings.
 
-The [format-specific traits](src/capabilities.rs) expose operations
+The [format-specific traits](src/traits/capabilities.rs) expose operations
 whose semantics depend on the representation.
 
 - `DecimalFloat` adds `next_up`, `next_down` and `next_toward`. For
@@ -135,7 +135,7 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
 
 ## Operators, rounding and formats
 
-- [Floating-point operators](src/operators.rs) on `Decimal` and the ten
+- [Floating-point operators](src/traits/operators.rs) on `Decimal` and the ten
   IEEE types cover `+`, `-`, `*`, `/`, `%`, unary negation, the five compound
   assignments, `Sum` and `Product`, including borrowed inputs. Binary operators,
   assignments, fused multiply-add and their explicit rounding variants take
@@ -330,7 +330,7 @@ methods return the arithmetic result and accumulate conditions until
 | Comparison and neighbors | `compare`, `compare_signal`, `min`, `max`, `min_mag`, `max_mag`, `next_plus`, `next_minus`, `next_toward` |
 | Exponents and digit operations | `logb`, `scaleb`, `shift`, `rotate`, `and`, `or`, `xor`, `invert` |
 | Series and continued fractions | `wallis`, `lentz`, `binary_split`, `binary_split_dynamic`, `Term`, `Factors` |
-| Simplified GDA | `parse_simplified`, `simplified`, [`Simplified` variants](src/simplified.rs) |
+| Simplified GDA | `parse_simplified`, `simplified`, [`Simplified` variants](src/decimal/simplified.rs) |
 
 Mixed-input math and arithmetic return `Decimal`. A context can allocate even
 when both inputs are fixed-width. Some operations specify their own rounding,

@@ -563,7 +563,7 @@ impl DotNetDecimal {
         if let Some(z) = Self::fitted(neg, fit::remainder((x, s), (y, t))) {
             return Ok(z);
         }
-        match crate::integer::truncating(self.fields().wide(), b.fields().wide()).1 {
+        match crate::traits::integer::truncating(self.fields().wide(), b.fields().wide()).1 {
             Ok(r) => Self::fit(r, None),
             Err(e) => Err(e),
         }

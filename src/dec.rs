@@ -120,7 +120,7 @@ macro_rules! checked {
         }
     };
 }
-crate::decompose::formats!(checked);
+crate::traits::decompose::formats!(checked);
 
 #[cfg(feature = "alloc")]
 impl crate::Decimal {
