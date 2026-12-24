@@ -61,5 +61,9 @@ fn main() -> Result<(), decimal::ConversionError> {
     measure("64/interval", || {
         decimal::Rational64::simplest_between(black_box(lo), black_box(hi))
     });
+    let pi = decimal::Rational64::new(355, 113)?;
+    measure("64/joint-caps", || {
+        black_box(pi).limit_bits(5, 3, decimal::RationalRounding::Nearest)
+    });
     Ok(())
 }

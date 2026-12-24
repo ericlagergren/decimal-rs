@@ -158,18 +158,44 @@ macro_rules! arithmetic {
             ///
             /// # Errors
             ///
-            /// Rejects zero caps and denominators outside the signed iterator range.
+            /// Rejects a zero cap.
             pub const fn limit_denominator(self, max: u64) -> Result<Self, ConversionError> {
-                let cf = match self.continued_fraction() {
-                    Ok(cf) => cf,
-                    Err(e) => return Err(e),
-                };
-                match cf.limit_denominator(max) {
-                    Ok((n, d)) => Self::fit(Parts {
-                        neg: n.is_sign_negative(),
-                        n: n.fields().m,
-                        d: d.fields().m,
-                    }),
+                self.limit_denominator_round(max, RationalRounding::Nearest)
+            }
+
+            /// Directed or nearest approximation with denominator at most max.
+            ///
+            /// # Errors
+            ///
+            /// Rejects zero caps.
+            pub const fn limit_denominator_round(
+                self,
+                max: u64,
+                mode: RationalRounding,
+            ) -> Result<Self, ConversionError> {
+                let p = self.parts();
+                match p.bounded(mask(256), extend(max as u128), mode) {
+                    Ok(x) => Self::fit(x),
+                    Err(e) => Err(e),
+                }
+            }
+
+            /// Limit the bit lengths of the absolute numerator and denominator.
+            ///
+            /// # Errors
+            ///
+            /// Rejects zero bit counts or an impossible direction.
+            pub const fn limit_bits(
+                self,
+                n: u32,
+                d: u32,
+                mode: RationalRounding,
+            ) -> Result<Self, ConversionError> {
+                if n == 0 || d == 0 {
+                    return Err(ConversionError::Invalid);
+                }
+                match self.parts().bounded(mask(n), mask(d), mode) {
+                    Ok(x) => Self::fit(x),
                     Err(e) => Err(e),
                 }
             }
@@ -394,5 +420,42 @@ impl Parts {
             n,
             d,
         })
+    }
+}
+
+/// Choice among admissible reduced fractions.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RationalRounding {
+    /// Least absolute error, then smaller denominator, then smaller numerator.
+    #[default]
+    Nearest,
+    /// Greatest admissible value at or below the input.
+    Floor,
+    /// Least admissible value at or above the input.
+    Ceiling,
+}
+
+/// Clamp a bit limit before shifting. Both components are at most 256 bits.
+const fn mask(bits: u32) -> Wide {
+    let k = if bits > 256 { 256 } else { bits };
+    Wide::ONE.wrapping_shl(k as usize).wrapping_sub(Wide::ONE)
+}
+
+impl Parts {
+    /// Apply positive component bounds with the original sign.
+    const fn bounded(
+        self,
+        n: Wide,
+        d: Wide,
+        mode: RationalRounding,
+    ) -> Result<Self, ConversionError> {
+        match approx::bounded(self.n, self.d, n, d, self.neg, mode) {
+            Ok((n, d)) => Ok(Self {
+                neg: self.neg,
+                n,
+                d,
+            }),
+            Err(e) => Err(e),
+        }
     }
 }

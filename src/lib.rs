@@ -161,7 +161,7 @@ pub use number::{
 pub use polynomial::DecimalPolynomial;
 #[cfg(feature = "alloc")]
 pub use rational::Rational;
-pub use rational::{Rational32, Rational64, Rational128, Rational256};
+pub use rational::{Rational32, Rational64, Rational128, Rational256, RationalRounding};
 pub use reduction::{
     DecimalInterpolate, DecimalMean, DecimalMoments, DecimalNorm, DecimalQuadrature,
     DecimalWeightedMean, ExactCovariance, ExactVariance, LinearTable, Population, Quadrature,
