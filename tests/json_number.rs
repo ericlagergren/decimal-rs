@@ -1,0 +1,109 @@
+//! JSON numbers keep every digit and never become a binary float.
+#![cfg(feature = "serde_json")]
+
+use decimal::{
+    Bid64, Decimal, Dpd128, Fixed64, Numeric, Scaled128,
+    json_number::{self, JsonNumber},
+};
+use serde::{Deserialize, Serialize};
+
+fn read<T>(json: &str) -> Option<String>
+where
+    T: for<'a> Deserialize<'a> + core::str::FromStr<Err: core::fmt::Display> + ToString,
+{
+    let from_str = serde_json::from_str::<JsonNumber<T>>(json).ok();
+    let from_reader = serde_json::from_reader::<_, JsonNumber<T>>(json.as_bytes()).ok();
+    let text = from_str.map(|x| x.0.to_string());
+    assert_eq!(text, from_reader.map(|x| x.0.to_string()));
+    text
+}
+
+#[test]
+fn exact_digits() {
+    // Every one of these changes when it passes through f64.
+    for s in [
+        "0.10000000000000000000000000000000000001",
+        "123456789012345678901234567890.00",
+        "-0.00",
+        "1E+400",
+        "1.50E-400",
+        "9007199254740993",
+    ] {
+        assert_eq!(read::<Decimal>(s).as_deref(), Some(s));
+        let x: Decimal = s.parse().unwrap();
+        assert_eq!(serde_json::to_string(&JsonNumber(x)).unwrap(), s);
+    }
+    assert_eq!(read::<Dpd128>("-1.10").as_deref(), Some("-1.10"));
+    assert_eq!(read::<Scaled128>(" 1.10 ").as_deref(), Some("1.10"));
+    assert_eq!(read::<Numeric<4, 2>>("12.3").as_deref(), Some("12.30"));
+}
+
+#[test]
+fn strings_and_rejections() {
+    type Cents = Fixed64<2>;
+    assert_eq!(read::<Cents>(r#""1.25""#).as_deref(), Some("1.25"));
+    assert_eq!(read::<Cents>(r#""\u0031.25""#).as_deref(), Some("1.25"));
+    assert_eq!(read::<Bid64>(r#""NaN""#).as_deref(), Some("NaN"));
+    for bad in [
+        "1.255", "1e30", "null", "true", "[1]", "{}", "NaN", "+1", ".5", "01", r#""x""#, "",
+    ] {
+        assert_eq!(read::<Cents>(bad), None, "{bad}");
+    }
+    // The same rounding as the string form.
+    assert_eq!(
+        read::<Bid64>("0.12345678901234565").as_deref(),
+        Some("0.1234567890123456")
+    );
+    for x in [
+        Bid64::NAN,
+        Bid64::SNAN,
+        Bid64::INFINITY,
+        Bid64::NEG_INFINITY,
+    ] {
+        assert!(serde_json::to_string(&JsonNumber(x)).is_err());
+    }
+}
+
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
+struct Row {
+    #[serde(with = "json_number")]
+    a: Fixed64<2>,
+    #[serde(with = "json_number::option", default)]
+    b: Option<Fixed64<2>>,
+    c: Vec<Option<JsonNumber<Fixed64<2>>>>,
+}
+
+#[test]
+fn fields() {
+    let json = r#"{"a":0.10,"b":2.00,"c":[-3.25,null]}"#;
+    let row: Row = serde_json::from_str(json).unwrap();
+    assert_eq!(row.b, Some(Fixed64::from_raw(200)));
+    assert_eq!(serde_json::to_string(&row).unwrap(), json);
+    let pretty = serde_json::to_string_pretty(&row).unwrap();
+    assert_eq!(serde_json::from_str::<Row>(&pretty).unwrap(), row);
+    for json in [r#"{"a":1,"c":[]}"#, r#"{"a":1,"b":null,"c":[]}"#] {
+        assert_eq!(serde_json::from_str::<Row>(json).unwrap().b, None);
+    }
+
+    // Binary formats keep the ordinary representation.
+    let bytes = postcard::to_allocvec(&row).unwrap();
+    assert_eq!(postcard::from_bytes::<Row>(&bytes).unwrap(), row);
+    let x = Fixed64::<2>::from_raw(125);
+    assert_eq!(
+        postcard::to_allocvec(&JsonNumber(x)).unwrap(),
+        postcard::to_allocvec(&x).unwrap()
+    );
+}
+
+/// Buffered fields would otherwise pass through a float.
+#[test]
+fn buffered_fields_fail() {
+    #[derive(Debug, Deserialize)]
+    #[expect(dead_code, reason = "only the error is of interest")]
+    struct Outer {
+        #[serde(flatten)]
+        row: Row,
+    }
+    let json = r#"{"a":0.10,"c":[]}"#;
+    assert!(serde_json::from_str::<Outer>(json).is_err());
+}
