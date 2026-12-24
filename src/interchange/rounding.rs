@@ -44,6 +44,8 @@ impl Format {
         requires contract::round_input(self, v),
         ensures contract::round_result(self, v, r, z),
     ))]
+    // The proof sits just above the default budget of ten.
+    #[cfg_attr(verus_keep_ghost, verifier::rlimit(20))]
     pub(super) const fn round(self, v: Value, r: Rounding) -> (Word, Status) {
         let neg = v.neg;
         let low = self.etiny();
