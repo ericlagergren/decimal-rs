@@ -17,8 +17,9 @@ mod ntt;
 mod recursive {
     include!("recursive.rs");
 }
-use super::words::{clear, len, less};
 use recursive::{extended, kar};
+
+use super::words::{clear, len, less};
 
 /// First width where five evaluations beat Karatsuba.
 const TOOM: usize = if cfg!(target_arch = "aarch64") {
