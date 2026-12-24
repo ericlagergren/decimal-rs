@@ -170,6 +170,26 @@ fn reductions() {
             (v.to_bits(), f)
         };
         assert_eq!(slice(&xs), stream(&xs));
+        let ys: Vec<_> = xs.iter().rev().copied().collect();
+        let repeat = if groups == 1 { 64 } else { 2 };
+        measure(
+            &format!("std-dev-{groups}"),
+            &[xs.as_slice()],
+            repeat,
+            |x| {
+                let (v, f) = D::std_dev_round(x, Population::Entire, HalfEven).unwrap();
+                (v.to_bits(), f)
+            },
+        );
+        measure(
+            &format!("covariance-{groups}"),
+            &[(xs.as_slice(), ys.as_slice())],
+            repeat,
+            |(x, y)| {
+                let (v, f) = D::covariance_round(x, y, Population::Entire, HalfEven).unwrap();
+                (v.to_bits(), f)
+            },
+        );
         measure(
             &format!("variance-{groups}"),
             &[xs.as_slice()],

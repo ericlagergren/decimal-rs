@@ -229,6 +229,16 @@ macro_rules! forward {
     };
 }
 
+/// Variance and standard deviation use the same observations on both axes.
+macro_rules! columns {
+    (covariance) => {
+        3
+    };
+    ($other:ident) => {
+        2
+    };
+}
+
 /// Select the final projection without rounding a variance on the way to a root.
 macro_rules! project {
     (std_dev,$moment:ident) => {
@@ -258,7 +268,7 @@ macro_rules! concrete {
         ///
         /// Rejects nonfinite, mismatched or insufficient observations and fixed-point overflow.
         pub const fn $round($first:&[Self],$($other:&[Self],)?p:Population,mode:Rounding)->Rounded<Self>{
-            match Self::centered($first,second!($first $(,$other)?),p) {
+            match Self::centered::<{columns!($name)}>($first,second!($first $(,$other)?),p) {
                 Ok(moment)=>Self::finish_reduction(project!($name,moment),mode),
                 Err(e)=>Err(e),
             }
@@ -306,15 +316,17 @@ macro_rules! bounded {
                 Some(Moment::new(&out,n,divisor,e))
             }
 
-            /// Return the finest exponent, including zeros.
-            const fn moment_low(mut xs:&[Self])->Result<i64,ConversionError>{
+            /// Retain the full quantum range during the existing validation pass.
+            const fn moment_span(mut xs:&[Self])->Result<(i64,i64),ConversionError>{
+                let mut high=i64::MIN;
                 let mut low=i64::MAX;
                 while let [x,rest @ ..]=xs {
                     let Some(v)=x.finite_value() else {return Err(ConversionError::NonFinite)};
                     if v.e<low {low=v.e;}
+                    if v.e>high {high=v.e;}
                     xs=rest;
                 }
-                Ok(low)
+                Ok((low,high))
             }
 
             /// Accumulate one block of a sum or dot product.
@@ -333,15 +345,42 @@ macro_rules! bounded {
                 block
             }
 
+            /// Keep the sparse columns in a separate frame. On exhaustion
+            /// the caller still has both original slices for exact replay.
+            #[inline(never)]
+            const fn sparse_moment<const K:usize>(
+                mut xs:&[Self],mut ys:&[Self],p:Population,
+            )->Option<Moment>{
+                let mut state=stream::State::<WIDTH,K>::EMPTY;
+                while let ([x,xt @ ..],[y,yt @ ..])=(xs,ys) {
+                    let Some(a)=x.finite_value() else{return None};
+                    let b=if K==2 {a} else {
+                        let Some(v)=y.finite_value() else{return None};
+                        v
+                    };
+                    if state.push(a,b).is_err(){return None;}
+                    (xs,ys)=(xt,yt);
+                }
+                match state.finish(p){Ok(z)=>Some(z),Err(_)=>None}
+            }
+
             /// Distribute the product over exact input windows. For nearby
             /// scales each sum and the dot product require one pass each.
-            const fn centered(xs:&[Self],ys:&[Self],p:Population)->Result<Moment,ConversionError>{
+            const fn centered<const K:usize>(xs:&[Self],ys:&[Self],p:Population)->Result<Moment,ConversionError>{
                 let n=xs.len() as u64;
                 let Some(divisor)=p.divisor(n) else {return Err(ConversionError::Invalid)};
                 if xs.len()!=ys.len() {return Err(ConversionError::Invalid);}
                 if let Some(z)=Self::translated(xs,ys,divisor){return Ok(z);}
-                let ex=match Self::moment_low(xs){Ok(v)=>v,Err(e)=>return Err(e)};
-                let ey=match Self::moment_low(ys){Ok(v)=>v,Err(e)=>return Err(e)};
+                let (ex,hx)=match Self::moment_span(xs){Ok(v)=>v,Err(e)=>return Err(e)};
+                let (ey,hy)=if K==2 {(ex,hx)}else{
+                    match Self::moment_span(ys){Ok(v)=>v,Err(e)=>return Err(e)}
+                };
+                // One full block of separation forces multiple passes for
+                // nonzero terms. Actual occupied digits determine capacity.
+                if (hx-ex>=18*WIDTH as i64 || hy-ey>=18*WIDTH as i64)
+                    && let Some(z)=Self::sparse_moment::<K>(xs,ys,p){
+                    return Ok(z);
+                }
                 let (lx,ly)=(ex.div_euclid(18),ey.div_euclid(18));
                 let mut out=Bins::new(18*(lx+ly));
                 loop {
