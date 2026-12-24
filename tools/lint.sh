@@ -32,6 +32,11 @@ for features in "" alloc std serde alloc,serde std,serde; do
   done
 done
 
+# Each integration also has to build without the others.
+for feature in postgres-types; do
+  lint -p decimal --all-targets --no-default-features --features "$feature"
+done
+
 client=(--manifest-path tools/noalloc/Cargo.toml --release)
 lint "${client[@]}" --target wasm32-unknown-unknown
 lint "${client[@]}" --target wasm32-unknown-unknown --features serde

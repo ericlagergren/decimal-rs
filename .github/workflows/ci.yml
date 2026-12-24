@@ -49,6 +49,12 @@ jobs:
             cargo test --locked --features "$features"
             cargo test --locked --features "${features:+$features,}num-traits"
           done
+      - name: Test each integration alone
+        if: matrix.tables == ''
+        run: |
+          for feature in postgres-types; do
+            cargo test --locked --features "$feature"
+          done
   # Keep the exhaustive feature and MSRV matrix on x86-64 Linux.
   runtime:
     name: Runtime (${{ matrix.target }})
