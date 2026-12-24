@@ -72,6 +72,64 @@ const fn exact(a: Wide, g: Wide) -> Wide {
     }
 }
 
+/// Extract a component known to fit the four-word inline range.
+const fn four(x: Wide) -> [u64; 4] {
+    debug_assert!(x.bit_len() <= 256);
+    let [a, b, c, d, ..] = x.into_limbs();
+    [a, b, c, d]
+}
+
+/// Both cofactors have at most four limbs. Use the fixed-width kernel
+/// so each product needs exactly sixteen single-word multiplies.
+#[inline]
+const fn component_product(a: Wide, b: Wide) -> Wide {
+    let ([a, b, c, d], [e, f, g, h]) = limbs::mul(four(a), four(b));
+    Wide::from_limbs([a, b, c, d, e, f, g, h])
+}
+
+/// Divide a four-word magnitude by a known odd factor using its inverse.
+const fn cofactor(x: Wide, d: u64, v: u64) -> Wide {
+    let ([a, b, c, d], carry) = limbs::quotient_odd(four(x), d, v);
+    debug_assert!(carry == 0);
+    Wide::from_limbs([a, b, c, d, 0, 0, 0, 0])
+}
+
+/// Cancel only the factors of g left in a 512-bit sum. After stripping
+/// common powers of two, d is odd and d*q = t + carry*2^512.
+/// Hence gcd(t,d) = gcd(carry,d). If carry is zero the quotient is
+/// already available. The denominator fits four limbs throughout.
+const fn finish_sum(t: Wide, rhs: Wide, g: Wide) -> (Wide, Wide) {
+    if g.bit_len() == 1 {
+        return (t, rhs);
+    }
+    if g.bit_len() > 64 {
+        let h = gcd(t, g);
+        return (exact(t, h), exact(rhs, h));
+    }
+    let word = short(g) as u64;
+    let shift = word.trailing_zeros();
+    let common = (word | short(t) as u64).trailing_zeros();
+    let d = word >> shift;
+    let t = t.wrapping_shr(common as usize);
+    let rhs = rhs.wrapping_shr(common as usize);
+    if d == 1 {
+        return (t, rhs);
+    }
+    let v = limbs::inverse_odd(d);
+    let (q, carry) = limbs::quotient_odd(t.into_limbs(), d, v);
+    if carry == 0 {
+        return (Wide::from_limbs(q), cofactor(rhs, d, v));
+    }
+    let h = cancel::word(carry, d);
+    if h == 1 {
+        return (t, rhs);
+    }
+    let inv = limbs::inverse_odd(h);
+    let (q, r) = limbs::quotient_odd(t.into_limbs(), h, inv);
+    debug_assert!(r == 0);
+    (Wide::from_limbs(q), cofactor(rhs, h, inv))
+}
+
 /// Two reduced factors and their positive gcd. At least one input is nonzero.
 const fn split(a: Wide, b: Wide) -> (Wide, Wide, Wide) {
     if a.bit_len() <= 128 && b.bit_len() <= 128 {
@@ -82,6 +140,22 @@ const fn split(a: Wide, b: Wide) -> (Wide, Wide, Wide) {
         return (Wide::ONE, Wide::ONE, a);
     }
     let g = gcd(a, b);
+    if g.bit_len() == 1 {
+        return (a, b, g);
+    }
+    // Parsing and rational remainders may reduce a full 512-bit pair.
+    if g.bit_len() <= 64 && a.bit_len() <= 256 && b.bit_len() <= 256 {
+        let word = short(g) as u64;
+        let shift = word.trailing_zeros();
+        let d = word >> shift;
+        let a = a.wrapping_shr(shift as usize);
+        let b = b.wrapping_shr(shift as usize);
+        if d == 1 {
+            return (a, b, g);
+        }
+        let inv = limbs::inverse_odd(d);
+        return (cofactor(a, d, inv), cofactor(b, d, inv), g);
+    }
     (exact(a, g), exact(b, g), g)
 }
 
@@ -113,8 +187,8 @@ impl Parts {
     /// the denominator gcd is one and no further reduction is possible.
     const fn carrying_sum(self, rhs: Self, sub: bool) -> (Self, bool) {
         let (b, d, g) = split(self.d, rhs.d);
-        let x = product_256(self.n, d);
-        let y = product_256(rhs.n, b);
+        let x = component_product(self.n, d);
+        let y = component_product(rhs.n, b);
         let (neg, t, carry) = if self.neg == (rhs.neg ^ sub) {
             let t = x.wrapping_add(y);
             (self.neg, t, greater(x, t))
@@ -125,12 +199,12 @@ impl Parts {
         };
         debug_assert!(!carry || g.bit_len() == 1);
         // Only factors of the original denominator gcd can survive.
-        let h = if g.bit_len() == 1 { g } else { gcd(t, g) };
+        let (n, factor) = finish_sum(t, rhs.d, g);
         (
             Self {
                 neg,
-                n: exact(t, h),
-                d: product_256(b, exact(rhs.d, h)),
+                n,
+                d: component_product(b, factor),
             },
             carry,
         )
@@ -142,16 +216,16 @@ impl Parts {
         if self.d.wrapping_sub(d).bit_len() == 0 {
             return Self {
                 neg: self.neg ^ rhs.neg,
-                n: product_256(self.n, n),
-                d: product_256(d, d),
+                n: component_product(self.n, n),
+                d: component_product(d, d),
             };
         }
         let (a, d, _) = split(self.n, d);
         let (c, b, _) = split(n, self.d);
         Self {
             neg: self.neg ^ rhs.neg,
-            n: product_256(a, c),
-            d: product_256(b, d),
+            n: component_product(a, c),
+            d: component_product(b, d),
         }
     }
 
@@ -164,8 +238,8 @@ impl Parts {
                 Ordering::Greater
             };
         }
-        let a = product_256(self.n, other.d);
-        let b = product_256(other.n, self.d);
+        let a = component_product(self.n, other.d);
+        let b = component_product(other.n, self.d);
         let cmp = if greater(a, b) {
             Ordering::Greater
         } else if greater(b, a) {

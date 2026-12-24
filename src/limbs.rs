@@ -78,10 +78,23 @@ const FIVES: [(u64, u64); 5] = {
     table
 };
 
+/// An odd square is one modulo eight. Five Newton steps double
+/// those three correct bits to at least 64.
+pub(crate) const fn inverse_odd(d: u64) -> u64 {
+    debug_assert!(d & 1 == 1);
+    let mut v = d;
+    let mut i = 0;
+    while i < 5 {
+        v = v.wrapping_mul(2u64.wrapping_sub(d.wrapping_mul(v)));
+        i += 1;
+    }
+    v
+}
+
 /// Solve d*q = a modulo the full width, from low words to high.
 /// The final carry is zero precisely when this is an integer quotient.
 #[cfg_attr(not(debug_assertions), inline(always))]
-const fn exact_odd<const N: usize>(a: [u64; N], d: u64, v: u64) -> Option<[u64; N]> {
+pub(crate) const fn quotient_odd<const N: usize>(a: [u64; N], d: u64, v: u64) -> ([u64; N], u64) {
     let (mut q, mut carry, mut i) = ([0; N], 0u64, 0);
     while i < N {
         let x = a[i].wrapping_sub(carry).wrapping_mul(v);
@@ -89,7 +102,7 @@ const fn exact_odd<const N: usize>(a: [u64; N], d: u64, v: u64) -> Option<[u64; 
         carry = ((x as u128 * d as u128 + carry as u128) >> 64) as u64;
         i += 1;
     }
-    if carry == 0 { Some(q) } else { None }
+    (q, carry)
 }
 
 /// Remove up to most trailing zeros, preserving a preferred exponent.
@@ -114,7 +127,7 @@ pub(crate) const fn strip_by_inverse<const N: usize>(
         let step = 1u32 << i;
         let (d, v) = FIVES[i];
         while (step as i64) <= most - zeros && q[0].trailing_zeros() >= step {
-            let Some(z) = exact_odd(unshift(q, step), d, v) else {
+            let (z, 0) = quotient_odd(unshift(q, step), d, v) else {
                 break;
             };
             zeros += step as i64;
