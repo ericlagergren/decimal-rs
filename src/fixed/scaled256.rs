@@ -134,6 +134,9 @@ impl Scaled256 {
     /// Reuse the checked signed four-limb operations at a common scale.
     #[inline]
     const fn direct_sum(self, b: Self, subtract: bool) -> Option<Self> {
+        if self.scale != b.scale {
+            return None;
+        }
         let (x, y) = (self.fixed(), b.fixed());
         let n = if subtract {
             x.checked_sub(y)
