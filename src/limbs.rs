@@ -14,6 +14,11 @@
 
 use core::cmp::Ordering;
 
+mod steps;
+
+use steps::two_by_one;
+pub(crate) use steps::{add, digit, inverse, inverse_pair, scale, sub, three_by_two, word};
+
 use crate::Rounding;
 
 /// Powers of ten in one word.
@@ -165,46 +170,6 @@ pub(crate) const fn is_word<const N: usize>(a: &[u64; N]) -> bool {
     any == 0
 }
 
-/// Widen one word.
-#[cfg_attr(not(debug_assertions), inline(always))]
-pub(crate) const fn word<const N: usize>(x: u64) -> [u64; N] {
-    let mut z = [0; N];
-    z[0] = x;
-    z
-}
-
-/// Sum and carry.
-#[cfg_attr(not(debug_assertions), inline(always))]
-pub(crate) const fn add<const N: usize>(a: [u64; N], b: [u64; N], carry: bool) -> ([u64; N], bool) {
-    let (mut z, mut c, mut i) = ([0; N], carry, 0);
-    while i < N {
-        let (s, x) = a[i].overflowing_add(b[i]);
-        let (s, y) = s.overflowing_add(c as u64);
-        z[i] = s;
-        c = x | y;
-        i += 1;
-    }
-    (z, c)
-}
-
-/// Difference and borrow. The borrow alone is the comparison a < b.
-#[cfg_attr(not(debug_assertions), inline(always))]
-pub(crate) const fn sub<const N: usize>(
-    a: [u64; N],
-    b: [u64; N],
-    borrow: bool,
-) -> ([u64; N], bool) {
-    let (mut z, mut c, mut i) = ([0; N], borrow, 0);
-    while i < N {
-        let (s, x) = a[i].overflowing_sub(b[i]);
-        let (s, y) = s.overflowing_sub(c as u64);
-        z[i] = s;
-        c = x | y;
-        i += 1;
-    }
-    (z, c)
-}
-
 /// Complement every limb if the flag is set.
 #[cfg_attr(not(debug_assertions), inline(always))]
 const fn flip<const N: usize>(a: [u64; N], flag: bool) -> [u64; N] {
@@ -298,19 +263,6 @@ pub(crate) const fn increments<const N: usize>(
         Ordering::Greater
     };
     r.increment(neg, last_digit(q), half)
-}
-
-/// Compute a × d + c, and the limb carried out.
-#[cfg_attr(not(debug_assertions), inline(always))]
-pub(crate) const fn scale<const N: usize>(a: [u64; N], d: u64, c: u64) -> ([u64; N], u64) {
-    let (mut z, mut c, mut i) = ([0; N], c, 0);
-    while i < N {
-        let t = a[i] as u128 * d as u128 + c as u128;
-        z[i] = t as u64;
-        c = (t >> 64) as u64;
-        i += 1;
-    }
-    (z, c)
 }
 
 /// Exact product.
@@ -730,156 +682,6 @@ pub(crate) const fn shift_left<const N: usize>(a: [u64; N], shift: u32) -> [u64;
         z[i] = a[i - skip];
     }
     shift_left_bits(z, 0, shift % 64)
-}
-
-/// First approximations of [`inverse`], indexed by the top nine bits.
-const SEED: [u16; 256] = {
-    let mut t = [0; 256];
-    let mut i = 0;
-    while i < 256 {
-        t[i] = (0x7fd00 / (256 + i as u32)) as u16;
-        i += 1;
-    }
-    t
-};
-
-/// Compute floor((2^128 - 1) / d) - 2^64 for a divisor with its top bit
-/// set. See Möller and Granlund, Improved division by invariant integers,
-/// algorithm 2.
-#[cfg_attr(not(debug_assertions), inline(always))]
-pub(crate) const fn inverse(d: u64) -> u64 {
-    let odd = d & 1;
-    let v0 = SEED[(d >> 55) as usize - 256] as u64;
-    let d40 = (d >> 24) + 1;
-    let d63 = (d >> 1) + odd;
-    let v1 = (v0 << 11) - ((v0 * v0 * d40) >> 40) - 1;
-    let v2 = (v1 << 13) + ((v1 * ((1 << 60) - v1 * d40)) >> 47);
-    let e = ((v2 >> 1) & 0u64.wrapping_sub(odd)).wrapping_sub(v2.wrapping_mul(d63));
-    let v3 = (v2 << 31).wrapping_add(((v2 as u128 * e as u128) >> 65) as u64);
-    let t = v3 as u128 * d as u128 + d as u128;
-    v3.wrapping_sub(((t >> 64) as u64).wrapping_add(d))
-}
-
-/// The inverse for dividing three words by two, floor((2^192 - 1) / d) -
-/// 2^64. See algorithm 6 in the same article.
-#[cfg_attr(not(debug_assertions), inline(always))]
-pub(crate) const fn inverse_pair(d: u128) -> u64 {
-    let (d1, d0) = ((d >> 64) as u64, d as u64);
-    let mut v = inverse(d1);
-    let (mut p, carry) = d1.wrapping_mul(v).overflowing_add(d0);
-    // Both corrections are common, so avoid branches.
-    let again = carry & (p >= d1);
-    v = v.wrapping_sub(carry as u64 + again as u64);
-    p = p.wrapping_sub(d1 & 0u64.wrapping_sub(carry as u64));
-    p = p.wrapping_sub(d1 & 0u64.wrapping_sub(again as u64));
-    let t = v as u128 * d0 as u128;
-    let (p, carry) = p.overflowing_add((t >> 64) as u64);
-    if carry {
-        v = v.wrapping_sub(1);
-        if (p as u128) << 64 | t as u64 as u128 >= d {
-            v = v.wrapping_sub(1);
-        }
-    }
-    v
-}
-
-/// Quotient and remainder of (u, low) / d, for u < d and the inverse of d.
-/// Algorithm 4.
-#[cfg_attr(not(debug_assertions), inline(always))]
-const fn two_by_one(u: u64, low: u64, d: u64, v: u64) -> (u64, u64) {
-    let t = v as u128 * u as u128;
-    let t = t.wrapping_add((u as u128) << 64 | low as u128);
-    let mut q = ((t >> 64) as u64).wrapping_add(1);
-    let mut rem = low.wrapping_sub(q.wrapping_mul(d));
-    // Taken about half the time, so avoid a branch.
-    let high = 0u64.wrapping_sub((rem > t as u64) as u64);
-    q = q.wrapping_add(high);
-    rem = rem.wrapping_add(high & d);
-    if rem >= d {
-        rare();
-        q = q.wrapping_add(1);
-        rem -= d;
-    }
-    (q, rem)
-}
-
-/// Mark a branch as unlikely.
-#[cold]
-#[inline(always)]
-const fn rare() {}
-
-/// Quotient and remainder of (u, low) / d, for u < d and the inverse of d.
-/// Algorithm 5.
-#[cfg_attr(not(debug_assertions), inline(always))]
-pub(crate) const fn three_by_two(u: u128, low: u64, d: u128, v: u64) -> (u64, u128) {
-    let (d1, d0) = ((d >> 64) as u64, d as u64);
-    let t = (v as u128 * (u >> 64)).wrapping_add(u);
-    let mut q = (t >> 64) as u64;
-    let r1 = (u as u64).wrapping_sub(q.wrapping_mul(d1));
-    let mut rem = ((r1 as u128) << 64 | low as u128)
-        .wrapping_sub(d0 as u128 * q as u128)
-        .wrapping_sub(d);
-    q = q.wrapping_add(1);
-    let high = 0u64.wrapping_sub(((rem >> 64) as u64 >= t as u64) as u64);
-    q = q.wrapping_add(high);
-    rem = rem.wrapping_add(((high & d1) as u128) << 64 | (high & d0) as u128);
-    if rem >= d {
-        q = q.wrapping_add(1);
-        rem -= d;
-    }
-    (q, rem)
-}
-
-/// Bring down one limb and divide by a divisor of the given length, whose
-/// top bit is set. The remainder must be below the divisor. Limbs above the
-/// length are zero in both.
-#[cfg_attr(not(debug_assertions), inline(always))]
-pub(crate) const fn digit<const N: usize>(
-    rem: [u64; N],
-    next: u64,
-    d: &[u64; N],
-    v: u64,
-    len: usize,
-) -> (u64, [u64; N]) {
-    if len == 1 {
-        let (q, r) = two_by_one(rem[0], next, d[0], v);
-        return (q, word(r));
-    }
-    let top = (d[len - 1] as u128) << 64 | d[len - 2] as u128;
-    let u = (rem[len - 1] as u128) << 64 | rem[len - 2] as u128;
-    let third = if len > 2 { rem[len - 3] } else { next };
-    // Equal leading limbs select the largest digit.
-    let (mut q, r, over) = if u < top {
-        let (q, r) = three_by_two(u, third, top, v);
-        (q, r, false)
-    } else {
-        // Here (u, third) - q × top = third + top.
-        let (r, over) = top.overflowing_add(third as u128);
-        (u64::MAX, r, over)
-    };
-    // Subtract the digit times the lower limbs.
-    let (mut z, mut borrow, mut i) = ([0; N], 0u64, 0);
-    while i + 2 < len {
-        let limb = if i == 0 { next } else { rem[i - 1] };
-        let t = q as u128 * d[i] as u128 + borrow as u128;
-        let (x, b) = limb.overflowing_sub(t as u64);
-        z[i] = x;
-        borrow = (t >> 64) as u64 + b as u64;
-        i += 1;
-    }
-    let (r, low) = r.overflowing_sub(borrow as u128);
-    z[len - 2] = r as u64;
-    z[len - 1] = (r >> 64) as u64;
-    if low && !over {
-        // The leading two limbs overestimate the digit by one.
-        q -= 1;
-        z = add(z, *d, false).0;
-        if len < N {
-            // The carry cancels the borrow.
-            z[len] = 0;
-        }
-    }
-    (q, z)
 }
 
 /// A quotient with its remainder and divisor, both shifted left by the same
