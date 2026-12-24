@@ -106,3 +106,49 @@ fn buffered_fields_fail() {
     let json = r#"{"a":0.10,"c":[]}"#;
     assert!(serde_json::from_str::<Outer>(json).is_err());
 }
+
+/// Strings and integers survive the buffer of an untagged enum.
+#[test]
+fn untagged_enums() {
+    #[derive(Debug, Deserialize)]
+    #[serde(untagged)]
+    enum Strict {
+        Price {
+            #[serde(with = "json_number")]
+            price: Decimal,
+        },
+    }
+    #[derive(Debug, Deserialize)]
+    #[serde(untagged)]
+    enum Shortest {
+        Price {
+            #[serde(with = "json_number::shortest")]
+            price: Decimal,
+        },
+    }
+    let strict = |s: &str| {
+        let json = format!(r#"{{"price":{s}}}"#);
+        let row = serde_json::from_str(&json).ok();
+        row.map(|Strict::Price { price }| price.to_string())
+    };
+    let shortest = |s: &str| {
+        let json = format!(r#"{{"price":{s}}}"#);
+        let row = serde_json::from_str(&json).ok();
+        row.map(|Shortest::Price { price }| price.to_string())
+    };
+    for f in [&strict as &dyn Fn(&str) -> Option<String>, &shortest] {
+        assert_eq!(
+            f(r#""0.10000000000000000001""#).as_deref(),
+            Some("0.10000000000000000001")
+        );
+        assert_eq!(
+            f("18446744073709551615").as_deref(),
+            Some("18446744073709551615")
+        );
+        assert_eq!(f("-50000").as_deref(), Some("-50000"));
+        assert_eq!(f("true"), None);
+        assert_eq!(f("{}"), None);
+    }
+    assert_eq!(strict("0.05"), None);
+    assert_eq!(shortest("0.05").as_deref(), Some("0.05"));
+}
