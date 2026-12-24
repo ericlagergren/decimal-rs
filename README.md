@@ -8,6 +8,28 @@ release. Pull requests run a subset, and `main` runs every feature
 combination. The default build uses only `core`.
 The crate forbids unsafe code.
 
+## Which type should I use?
+
+Most programs need only one or two of the types below.
+
+| You have | Use | Why |
+| --- | --- | --- |
+| Prices, balances, invoices or tax | `Fixed64<2>`, or `Fixed128<S>` for more digits | Every result has a known number of places, and rounding is always explicit |
+| A SQL `NUMERIC(P, S)` column | `Numeric<P, S>` | Enforces the precision and scale of the column |
+| Token amounts with 18 places | `Fixed256<18>` | Holds a signed 256-bit integer |
+| Rates, measurements or mixed magnitudes | `d128` | 34 digits and a floating exponent, with ordinary operators |
+| Any number of digits, or an unknown input | `Decimal` with `Context` | Precision is chosen at runtime. Needs `alloc` |
+| `System.Decimal` from .NET | `DotNetDecimal` | Same bits and scale limits |
+| Many small values with different scales | `Compact64` | Eight bytes with the scale included |
+
+If you are still unsure, use `Fixed64<2>` for money and `d128` for everything
+else. `try_from_exact` converts between any two types or returns an error,
+so one part of a program can use a different type from the rest.
+
+Decimal types represent decimal fractions exactly, but not 1/3 or √2. For
+geometry, simulation and machine learning, binary floats are the better
+choice. They are much faster and no less accurate there.
+
 ## Choose a representation
 
 - For a known unit such as cents, use `Fixed64<2>`. Use `Numeric<19, 2>`
@@ -78,6 +100,10 @@ additional lookup tables totaling 8 KiB. It works without `alloc` or `std`.
 Compare `cargo bench --bench interchange` with the same command plus
 `--features large-dpd-tables` on the target machine.
 
+The `sqlx`, `diesel` and `postgres-types` features map NUMERIC columns. Use
+`serde_json` for APIs that send [JSON numbers](SUPPORT.md#json-numbers) instead
+of strings. The [integration table](SUPPORT.md#integrations) lists the others.
+
 See the [operation matrix](SUPPORT.md) for the methods, traits, formats
 and rounding behavior of each type.
 
@@ -131,6 +157,22 @@ assert_eq!(Bid64::from_bits(x.to_bits()), x);
 let y: DotNetDecimal = "-12.340".parse()?;
 assert_eq!(y.to_bits(), [12340, 0, 0, 0x8003_0000]);
 # Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Write constants with [`dec!`](SUPPORT.md#decimal-literals). A literal that does
+not fit exactly is a compile error.
+
+```rust
+use decimal::{Fixed64, Grouping, dec};
+
+type Cents = Fixed64<2>;
+const FEE: Cents = dec!(1_250.00 as Cents);
+
+let mut shares = [Cents::ZERO; 3];
+FEE.allocate_into(&[50u32, 30, 20], &mut shares)?;
+assert_eq!(shares, [dec!(625 as Cents), dec!(375 as Cents), dec!(250 as Cents)]);
+assert_eq!(Grouping::COMMA.display(&FEE).to_string(), "1,250.00");
+# Ok::<(), decimal::ConversionError>(())
 ```
 
 ## Runnable examples
