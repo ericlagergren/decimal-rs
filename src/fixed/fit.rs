@@ -103,17 +103,13 @@ where
     if k == 0 {
         return Some((m.0, scale));
     }
-    if F::SIGNED && neg && least > 0 {
-        // One digit less can leave 2^BITS, the most negative integer. The
-        // high part is then at most 10^(k - 1) (1 + 2^-BITS).
-        let power = Limbs::TEN[least as usize - 1].0;
-        let slack = shift_right(power, [0; N], F::BITS);
-        if !sub(slack, sub(high, power, false).0, false).1 {
-            return None;
-        }
-    }
     let d = &Limbs::DIVISORS[k as usize];
     let (q, rem) = divide_power(m, d);
+    // One digit less can leave 2^BITS, the most negative integer. Signs are
+    // unpredictable, so give up at either one.
+    if F::SIGNED && is_zero(&sub(q, const { tenth::<N>(F::BITS) }, false).0) && least > 0 {
+        return None;
+    }
     let q = match round::<F, N>(neg, q, rem, &d.scaled, mode) {
         Some(q) => q,
         None => return None,
@@ -156,6 +152,18 @@ const fn round<F: Format<N>, const N: usize>(
         return Some(q);
     }
     let Some(mode) = mode else { return None };
+    // Rounding to nearest compares the distance to the next integer with the
+    // remainder. A borrow also rounds up the tie.
+    let tie = match mode {
+        Rounding::HalfEven => Some(q[0] & 1 == 1),
+        Rounding::HalfUp => Some(true),
+        Rounding::HalfDown => Some(false),
+        _ => None,
+    };
+    if let Some(tie) = tie {
+        let rest = sub(*divisor, rem, false).0;
+        return raised::<F, N>(q, sub(rest, rem, tie).1);
+    }
     let (twice, carry) = limbs::double(rem, false);
     let (gap, below) = sub(twice, *divisor, false);
     let (below, tie) = (below & !carry, is_zero(&gap) & !carry);
@@ -172,9 +180,15 @@ const fn increment<F: Format<N>, const N: usize>(
     tie: bool,
     mode: Rounding,
 ) -> Option<[u64; N]> {
-    let (q, carry) = add(q, [0; N], increments(neg, &q, below, tie, mode));
-    // Only a carry past the largest coefficient sets a higher bit.
-    if carry || !is_zero(&shift_right(q, [0; N], F::BITS)) {
+    raised::<F, N>(q, increments(neg, &q, below, tie, mode))
+}
+
+/// Add one unless the result needs more bits.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn raised<F: Format<N>, const N: usize>(q: [u64; N], up: bool) -> Option<[u64; N]> {
+    // The bit above the coefficient keeps the carry.
+    let q = add(q, [0; N], up).0;
+    if !is_zero(&shift_right(q, [0; N], F::BITS)) {
         return None;
     }
     Some(q)
