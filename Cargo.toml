@@ -299,3 +299,15 @@ rustdoc-args = ["--cfg", "docsrs"]
 [[bench]]
 name = "elementary"
 harness = false
+
+[[bench]]
+name = "batch"
+harness = false
+
+[[bench]]
+name = "batch_parse"
+harness = false
+
+[[bench]]
+name = "batch_format"
+harness = false

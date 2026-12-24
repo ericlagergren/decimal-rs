@@ -733,3 +733,35 @@ These methods round the computed approximation directly to the destination.
 A directed result is **not a certified bound** on the mathematical value.
 Near a rounding boundary, series or argument-reduction error can matter.
 The IEEE interval-checked functions listed above retain their own checks.
+
+## Batch arithmetic
+
+All 21 bounded types write into caller-owned slices. Fixed point provides
+`batch_add`, `batch_sub`, `batch_mul`, `batch_div` and `batch_mul_add`.
+Pass the rounding mode last for products, quotients and fused operations.
+`Fixed*` and `Numeric` also accept different input and output scales with
+`batch_mul_to`, `batch_div_to` and `batch_rescale`. IEEE methods use a
+`_round` suffix and store `(value, Status)` per row. They preserve NaNs,
+signed zeros and flags just as their scalar counterparts do.
+
+Lengths are checked before writing. On a scalar error, `batch::BatchError::Row`
+identifies the first failure. Output at and after this index is unchanged.
+See [the module example](src/batch.rs) and `cargo bench --bench batch`.
+
+## Batch parsing
+
+Pass borrowed fields and a mutable output slice to `T::batch_parse_exact`,
+`T::batch_parse_quantum` or `T::batch_parse_round`. The first two preserve
+the value or both value and quantum respectively. For rounded input, pass
+a rounding mode last. IEEE destinations use a slice of `(T, Status)` pairs
+and map malformed input to `ConversionError::Invalid`. All methods are
+`const fn` and use the same length and prefix rules as batch arithmetic.
+
+## Packed text output
+
+`batch::format(&values, &mut bytes, &mut offsets)` packs the existing
+`Display` representation without delimiters. Reserve one more offset than
+the number of rows. A successful call returns the byte count. On a short
+buffer `batch::FormatError::Capacity` gives the first uncommitted row and
+the number of usable bytes. The unused part of each buffer stays unchanged.
+Formatting uses runtime `core::fmt` and a fixed 128-byte staging buffer.
