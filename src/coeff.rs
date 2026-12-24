@@ -452,16 +452,56 @@ impl Coeff {
 
     /// Integer square root and whether it is exact.
     pub fn sqrt(&self) -> (Self, bool) {
-        match self {
+        let (s, r) = self.sqrt_rem();
+        (s, r == Small(0))
+    }
+
+    /// Root and remainder entirely in decimal words. For T=B^k, split
+    /// n=(s²+r)T²+mT+l. Choosing k=floor((len−1)/4) guarantees s>=T.
+    /// If rT+m=2sq+t then q<=T and n=(sT+q)²+tT+l−q².
+    /// A negative residual needs exactly one decrement since q²<=T².
+    fn sqrt_rem(&self) -> (Self, Self) {
+        let words = match self {
             Small(n) => {
-                let q = n.isqrt();
-                (Small(q), q * q == *n)
+                let s = n.isqrt();
+                return (Small(s), Small(n - s * s));
             }
-            Large(_) => {
-                let (q, exact) = root(&self.big());
-                (q.into(), exact)
+            Large(w) => w,
+        };
+        let k = (words.len() - 1) / 4;
+        if k == 0 {
+            // At most 76 digits. Descend from a power of ten until the
+            // integer Newton step would stop decreasing.
+            let mut s = Small(10u128.pow(self.digits().div_ceil(2) as u32));
+            loop {
+                let d = self.div_rem(&s).0;
+                if d >= s {
+                    return (s.clone(), self.sub(&s.mul(&s)));
+                }
+                s = s.add(&d).div_rem(&Small(2)).0;
             }
         }
+        let (lo, rest) = words.split_at(k);
+        let (mid, hi) = rest.split_at(k);
+        let (s, r) = Self::pack(hi.to_vec()).sqrt_rem();
+        let (q, t) = r.append(mid).div_rem(&s.add(&s));
+        let root = s.scale(19 * k).add(&q);
+        let pos = t.append(lo);
+        let neg = q.mul(&q);
+        if pos < neg {
+            let adjusted = root.sub(&Small(1));
+            let delta = root.add(&adjusted);
+            (adjusted, delta.sub(&neg.sub(&pos)))
+        } else {
+            (root, pos.sub(&neg))
+        }
+    }
+
+    /// Concatenate an exact-width low part, including its high zero words.
+    fn append(&self, lo: &[u64]) -> Self {
+        let mut w = lo.to_vec();
+        w.extend_from_slice(self.words(&mut [0; 3]));
+        Self::pack(w)
     }
 
     /// Keep about the requested number of leading digits, at least that

@@ -37,39 +37,21 @@ fn fingerprint(x: &Decimal) -> u64 {
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     let mut seed = args[2].parse().unwrap();
-    for n in [32usize, 128, 512, 2048, 8192] {
-        let a: Decimal = text(n, &mut seed).parse().unwrap();
-        let b: Decimal = text(n, &mut seed).parse().unwrap();
-        for p in [34, 128] {
-            let mut c = Context::new(p).unwrap();
-            let (v, t) = timed((12000 / n).clamp(3, 64), || {
-                c.div(black_box(&a), black_box(&b))
-            });
-            println!(
-                "rounded,{n},{p},{t:.3},{:x}-{:?}",
-                fingerprint(&v),
-                c.status()
-            );
-        }
-        for k in [16, 32, 64] {
-            let x: Decimal = text(n + k, &mut seed).parse().unwrap();
-            let mut c = Context::new(20 * (n + k)).unwrap();
-            let reps = (2000 / n).clamp(2, 16);
-            let (v, t) = timed(reps, || c.div_int(black_box(&x), black_box(&b)));
-            println!(
-                "integer,{},{n},{t:.3},{:x}-{:?}",
-                n + k,
-                fingerprint(&v),
-                c.status()
-            );
-            let ((q, r), t) = timed(reps, || c.div_rem(black_box(&x), black_box(&b)));
-            println!(
-                "div_rem,{},{n},{t:.3},{:x}-{:x}-{:?}",
-                n + k,
-                fingerprint(&q),
-                fingerprint(&r),
-                c.status()
-            );
-        }
+    for n in [2usize, 3, 4, 5, 8, 16, 32, 128, 512, 2048, 4096] {
+        let x: Decimal = text(n, &mut seed).parse().unwrap();
+        let mut c = Context::new(40 * n).unwrap();
+        let square = c.mul(&x, &x);
+        let mut c = Context::new(19 * n).unwrap();
+        let (v, t) = timed((10000 / n / n).clamp(1, 128), || c.sqrt(black_box(&square)));
+        assert_eq!(v, x);
+        println!(
+            "square,{},{n},{t:.3},{:x}-{:?}",
+            n * 2,
+            fingerprint(&v),
+            c.status()
+        );
+        let mut c = Context::new((19 * n).div_ceil(2)).unwrap();
+        let (v, t) = timed((10000 / n / n).clamp(1, 128), || c.sqrt(black_box(&x)));
+        println!("sqrt,{n},0,{t:.3},{:x}-{:?}", fingerprint(&v), c.status());
     }
 }

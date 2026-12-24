@@ -55,3 +55,19 @@ prove("strict floor enclosure and sticky bit",pre,
 m,k=z.Ints("m k")
 prove("skinny block guard and workspace",[16<=k,4*k<=m],
       z.And(k+1<m,m-k-1>=2*k,k<=(m+1)/2))
+
+s,t,m,l,q,r,T = z.Reals("s t mid lo q rem T")
+root = s*T+q
+res = t*T+l-q*q
+pre = [T>=2,s>=T,0<=q,q<=T,0<=t,t<=2*s-1,0<=l,l<=T-1]
+prove("sqrt digit bound",[T>=2,s>=T,0<=r,r<=2*s,0<=m,m<T,
+      2*s*q<=r*T+m],q<T+1)
+prove("sqrt recomposition",[r*T+m==2*s*q+t],
+      (s*s+r)*T*T+m*T+l==root*root+res)
+prove("sqrt upper bound",pre,res<2*root+1)
+prove("sqrt single correction",pre+[res<0],
+      z.And(res+2*root-1>=0,res+2*root-1<2*(root-1)+1))
+n,x,a=z.Reals("n x a")
+prove("Newton step stays above floor root",[a>=0,x>0,n>=a*a],
+      x*x+n>=2*a*x)
+prove("Newton stop certifies root",[a>=0,x>0,n<(a+1)**2,a<=x,n>=x*x],x<a+1)
