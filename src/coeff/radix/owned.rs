@@ -13,9 +13,18 @@ fn scale(a: &mut Vec<u64>, places: usize) {
     let count = places / 19;
     if count != 0 {
         let n = a.len();
-        a.resize(n + count, 0);
-        a.copy_within(..n, count);
-        a[..count].fill(0);
+        if n + count > a.capacity() {
+            // Growing and then shifting would copy every word twice.
+            let extra = usize::from(!places.is_multiple_of(19));
+            let mut out = Vec::with_capacity(n + count + extra);
+            out.resize(count, 0);
+            out.extend_from_slice(a);
+            *a = out;
+        } else {
+            a.resize(n + count, 0);
+            a.copy_within(..n, count);
+            a[..count].fill(0);
+        }
     }
     let factor = TEN[places % 19];
     if factor != 1 {
@@ -27,7 +36,12 @@ fn scale(a: &mut Vec<u64>, places: usize) {
 fn multiply_word(a: &mut Vec<u64>, factor: u64) {
     let mut carry = 0;
     for x in &mut *a {
-        (carry, *x) = split(*x as u128 * factor as u128 + carry as u128);
+        // Split independent products first. Only the cheaper decimal
+        // addition depends on the preceding word.
+        let (high, low) = split(*x as u128 * factor as u128);
+        let (word, over) = add(low, carry, false);
+        *x = word;
+        carry = high + u64::from(over);
     }
     if carry != 0 {
         a.push(carry);
