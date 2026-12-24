@@ -1102,6 +1102,13 @@ pub(crate) const fn divide_power<const N: usize>(
     (q, rem)
 }
 
+/// Split off the low 36 digits.
+pub(crate) const fn split_half(m: [u64; 4]) -> ([u64; 4], u128) {
+    const HALF: &Divisor<4> = &<Limbs as Tables<4>>::DIVISORS[36];
+    let (q, rem) = divide_power((m, [0; 4]), HALF);
+    (q, pair(unshift(rem, HALF.shift)))
+}
+
 #[cfg(test)]
 mod tests {
     use ruint::Uint;
