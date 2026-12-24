@@ -94,6 +94,22 @@ fn main() -> Result<(), ConversionError> {
     measure("dotnet/mul", &net, DotNetDecimal::checked_mul)?;
     measure("dotnet/div", &net, DotNetDecimal::checked_div)?;
 
+    // Format outside the clock. Each fresh input has a four-word magnitude.
+    let wide_text: Vec<_> = (0..COUNT)
+        .map(|_| Fixed256::<18>::from_raw(wide(&mut seed)).to_string())
+        .collect();
+    let texts: Vec<_> = wide_text.iter().map(|s| (s.as_str(), s.as_str())).collect();
+    measure("fixed256s18/parse", &texts, |s, _| {
+        Fixed256::<18>::parse_exact(s)
+    })?;
+    let long: Vec<_> = wide_text
+        .iter()
+        .map(|s| format!("{s}{}1", "0".repeat(160)))
+        .collect();
+    let texts: Vec<_> = long.iter().map(|s| (s.as_str(), s.as_str())).collect();
+    measure("fixed256s18/guard", &texts, |s, _| {
+        Fixed256::<18>::parse_round(s, MODE)
+    })?;
     // Same-scale full × full exceeds the output at small scales. Time
     // full × fraction, full / full and full × full separately.
     macro_rules! fixed {
