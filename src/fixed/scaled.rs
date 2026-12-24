@@ -334,6 +334,28 @@ const fn aligned(x: i128, sx: i32, y: i128, sy: i32) -> Option<(i128, i128, i32)
     }
 }
 
+/// Compare the aligned integers. If the coarser operand overflows
+/// during expansion it lies strictly beyond every possible finer one.
+#[inline]
+pub(super) const fn compare_coefficients(x: i128, sx: i32, y: i128, sy: i32) -> Ordering {
+    if let Some((a, b, _)) = aligned(x, sx, y, sy) {
+        if a < b {
+            Ordering::Less
+        } else if a > b {
+            Ordering::Greater
+        } else {
+            Ordering::Equal
+        }
+    } else {
+        let less = if sx < sy { x < 0 } else { y > 0 };
+        if less {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        }
+    }
+}
+
 /// Arithmetic and conversions shared by the runtime coefficient widths.
 macro_rules! scaled {
     ($name:ident, $digits:literal, $construct:ident, $scale:ty) => {
@@ -576,9 +598,12 @@ macro_rules! scaled {
         }
         impl Ord for $name {
             fn cmp(&self, other: &Self) -> Ordering {
-                self.fields()
-                    .compare(other.fields())
-                    .unwrap_or(Ordering::Equal)
+                compare_coefficients(
+                    self.coefficient(),
+                    self.scale(),
+                    other.coefficient(),
+                    other.scale(),
+                )
             }
         }
         impl Hash for $name {

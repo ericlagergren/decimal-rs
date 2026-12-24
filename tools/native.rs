@@ -642,6 +642,13 @@ fn runtime_arithmetic() {
                     },
                 );
                 sums!(checked_mul_exact);
+                fixed_pair(
+                    &format!("{label},cmp"),
+                    &left,
+                    &right,
+                    |(x, y)| x.cmp(y),
+                    |(x, y)| x.cmp(y),
+                );
             }
         }};
     }
