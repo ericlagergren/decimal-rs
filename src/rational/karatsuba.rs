@@ -12,13 +12,22 @@ pub(super) fn multiply(a: &Coeff, b: &Coeff) -> Coeff {
             return a.mul(b);
         }
         let result = match (x.bits(), y.bits()) {
-            (1857..=2048, 1857..=2048) => super::lehmer::pack(&medium(&words(x), &words(y))),
-            (3713..=4096, 3713..=4096) => super::lehmer::pack(&large(&words(x), &words(y))),
+            (961..=1024, 961..=1024) => pack(&base(&words(x), &words(y))),
+            (1857..=2048, 1857..=2048) => pack(&medium(&words(x), &words(y))),
+            (3713..=4096, 3713..=4096) => pack(&large(&words(x), &words(y))),
             _ => return a.mul(b),
         };
         return Coeff::Large(result);
     }
     a.mul(b)
+}
+
+/// Feed the portable constructor a bounded array of digit pairs.
+/// Avoid allocating a temporary Vec<u32> for each product on 64-bit
+/// systems, where BigUint copies pairs into a new native buffer.
+fn pack<const N: usize>(a: &[u64; N]) -> BigUint {
+    let pairs = a.map(|x| [x as u32, (x >> 32) as u32]);
+    BigUint::from_slice(pairs.as_flattened())
 }
 
 /// Zero-extend the magnitude into an already sized block.
@@ -58,15 +67,24 @@ const fn base(x: &[u64; 16], y: &[u64; 16]) -> [u64; 32] {
 fn combine<const N: usize>(a: &[u64; N], b: &[u64; N], sub: bool) -> ([u64; N], bool) {
     use core::arch::x86_64::{_addcarry_u64, _subborrow_u64};
     let mut out = [0u64; N];
+    const {
+        assert!(N.is_multiple_of(8));
+    }
     let mut c = 0u8;
     let mut i = 0;
     while i < N {
-        c = if sub {
-            _subborrow_u64(c, a[i], b[i], &mut out[i])
-        } else {
-            _addcarry_u64(c, a[i], b[i], &mut out[i])
-        };
-        i += 1;
+        // Bound each chain so the loop never needs a partial tail.
+        let mut j = 0;
+        while j < 8 {
+            let k = i + j;
+            c = if sub {
+                _subborrow_u64(c, a[k], b[k], &mut out[k])
+            } else {
+                _addcarry_u64(c, a[k], b[k], &mut out[k])
+            };
+            j += 1;
+        }
+        i += 8;
     }
     (out, c != 0)
 }
@@ -220,15 +238,13 @@ fn square32(x: &[u64; 32]) -> [u64; 64] {
 /// allocations. The caller handles other widths and repeated halves.
 pub(super) fn square(x: &BigUint) -> Option<BigUint> {
     match x.bits() {
-        961..=1024 => Some(super::lehmer::pack(&square16(&words(x)))),
-        1985..=2048 => Some(super::lehmer::pack(&square32(&words(x)))),
+        961..=1024 => Some(pack(&square16(&words(x)))),
+        1985..=2048 => Some(pack(&square32(&words(x)))),
         3841..=4096 => {
             let a = words(x);
-            Some(super::lehmer::pack(&split::<true, 32, 64, 128>(
-                &a,
-                &a,
-                |z, _| square32(z),
-            )))
+            Some(pack(&split::<true, 32, 64, 128>(&a, &a, |z, _| {
+                square32(z)
+            })))
         }
         _ => None,
     }
@@ -247,6 +263,23 @@ fn large(x: &[u64; 64], y: &[u64; 64]) -> [u64; 128] {
 #[cfg(test)]
 mod tests {
     use super::{BigUint, Coeff, multiply};
+
+    #[test]
+    fn digit_pairs_and_base_products() {
+        use super::{base, pack};
+        for i in 0..16 {
+            let x = core::array::from_fn::<_, 16, _>(|j| if j == i { 0 } else { u64::MAX });
+            let y = core::array::from_fn::<_, 16, _>(|j| if j == i { u64::MAX } else { 0 });
+            let a = BigUint::new(
+                x.iter()
+                    .flat_map(|v| [*v as u32, (*v >> 32) as u32])
+                    .collect(),
+            );
+            let b = BigUint::from(u64::MAX) << (64 * i);
+            assert_eq!(pack(&x), a);
+            assert_eq!(pack(&base(&x, &y)), a * b);
+        }
+    }
 
     #[test]
     fn carry_and_borrow_chains() {
