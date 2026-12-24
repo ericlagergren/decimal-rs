@@ -7,6 +7,8 @@ use num_bigint::BigUint;
 use num_integer::Integer;
 use num_traits::ToPrimitive;
 
+mod wide;
+
 use self::Coeff::{Large, Small};
 use crate::bounded::compact::{POW10, compact_digits};
 
@@ -349,7 +351,7 @@ impl Coeff {
                     Large(n * *m)
                 }
             }
-            (Large(n), Large(m)) => Large(n * m),
+            (Large(n), Large(m)) => Large(wide::multiply(n, m)),
             _ => (self.big() * b.big()).into(),
         }
     }
