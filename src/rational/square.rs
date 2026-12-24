@@ -8,8 +8,19 @@ use crate::{BigUint, Coeff};
 /// still benefit from the general multiplier's recursive algorithms.
 pub(super) fn square(a: &Coeff) -> Coeff {
     if let Coeff::Large(n) = a
-        && (1536..=6144).contains(&n.bits())
+        && (1536..=4096).contains(&n.bits())
     {
+        // Subtractive Karatsuba skips an entire subproduct for equal
+        // halves. Preserve that path for repeated blocks and all ones.
+        let len = n.iter_u64_digits().len();
+        if len > 32
+            && len.is_multiple_of(2)
+            && n.iter_u64_digits()
+                .take(len / 2)
+                .eq(n.iter_u64_digits().skip(len / 2))
+        {
+            return a.mul(a);
+        }
         return Coeff::Large(triangle(n));
     }
     a.mul(a)
