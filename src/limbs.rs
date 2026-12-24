@@ -99,7 +99,9 @@ pub(crate) const fn strip_by_inverse<const N: usize>(
     mut q: [u64; N],
     most: i64,
 ) -> ([u64; N], i64) {
-    if most <= 0 || q[0] & 1 != 0 {
+    // Nine quotients in ten have no zeros. Parity alone would send half of
+    // them, unpredictably, into the loop.
+    if most <= 0 || last_digit(&q) != 0 {
         return (q, 0);
     }
     // A rounded .NET quotient can be zero. Strip to the preferred scale.
