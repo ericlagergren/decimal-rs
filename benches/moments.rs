@@ -65,5 +65,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = black_box(Bid128::variance(black_box(&xs), Population::Entire)?);
         Ok(())
     })?;
+    // Each value fills two columns of its own, so 32 and 64 in all. The first
+    // tier holds 16.
+    for n in [16, 32] {
+        let xs = (0..n)
+            .map(|i| Bid128::parse_exact(&format!("1.{i}7e{}", 90 * i)))
+            .collect::<Result<Vec<_>, _>>()?;
+        measure::run("variance_scattered", xs.len(), || {
+            let _ = black_box(Bid128::variance(black_box(&xs), Population::Entire)?);
+            Ok(())
+        })?;
+    }
     Ok(())
 }
