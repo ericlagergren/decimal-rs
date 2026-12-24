@@ -656,6 +656,8 @@ mod big;
 #[cfg(feature = "alloc")]
 mod cofactor;
 #[cfg(feature = "alloc")]
+mod karatsuba;
+#[cfg(feature = "alloc")]
 mod lehmer;
 #[cfg(feature = "alloc")]
 mod square;
