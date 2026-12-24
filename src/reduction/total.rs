@@ -284,7 +284,7 @@ const fn divide(a: [u64; WORK], p: usize, b: [u64; WORK], q: usize) -> ([u64; 8]
     (z, length(&rem) != 0)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "alloc"))]
 mod tests {
     use std::vec::Vec;
 
