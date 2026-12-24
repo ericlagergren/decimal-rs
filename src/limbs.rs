@@ -62,6 +62,69 @@ tables!(1, 39, 20);
 tables!(2, 78, 39);
 tables!(4, 155, 78);
 
+/// Odd divisors and their inverses modulo 2^64, for cuts of 1, 2, 4,
+/// 8 and 16 decimal places. Multiplying by 5 cancels one inverse.
+const FIVES: [(u64, u64); 5] = {
+    let mut table = [(0, 0); 5];
+    let (mut d, mut v) = (5u64, 0xcccc_cccc_cccc_cccdu64);
+    let mut i = 0;
+    while i < table.len() {
+        assert!(d.wrapping_mul(v) == 1);
+        table[i] = (d, v);
+        d = d.wrapping_mul(d);
+        v = v.wrapping_mul(v);
+        i += 1;
+    }
+    table
+};
+
+/// Solve d*q = a modulo the full width, from low words to high.
+/// The final carry is zero precisely when this is an integer quotient.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn exact_odd<const N: usize>(a: [u64; N], d: u64, v: u64) -> Option<[u64; N]> {
+    let (mut q, mut carry, mut i) = ([0; N], 0u64, 0);
+    while i < N {
+        let x = a[i].wrapping_sub(carry).wrapping_mul(v);
+        q[i] = x;
+        carry = ((x as u128 * d as u128 + carry as u128) >> 64) as u64;
+        i += 1;
+    }
+    if carry == 0 { Some(q) } else { None }
+}
+
+/// Remove up to most trailing zeros, preserving a preferred exponent.
+/// A successful largest cut can repeat. Each failed cut halves the step.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(crate) const fn strip_by_inverse<const N: usize>(
+    mut q: [u64; N],
+    most: i64,
+) -> ([u64; N], i64) {
+    if most <= 0 || q[0] & 1 != 0 {
+        return (q, 0);
+    }
+    // A rounded .NET quotient can be zero. Strip to the preferred scale.
+    if is_zero(&q) {
+        return (q, most);
+    }
+    let (mut zeros, mut i) = (0, FIVES.len());
+    while i > 0 && zeros < most {
+        i -= 1;
+        let step = 1u32 << i;
+        let (d, v) = FIVES[i];
+        while (step as i64) <= most - zeros && q[0].trailing_zeros() >= step {
+            let Some(z) = exact_odd(unshift(q, step), d, v) else {
+                break;
+            };
+            zeros += step as i64;
+            q = z;
+            if i < FIVES.len() - 1 {
+                break;
+            }
+        }
+    }
+    (q, zeros)
+}
+
 /// Whether all limbs are zero.
 #[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn is_zero<const N: usize>(a: &[u64; N]) -> bool {
@@ -1369,6 +1432,37 @@ mod tests {
         check_power::<1, 128, 2>();
         check_power::<2, 256, 4>();
         check_power::<4, 512, 8>();
+    }
+
+    #[test]
+    fn inverse_cuts_preserve_the_preferred_scale() {
+        use ruint::aliases::U256;
+        let ten = U256::from(10);
+        let mut seed = 12345;
+        for zeros in 0..=77 {
+            let factor = ten.pow(U256::from(zeros));
+            for _ in 0..64 {
+                let m = U256::from_limbs(core::array::from_fn(|_| limb(&mut seed)));
+                let mut m = m % (U256::MAX / factor) + U256::from(1);
+                if m % ten == U256::ZERO {
+                    m -= U256::from(1);
+                }
+                let a = m * factor;
+                for most in [0, 1, 15, 16, 17, 32, 64, 77, 100] {
+                    let k = most.min(zeros);
+                    let want = a / ten.pow(U256::from(k));
+                    assert_eq!(
+                        super::strip_by_inverse(a.into_limbs(), most),
+                        (want.into_limbs(), k)
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            super::strip_by_inverse([0; 4], i64::MAX),
+            ([0; 4], i64::MAX)
+        );
+        assert_eq!(super::strip_by_inverse([1 << 63], 64), ([1 << 63], 0));
     }
 
     /// The inverse of one word at the ends of every seed interval.

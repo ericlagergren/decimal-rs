@@ -295,5 +295,32 @@ fn main() -> Result<(), ConversionError> {
         Fixed256::<77>::from_raw(wide(&mut seed))
     );
     measure("fixed256s77/mul", &full, |a, b| a.checked_mul(b, MODE))?;
+    // Exact quotients 1, 1/2 and 1/8 with four-word denominators.
+    let denominators: Vec<_> = (0..COUNT).map(|_| wide(&mut seed)).collect();
+    for (name, places) in [
+        ("scaled256/equal", 0),
+        ("scaled256/half", 1),
+        ("scaled256/eighth", 3),
+    ] {
+        let exact: Vec<_> = denominators
+            .iter()
+            .map(|&mut_words| {
+                let mut m = mut_words;
+                m[0] &= !7;
+                let denominator = Scaled256::new(m, 18);
+                let numerator =
+                    denominator.checked_div_exact(Scaled256::from_i128(1 << places, 0))?;
+                Ok((numerator, denominator))
+            })
+            .collect::<Result<_, ConversionError>>()?;
+        measure(name, &exact, |a, b| a.checked_div(b, MODE))?;
+    }
+    let exact: Vec<_> = (0..COUNT)
+        .map(|_| {
+            let x = signed(&mut seed, 128) & !1;
+            (Scaled128::new(x / 2, 9), Scaled128::new(x, 9))
+        })
+        .collect();
+    measure("scaled128/half", &exact, |a, b| a.checked_div(b, MODE))?;
     Ok(())
 }

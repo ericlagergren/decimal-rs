@@ -232,7 +232,14 @@ where
             preferred
         };
         let zeros;
-        (q, zeros) = strip(q, scale - least);
+        // Formats that strip even inexact results often have no
+        // removable digits. Test these by inverse multiplication.
+        // Keep the large prepared cuts for long runs of exact zeros.
+        (q, zeros) = if F::STRIPS && !is_zero(&z.rem) {
+            limbs::strip_by_inverse(q, scale - least)
+        } else {
+            strip(q, scale - least)
+        };
         scale -= zeros;
     }
     if scale < min {
@@ -539,6 +546,12 @@ mod tests {
             }
         }
         assert!(hits > 4_000, "{hits}");
+        // Rounded negative zero must shed all appended places, including
+        // when the retained scale is positive.
+        let tiny = DotNetDecimal::new(true, 1, 1).unwrap();
+        let huge = DotNetDecimal::new(false, 1 << 95, 0).unwrap();
+        let zero = tiny.checked_div(huge).unwrap();
+        assert_eq!(zero.to_bits(), [0, 0, 0, 0x8001_0000]);
         let z = d("2").checked_div(d("3")).unwrap().to_string();
         assert_eq!(z, "0.6666666666666666666666666667");
     }
