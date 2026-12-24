@@ -258,9 +258,7 @@ macro_rules! runtime {
             /// Overflow may still be exact after removing trailing zeros.
             #[inline]
             const fn sum(self, rhs: Self, subtract: bool) -> Result<Self, ConversionError> {
-                if self.scale() == rhs.scale()
-                    && let Some(z) = self.direct_sum(rhs, subtract)
-                {
+                if let Some(z) = self.direct_sum(rhs, subtract) {
                     return Ok(z);
                 }
                 self.wide_sum(rhs, subtract)
@@ -303,6 +301,39 @@ macro_rules! runtime {
 }
 pub(super) use runtime;
 
+/// Multiply by a positive power of ten without narrowing a scale gap.
+/// A nonzero i128 cannot expand by 39 digits, even at the negative endpoint.
+#[inline]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "gaps through 38 index the 39 powers"
+)]
+const fn expand(m: i128, gap: u32) -> Option<i128> {
+    if m == 0 {
+        return Some(0);
+    }
+    if gap > 38 {
+        return None;
+    }
+    m.checked_mul(crate::bounded::compact::POW10[gap as usize] as i128)
+}
+
+/// Align at the finer scale. abs_diff handles even MIN versus MAX.
+#[inline]
+const fn aligned(x: i128, sx: i32, y: i128, sy: i32) -> Option<(i128, i128, i32)> {
+    if sx == sy {
+        return Some((x, y, sx));
+    }
+    let gap = sx.abs_diff(sy);
+    if sx < sy {
+        let Some(x) = expand(x, gap) else { return None };
+        Some((x, y, sy))
+    } else {
+        let Some(y) = expand(y, gap) else { return None };
+        Some((x, y, sx))
+    }
+}
+
 /// Arithmetic and conversions shared by the runtime coefficient widths.
 macro_rules! scaled {
     ($name:ident, $digits:literal, $construct:ident, $scale:ty) => {
@@ -311,14 +342,18 @@ macro_rules! scaled {
             /// Try a signed sum at the common scale without negating MIN.
             #[inline]
             const fn direct_sum(self, b: Self, subtract: bool) -> Option<Self> {
-                let (x, y) = (self.coefficient(), b.coefficient());
+                let Some((x, y, scale)) =
+                    aligned(self.coefficient(), self.scale(), b.coefficient(), b.scale())
+                else {
+                    return None;
+                };
                 let n = if subtract {
                     x.checked_sub(y)
                 } else {
                     x.checked_add(y)
                 };
                 let Some(n) = n else { return None };
-                match Self::$construct(n, self.scale()) {
+                match Self::$construct(n, scale) {
                     Ok(z) => Some(z),
                     Err(_) => None,
                 }

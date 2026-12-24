@@ -632,7 +632,7 @@ fn const_products() {
 fn runtime_arithmetic() {
     macro_rules! cases {
         ($t:ident,$bits:literal) => {{
-            for (case, scale) in [("same", 2), ("mixed", 3)] {
+            for (case, scale) in [("same", 2), ("mixed", 3), ("coarser", 0), ("gap8", 10)] {
                 let mut rng = Stream(0x516a);
                 let (mut left, mut right) = (Vec::with_capacity(N), Vec::with_capacity(N));
                 for _ in 0..N {
