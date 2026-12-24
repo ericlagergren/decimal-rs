@@ -256,12 +256,17 @@ pub(crate) const fn bits<const N: usize>(a: &[u64; N]) -> u32 {
 /// 2^64 is one modulo five.
 #[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn last_digit<const N: usize>(a: &[u64; N]) -> u8 {
-    let (mut five, mut i) = (0, 0);
+    // Fold the limbs with an end-around carry, then divide once.
+    let (mut sum, mut c, mut i) = (a[0], false, 1);
     while i < N {
-        five += a[i] % 5;
+        let (s, x) = sum.overflowing_add(a[i]);
+        let (s, y) = s.overflowing_add(c as u64);
+        sum = s;
+        c = x | y;
         i += 1;
     }
-    let five = (five % 5) as u8;
+    let five = (sum % 5) as u8 + c as u8;
+    let five = if five >= 5 { five - 5 } else { five };
     if five % 2 == (a[0] % 2) as u8 {
         five
     } else {
@@ -517,6 +522,22 @@ pub(crate) const fn unscale<const N: usize>(a: [u64; N], d: u64, rem: u64) -> ([
         rem = (t % d as u128) as u64;
     }
     (z, rem)
+}
+
+/// Split off the low 18 digits of the leading `len` limbs in place, with a
+/// reciprocal known at compile time.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(crate) const fn cut18<const N: usize>(a: &mut [u64; N], len: usize) -> u64 {
+    const D: u64 = 1_000_000_000_000_000_000 << 4;
+    const V: u64 = inverse(D);
+    let mut i = len;
+    let mut rem = if len == 0 { 0 } else { a[len - 1] >> 60 };
+    while i > 0 {
+        i -= 1;
+        let low = a[i] << 4 | if i > 0 { a[i - 1] >> 60 } else { 0 };
+        (a[i], rem) = two_by_one(rem, low, D, V);
+    }
+    rem >> 4
 }
 
 /// Compute floor(2^(64 N + shift) / 10^k), which must fit in N limbs. The
@@ -1518,6 +1539,34 @@ mod tests {
         check_power::<1, 128, 2>();
         check_power::<2, 256, 4>();
         check_power::<4, 512, 8>();
+    }
+
+    /// Folding carries matters most when every limb is near its maximum.
+    fn check_low_digits<const N: usize, const B: usize>() {
+        let (mut seed, ten) = (N as u64, Uint::<B, N>::from(10));
+        let block = Uint::<B, N>::from(1_000_000_000_000_000_000u64);
+        for i in 0..cases(100_000) {
+            let len = i % N + 1;
+            let a = core::array::from_fn(|j| match j {
+                _ if j >= len => 0,
+                _ if i % 5 == 0 => u64::MAX - u64::from(limb(&mut seed) as u8 / 64),
+                _ => limb(&mut seed),
+            });
+            let m = Uint::<B, N>::from_limbs(a);
+            assert_eq!(super::last_digit(&a), (m % ten).to::<u8>(), "{m}");
+            let mut q = a;
+            assert_eq!(super::cut18(&mut q, len), (m % block).to::<u64>(), "{m}");
+            assert_eq!(Uint::from_limbs(q), m / block, "{m}");
+        }
+        assert_eq!(super::cut18(&mut [0; N], 0), 0);
+    }
+
+    #[test]
+    fn low_digits_match_ruint() {
+        check_low_digits::<1, 64>();
+        check_low_digits::<2, 128>();
+        check_low_digits::<4, 256>();
+        check_low_digits::<8, 512>();
     }
 
     #[test]

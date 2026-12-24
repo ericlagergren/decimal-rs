@@ -2,6 +2,11 @@
 //! strictly between -RADIX and RADIX. Opposite signs can cancel across
 //! arbitrary exponent gaps, even after merging independently built chunks.
 
+#![expect(
+    clippy::indexing_slicing,
+    reason = "limb counts stay below eight and shifts below eighteen"
+)]
+
 use core::fmt::Debug;
 
 use hybrid_array::Array;
@@ -21,7 +26,7 @@ type AdaptiveBins<const N: usize> = [i64; N];
 use crate::{
     Bid32, Bid64, Bid96, Bid128, ConversionError, Dpd32, Dpd64, Dpd96, Dpd128, Fixed32, Fixed64,
     Fixed96, Fixed128, Fixed256, Numeric, Rounding, Status,
-    bounded::{Value, Wide, ten},
+    bounded::{Value, Wide},
 };
 
 /// Eighteen digits leave room for two signed digits plus a carry.
@@ -173,28 +178,50 @@ impl<B: Bins> State<B> {
         // Split off the low bin before multiplying the shorter prefix.
         let shift = offset % 18;
         let index = offset / 18 - self.bins.first();
-        let mut slots = self.bins.as_mut().iter_mut().skip(index);
-        let mut m = if x.m.bit_len() > 450 && shift != 0 {
-            let (prefix, low) = x.m.div_rem(ten(18 - shift));
-            let digit = (low * ten(shift)).wrapping_to::<u64>() as i64;
-            if let Some(slot) = slots.next() {
-                let c = accumulate(slot, if x.neg { -digit } else { digit });
-                // A nonzero carry always has the sign of the inserted term.
-                prefix + Wide::from(c.unsigned_abs())
-            } else {
-                return Err(ConversionError::Range);
+        let slots = self.bins.as_mut().iter_mut().skip(index);
+        let mut limbs = x.m.into_limbs();
+        let mut len = 8;
+        while len > 0 && limbs[len - 1] == 0 {
+            len -= 1;
+        }
+        if len == 1 {
+            // Two blocks cover any single-word coefficient.
+            let cut = crate::limbs::TEN[18 - shift];
+            let (high, low) = (limbs[0] / cut, limbs[0] % cut);
+            let low = (low * crate::limbs::TEN[shift]) as i64;
+            let (top, mid) = (high / RADIX as u64, (high % RADIX as u64) as i64);
+            let mut carry = 0;
+            for (i, slot) in slots.enumerate() {
+                let digit = match i {
+                    0 => low,
+                    1 => mid,
+                    2 => top as i64,
+                    _ => 0,
+                };
+                carry = accumulate(slot, carry + if x.neg { -digit } else { digit });
+                if i >= 1 && carry == 0 && (i > 1 || top == 0) {
+                    break;
+                }
             }
-        } else {
-            x.m * ten(shift)
-        };
-        let mut carry = 0;
-        let d = Wide::from(RADIX as u64);
+            return Ok(());
+        }
+        // Digits of the coefficient times 10^shift, one block at a time.
+        let scale = crate::limbs::TEN[shift] as u128;
+        let (mut high, mut carry) = (0u128, 0);
         for slot in slots {
-            let (q, r) = m.div_rem(d);
-            let digit = r.wrapping_to::<u64>() as i64;
+            let block = if len == 0 {
+                high
+            } else {
+                let r = crate::limbs::cut18(&mut limbs, len);
+                while len > 0 && limbs[len - 1] == 0 {
+                    len -= 1;
+                }
+                r as u128 * scale + high
+            };
+            high = block / RADIX as u128;
+            let digit = (block % RADIX as u128) as i64;
             carry = accumulate(slot, carry + if x.neg { -digit } else { digit });
-            m = q;
-            if m.is_zero() && carry == 0 {
+            if len == 0 && high == 0 && carry == 0 {
                 break;
             }
         }
@@ -548,6 +575,54 @@ mod tests {
             z.strip(state.quantum - e);
         }
         z
+    }
+
+    /// Every coefficient width and offset within a bin, with cancellation.
+    /// Compare the bins with separate sums of both signs.
+    #[test]
+    fn inserted_terms_add_up() {
+        type Total = ruint::Uint<1024, 16>;
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let radix = Total::from(RADIX as u64);
+        for _ in 0..if cfg!(debug_assertions) { 500 } else { 20_000 } {
+            let mut state = State::<[i64; 16]>::EMPTY;
+            let mut sums = [Total::ZERO; 2];
+            let mut last = Value::new(false, Wide::ZERO, 0);
+            for _ in 0..1 + next() % 12 {
+                let mut m = Wide::from_limbs(core::array::from_fn(|_| match next() % 4 {
+                    0 => u64::MAX,
+                    1 => 0,
+                    _ => next(),
+                }));
+                // Leave from none to all 512 bits.
+                m >>= (next() % 513) as usize;
+                let mut x = Value::new(next() % 2 == 0, m, (next() % 100) as i64);
+                if next() % 4 == 0 {
+                    // Cancel the previous term.
+                    x = Value::new(!last.neg, last.m, last.e);
+                }
+                last = Value::new(x.neg, x.m, x.e);
+                sums[usize::from(x.neg)] +=
+                    Total::from(x.m) * Total::from(10).pow(Total::from(x.e));
+                state.insert(x, 0).unwrap();
+            }
+            let [mut plus, mut minus] = sums;
+            let mut unit = Total::from(1);
+            for v in state.bins {
+                assert!(v.abs() < RADIX);
+                // Move negative digits to the other side of the equation.
+                let side = if v < 0 { &mut plus } else { &mut minus };
+                *side += Total::from(v.unsigned_abs()) * unit;
+                unit = unit.wrapping_mul(radix);
+            }
+            assert_eq!(plus, minus, "{:?}", state.bins);
+        }
     }
 
     /// Mix long zero runs with bins next to the radix. Leading digits then
