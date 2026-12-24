@@ -550,6 +550,37 @@ mod tests {
         Scaled256::new([!low, high, low, high ^ (1 << 62)], s)
     }
 
+    /// The most negative integer has no positive counterpart at any width.
+    #[test]
+    fn negative_limit() {
+        macro_rules! check {
+            ($t:ident, $bits:literal) => {
+                let min = $t::new(-1i128 << $bits, 0).unwrap();
+                let large = $t::new(1i128 << ($bits - 1), -3).unwrap();
+                let one = $t::new(1, 0).unwrap();
+                assert_eq!(min.checked_rem(large), Ok(min));
+                assert_eq!(min.const_rem(large), Ok(min));
+                assert!(min.checked_rem(one).unwrap().is_zero());
+                assert_eq!(min.checked_div(one, Rounding::HalfEven), Ok(min));
+                assert_eq!(min.checked_mul(one, Rounding::HalfEven), Ok(min));
+            };
+        }
+        check!(Compact64, 55);
+        check!(Scaled96, 95);
+        let min = Scaled128::new(i128::MIN, 0);
+        let large = Scaled128::new(i128::MAX, -3);
+        let one = Scaled128::new(1, 0);
+        assert_eq!(min.checked_rem(large), Ok(min));
+        assert_eq!(min.checked_div(one, Rounding::HalfEven), Ok(min));
+        assert_eq!(min.checked_mul(one, Rounding::HalfEven), Ok(min));
+        let min = Scaled256::new([0, 0, 0, 1 << 63], 0);
+        let large = Scaled256::new([1, 0, 0, 1 << 62], -3);
+        let one = Scaled256::new([1, 0, 0, 0], 0);
+        assert_eq!(min.checked_rem(large), Ok(min));
+        assert_eq!(min.checked_div(one, Rounding::HalfEven), Ok(min));
+        assert_eq!(min.checked_mul(one, Rounding::HalfEven), Ok(min));
+    }
+
     /// Results at the limits of the coefficient and of the scale.
     #[test]
     fn limits() {
