@@ -4,7 +4,7 @@ From a Linux checkout with two compatible revisions, run
 
 ```sh
 python3 tools/kernels/test_run.py
-python3 tools/kernels/run.py BASE HEAD scalar numeric wide moments ntt storage
+python3 tools/kernels/run.py BASE HEAD scalar numeric wide moments ntt scratch storage
 ```
 
 Select just the suites affected by the change. Add storage to include both
@@ -44,3 +44,13 @@ core build it instantiates SparseSum and SparseDot with the default 32 slots.
 Both alloc builds use the adaptive policy. Only bounded workloads that fit
 the sparse state are comparable. Full-capacity borrowed storage is tested
 separately in tests/decimal256_storage.rs.
+
+The scratch suite measures public decimal remainders at exponent gaps
+2,097,153 and 2,097,151. Both use repeated squaring. The latter also
+multiplies at every step. Widths count 19-digit words. The one-shot
+multiplication and squaring cases are controls. Divide the
+allocation calls by the operation count for calls per result. Peak bytes
+are measured over the loop. The counted driver also checks that live
+requested bytes return to the starting value after dropping all results.
+The private buffer lasts for one shifted remainder. It keeps at most the
+largest word request so far. The result owns its own storage.

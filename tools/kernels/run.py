@@ -11,6 +11,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SAMPLES = 20
+ALLOC_SUITES = {'ntt', 'scratch'}
 
 
 def run(*cmd, **kwargs):
@@ -115,7 +116,7 @@ def compare(roots, suite, output):
         with (output/'memory.csv').open('a') as f:
             for k,(n,_,_,calls,peak) in counts.items():
                 print(suite, j, k, n, calls, peak, sep=',', file=f)
-                if suite != 'ntt' and calls:
+                if suite not in ALLOC_SUITES and calls:
                     raise ValueError(f'{k} allocated {calls} times')
 
 
@@ -135,7 +136,7 @@ def main(base, head, *suites):
             sp.run(['tar','xf',archive,'-C',root],check=True)
         print('case base_ns candidate_ns paired_speedup')
         for alloc in [False, True]:
-            selected = [s for s in suites if (s == 'ntt') == alloc]
+            selected = [s for s in suites if (s in ALLOC_SUITES) == alloc]
             if not selected and 'storage' not in suites:
                 continue
             commands = []
