@@ -360,7 +360,18 @@ impl Context {
 
     /// Propagate the first signaling NaN, falling back to the first quiet
     /// NaN.
+    #[inline]
     pub(crate) fn nan(&mut self, args: &[&Decimal]) -> Option<Decimal> {
+        if args.iter().all(|x| x.is_finite()) {
+            return None;
+        }
+        self.diagnostic(args)
+    }
+
+    /// Operands that are not all finite, which can still be infinities.
+    #[cold]
+    #[inline(never)]
+    fn diagnostic(&mut self, args: &[&Decimal]) -> Option<Decimal> {
         // Signaling NaNs take priority over quiet NaNs. Within
         // each class propagate the leftmost diagnostic.
         let x = args
