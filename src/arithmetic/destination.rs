@@ -246,10 +246,14 @@ impl Context {
                 return self.finish_into(Decimal::raw(neg, q, exp), false, &mut work.words);
             }
             // Preserve cheap terminating quotients in wide contexts.
-            if self.p > x.precision() + y.precision()
-                && let Some(q) = Self::simple_quotient(x, y)
-            {
-                return self.finish(q, false);
+            if self.p > x.precision() + y.precision() {
+                if let Some(q) = Self::simple_quotient(x, y) {
+                    return self.finish(q, false);
+                }
+                // Reuse the exact-quotient probe before scaling a large dividend.
+                if matches!(y.coeff, Large(_)) && self.p >= 128 && x.coeff >= y.coeff {
+                    return self.divide(x, y);
+                }
             }
             let shift = self.p as i64 + 1 + y.precision() as i64 - x.precision() as i64;
             let (q, sticky, removed) = work.quotient(&x.coeff, &y.coeff, shift);
@@ -318,6 +322,16 @@ mod tests {
             Large(a) => Some(a.as_ptr()),
             _ => None,
         }
+    }
+
+    #[test]
+    fn exact_large_ratio_avoids_precision_sized_storage() {
+        let x = Decimal::from(BigUint::from(10u8).pow(39));
+        let mut ctx = Context::new(4096).unwrap_or_default();
+        let mut buf = DecimalBuffer::default();
+        assert_eq!(ctx.div_into(&mut buf, &x, &x), &Decimal::ONE);
+        assert!(ctx.status().is_empty());
+        assert_eq!(buf.work.words.capacity(), 0);
     }
 
     #[test]
