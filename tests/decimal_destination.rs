@@ -123,3 +123,54 @@ fn exact_specials_cancellation_and_tiny_results() {
     assert_eq!(buf.value(), &ctx.add(&x, &Decimal::ONE));
     assert_eq!(buf.into_inner(), ctx.add(&x, &Decimal::ONE));
 }
+
+#[test]
+fn transform_products_with_reused_destinations() {
+    let mut out = DecimalBuffer::default();
+    let mut plain = Decimal::ZERO;
+    for n in [512, 1024, 1025, 1281, 1280, 513, 37] {
+        let x =
+            Decimal::from_decimal_limbs(false, &vec![9_999_999_999_999_999_999; n], -7).unwrap();
+        let y = Decimal::from_decimal_limbs(true, &vec![7_654_321_098_765_432_109; n], 4).unwrap();
+        let mut exact = Context::UNLIMITED;
+        let expected = exact.mul(&x, &y);
+        assert_eq!(expected.coefficient(), x.coefficient() * y.coefficient());
+        let cancel = -&expected;
+        for mode in [
+            Rounding::HalfEven,
+            Rounding::HalfUp,
+            Rounding::HalfDown,
+            Rounding::Ceiling,
+            Rounding::Floor,
+            Rounding::ZeroFiveUp,
+            Rounding::Down,
+            Rounding::Up,
+        ] {
+            let mut control = Context::new(43).unwrap().with_rounding(mode);
+            let mut buffered = control;
+            let mut ordinary = control;
+            let product = control.mul(&x, &y);
+            assert_eq!(
+                buffered.mul_into(&mut out, &x, &y).total_cmp(&product),
+                Ordering::Equal
+            );
+            assert_eq!(
+                ordinary.mul_into(&mut plain, &x, &y).total_cmp(&product),
+                Ordering::Equal
+            );
+            assert_eq!(buffered.status(), control.status());
+            assert_eq!(ordinary.status(), control.status());
+            let mut control = Context::UNLIMITED.with_rounding(mode);
+            let mut buffered = control;
+            let zero = control.fma(&x, &y, &cancel);
+            assert!(zero.is_zero());
+            assert_eq!(
+                buffered
+                    .fma_into(&mut out, &x, &y, &cancel)
+                    .total_cmp(&zero),
+                Ordering::Equal
+            );
+            assert_eq!(buffered.status(), control.status());
+        }
+    }
+}

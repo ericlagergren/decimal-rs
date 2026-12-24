@@ -11,14 +11,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SAMPLES = 20
-ALLOC_SUITES = {'ntt', 'scratch'}
+ALLOC_SUITES = {'ntt', 'scratch', 'plans'}
 
 
 def run(*cmd, **kwargs):
     return sp.check_output(cmd, text=True, **kwargs).strip()
 
 
-def build(src, root, alloc):
+def build(src, root, alloc, plans=False):
     lib = root / 'target/release'
     flags = ['--features', 'alloc'] if alloc else []
     sp.run(['cargo', 'build', '--locked', '--no-default-features', '--release',
@@ -26,6 +26,8 @@ def build(src, root, alloc):
            env=dict(os.environ, CARGO_TARGET_DIR=str(root / 'target')))
     paths = {f.parent for ext in ['*.rlib', '*.so'] for f in lib.rglob(ext)}
     flags = ['--cfg', 'feature="alloc"'] if alloc else []
+    if plans:
+        flags += ['--cfg', 'plan_probe']
     if not alloc and (src/'src/interchange/reductions/borrowed.rs').exists():
         flags += ['--cfg', 'bounded_storage']
     command = ['rustc', '--edition=2024', '-Dwarnings', '-O', *flags,
@@ -116,7 +118,8 @@ def compare(roots, suite, output):
         with (output/'memory.csv').open('a') as f:
             for k,(n,_,_,calls,peak) in counts.items():
                 print(suite, j, k, n, calls, peak, sep=',', file=f)
-                if suite not in ALLOC_SUITES and calls:
+                warm_plan = suite == 'plans' and k.startswith(('warm-', 'cold-', 'mixed-'))
+                if (suite not in ALLOC_SUITES or warm_plan) and calls:
                     raise ValueError(f'{k} allocated {calls} times')
 
 
@@ -141,7 +144,7 @@ def main(base, head, *suites):
                 continue
             commands = []
             for root in roots:
-                commands.append(build(root, root, alloc))
+                commands.append(build(root, root, alloc, 'plans' in selected))
                 binary = root/'probe'
                 sections = [l for l in run('size','-A',binary).splitlines()
                             if l.startswith(('.text ', '.rodata '))]

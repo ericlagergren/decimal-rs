@@ -76,6 +76,15 @@ check(0<P<Q<R<2**62 and 3*P>B)
 check("LIMIT: usize = 1 << 26" in source)
 certificates=[(P,3,[2]*37+[479,70051]),(Q,19,[2]*34+[3,277,323027]),
               (R,3,[2]*33+[311,1726273])]
+# radix::ntt::Plan uses the retained stride, even when n shrinks.
+# The two mutable output residues and the spectra occupy 4*limbs+2*n.
+stride,limbs,index,prime=z.Ints("stride limbs index prime")
+prove("planned roots stay in their prime slice and scratch fits",
+      [0<=index,index<n,n<=stride,stride<=32768,0<=prime,prime<3,
+       0<limbs,limbs<=n],
+      z.And(prime*stride<=prime*stride+index,
+            prime*stride+index<(prime+1)*stride,(prime+1)*stride<=3*stride,
+            3*stride*8<=768*1024,(4*limbs+2*n)*8<2**31),"QF_LIA")
 for m,g,factors in certificates:
     check(math.prod(factors)==m-1 and pow(g,m-1,m)==1)
     for t in set(factors):
@@ -87,6 +96,11 @@ for m,g,factors in certificates:
         w=pow(g,(m-1)//length,m)
         check(pow(w,length//2,m)==m-1 and pow(w,length,m)==1)
         check((2**(128-j)*length-W**2)%m==0)
+        # table() halves a stage by selecting even powers. Squaring
+        # the root therefore gives exactly the root of a fresh half-size
+        # table. Induct over halvings for every shorter plan prefix.
+        if j > 1:
+            check(w*w % m == pow(g, (m-1)//(length//2), m))
     check((m*(m-2)+1)%W==0)
     print("PASS Lucas certificate and 27 transform orders",m)
     # Explicit carry witness for exact cancellation of the Montgomery low word.

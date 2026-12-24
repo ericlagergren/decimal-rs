@@ -54,3 +54,27 @@ are measured over the loop. The counted driver also checks that live
 requested bytes return to the starting value after dropping all results.
 The private buffer lasts for one shifted remainder. It keeps at most the
 largest word request so far. The result owns its own storage.
+
+### Reusable root tables
+
+Run `python3 tools/kernels/run.py BASE HEAD plans` on two revisions that
+support DecimalBuffer. Other suites can still compare earlier revisions.
+The native jobs run this suite with alloc on both CPUs.
+
+- `batch-N-K` times one fresh buffer and K equal-width multiplications of
+  N decimal limbs, including setup and teardown. Compare the paired ratios
+  for K = 1, 2, 4, 8, 16. Check whether gains persist at larger counts.
+- `roots-L` isolates allocation, generation and release of three length-L
+  tables using the candidate's root generator on both sides. This isolates
+  setup cost. Use the complete batches to determine break-even.
+- `warm-N` and `cold-N` time one multiplication on a prepared buffer.
+  The cold case follows a 128 MiB sweep outside the timer. This creates
+  cache pressure without guaranteeing eviction on every host.
+- `plain-N` uses a fresh Decimal destination. `mixed-fma` times eight
+  multiply-adds on a warmed buffer across growing and shrinking widths,
+  including cyclic repair and full transforms.
+
+The counter checks that fixed-width batches retain their peak requested
+bytes after the first call and release them on drop. Read retained bytes
+from the corresponding batch-N-1 row in memory.csv. Warmed cases must not
+allocate. Timings and counters run in separate processes.
