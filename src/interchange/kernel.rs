@@ -1144,6 +1144,10 @@ mod tests {
                 let pairs = coeffs.iter().flat_map(|x| coeffs.iter().map(move |y| (x, y)));
                 for (i, (x, y)) in pairs.enumerate() {
                     for (j, (d, e)) in exps.iter().flat_map(|d| exps.iter().map(move |e| (d, e))).enumerate() {
+                        // Without optimization, take a sample.
+                        if cfg!(debug_assertions) && (i * 5 + j) % 11 != 0 {
+                            continue;
+                        }
                         let sign = ["", "-"][(i + j) % 2];
                         let a: $a = format!("{sign}{x}e{d}").parse().unwrap();
                         let b: $a = format!("{y}e{e}").parse().unwrap();
@@ -1178,7 +1182,7 @@ mod tests {
                         }
                     }
                 }
-                assert!(hits.iter().all(|n| *n > 10_000), "{hits:?}");
+                assert!(hits.iter().all(|n| *n > if cfg!(debug_assertions) { 900 } else { 10_000 }), "{hits:?}");
             }
         )+};
     }
@@ -1328,6 +1332,13 @@ mod tests {
     use wide::K512;
     layouts!(3, 43, 52: K160 160, K192 192);
 
+    /// Give an operation its own stack frame. Without optimization a frame
+    /// that inlines all of them exceeds the stack of a test thread.
+    #[inline(never)]
+    fn apart<R>(f: impl FnOnce() -> R) -> R {
+        f()
+    }
+
     /// The layouts that no public type uses yet follow the same rules.
     fn unused_width<T: Layout<N>, const N: usize>() {
         let one = |exp: i64, coeff: [u64; N]| Finite::<N> {
@@ -1339,9 +1350,10 @@ mod tests {
             let word = |x| (encode::<T, N>(x, dpd), dpd);
             let most = sub(T::LIMIT, limbs::word(1), false).0;
             // (10^P - 1)² = 10^2P - 2 × 10^P + 1 rounds to 99…98 × 10^P.
-            let (z, f) =
+            let (z, f) = apart(|| {
                 product::<T, N>(word(one(0, most)), word(one(0, most)), Rounding::HalfEven)
-                    .unwrap();
+            })
+            .unwrap();
             assert_eq!(
                 z,
                 word(one(T::P as i64, sub(most, limbs::word(1), false).0)).0
@@ -1349,16 +1361,18 @@ mod tests {
             assert!(f.contains(Status::INEXACT));
             // 99…9 + 0.5 is a tie that carries into the next decade.
             let half = word(one(-1, limbs::word(5)));
-            let (z, _) = sum::<T, N>(word(one(0, most)), half, false, Rounding::HalfEven).unwrap();
+            let (z, _) =
+                apart(|| sum::<T, N>(word(one(0, most)), half, false, Rounding::HalfEven)).unwrap();
             assert_eq!(z, word(one(1, T::DECADE)).0);
             // Only the exact square leaves its last digit: (10^P - 1)² minus
             // (10^P - 2) × 10^P is one.
             let next = word(one(T::P as i64, sub(most, limbs::word(1), false).0));
             let [a, b] = [word(one(0, most)), word(one(0, limbs::word(1)))];
-            let (z, f) = products::<T, N>([a, a, next, b], true, Rounding::HalfEven).unwrap();
+            let (z, f) =
+                apart(|| products::<T, N>([a, a, next, b], true, Rounding::HalfEven)).unwrap();
             assert_eq!((z, f), (b.0, Status::EMPTY));
             assert_eq!(
-                compare_products::<T, N>([a, a, next, b]),
+                apart(|| compare_products::<T, N>([a, a, next, b])),
                 Some(Ordering::Greater)
             );
             // A distant product breaks the tie of an exact half, or moves a
@@ -1370,9 +1384,9 @@ mod tests {
                 neg: true,
                 ..one(0, limbs::word(1))
             });
-            let (z, _) = fused::<T, N>(tiny, minus, big, Rounding::Down).unwrap();
+            let (z, _) = apart(|| fused::<T, N>(tiny, minus, big, Rounding::Down)).unwrap();
             assert_eq!(z, word(one(-1, most)).0);
-            let (z, _) = fused::<T, N>(tiny, b, big, Rounding::Up).unwrap();
+            let (z, _) = apart(|| fused::<T, N>(tiny, b, big, Rounding::Up)).unwrap();
             assert_eq!(
                 z,
                 word(one(0, limbs::add(T::DECADE, limbs::word(1), false).0)).0
@@ -1380,52 +1394,61 @@ mod tests {
             // 1 / 8 loses its zeros, and three times 1 / 3 is all nines.
             let digit = |n| word(one(0, limbs::word(n)));
             assert_eq!(
-                quotient::<T, N>(a, a, Rounding::Up),
+                apart(|| quotient::<T, N>(a, a, Rounding::Up)),
                 Some((b.0, Status::EMPTY))
             );
             assert_eq!(
-                quotient::<T, N>(b, digit(8), Rounding::Up),
+                apart(|| quotient::<T, N>(b, digit(8), Rounding::Up)),
                 Some((word(one(-3, limbs::word(125))).0, Status::EMPTY))
             );
-            let (z, f) = quotient::<T, N>(b, digit(3), Rounding::Down).unwrap();
+            let (z, f) = apart(|| quotient::<T, N>(b, digit(3), Rounding::Down)).unwrap();
             assert!(f.contains(Status::INEXACT));
             assert_eq!(
-                product::<T, N>((z, dpd), digit(3), Rounding::Up),
+                apart(|| product::<T, N>((z, dpd), digit(3), Rounding::Up)),
                 Some((word(one(-(T::P as i64), most)).0, Status::EMPTY))
             );
             // 10^P leaves one when divided by 10^P - 1.
             let power = word(one(1, T::DECADE));
-            assert_eq!(remainder::<T, N>(power, a), Some((b.0, Status::EMPTY)));
+            assert_eq!(
+                apart(|| remainder::<T, N>(power, a)),
+                Some((b.0, Status::EMPTY))
+            );
             // Rounding the first digit away, and the order of 1.0 and 1.
             let ten = word(one(-1, limbs::word(10)));
-            let (z, f) = quantize::<T, N>(half, 0, Rounding::HalfUp).unwrap();
+            let (z, f) = apart(|| quantize::<T, N>(half, 0, Rounding::HalfUp)).unwrap();
             assert_eq!(z, b.0);
             assert!(f.contains(Status::INEXACT));
             assert_eq!(
-                quantize::<T, N>(ten, 0, Rounding::Down),
+                apart(|| quantize::<T, N>(ten, 0, Rounding::Down)),
                 Some((b.0, Status::ROUNDED))
             );
-            assert_eq!(quantize::<T, N>(a, 1, Rounding::Down), None);
-            assert_eq!(total_order::<T, N>(ten, b), Some(Ordering::Less));
-            assert_eq!(total_order::<T, N>(a, ten), Some(Ordering::Greater));
+            assert_eq!(apart(|| quantize::<T, N>(a, 1, Rounding::Down)), None);
+            assert_eq!(apart(|| total_order::<T, N>(ten, b)), Some(Ordering::Less));
             assert_eq!(
-                scaled::<T, N>(ten, 1),
+                apart(|| total_order::<T, N>(a, ten)),
+                Some(Ordering::Greater)
+            );
+            assert_eq!(
+                apart(|| scaled::<T, N>(ten, 1)),
                 Some((word(one(0, limbs::word(10))).0, Status::EMPTY))
             );
             // Exact cancellation, and a distant tail below one unit.
-            let (z, f) = sum::<T, N>(
-                word(one(3, most)),
-                word(one(3, most)),
-                true,
-                Rounding::HalfEven,
-            )
+            let (z, f) = apart(|| {
+                sum::<T, N>(
+                    word(one(3, most)),
+                    word(one(3, most)),
+                    true,
+                    Rounding::HalfEven,
+                )
+            })
             .unwrap();
             assert_eq!((z, f), (word(one(3, [0; N])).0, Status::EMPTY));
             let far = word(one(-200, limbs::word(7)));
-            let (z, _) = sum::<T, N>(word(one(0, most)), far, false, Rounding::Ceiling).unwrap();
+            let (z, _) =
+                apart(|| sum::<T, N>(word(one(0, most)), far, false, Rounding::Ceiling)).unwrap();
             assert_eq!(z, word(one(1, T::DECADE)).0);
             assert_eq!(
-                compare::<T, N>(word(one(0, most)), far),
+                apart(|| compare::<T, N>(word(one(0, most)), far)),
                 Some(Ordering::Greater)
             );
         }
@@ -1435,15 +1458,9 @@ mod tests {
     fn unused_widths() {
         assert_eq!((K512::P, K512::W, K512::EMAX), (142, 38, 3 << 35i64));
         assert_eq!((K160::P, K192::P), (43, 52));
-        // Every kernel is inlined, so a debug build needs more stack here
-        // than a test thread has.
-        let checks = || {
-            unused_width::<K160, 3>();
-            unused_width::<K192, 3>();
-            unused_width::<K512, 8>();
-        };
-        let thread = std::thread::Builder::new().stack_size(16 << 20);
-        thread.spawn(checks).unwrap().join().unwrap();
+        unused_width::<K160, 3>();
+        unused_width::<K192, 3>();
+        unused_width::<K512, 8>();
     }
 }
 
