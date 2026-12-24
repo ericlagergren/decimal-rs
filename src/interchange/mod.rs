@@ -57,6 +57,25 @@ macro_rules! layout {
         }
         $a.rare_quotient($t::raw($b), $r)
     }};
+    // The reciprocal path wins for both short and full coefficients on
+    // x86-64. On AArch64 the generic kernel wins for short coefficients.
+    (same_divide u128, $t:ident, $a:expr, $b:expr, $r:expr) => {{
+        if cfg!(target_arch = "x86_64") {
+            $t::result($t::FORMAT.divide($a.fields(), $b.fields(), $r))
+        } else {
+            layout!(portable_divide u128, $t, $a, $b, $r)
+        }
+    }};
+    (same_divide $storage:ident, $t:ident, $a:expr, $b:expr, $r:expr) => {
+        layout!(portable_divide $storage, $t, $a, $b, $r)
+    };
+    (portable_divide $storage:ident, $t:ident, $a:expr, $b:expr, $r:expr) => {{
+        if let Some(z) = kernel::quotient::<layout!($storage), _>($a.tagged(), $b.tagged(), $r) {
+            $t::native(z)
+        } else {
+            $a.rare_quotient($b.tag_bits(), $r)
+        }
+    }};
     (count u32) => { 1 };
     (count u64) => { 1 };
     (count Bits96) => { 2 };
@@ -477,10 +496,7 @@ macro_rules! numeric {
             }
             /// Same-encoding `div_round` with explicit rounding and flags.
             pub const fn const_div_round(self, b: Self, mode: Rounding) -> (Self, Status) {
-                if let Some(z) = kernel::quotient::<layout!($storage), _>(self.tagged(), b.tagged(), mode) {
-                    return Self::native(z);
-                }
-                self.rare_quotient(b.tag_bits(), mode)
+                layout!(same_divide $storage, Self, self, b, mode)
             }
 
             /// Same-encoding `rem_round` with ties to even in constant expressions.

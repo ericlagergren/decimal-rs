@@ -125,6 +125,12 @@ fn scalar(s: &mut u128) {
                     (a / b).to_bits()
                 });
                 measure(
+                    &format!("{}-{name}-const-div-round", $kind),
+                    $data,
+                    16,
+                    |(a, b)| a.const_div_round(b, HalfEven),
+                );
+                measure(
                     &format!("{}-{name}-const-div", $kind),
                     $data,
                     16,
