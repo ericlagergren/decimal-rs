@@ -19,15 +19,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 425f8391b10629e182a13672aeb8edf9b53eb3b9
+          ref: 157982fd89a48189ee40ce4e44cc0d5300e69e3a
           persist-credentials: false
           path: after
+          fetch-depth: 3
       - uses: actions/checkout@v4
         with:
-          ref: 8c18fad620448b4863ad8156298766de3998e0d8
+          ref: 425f8391b10629e182a13672aeb8edf9b53eb3b9
           persist-credentials: false
           path: before
-      - name: Compare full series with the updated binary baseline
+      - name: Compare the three optimizations with the original decimal engine
         run: |
           set -euo pipefail
           test "$(uname -m)" = "${{ matrix.arch }}"
@@ -35,17 +36,20 @@ jobs:
           rustc -Vv
           for dir in before after; do
             git -C "$dir" rev-parse HEAD
-            cp after/tools/radix-native.rs "$dir/examples/radix_native.rs"
-            (cd "$dir" && cargo build --locked --release --features alloc --example radix_native)
+            git -C after show b2063642a783f0fe1b3b56b725de926bf6958e70:tools/limb-bench.rs > "$dir/examples/ntt.rs"
+            git -C after show 6759b47276dc21e24989ea314b86ae146617819b:tools/limb-bench.rs > "$dir/examples/medium.rs"
+            git -C after show 157982fd89a48189ee40ce4e44cc0d5300e69e3a:tools/limb-bench.rs > "$dir/examples/remainder.rs"
+            (cd "$dir" && cargo build --locked --release --features alloc --example ntt --example medium --example remainder)
           done
           cpu=$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')
-          for suite in storage large; do
+          for suite in ntt medium remainder; do
             mkdir "$suite"
-            (cd "$suite" && taskset -c "$cpu" python3 ../after/tools/radix-native.py "$suite" ../before/target/release/examples/radix_native ../after/target/release/examples/radix_native | tee medians.csv)
+            (cd "$suite" && taskset -c "$cpu" python3 ../after/tools/radix-native.py "$suite" ../before/target/release/examples/"$suite" ../after/target/release/examples/"$suite" | tee medians.csv)
           done
       - uses: actions/upload-artifact@v4
         with:
           name: engine-${{ matrix.arch }}
           path: |
-            storage/*.csv
-            large/*.csv
+            ntt/*.csv
+            medium/*.csv
+            remainder/*.csv
