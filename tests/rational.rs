@@ -602,3 +602,25 @@ fn promoted_product_edges() -> Result<(), ConversionError> {
     }
     Ok(())
 }
+
+/// Exercise both directions of the binary/decimal boundary, including
+/// internally zero words, a promoted denominator and inline cancellation.
+#[cfg(feature = "alloc")]
+#[test]
+fn promoted_decimal_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
+    use decimal::{BigUint, Decimal, Rational};
+
+    for bits in [127usize, 128, 232, 256, 2048, 4096, 8192] {
+        let n = (BigUint::from(1u8) << bits) + 1u8;
+        for exp in [-135, 0, 57] {
+            let x = Decimal::from_parts(true, n.clone(), exp)?;
+            let r = x.to_rational()?;
+            let (a, b) = x.to_ratio()?;
+            assert_eq!(r.numerator(), a);
+            assert_eq!(r.denominator(), b);
+            assert_eq!(r.to_decimal_exact()?, x);
+            assert_eq!(&r * &r.checked_recip()?, Rational::ONE);
+        }
+    }
+    Ok(())
+}

@@ -1,9 +1,6 @@
 //! Decimal literals, formatting and JSON input.
 
-use alloc::{
-    string::{String, ToString},
-    vec::Vec,
-};
+use alloc::{string::String, vec::Vec};
 use core::{
     fmt::{self, Write},
     str::FromStr,
@@ -36,7 +33,7 @@ impl Decimal {
         let mut count = 0usize;
         // Accumulate in a word while scanning. On overflow
         // continue validating the syntax, then make a single
-        // pass over the significand to build a BigUint.
+        // pass over the significand to pack decimal limbs.
         let mut value = Some(0u128);
         let mut exponent = 0i64;
         for (i, b) in s.bytes().enumerate() {
@@ -64,8 +61,7 @@ impl Decimal {
             Small(n)
         } else {
             // The scan validated every byte. Feed numeric digits directly
-            // to BigUint instead of allocating a second ASCII copy inside
-            // parse_bytes. The exponent is outside the significand.
+            // to the limb builder, stopping before the exponent.
             let mut digits = Vec::with_capacity(count);
             for b in s.bytes() {
                 match b {
@@ -74,7 +70,7 @@ impl Decimal {
                     _ => digits.push(b - b'0'),
                 }
             }
-            crate::coeff::from_digits(&digits).ok_or(ParseError)?.into()
+            crate::coeff::from_digits(&digits).ok_or(ParseError)?
         };
         Ok(Self {
             neg,
@@ -102,7 +98,7 @@ impl Decimal {
                 _ => "sNaN",
             });
             if self.coeff != Small(0) {
-                write!(s, "{}", self.coeff.as_big())?;
+                s.push_str(&self.coeff.decimal_string());
             }
             return Ok(s);
         }
@@ -135,10 +131,7 @@ impl Decimal {
         } else {
             self
         };
-        let digits = match &x.coeff {
-            Small(n) => n.to_string(),
-            crate::Coeff::Large(n) => n.to_str_radix(10),
-        };
+        let digits = x.coeff.decimal_string();
         let adjusted = x.exp + digits.len() as i64 - 1;
         let sci = scientific.is_some() || x.exp > 0 || adjusted < -6 && precision.is_none();
         let mut e = if sci { adjusted } else { 0 };
@@ -210,7 +203,7 @@ impl Decimal {
         {
             return None;
         }
-        let mut s = self.coefficient().to_str_radix(10);
+        let mut s = self.coeff.decimal_string();
         let zeros = self.exp as usize;
         s.reserve_exact(zeros + precision + 1);
         s.extend(core::iter::repeat_n('0', zeros));

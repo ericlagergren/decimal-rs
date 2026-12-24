@@ -7,8 +7,11 @@ use core::{
 
 use num_bigint::Sign;
 
-use super::karatsuba::multiply;
-use crate::{BigInt, BigUint, Coeff, ConversionError, Small, cancel};
+use super::{
+    karatsuba::multiply,
+    magnitude::Coeff::{self, Small},
+};
+use crate::{BigInt, BigUint, ConversionError, cancel};
 
 /// Canonical finite fraction. Both magnitudes up to 128 bits stay inline.
 /// Use checked division to handle a zero divisor without panicking.
@@ -66,7 +69,9 @@ fn quotient(x: &Coeff, g: &Coeff) -> Coeff {
         (Coeff::Large(n), Small(d)) if *d <= u64::MAX as u128 && n.bits() >= 512 => {
             super::cofactor::word(n, *d as u64).into()
         }
-        _ => (x.as_big().as_ref() / g.as_big().as_ref()).into(),
+        _ => crate::coeff::wide::quotient(&x.as_big(), &g.as_big())
+            .0
+            .into(),
     }
 }
 
@@ -412,12 +417,12 @@ impl crate::Decimal {
             }
             return Ok(Rational::reduced(
                 self.neg,
-                self.coeff.scale(self.exp as usize),
+                self.coeff.scale(self.exp as usize).into(),
                 Small(1),
             ));
         }
         if self.exp >= -38
-            && let Small(n) = self.coeff
+            && let crate::Small(n) = self.coeff
         {
             let (num, den) = super::decimal_ratio(n, (-self.exp) as u32);
             return Ok(Rational::reduced(self.neg, Small(num), Small(den)));
@@ -432,8 +437,8 @@ impl Rational {
     /// Integers for direct division, retaining inline magnitudes.
     fn operands(&self) -> (crate::Decimal, crate::Decimal) {
         (
-            crate::Decimal::raw(self.neg, self.n.clone(), 0),
-            crate::Decimal::raw(false, self.d.clone(), 0),
+            crate::Decimal::raw(self.neg, self.n.decimal(), 0),
+            crate::Decimal::raw(false, self.d.decimal(), 0),
         )
     }
 

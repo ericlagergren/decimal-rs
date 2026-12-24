@@ -1,7 +1,8 @@
 //! Bounded Karatsuba products for promoted components of similar size.
 //! The 16-word base case keeps the inner loop length visible to LLVM.
 //! One or two levels need no intermediate BigUint allocations.
-use crate::{BigUint, Coeff};
+use super::magnitude::Coeff;
+use crate::BigUint;
 
 /// Only pad nearly full blocks. Keep skewed and larger products on
 /// the general path, including its unbounded recursion.

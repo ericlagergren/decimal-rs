@@ -276,7 +276,7 @@ impl Binary for Decimal {
             kind: self.kind,
             exp: self.exp,
         };
-        let coefficient = self.coeff.as_big().to_bytes_be();
+        let coefficient = self.coeff.big().to_bytes_be();
         let coefficient = unsigned_tail(&coefficient);
         let mut prefix = [0; 1 + size_of::<i64>()];
         let size = prefix.len();

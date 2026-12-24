@@ -3,9 +3,8 @@
 use core::cmp::Ordering;
 
 use crate::{
-    BigUint, Context, Decimal, DecimalOperand, ExactDivisionError, MAX_PRECISION, Rounding, Small,
-    Status,
-    coeff::{Coeff::Large, fives as factors, quotient},
+    Context, Decimal, DecimalOperand, ExactDivisionError, Rounding, Small, Status,
+    coeff::Coeff::Large,
 };
 
 /// Exponent gap below which aligning a dividend always beats reducing the
@@ -445,44 +444,27 @@ impl Context {
     ) -> Result<(Decimal, bool), ExactDivisionError> {
         let neg = x.neg ^ y.neg;
         let exp = x.exp - y.exp;
-        if let (Large(a), Large(b)) = (&x.coeff, &y.coeff) {
-            // For high precision, try a single unscaled division before
-            // constructing a much larger scaled dividend.
-            if self.p >= 128 && a >= b {
-                let (q, r) = quotient(a, b);
-                if r == BigUint::ZERO {
-                    return Ok((Decimal::raw(neg, q.into(), exp), false));
-                }
+        // Keep a guard digit. A successful bound also proves the sticky
+        // bit, so it is safe to bypass the exact-quotient probe.
+        let shift = self.p as i64 + 1 + y.precision() as i64 - x.precision() as i64;
+        if !self.exact
+            && let Some(q) = x.coeff.inexact_prefix(&y.coeff, shift, self.p + 2)
+        {
+            return Ok((Decimal::raw(neg, q, exp - shift), true));
+        }
+        if matches!(y.coeff, Large(_)) && self.p >= 128 && x.coeff >= y.coeff {
+            // Probe for an exact quotient before scaling.
+            let (q, r) = x.coeff.div_rem(&y.coeff);
+            if r == Small(0) {
+                return Ok((Decimal::raw(neg, q, exp), false));
             }
         }
         if self.exact {
-            // Split off the twos and fives of the divisor. The quotient
-            // terminates in base ten iff the rest divides the dividend.
-            // Shift by the full bit count, even on 32-bit targets.
-            let mut b = y.coefficient();
-            let mut twos = b.trailing_zeros().unwrap_or(0);
-            b >>= twos;
-            let mut fives = factors(&mut b, u64::MAX);
-            let (mut a, r) = quotient(&x.coeff.as_big(), &b);
-            if r != BigUint::ZERO {
-                return Err(ExactDivisionError::NonTerminating);
-            }
-            let common = a.trailing_zeros().unwrap_or(0).min(twos);
-            a >>= common;
-            twos -= common;
-            fives -= factors(&mut a, fives);
-            let k = twos.max(fives);
-            if k > MAX_PRECISION as u64 {
-                return Err(ExactDivisionError::Limit);
-            }
-            a <<= k - twos;
-            a *= num_traits::Pow::pow(BigUint::from(5u8), k - fives);
-            return Ok((Decimal::raw(neg, a.into(), exp - k as i64), false));
+            let (a, k) = x.coeff.exact_ratio(&y.coeff)?;
+            return Ok((Decimal::raw(neg, a, exp - k as i64), false));
         }
 
-        // Scale for at least one guard digit. An exact division may shed
-        // only the zeros introduced by the scaling, preserving the preferred exponent.
-        let shift = self.p as i64 + 1 + y.precision() as i64 - x.precision() as i64;
+        // Exact division may shed only zeros introduced by scaling.
         let (mut q, r) = if shift >= 0 {
             x.coeff.scaled_div(&y.coeff, shift as usize)
         } else {
@@ -588,6 +570,18 @@ impl Context {
                 self.add(x, &Decimal::raw(x.neg, Small(0), e))
             };
             return (Decimal::ZERO.with_sign(neg), r);
+        }
+        if only_q
+            && !near
+            && let Some(q) = x
+                .coeff
+                .inexact_prefix(&y.coeff, x.exp - y.exp, delta as usize + 1)
+        {
+            if q.digits() > self.p {
+                self.flags |= Status::DIVISION_IMPOSSIBLE;
+                return both(self.invalid());
+            }
+            return (Decimal::raw(neg, q, 0), Decimal::ZERO);
         }
         // Only the operand with the larger exponent needs alignment.
         let scaled;
@@ -816,10 +810,8 @@ impl Decimal {
         {
             return None;
         }
-        let modulus = b.coefficient() << 1usize;
-        let factor = BigUint::from(10u8).modpow(&shift.unsigned_abs().into(), &modulus);
-        let m = (self.coefficient() % &modulus) * factor % modulus;
-        Some(Self::raw(self.neg, m.into(), b.exp))
+        let m = self.coeff.shifted_residue(&b.coeff, shift.unsigned_abs());
+        Some(Self::raw(self.neg, m, b.exp))
     }
 
     /// Removes trailing fractional zeros, or all trailing zeros for a positive exponent.

@@ -56,19 +56,27 @@ fn store(m: &Pair) -> Coeff {
     if c | d == 0 && is_zero(&m.1) {
         Small(u128::from(b) << 64 | u128::from(a))
     } else {
-        Large(integer(m))
+        let mut words = [0; 8];
+        words[..4].copy_from_slice(&m.0);
+        words[4..].copy_from_slice(&m.1);
+        crate::coeff::leaf(&words)
     }
 }
 
 /// Read a magnitude of at most 512 bits.
 #[inline]
-fn load(n: &BigUint) -> Option<Pair> {
-    if n.bits() > 512 {
+fn load(words: &[u64]) -> Option<Pair> {
+    if words.len() > 9 {
         return None;
     }
     let mut m = ([0; 4], [0; 4]);
-    for (z, x) in m.0.iter_mut().chain(&mut m.1).zip(n.iter_u64_digits()) {
-        *z = x;
+    for &word in words.iter().rev() {
+        let (lo, carry) = limbs::scale(m.0, crate::DecimalUint::RADIX, word);
+        let (hi, overflow) = limbs::scale(m.1, crate::DecimalUint::RADIX, carry);
+        if overflow != 0 {
+            return None;
+        }
+        m = (lo, hi);
     }
     Some(m)
 }
@@ -137,8 +145,8 @@ impl Coeff {
     fn quad(&self) -> Option<Quad> {
         match self {
             Small(n) => Some([*n as u64, (n >> 64) as u64, 0, 0]),
-            // 10^70 has 233 bits.
-            Large(n) if n.bits() > 233 => None,
+            // Four decimal words cover up to 76 digits.
+            Large(n) if n.len() > 4 => None,
             Large(n) => {
                 let m = load(n)?;
                 less(m, &TEN[LONGEST]).then_some(m.0)
