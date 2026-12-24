@@ -11,8 +11,8 @@
 //! decimal256 and runtime-scaled formats can use heap storage for arguments
 //! beyond the built-in reduction table. Enable `std` for the standard library
 //! and all `alloc` functionality. Enable `serde` to serialize
-//! all numeric types as strings or, in binary formats, as bytes. Enable `num-traits` for numeric identities, bounds
-//! and fused multiply-add where supported.
+//! all numeric types as strings or, in binary formats, as bytes. Enable `num-traits` for numeric identities, signs,
+//! bounds, primitive conversions and fused multiply-add where supported.
 //! Enable `postgres-types` to use decimals as NUMERIC parameters and columns.
 //! The `bytemuck`, `ctutils` and `zeroize` features implement the traits of
 //! those packages for the fixed-width types.

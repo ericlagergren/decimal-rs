@@ -61,8 +61,8 @@ decimal = { git = "https://github.com/ericlagergren/decimal-rs" }
 Enable `alloc` to use `Decimal` and `Context` in a `no_std` build with an
 allocator. Enable `std` for the standard library and everything in `alloc`.
 Use `serde` to serialize any numeric type as a string or, in binary formats, as bytes. The optional
-`num-traits` feature supplies floating identities and fused multiply-add,
-plus bounds for each fixed-width format.
+`num-traits` feature supplies floating identities, signs and fused
+multiply-add, bounds for each fixed-width format and primitive conversions.
 Each other integration has a feature named after its package.
 [SUPPORT.md](SUPPORT.md#integrations) lists them.
 Cargo combines features across dependencies. Check `cargo tree -e features`

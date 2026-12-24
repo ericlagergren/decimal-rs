@@ -97,7 +97,7 @@ zeroize = [
 	"ruint/zeroize",
 ]
 
-# Implement num-traits identities, bounds and fused arithmetic.
+# Implement num-traits identities, signs, bounds, fused arithmetic and conversions.
 num-traits = ["dep:num-traits"]
 
 # Serialize decimal values as strings in human-readable formats, otherwise as bytes.
@@ -257,6 +257,10 @@ required-features = ["ctutils"]
 [[test]]
 name = "zeroize_traits"
 required-features = ["zeroize"]
+
+[[test]]
+name = "num_traits"
+required-features = ["num-traits"]
 
 [[test]]
 name = "postgres_types"

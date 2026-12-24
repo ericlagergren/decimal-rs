@@ -13,7 +13,7 @@ The default build uses `core` and fixed-size integer storage. Enabling
 | `alloc, serde` | [Serialization](#serde-representation) for all twenty-two numeric types |
 | `serde` without `alloc` | [Serialization](#serde-representation) for all twenty-one fixed-width numeric types |
 | `large-dpd-tables` | Use 8 KiB of additional read-only lookup tables when decoding DPD64, DPD96 and DPD128 |
-| `num-traits` | `Bounded` on fixed-width types. `Zero`, `One` and `MulAdd` on floating types |
+| `num-traits` | `Num`, `Signed`, `ConstZero`, `ConstOne` and `MulAdd` on floating types. `Bounded` on fixed-width types. `FromPrimitive` and `ToPrimitive` on all types |
 
 With `alloc`, streaming sums and dot products for decimal96 and decimal128
 also use [adaptive storage](#decimal256-resource-bounds).
@@ -466,6 +466,14 @@ instead if that is the intended meaning.
 
 `zeroize` clears the value itself, not copies left by arithmetic. `Decimal`
 has no implementation because `BigUint` does not expose its buffer.
+
+With `num-traits`, conversions to an integer truncate as `as` does for
+`f64`. Conversions from an integer round for a floating type and must be
+exact for a fixed-point type. Conversions from `f32` and `f64` round the
+exact binary value once, to nearest even. There is no `NumCast`, because its
+only source interface would send one decimal through `f64` to reach another.
+Use `DecimalConvert`. The checked traits require infallible operators, which
+fixed-point types do not have.
 
 NUMERIC conversions never round. A value with more digits than the
 destination is an error in both directions. A fixed scale cannot hold NaN
