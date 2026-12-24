@@ -274,3 +274,46 @@ fn shifted_rounding_promotes_inline_coefficient() {
     assert_eq!(z.exponent(), 0);
     assert_eq!(cx.status(), Status::ROUNDED | Status::INEXACT);
 }
+
+/// Alignment can require three words even when either input or the
+/// rounded result fits inline. Check the full quantum and flags.
+#[test]
+fn three_word_alignment() {
+    let one = BigUint::from(1u8);
+    let max = BigUint::from(u128::MAX);
+    let a = ten(33) * 5u8;
+    for (gap, left, right) in [
+        (5, a.clone(), ten(33) + 7u8),
+        (5, a.clone(), ten(38) * 4u8 + 49_999u32),
+        (5, a.clone(), ten(38) * 4u8 + 50_000u32),
+        (5, a.clone(), ten(38) * 4u8 + 50_001u32),
+        (5, a.clone(), ten(38) * 5u8),
+        (5, a.clone(), ten(38) * 5u8 + 1u8),
+        (5, a, ten(38) * 5u8 - 1u8),
+        (1, &max / 10u8, &max % 10u8),
+        (1, &max / 10u8, &max % 10u8 + 1u8),
+        (19, ten(38) - 1u8, ten(19) - 1u8),
+        (19, ten(38) - 1u8, ten(19)),
+    ] {
+        let x = Decimal::from_parts(false, left.clone(), 0).unwrap();
+        let y = Decimal::from_parts(false, right.clone(), -gap).unwrap();
+        for mode in MODES {
+            for p in [34, 37, 38, 40, 57] {
+                let mut cx = Context::new(p).unwrap().with_rounding(mode);
+                for (sx, sy) in [(false, false), (false, true), (true, false)] {
+                    let exact = sum(&(sx, left.clone(), 0), &(sy, right.clone(), -gap), mode);
+                    let (want, flags) = rounded(exact, &one, p, mode);
+                    let z = if sx {
+                        cx.sub(&y, &x)
+                    } else if sy {
+                        cx.sub(&x, &y)
+                    } else {
+                        cx.add(&x, &y)
+                    };
+                    assert_eq!(z.total_cmp(&want), Ordering::Equal, "{x} {y} {mode:?} {p}");
+                    assert_eq!(cx.clear_status(), flags, "{x} {y} {mode:?} {p}");
+                }
+            }
+        }
+    }
+}

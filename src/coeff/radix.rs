@@ -66,6 +66,58 @@ pub(super) fn sum<const SUB: bool>(a: &[u64], b: &[u64]) -> Coeff {
     Coeff::pack(result)
 }
 
+impl Coeff {
+    /// Compute a × 10^places ± self when the scaled a has 39..=57 digits.
+    /// Return the magnitude, sign reversal, digits removed and sticky bit.
+    pub(crate) fn aligned_sum(
+        &self,
+        a: u128,
+        places: usize,
+        subtract: bool,
+        precision: usize,
+    ) -> Option<(Self, bool, usize, bool)> {
+        // Keep the low word separate so the two high parts are both
+        // below B² and their sum plus carry fits u128.
+        let div = crate::limbs::TEN[19 - places] as u128;
+        let x = (a / div, (a % div) as u64 * crate::limbs::TEN[places]);
+        let y = match self {
+            Self::Small(n) => (n / B, (n % B) as u64),
+            Self::Large(w) => {
+                let &[lo, mid, hi] = w.as_slice() else {
+                    return None;
+                };
+                (hi as u128 * B + mid as u128, lo)
+            }
+        };
+        let reversed = subtract && x < y;
+        let (x, y) = if reversed { (y, x) } else { (x, y) };
+        let (hi, lo) = if subtract {
+            let (lo, borrow) = sub(x.1, y.1, false);
+            (x.0 - y.0 - borrow as u128, lo)
+        } else {
+            let (lo, carry) = add(x.1, y.1, false);
+            (x.0 + y.0 + carry as u128, lo)
+        };
+        if hi >= B * B || (hi == 0 && lo == 0) {
+            // Leave a fourth word or the sign of exact zero to the caller.
+            return None;
+        }
+        if hi >= B && precision < 38 {
+            // Retain 38 digits, including at least one explicit guard
+            // digit. Context::finish performs the only rounding step.
+            let drop = crate::bounded::compact::compact_digits(hi) - 19;
+            let d = crate::limbs::TEN[drop];
+            let q = hi * crate::limbs::TEN[19 - drop] as u128 + (lo / d) as u128;
+            return Some((Self::Small(q), reversed, drop, lo % d != 0));
+        }
+        let q = match hi.checked_mul(B).and_then(|h| h.checked_add(lo as u128)) {
+            Some(n) => Self::Small(n),
+            None => Self::Large(vec![lo, (hi % B) as u64, (hi / B) as u64]),
+        };
+        Some((q, reversed, 0, false))
+    }
+}
+
 /// Shift right by a decimal power d that divides BASE. Each output
 /// word is the quotient of one word plus the remainder of its neighbor
 /// times BASE/d. Neither depends on a running carry.

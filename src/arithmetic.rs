@@ -130,13 +130,20 @@ impl Context {
         // part in a u64. Reserve one extra exponent for a possible carry.
         let places = usize::try_from(a.exp - b.exp).ok()?;
         let divisor = *crate::limbs::TEN.get(places)?;
-        if self.exact
-            || a.is_zero()
-            || a.exp < self.etiny()
-            || a.exp + self.p as i64 > self.emax
-            || a.precision() != self.p
-            || b.precision() > self.p
-        {
+        if self.exact || a.is_zero() || a.exp < self.etiny() || a.exp + self.p as i64 > self.emax {
+            return None;
+        }
+        let width = a.precision();
+        if width != self.p || b.precision() > self.p {
+            // Alignment can spill an inline operand into a third decimal
+            // word even when the rounded result fits inline.
+            if let Small(n) = a.coeff
+                && (39..=57).contains(&(width + places))
+            {
+                let (q, reversed, drop, sticky) = b.coeff.aligned_sum(n, places, sub, self.p)?;
+                let z = Decimal::raw(neg ^ reversed, q, b.exp + drop as i64);
+                return Some(self.finish(z, sticky));
+            }
             return None;
         }
         // With p digits in a and at most p in b, a.exp > b.exp
