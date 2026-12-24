@@ -319,13 +319,10 @@ mod tests {
         use super::{base, leaf, pack};
         for i in 0..8 {
             for digit in [0, 1, 1 << 63, u64::MAX - 1, u64::MAX] {
-                let mut a = [u64::MAX; 8];
-                let mut b = a;
-                a[i] = digit;
-                b[7 - i] = !digit;
+                let a = core::array::from_fn(|j| if j == i { digit } else { u64::MAX });
+                let b = core::array::from_fn(|j| if j == 7 - i { !digit } else { u64::MAX });
                 assert_eq!(pack(&leaf(&a, &b)), pack(&a) * pack(&b));
-                let mut x = [u64::MAX; 16];
-                x[i] = digit;
+                let x = core::array::from_fn(|j| if j == i { digit } else { u64::MAX });
                 let mut y = x;
                 y.rotate_left(8);
                 for (l, r) in [(&x, &x), (&x, &y), (&y, &x), (&y, &y)] {
