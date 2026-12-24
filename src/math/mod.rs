@@ -50,6 +50,9 @@ impl Context {
         if x.is_infinite() {
             return x.clone();
         }
+        if let Some(z) = self.root_limbs(x, rounding) {
+            return z;
+        }
         // Make the exponent even. Euclidean division is
         // important for negative odd exponents. For example,
         // sqrt(9 × 10^-3) = sqrt(90) × 10^-2.

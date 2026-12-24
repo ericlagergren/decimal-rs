@@ -124,6 +124,16 @@ pub(crate) mod quad {
     }
 }
 
+/// Tables of the 128-bit formats.
+#[cfg(feature = "alloc")]
+pub(crate) mod double {
+    use super::{K128, Layout, Pair, Reciprocal};
+    /// Powers of ten.
+    pub(crate) const TEN: &[Pair<2>] = <K128 as Layout<2>>::TEN;
+    /// Reciprocals for cuts of at most 36 digits.
+    pub(crate) const CUT: &[Reciprocal<2>] = <K128 as Layout<2>>::CUT;
+}
+
 /// An operand word and whether it uses the DPD encoding.
 pub(super) type Tagged<const N: usize> = ([u64; N], bool);
 
