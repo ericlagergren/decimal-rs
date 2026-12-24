@@ -451,10 +451,18 @@ Every feature has the name of the package that defines the traits.
 
 | Feature | Provides |
 | --- | --- |
+| `arbitrary` | `Arbitrary` for all numeric types |
 | `bytemuck` | `Pod` for IEEE words, `Fixed*`, `Compact64`, `Dpd` and `Bits96`. `NoUninit` and `Zeroable` for `DotNetDecimal`, which has invalid bit patterns |
 | `ctutils` | `CtAssign` and `CtSelect` for all fixed-width types. `CtEq`, `CtGt` and `CtLt` for `Fixed*` and `Numeric`. `CtEq` for the raw words `Dpd` and `Bits96` |
 | `postgres-types` | `ToSql` and `FromSql` between NUMERIC and all numeric types, for the `postgres` and `tokio-postgres` drivers. Enables `std` |
+| `proptest` | `Arbitrary` for all numeric types, shrinking toward zero |
 | `zeroize` | `Zeroize` for all fixed-width types |
+
+`arbitrary` and `proptest` share one distribution. It favors small exponents,
+trailing zeros, powers of ten, midpoints and the largest coefficients. The
+IEEE types also produce signed zeros, subnormals, infinities, NaNs with
+diagnostics and redundant encodings. Exponents of `Decimal` stay within
+±6200, because its exact operators would expand anything larger.
 
 `Numeric` is not `Pod` because its bytes must stay within the declared
 precision. Cast slices use the native byte order.
