@@ -104,7 +104,7 @@ const GROUP: u128 = 1_000_000_000_000_000_000;
 
 /// Return the leading digit and a group of at most six declets.
 #[inline(always)]
-const fn pack(mut m: u64, bits: u32) -> (u64, u64) {
+pub(super) const fn pack(mut m: u64, bits: u32) -> (u64, u64) {
     let mut shift = 0;
     let mut word = 0;
     while shift < bits {
@@ -178,6 +178,12 @@ const fn unpack(mut m: u64, word: u64, mut bits: u32) -> u64 {
         m = m * 1000 + digits as u64;
     }
     m
+}
+
+/// Append at most six declets to leading digits, ignoring higher bits.
+#[inline(always)]
+pub(super) const fn declets(lead: u64, word: u64, bits: u32) -> u64 {
+    unpack(lead, word, bits)
 }
 
 impl Format {
