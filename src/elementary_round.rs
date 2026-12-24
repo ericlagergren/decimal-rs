@@ -173,7 +173,11 @@ macro_rules! methods {
             /// Rejects nonfinite or out-of-range fixed-point results.
             pub const fn try_pow_round(&self,y:&Self,mode:Rounding)->Result<Self,ConversionError>{
                 let (x,y)=(self.fields().elementary(),y.fields().elementary());
+                if let Some(z)=elementary::small_power(&x,&y,Self::POWER_DIGITS){
+                    return Self::finish_math(elementary::Output::Finite(z),mode);
+                }
                 if let Some(z)=Self::quick(elementary::plan::pow(&x,&y),mode){return Ok(z);}
+                if Self::power_exceeds(&x,&y){return Err(ConversionError::Range);}
                 Self::finish_math(elementary::pow(x,y),mode)
             }
             /// Round an integer power without narrowing the exponent.
@@ -185,7 +189,11 @@ macro_rules! methods {
             pub const fn try_powi_round(&self,n:i32,mode:Rounding)->Result<Self,ConversionError>{
                 let x=self.fields().elementary();
                 let y=Decoded::finite(n<0,n.unsigned_abs() as u128,0).elementary();
+                if let Some(z)=elementary::small_power(&x,&y,Self::POWER_DIGITS){
+                    return Self::finish_math(elementary::Output::Finite(z),mode);
+                }
                 if let Some(z)=Self::quick(elementary::plan::pow(&x,&y),mode){return Ok(z);}
+                if Self::power_exceeds(&x,&y){return Err(ConversionError::Range);}
                 Self::finish_math(elementary::pow(x,y),mode)
             }
             /// Round the computed logarithm in the supplied base.

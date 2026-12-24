@@ -575,7 +575,7 @@ macro_rules! numeric {
                         return Self::result(Self::FORMAT.scanned(v.neg, m, v.e, mode));
                     }
                 }
-                Self::result(Self::FORMAT.round(v, mode))
+                Self::result(Self::FORMAT.round_value(v, mode))
             }
 
             /// Round a bounded result to nearest with ties to even.

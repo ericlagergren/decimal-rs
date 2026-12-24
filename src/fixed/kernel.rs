@@ -316,6 +316,54 @@ where
     }
 }
 
+/// Round m × 10^-places for up to 2N limbs and a positive number of places.
+/// A tail adds a positive fraction below one to m.
+/// None if the power is not in the table, or the quotient exceeds N limbs.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(crate) const fn narrowed<const N: usize>(
+    neg: bool,
+    m: limbs::Pair<N>,
+    tail: bool,
+    places: i64,
+    mode: Rounding,
+) -> Option<([u64; N], bool)>
+where
+    Limbs: Tables<N>,
+{
+    if places <= 0 || places >= Limbs::DIVISORS.len() as i64 {
+        return None;
+    }
+    let d = &Limbs::DIVISORS[places as usize];
+    if !sub(m.1, d.power, false).1 {
+        return None;
+    }
+    let (q, rem) = divide_power(m, d);
+    let lost = tail || !is_zero(&rem);
+    let half = match side(rem, &d.scaled) {
+        Ordering::Equal if tail => Ordering::Greater,
+        half => half,
+    };
+    match finish(neg, q, lost, half, mode) {
+        Ok(q) => Some((q, lost)),
+        Err(_) => None,
+    }
+}
+
+/// The same in the narrowest width.
+pub(crate) const fn narrowed_value(
+    v: &Value,
+    places: i64,
+    mode: Rounding,
+) -> Option<([u64; 4], bool)> {
+    let [a, b, c, d, e, f, g, h] = v.m.into_limbs();
+    if e | f | g | h == 0
+        && let Some(([a, b], lost)) = narrowed(v.neg, ([a, b], [c, d]), v.tail, places, mode)
+    {
+        return Some(([a, b, 0, 0], lost));
+    }
+    narrowed(v.neg, ([a, b, c, d], [e, f, g, h]), v.tail, places, mode)
+}
+
 /// Round to a multiple of 10^places, for a positive number of places.
 #[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn coarsened<const N: usize>(
@@ -593,7 +641,7 @@ mod tests {
 
     use ruint::aliases::U1024;
 
-    use super::{Shift, coarsened, fused, product, quotient, rescaled, root};
+    use super::{Shift, coarsened, fused, narrowed, product, quotient, rescaled, root};
     use crate::{
         ConversionError, Rounding,
         limbs::{Limbs, Tables},
@@ -815,6 +863,54 @@ mod tests {
                 assert_eq!(z(Rounding::HalfUp).unwrap(), near, "{m}");
             }
         }
+    }
+
+    /// A tail is a fraction of the last digit, so scale it by an odd number.
+    fn check_narrowed<const N: usize>()
+    where
+        Limbs: Tables<N>,
+    {
+        let mut state = 7 * N as u64;
+        for places in -2..=80 {
+            let ten = U1024::from(10).pow(U1024::from(places.max(0) as u64));
+            for i in 0..600 {
+                let mut m = (magnitude::<N>(&mut state), magnitude::<N>(&mut state));
+                if i % 3 == 0 {
+                    // An exact multiple or an exact half of a small quotient.
+                    let half = if i % 2 == 0 { ten >> 1 } else { U1024::ZERO };
+                    let z = wide(m.0) / U1024::from(10) * ten + half;
+                    if z.bit_len() > 128 * N {
+                        continue;
+                    }
+                    m.0.copy_from_slice(&z.as_limbs()[..N]);
+                    m.1.copy_from_slice(&z.as_limbs()[N..2 * N]);
+                }
+                let (neg, tail) = (i % 2 == 0, i / 2 % 2 == 0);
+                let mode = MODES[i / 4 % 8];
+                let n = wide(m.0) + (wide(m.1) << (64 * N));
+                let seven = U1024::from(7);
+                let want = reference::<N>(neg, n * seven + U1024::from(tail), ten * seven, mode);
+                let z = narrowed(neg, m, tail, places, mode);
+                if places <= 0 || ten.bit_len() > 64 * N {
+                    assert!(z.is_none());
+                    continue;
+                }
+                let lost = tail || !(n % ten).is_zero();
+                let want = want.ok().map(|q| (q, lost));
+                assert_eq!(
+                    z.map(|(q, lost)| (wide(q), lost)),
+                    want,
+                    "{m:?} {tail} {places}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn narrowing_matches_ruint() {
+        check_narrowed::<1>();
+        check_narrowed::<2>();
+        check_narrowed::<4>();
     }
 
     #[test]

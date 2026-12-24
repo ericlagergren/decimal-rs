@@ -582,6 +582,14 @@ impl Format256 {
         }
         self.round(Value::new(neg, crate::integer::extend(m), e), r)
     }
+    /// Round a number of any length.
+    pub(super) const fn round_value(self, v: Value, r: Rounding) -> (Fields, Status) {
+        let range = (self.etiny(), self.etop());
+        match super::narrow::rounded_value(&v, 70, range, r) {
+            Some((m, e, flags)) => (Fields::new(v.neg, U::from_limbs(m), e), flags),
+            None => self.round(v, r),
+        }
+    }
     /// Apply precision and gradual underflow in one cut. Test overflow
     /// before expanding a short coefficient to the highest stored quantum.
     pub(super) const fn round(self, v: Value, r: Rounding) -> (Fields, Status) {

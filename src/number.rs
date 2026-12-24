@@ -482,8 +482,14 @@ macro_rules! math {
     (bounded, powi, $x:ident, $n:ident) => {{
         let x = elementary::Input::from($x.fields());
         let n = Decoded::finite($n < 0, u128::from($n.unsigned_abs()), 0).into();
+        if let Some(z) = elementary::small_power(&x, &n, Self::POWER_DIGITS) {
+            return Self::finish_math(elementary::Output::Finite(z), Rounding::HalfEven);
+        }
         if let Some(z) = Self::quick(elementary::plan::pow(&x, &n), Rounding::HalfEven) {
             return Ok(z);
+        }
+        if Self::power_exceeds(&x, &n) {
+            return Err(ConversionError::Range);
         }
         Self::finish_math(elementary::pow(x, n), Rounding::HalfEven)
     }};
@@ -748,6 +754,18 @@ macro_rules! interchange {
                 Self::quick_round(crate::elementary::kernel::some!(op), mode)
             }
 
+            /// Longest exact power that rounds quickly.
+            pub(crate) const POWER_DIGITS: u64 = if $t::DIGITS <= 16 {
+                77
+            } else {
+                $t::DIGITS as u64 + 77
+            };
+
+            /// Overflow is a result, not an error.
+            pub(crate) const fn power_exceeds(_: &elementary::Input, _: &elementary::Input) -> bool {
+                false
+            }
+
             /// Round a bounded result or preserve the diagnostic payload.
             pub(crate) const fn finish_math(z: Output, mode:Rounding) -> Result<Self, ConversionError> {
                 match z {
@@ -907,6 +925,19 @@ macro_rules! fixed {
                     crate::elementary::kernel::some!(Self::same(lo, hi, Rounding::Down));
                 }
                 Self::same(lo, hi, mode)
+            }
+
+            /// Longest exact power that rounds quickly.
+            pub(crate) const POWER_DIGITS: u64 = match size_of::<Self>() {
+                ..=12 => 77,
+                13..=24 => 116,
+                _ => 153,
+            };
+
+            /// Whether an integer power is certainly out of range.
+            pub(crate) const fn power_exceeds(x: &elementary::Input, y: &elementary::Input) -> bool {
+                let top = const { Self::MAX.fields().elementary().top() };
+                elementary::power_exceeds(x, y, top)
             }
 
             /// Common rounded value of both ends of an interval.

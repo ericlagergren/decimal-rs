@@ -36,6 +36,7 @@ use crate::{
     Kind,
     bounded::{Value, Wide},
     interchange::Decoded,
+    limbs,
 };
 
 /// An elementary operand. Interchange fields stay compact outside this module.
@@ -110,6 +111,11 @@ impl Value {
 }
 
 impl Input {
+    /// Decimal exponent of the leading digit of a finite number.
+    pub(crate) const fn top(&self) -> i64 {
+        crate::bounded::digits(self.coeff) - 1 + self.exp
+    }
+
     /// Only reached beyond the reciprocal table. Keep fixed operands in
     /// their native representation until the large integer multiply.
     #[cfg(feature = "alloc")]
@@ -379,41 +385,46 @@ const fn integral(y: Input) -> Option<(bool, Option<u32>)> {
     Some((e == 0 && m.as_limbs()[0] & 1 != 0, small))
 }
 
-/// Small powers fit natively. For the rest, each exponent prefix is
-/// at most n, so overflow of a prefix rules out a 153-digit answer.
-const fn exact_power(m: Wide, n: u32) -> Option<Wide> {
-    use crate::bounded::{POWERS, greater};
-    let bits = m.bit_len();
-    if bits <= 128 {
-        let [a, b, ..] = m.into_limbs();
-        let x = a as u128 | ((b as u128) << 64);
-        let z = if n == 2 {
-            x.checked_mul(x)
-        } else {
-            x.checked_pow(n)
-        };
-        if let Some(z) = z {
-            return Some(Decoded::finite(false, z, 0).wide().m);
+/// Power of a nonzero integer, for a product that fits N limbs.
+const fn raise<const N: usize>(m: Wide, n: u32) -> Wide {
+    let m = limbs::low_limbs::<N>(m.into_limbs());
+    // Start with the leading one bit. There is no final unused square.
+    let (mut z, mut bit) = (m, n.ilog2());
+    while bit > 0 {
+        bit -= 1;
+        z = limbs::mul_low(z, z);
+        if n >> bit & 1 != 0 {
+            z = limbs::mul_low(z, m);
         }
     }
+    Wide::from_limbs(limbs::widen(z))
+}
+
+/// An exact power of a nonzero integer, if it has at most 153 digits.
+const fn exact_power(m: Wide, n: u32) -> Option<Wide> {
+    use crate::bounded::{POWERS, greater};
     if n == 0 {
         return Some(Wide::ONE);
     }
-    // m >= 2^(bits-1). Skip powers too large even at this lower bound.
     let limit = POWERS[153];
-    if (bits.saturating_sub(1) as u64) * n as u64 >= limit.bit_len() as u64 {
+    // The power is below 2^most and at least 2^least.
+    let most = m.bit_len() as u64 * n as u64;
+    let least = m.bit_len().saturating_sub(1) as u64 * n as u64;
+    if most <= 128 {
+        return Some(raise::<2>(m, n));
+    }
+    if most <= 256 {
+        return Some(raise::<4>(m, n));
+    }
+    if least >= limit.bit_len() as u64 {
         return None;
     }
-    // ruint has a shift fast path for powers of two in a single limb.
-    let z = if bits <= 64 && m.as_limbs()[0].is_power_of_two() {
-        let Some(z) = m.checked_pow(Wide::from_limbs_slice(&[n as u64])) else {
-            return None;
-        };
-        z
+    let z = if most <= 512 {
+        raise::<8>(m, n)
     } else {
-        // Start with the leading one bit. No final unused square.
-        let mut z = m;
-        let mut bit = n.ilog2();
+        // Each prefix of the exponent is at most n, so that an overflow of a
+        // prefix rules out a representable answer.
+        let (mut z, mut bit) = (m, n.ilog2());
         while bit > 0 {
             bit -= 1;
             let Some(square) = z.checked_mul(z) else {
@@ -430,6 +441,139 @@ const fn exact_power(m: Wide, n: u32) -> Option<Wide> {
         z
     };
     if greater(limit, z) { Some(z) } else { None }
+}
+
+/// Multiply out a power with a small integer exponent. Unlike an
+/// approximation, this decides every rounding, including exact results.
+/// None if the power could have more digits than an approximation is worth.
+#[inline]
+pub(crate) const fn small_power(x: &Input, y: &Input, digits: u64) -> Option<Value> {
+    // 1234 / 4096 is just above the decimal logarithm of two.
+    let bits = x.coeff.bit_len() as u64;
+    let [n, ..] = y.coeff.as_limbs();
+    // A reciprocal also needs a division, which short formats notice.
+    let digits = if y.neg && digits <= 77 {
+        digits / 2
+    } else {
+        digits
+    };
+    if y.exp >= 0 && (*n > 512 || bits * *n * 1234 / 4096 > digits) {
+        return None;
+    }
+    multiplied(x, y, digits)
+}
+
+/// The rest of [`small_power`].
+const fn multiplied(x: &Input, y: &Input, digits: u64) -> Option<Value> {
+    if !matches!(x.kind, Kind::Finite) || x.coeff.const_is_zero() {
+        return None;
+    }
+    let Some((odd, Some(n))) = integral(*y) else {
+        return None;
+    };
+    if n == 0 || n > 512 || x.coeff.bit_len() as u64 * n as u64 * 1234 / 4096 > digits {
+        return None;
+    }
+    let Some(m) = exact_power(x.coeff, n) else {
+        return None;
+    };
+    let (neg, e) = (x.neg && odd, x.exp * n as i64);
+    Some(if y.neg {
+        reciprocal(neg, m, e, x.precision)
+    } else {
+        Value::new(neg, m, e)
+    })
+}
+
+/// Digits of 1 / (m × 10^e) with a sticky tail.
+///
+/// A reciprocal can lie exactly on a fixed-scale midpoint. Keep the integer
+/// remainder so logarithm error cannot move it to the wrong side, e.g.
+/// 2^(-1) at scale zero.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "at most 78 digits and a precision of 76 stay within the table"
+)]
+const fn reciprocal(neg: bool, m: Wide, e: i64, precision: i64) -> Value {
+    let shift = crate::bounded::digits(m) + precision;
+    let mut v = if let [a, b, c, d, 0, 0, 0, 0] = m.into_limbs()
+        && precision <= 76
+    {
+        // The quotient is at most 10^76, and the power is in the table.
+        let ten = <limbs::Limbs as limbs::Tables<4>>::TEN[shift as usize];
+        let z = limbs::divide(ten, [a, b, c, d]);
+        let q = Wide::from_limbs(limbs::widen(z.quotient));
+        let mut v = Value::new(neg, q, -e - shift);
+        v.tail = !limbs::is_zero(&z.rem);
+        v
+    } else {
+        let (q, r) = div_rem(ten(shift), extend(m));
+        let mut v = Value::new(neg, narrow(q), -e - shift);
+        v.tail = !r.const_is_zero();
+        v
+    };
+    if !v.tail {
+        v.strip(shift);
+    }
+    v
+}
+
+/// Bound x^n for a positive number and exponent from one side by a
+/// coefficient from 10^18 through 10^19 and its exponent.
+const fn power_bound(x: &Input, n: u32, up: bool) -> (u128, i64) {
+    const LOW: u128 = 10u128.pow(18);
+    /// Normalize a product to 19 digits.
+    const fn cut(m: u128, e: i64, up: bool) -> (u128, i64) {
+        let (d, k) = if m >= LOW * LOW * 10 {
+            (LOW * 10, 19)
+        } else {
+            (LOW, 18)
+        };
+        let q = m / d + (up && !m.is_multiple_of(d)) as u128;
+        // Rounding up can only reach 10^19, which the next step accepts.
+        (q, e + k)
+    }
+    // Start with the leading 37 digits, so that the first cut leaves 19.
+    let k = crate::bounded::digits(x.coeff) - 37;
+    let (lead, lost) = if k > 0 {
+        let (q, lost, _) = Value::new(false, x.coeff, 0).cut(k);
+        (q, lost)
+    } else {
+        (crate::bounded::scale_256(x.coeff, -k as u32), false)
+    };
+    let [a, b, ..] = lead.into_limbs();
+    let first = cut(limbs::pair([a, b]) + (up && lost) as u128, x.exp + k, up);
+    let (mut z, mut bit) = (first, n.ilog2());
+    while bit > 0 {
+        bit -= 1;
+        z = cut(z.0 * z.0, 2 * z.1, up);
+        if n >> bit & 1 != 0 {
+            z = cut(z.0 * first.0, z.1 + first.1, up);
+        }
+    }
+    z
+}
+
+/// Whether |x^y| certainly reaches 10^(top + 1), for an integer exponent.
+/// Approximating a number that far out of range is slow.
+pub(crate) const fn power_exceeds(x: &Input, y: &Input, top: i64) -> bool {
+    if !matches!(x.kind, Kind::Finite) || x.coeff.const_is_zero() {
+        return false;
+    }
+    let Some((_, Some(n))) = integral(*y) else {
+        return false;
+    };
+    // Below 2^31 the exponents of the bound cannot overflow.
+    if n == 0 || n > 1 << 31 {
+        return false;
+    }
+    let least = if y.neg {
+        // The power is at most 10^(e + 19).
+        -power_bound(x, n, true).1 - 19
+    } else {
+        power_bound(x, n, false).1 + 18
+    };
+    least > top
 }
 
 /// Handle exact powers before using exp(y log |x|).
@@ -459,20 +603,11 @@ pub(crate) const fn pow(x: Input, y: Input) -> Output {
         && let Some(m) = exact_power(x.coeff, p)
     {
         let e = x.exp * p as i64;
-        if !y.neg {
-            return Output::Finite(Value::new(neg, m, e));
-        }
-        // A reciprocal can lie exactly on a fixed-scale midpoint.
-        // Keep the integer remainder so logarithm error cannot move
-        // it to the wrong side, e.g. 2^(-1) at scale zero.
-        let shift = crate::bounded::digits(m) + x.precision;
-        let (q, r) = div_rem(ten(shift), extend(m));
-        let mut v = Value::new(neg, narrow(q), -e - shift);
-        v.tail = !r.const_is_zero();
-        if !v.tail {
-            v.strip(shift);
-        }
-        return Output::Finite(v);
+        return Output::Finite(if y.neg {
+            reciprocal(neg, m, e, x.precision)
+        } else {
+            Value::new(neg, m, e)
+        });
     }
     if order.is_eq() {
         return integer(neg, 1);
@@ -1484,8 +1619,8 @@ pub(crate) const fn log_base(x: Input, b: Input) -> Output {
 
 #[cfg(test)]
 mod power_tests {
-    use super::{Int, Wide, exact_power};
-    use crate::bounded::POWERS;
+    use super::{Int, Value, Wide, exact_power, power_bound, reciprocal};
+    use crate::bounded::{POWERS, digits};
 
     #[test]
     fn exact_power_cutoff() {
@@ -1526,6 +1661,65 @@ mod power_tests {
             for n in 0..=512 {
                 assert_eq!(exact_power(base, n).map(Int::from), z, "{base}^{n}");
                 z = z.map(|v| v * Int::from(base)).filter(|v| *v < limit);
+            }
+        }
+    }
+
+    /// The bounds enclose every exact power, with at least 15 digits.
+    #[test]
+    fn power_bound_brackets() {
+        let mut bases = std::vec![Wide::from(u64::MAX), Wide::from(u128::MAX), Wide::MAX];
+        for &ten in POWERS.iter().take(77) {
+            let next = ten * Wide::from(10);
+            let third = next / Wide::from(3);
+            bases.extend([ten, ten + Wide::ONE, next - Wide::ONE, third]);
+        }
+        for m in bases {
+            for n in 1..=512 {
+                let Some(z) = exact_power(m, n) else {
+                    break;
+                };
+                for exp in [0, -3, 40] {
+                    let x = Value::new(false, m, exp).elementary();
+                    let e = exp * i64::from(n);
+                    for up in [false, true] {
+                        let (q, k) = power_bound(&x, n, up);
+                        assert!((10u128.pow(18)..=10u128.pow(19)).contains(&q));
+                        // Compare at the finer exponent, without rounding.
+                        let ten = Int::from(10).pow(Int::from((k - e).unsigned_abs()));
+                        let (q, z) = if k > e {
+                            (Int::from(q) * ten, Int::from(z))
+                        } else {
+                            (Int::from(q), Int::from(z) * ten)
+                        };
+                        assert!(if up { q >= z } else { q <= z }, "{m}e{exp}^{n} {up}");
+                        let gap = q.abs_diff(z);
+                        assert!(gap <= z / Int::from(10u64.pow(15)), "{m}e{exp}^{n} {up}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Compare each digit with a division of wider integers.
+    #[test]
+    fn reciprocals_match_ruint() {
+        for &ten in POWERS.iter().take(77) {
+            let next = ten * Wide::from(10);
+            for m in [ten, next - Wide::ONE, next / Wide::from(8)] {
+                for precision in [40, 77] {
+                    let v = reciprocal(true, m, 5, precision);
+                    let shift = digits(m) + precision;
+                    let ten = Int::from(10).pow(Int::from(shift));
+                    let (mut q, rem) = ten.div_rem(Int::from(m));
+                    let mut e = -5 - shift;
+                    while rem.is_zero() && e < -5 && (q % Int::from(10)).is_zero() {
+                        q /= Int::from(10);
+                        e += 1;
+                    }
+                    assert_eq!((Int::from(v.m), v.e, v.neg), (q, e, true), "1/{m}");
+                    assert_eq!(v.tail, !rem.is_zero());
+                }
             }
         }
     }
