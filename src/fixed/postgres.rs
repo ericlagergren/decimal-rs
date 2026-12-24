@@ -95,7 +95,7 @@ const INFINITY: u16 = 0xd000;
 const NEG_INFINITY: u16 = 0xf000;
 
 /// Encode a value without digits. The server reports infinities with a
-/// display scale of 32 and ignores the field on input.
+/// display scale of 32 and accepts any valid scale on input.
 fn encode_special(kind: Kind, neg: bool, out: &mut [u8]) -> Result<&[u8], ConversionError> {
     let (sign, scale) = match kind {
         Kind::Infinite if neg => (NEG_INFINITY, 32u16),
@@ -107,9 +107,10 @@ fn encode_special(kind: Kind, neg: bool, out: &mut [u8]) -> Result<&[u8], Conver
     Ok(buf)
 }
 
-/// Recognize the encodings that [`Field::parse`] rejects as nonfinite.
+/// Recognize the encodings that [`Field::parse`] rejects as nonfinite. Like
+/// the server, ignore the weight and leave a scale out of range as invalid.
 const fn decode_special(bytes: &[u8]) -> Option<(Kind, bool)> {
-    let [0, 0, _, _, sh, sl, _, _] = bytes else {
+    let [0, 0, _, _, sh, sl, 0..=0x3f, _] = bytes else {
         return None;
     };
     match u16::from_be_bytes([*sh, *sl]) {
@@ -267,7 +268,7 @@ mod unbounded {
     use alloc::vec::Vec;
 
     use super::{ConversionError, Field, Kind, decode_special, encode_special};
-    use crate::{BigUint, Decimal};
+    use crate::{Coeff, Decimal, Small, coeff::from_digits};
 
     /// Integral digits supported by PostgreSQL.
     const INTEGRAL: i64 = 131_072;
@@ -349,6 +350,7 @@ mod unbounded {
                 .flat_map(|n| [n / 1000, n / 100 % 10, n / 10 % 10, n % 10])
                 .map(|d| d as u8)
                 .collect();
+            let mut zeros = 0;
             if !digits.is_empty() {
                 // Both terms are bounded by the 16-bit header fields.
                 let size = digits.len() as i64 + field.exp + field.scale;
@@ -357,10 +359,13 @@ mod unbounded {
                 if digits.iter().skip(size).any(|&d| d != 0) {
                     return Err(ConversionError::Invalid);
                 }
-                digits.resize(size, 0);
+                zeros = size.saturating_sub(digits.len());
+                digits.truncate(size);
             }
-            let m = BigUint::from_radix_be(&digits, 10).unwrap_or_default();
-            Self::from_parts(field.neg, m, -field.scale)
+            // A short field can ask for 147,455 digits. Append the zeros to
+            // the coefficient instead of converting them.
+            let m: Coeff = from_digits(&digits).unwrap_or(Small(0));
+            Ok(Self::raw(field.neg, m.scale(zeros), -field.scale))
         }
     }
 }
