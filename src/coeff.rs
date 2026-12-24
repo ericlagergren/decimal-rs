@@ -19,7 +19,7 @@ pub(crate) mod wide;
 mod words;
 use self::{
     Coeff::{Large, Small},
-    radix::BASE,
+    radix::{BASE, Scratch},
 };
 use crate::bounded::compact::{POW10, compact_digits};
 
@@ -344,6 +344,11 @@ impl Coeff {
 
     /// Multiply exactly, preserving the compact representation of zero.
     pub fn mul(&self, b: &Self) -> Self {
+        self.mul_with(b, &mut Scratch::default())
+    }
+
+    /// Borrow scratch for the promoted product only.
+    fn mul_with(&self, b: &Self, scratch: &mut Scratch) -> Self {
         if let (Small(x), Small(y)) = (self, b)
             && let Some(z) = x.checked_mul(*y)
         {
@@ -352,17 +357,22 @@ impl Coeff {
         if *self == Small(0) || *b == Small(0) {
             return Small(0);
         }
-        radix::multiply(self.words(&mut [0; 3]), b.words(&mut [0; 3]))
+        radix::multiply(self.words(&mut [0; 3]), b.words(&mut [0; 3]), scratch)
     }
 
     /// Exact square when the operation already establishes equal factors.
     pub(crate) fn square(&self) -> Self {
+        self.square_with(&mut Scratch::default())
+    }
+
+    /// Borrow scratch for the promoted square only.
+    fn square_with(&self, scratch: &mut Scratch) -> Self {
         if let Small(x) = self
             && let Some(z) = x.checked_mul(*x)
         {
             return Small(z);
         }
-        radix::square(self.words(&mut [0; 3]))
+        radix::square(self.words(&mut [0; 3]), scratch)
     }
 
     /// Exponentiation by squaring using the same product dispatch as Decimal.
@@ -420,14 +430,17 @@ impl Coeff {
     pub(crate) fn shifted_residue(&self, d: &Self, mut shift: u64) -> Self {
         let modulus = d.add(d);
         let mut result = self.div_rem(&modulus).1;
+        let mut scratch = Scratch::default();
         let mut factor = Small(10);
         while shift > 0 && result != Small(0) {
             if shift & 1 != 0 {
-                result = result.mul(&factor).div_rem(&modulus).1;
+                let product = result.mul_with(&factor, &mut scratch);
+                result = scratch.reduce(product, &modulus);
             }
             shift >>= 1;
             if shift != 0 {
-                factor = factor.square().div_rem(&modulus).1;
+                let square = factor.square_with(&mut scratch);
+                factor = scratch.reduce(square, &modulus);
             }
         }
         result
