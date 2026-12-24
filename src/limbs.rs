@@ -12,6 +12,10 @@
     reason = "loops visit exactly the limbs of each array, and table bounds are documented"
 )]
 
+use core::cmp::Ordering;
+
+use crate::Rounding;
+
 /// Powers of ten in one word.
 pub(crate) const TEN: [u64; 20] = {
     let mut table = [1; 20];
@@ -22,6 +26,41 @@ pub(crate) const TEN: [u64; 20] = {
     }
     table
 };
+
+/// Low and high halves of a 2N-limb integer.
+pub(crate) type Pair<const N: usize> = ([u64; N], [u64; N]);
+
+/// Tables that every type with the same limb count shares.
+pub(crate) trait Tables<const N: usize> {
+    /// All powers of ten below 2^(128 N).
+    const TEN: &'static [Pair<N>];
+    /// All powers of ten below 2^(64 N), prepared for division.
+    const DIVISORS: &'static [Divisor<N>];
+}
+
+/// Implements [`Tables`].
+pub(crate) struct Limbs;
+
+/// Declare the tables of one limb count. The compiler rejects a table that
+/// is too long, and an assertion one that is too short.
+macro_rules! tables {
+    ($n:literal, $powers:literal, $divisors:literal) => {
+        impl $crate::limbs::Tables<$n> for $crate::limbs::Limbs {
+            const TEN: &'static [$crate::limbs::Pair<$n>] = &{
+                const TABLE: [$crate::limbs::Pair<$n>; $powers] = $crate::limbs::powers();
+                assert!($crate::limbs::scale(TABLE[$powers - 1].1, 10, 9).1 != 0);
+                TABLE
+            };
+            const DIVISORS: &'static [$crate::limbs::Divisor<$n>] =
+                &$crate::limbs::Divisor::table::<$divisors>();
+        }
+    };
+}
+#[cfg(test)]
+pub(crate) use tables;
+tables!(1, 39, 20);
+tables!(2, 78, 39);
+tables!(4, 155, 78);
 
 /// Whether all limbs are zero.
 #[cfg_attr(not(debug_assertions), inline(always))]
@@ -149,6 +188,29 @@ pub(crate) const fn last_digit<const N: usize>(a: &[u64; N]) -> u8 {
     }
 }
 
+/// Whether an inexact quotient rounds away from zero. The discarded part is
+/// below half a unit, half a unit or above it.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(crate) const fn increments<const N: usize>(
+    neg: bool,
+    q: &[u64; N],
+    below: bool,
+    tie: bool,
+    r: Rounding,
+) -> bool {
+    if matches!(r, Rounding::HalfEven) {
+        return (!below & !tie) | (tie & (q[0] & 1 == 1));
+    }
+    let half = if below {
+        Ordering::Less
+    } else if tie {
+        Ordering::Equal
+    } else {
+        Ordering::Greater
+    };
+    r.increment(neg, last_digit(q), half)
+}
+
 /// Compute a × d + c, and the limb carried out.
 #[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn scale<const N: usize>(a: [u64; N], d: u64, c: u64) -> ([u64; N], u64) {
@@ -226,7 +288,11 @@ pub(crate) const fn unshift<const N: usize>(a: [u64; N], shift: u32) -> [u64; N]
 
 /// Low N limbs of a shifted 2N-limb value, for a shift below 64 N.
 #[cfg_attr(not(debug_assertions), inline(always))]
-const fn shift_right<const N: usize>(lo: [u64; N], hi: [u64; N], shift: u32) -> [u64; N] {
+pub(crate) const fn shift_right<const N: usize>(
+    lo: [u64; N],
+    hi: [u64; N],
+    shift: u32,
+) -> [u64; N] {
     if N == 2 {
         // A limb index that depends on the shift would go through memory.
         let above = (pair(hi) << 1) << (127 - shift);
@@ -527,7 +593,7 @@ const fn shift_left_bits<const N: usize>(a: [u64; N], below: u64, s: u32) -> [u6
 
 /// Shift left by less than 64 N bits.
 #[cfg_attr(not(debug_assertions), inline(always))]
-const fn shift_left<const N: usize>(a: [u64; N], shift: u32) -> [u64; N] {
+pub(crate) const fn shift_left<const N: usize>(a: [u64; N], shift: u32) -> [u64; N] {
     if N == 2 {
         return unpair(pair(a) << shift);
     }
@@ -733,103 +799,6 @@ pub(crate) const fn divide<const N: usize>(
     }
 }
 
-/// [`divide`] for a nonzero divisor of at most two limbs. Each digit then
-/// takes the same time at every width.
-#[cfg_attr(not(debug_assertions), inline(always))]
-const fn divide_pair<const N: usize>(
-    (lo, hi): ([u64; N], [u64; N]),
-    divisor: [u64; N],
-) -> Quotient<N> {
-    let d = pair(divisor);
-    let shift = d.leading_zeros();
-    let d = d << shift;
-    let low = shift_left(lo, shift);
-    // The high half is below the divisor, and so fits two limbs.
-    let carry = (lo[N - 1] as u128) << 64 | lo[N - 2] as u128;
-    let mut rem = pair(hi) << shift | (carry >> 1) >> (127 - shift);
-    let v = inverse_pair(d);
-    let (mut quotient, mut j) = ([0; N], N);
-    while j > 0 {
-        j -= 1;
-        // The dividend often has fewer limbs than there is room for.
-        let short = rem << 64 | low[j] as u128;
-        if rem >> 64 == 0 && short < d {
-            rem = short;
-        } else {
-            (quotient[j], rem) = three_by_two(rem, low[j], d, v);
-        }
-    }
-    Quotient {
-        quotient,
-        rem: unpair(rem),
-        divisor: unpair(d),
-        shift,
-    }
-}
-
-/// A power of ten prepared for long division. Unlike [`Reciprocal`], the
-/// quotient can use all N limbs, and only the limbs of the divisor take part.
-#[derive(Clone, Copy)]
-pub(crate) struct Divisor<const N: usize> {
-    /// The power of ten.
-    pub(crate) power: [u64; N],
-    /// The power shifted left until the top bit of its last limb is set.
-    pub(crate) scaled: [u64; N],
-    /// The shift, below 64.
-    shift: u32,
-    /// The inverse of the leading limbs.
-    inverse: u64,
-    /// The number of limbs.
-    len: usize,
-}
-
-impl<const N: usize> Divisor<N> {
-    /// Prepare 10^k, unless it needs more than N limbs.
-    pub(crate) const fn power(k: u32) -> Option<Self> {
-        let (mut power, mut i) = (word::<N>(1), 0);
-        while i < k {
-            let (next, carry) = scale(power, 10, 0);
-            if carry != 0 {
-                return None;
-            }
-            power = next;
-            i += 1;
-        }
-        let n = bits(&power);
-        let len = n.div_ceil(64) as usize;
-        let shift = 64 * len as u32 - n;
-        let scaled = shift_left_bits(power, 0, shift);
-        let inverse = if len == 1 {
-            inverse(scaled[0])
-        } else {
-            inverse_pair((scaled[len - 1] as u128) << 64 | scaled[len - 2] as u128)
-        };
-        Some(Self {
-            power,
-            scaled,
-            shift,
-            inverse,
-            len,
-        })
-    }
-}
-
-/// Quotient and shifted remainder. The high half must be below the power.
-#[cfg_attr(not(debug_assertions), inline(always))]
-pub(crate) const fn divide_power<const N: usize>(
-    (lo, hi): ([u64; N], [u64; N]),
-    t: &Divisor<N>,
-) -> ([u64; N], [u64; N]) {
-    let low = shift_left_bits(lo, 0, t.shift);
-    let mut rem = shift_left_bits(hi, lo[N - 1], t.shift);
-    let (mut q, mut j) = ([0; N], N);
-    while j > 0 {
-        j -= 1;
-        (q[j], rem) = digit(rem, low[j], &t.scaled, t.inverse, t.len);
-    }
-    (q, rem)
-}
-
 /// Root of a perfect square. The residues modulo 64 and 63 reject 95% of
 /// the other numbers.
 #[cfg_attr(not(debug_assertions), inline(always))]
@@ -1004,6 +973,133 @@ pub(crate) const fn root<const N: usize>((lo, hi): ([u64; N], [u64; N])) -> [u64
         k += 1;
     }
     shift_right(s, [0; N], shift / 2)
+}
+
+/// [`divide`] for a nonzero divisor of at most two limbs. Each digit then
+/// takes the same time at every width.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn divide_pair<const N: usize>(
+    (lo, hi): ([u64; N], [u64; N]),
+    divisor: [u64; N],
+) -> Quotient<N> {
+    let d = pair(divisor);
+    let shift = d.leading_zeros();
+    let d = d << shift;
+    let low = shift_left(lo, shift);
+    // The high half is below the divisor, and so fits two limbs.
+    let carry = (lo[N - 1] as u128) << 64 | lo[N - 2] as u128;
+    let mut rem = pair(hi) << shift | (carry >> 1) >> (127 - shift);
+    let v = inverse_pair(d);
+    let (mut quotient, mut j) = ([0; N], N);
+    while j > 0 {
+        j -= 1;
+        // The dividend often has fewer limbs than there is room for.
+        let short = rem << 64 | low[j] as u128;
+        if rem >> 64 == 0 && short < d {
+            rem = short;
+        } else {
+            (quotient[j], rem) = three_by_two(rem, low[j], d, v);
+        }
+    }
+    Quotient {
+        quotient,
+        rem: unpair(rem),
+        divisor: unpair(d),
+        shift,
+    }
+}
+
+/// A power of ten prepared for long division. Unlike [`Reciprocal`], the
+/// quotient can use all N limbs, and only the limbs of the divisor take part.
+#[derive(Clone, Copy)]
+pub(crate) struct Divisor<const N: usize> {
+    /// The power of ten.
+    pub(crate) power: [u64; N],
+    /// The power shifted left until the top bit of its last limb is set.
+    pub(crate) scaled: [u64; N],
+    /// The shift, below 64.
+    shift: u32,
+    /// The inverse of the leading limbs.
+    inverse: u64,
+    /// The number of limbs.
+    len: usize,
+}
+
+impl<const N: usize> Divisor<N> {
+    /// Prepare every power that fits N limbs.
+    pub(crate) const fn table<const COUNT: usize>() -> [Self; COUNT] {
+        let mut t = [Self {
+            power: [0; N],
+            scaled: [0; N],
+            shift: 0,
+            inverse: 0,
+            len: 0,
+        }; COUNT];
+        let mut k = 0;
+        while k < COUNT {
+            let next = Self::power(k as u32);
+            assert!(next.is_some());
+            if let Some(d) = next {
+                t[k] = d;
+            }
+            k += 1;
+        }
+        assert!(Self::power(COUNT as u32).is_none());
+        t
+    }
+
+    /// Prepare 10^k, unless it needs more than N limbs.
+    pub(crate) const fn power(k: u32) -> Option<Self> {
+        let (mut power, mut i) = (word::<N>(1), 0);
+        while i < k {
+            let (next, carry) = scale(power, 10, 0);
+            if carry != 0 {
+                return None;
+            }
+            power = next;
+            i += 1;
+        }
+        let n = bits(&power);
+        let len = n.div_ceil(64) as usize;
+        let shift = 64 * len as u32 - n;
+        let scaled = shift_left_bits(power, 0, shift);
+        let inverse = if len == 1 {
+            inverse(scaled[0])
+        } else {
+            inverse_pair((scaled[len - 1] as u128) << 64 | scaled[len - 2] as u128)
+        };
+        Some(Self {
+            power,
+            scaled,
+            shift,
+            inverse,
+            len,
+        })
+    }
+}
+
+/// Quotient and shifted remainder. The high half must be below the power.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(crate) const fn divide_power<const N: usize>(
+    (lo, hi): ([u64; N], [u64; N]),
+    t: &Divisor<N>,
+) -> ([u64; N], [u64; N]) {
+    let low = shift_left_bits(lo, 0, t.shift);
+    let mut rem = shift_left_bits(hi, lo[N - 1], t.shift);
+    let (mut q, mut j) = ([0; N], N);
+    // A constant length unrolls the loop of the longest divisors.
+    if t.len == N {
+        while j > 0 {
+            j -= 1;
+            (q[j], rem) = digit(rem, low[j], &t.scaled, t.inverse, N);
+        }
+        return (q, rem);
+    }
+    while j > 0 {
+        j -= 1;
+        (q[j], rem) = digit(rem, low[j], &t.scaled, t.inverse, t.len);
+    }
+    (q, rem)
 }
 
 #[cfg(test)]

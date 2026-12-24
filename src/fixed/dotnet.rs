@@ -2,13 +2,14 @@
 
 use core::{cmp::Ordering, fmt, ops, str::FromStr};
 
+use super::fit;
 #[cfg(feature = "alloc")]
 use super::rescale;
 use crate::{
     ConversionError, Rounding,
-    bounded::{Value, Wide, compact::POW10, ten},
+    bounded::{Value, compact::POW10},
     interchange::Decoded,
-    literal,
+    limbs, literal,
 };
 #[cfg(feature = "alloc")]
 use crate::{Decimal, Small};
@@ -49,7 +50,55 @@ const fn power(gap: u8) -> u128 {
     POW10[gap as usize]
 }
 
+impl fit::Format<2> for DotNetDecimal {
+    const BITS: u32 = 96;
+    const SCALES: (i64, i64) = (0, 28);
+    const SIGNED: bool = false;
+    const STRIPS: bool = true;
+}
+
 impl DotNetDecimal {
+    /// Sign, magnitude and scale.
+    const fn parts(self) -> (bool, [u64; 2], i64) {
+        let m = limbs::unpair(self.coefficient());
+        (self.is_sign_negative(), m, self.scale() as i64)
+    }
+
+    /// Pack a magnitude below 2^96 at a scale in range.
+    const fn fitted(neg: bool, z: Option<fit::Fitted<2>>) -> Option<Self> {
+        match z {
+            Some((m, scale)) => Some(Self::pack(neg, limbs::pair(m), scale as u8)),
+            None => None,
+        }
+    }
+
+    /// Divide nonzero numbers unless the general code has to decide the
+    /// result.
+    pub(super) const fn fitted_quotient(self, b: Self, mode: Option<Rounding>) -> Option<Self> {
+        let ((n, x, s), (m, y, t)) = (self.parts(), b.parts());
+        Self::fitted(n != m, fit::quotient::<Self, 2>(n != m, x, y, s - t, mode))
+    }
+
+    /// Multiply and round unless the general code has to decide the result.
+    pub(super) const fn fitted_product(self, b: Self, mode: Option<Rounding>) -> Option<Self> {
+        let ((n, x, s), (m, y, t)) = (self.parts(), b.parts());
+        Self::fitted(
+            n != m,
+            fit::fit::<Self, 2>(n != m, limbs::mul(x, y), s + t, mode),
+        )
+    }
+
+    /// Fuse multiplication and addition unless the general code has to
+    /// decide the result.
+    pub(super) const fn fitted_fma(self, b: Self, c: Self, mode: Rounding) -> Option<Self> {
+        let ((n, x, s), (m, y, t)) = (self.parts(), b.parts());
+        let p = (n != m, limbs::mul(x, y), s + t);
+        match fit::fused::<Self, 2>(p, c.parts(), Some(mode)) {
+            Some((neg, m, scale)) => Self::fitted(neg, Some((m, scale))),
+            None => None,
+        }
+    }
+
     /// Smallest finite value.
     pub const MIN: Self = Self([u32::MAX, u32::MAX, u32::MAX, 1 << 31]);
     /// Largest finite value.
@@ -343,6 +392,9 @@ impl DotNetDecimal {
         {
             return Self::new(self.is_sign_negative() ^ b.is_sign_negative(), m, scale);
         }
+        if let Some(z) = self.fitted_product(b, Some(mode)) {
+            return Ok(z);
+        }
         Self::fit(Value::product(self.fields(), b.fields()), Some(mode))
     }
 
@@ -368,12 +420,11 @@ impl DotNetDecimal {
         let neg = self.is_sign_negative() ^ b.is_sign_negative();
         let preferred = self.scale().saturating_sub(b.scale());
         let a = self.coefficient();
-        let d = b.coefficient();
         if a == 0 {
             return Self::new(neg, 0, preferred);
         }
-        if self.scale() >= b.scale() && a.is_multiple_of(d) {
-            return Self::new(neg, a / d, preferred);
+        if let Some(z) = self.fitted_quotient(b, Some(mode)) {
+            return Ok(z);
         }
         let v = Value::quotient(self.fields(), b.fields(), 30);
         let q = match Self::fit(v, Some(mode)) {
@@ -403,6 +454,13 @@ impl DotNetDecimal {
     ///
     /// Rejects a zero divisor.
     pub const fn const_rem(self, b: Self) -> Result<Self, ConversionError> {
+        if b.coefficient() == 0 {
+            return Err(ConversionError::DivisionByZero);
+        }
+        let ((neg, x, s), (_, y, t)) = (self.parts(), b.parts());
+        if let Some(z) = Self::fitted(neg, fit::remainder((x, s), (y, t))) {
+            return Ok(z);
+        }
         match crate::integer::truncating(self.fields().wide(), b.fields().wide()).1 {
             Ok(r) => Self::fit(r, None),
             Err(e) => Err(e),
@@ -439,14 +497,8 @@ impl DotNetDecimal {
     /// # Errors
     ///
     /// Returns [`ConversionError::DivisionByZero`] for a zero divisor.
-    pub fn checked_rem(self, b: Self) -> Result<Self, ConversionError> {
-        if b.coefficient() == 0 {
-            return Err(ConversionError::DivisionByZero);
-        }
-        let scale = self.scale().max(b.scale());
-        let align = |x: Self| Wide::from(x.coefficient()) * ten((scale - x.scale()) as usize);
-        let m = align(self) % align(b);
-        Self::new(self.is_sign_negative(), m.wrapping_to(), scale)
+    pub const fn checked_rem(self, b: Self) -> Result<Self, ConversionError> {
+        self.const_rem(b)
     }
 }
 

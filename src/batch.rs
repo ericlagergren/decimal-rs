@@ -232,32 +232,37 @@ macro_rules! arithmetic {
         pub const fn batch_mul(a: &[Self], b: &[Self], out: &mut [Self], mode: Rounding) -> Result<(), BatchError> {
             blocks!(out; a => x, b => y; Self::mul_block(x, y, mode); x.checked_mul(y, mode))
         }
-        arithmetic!(@quotient checked_div, [const], []);
+        arithmetic!(@quotient checked_div, runtime);
     };
     (@kernels fixed, Fixed32) => { arithmetic!(@product Fixed32); };
     (@kernels fixed, Fixed64) => { arithmetic!(@product Fixed64); };
     (@kernels fixed, Fixed128) => { arithmetic!(@product Fixed128); };
     (@kernels dotnet, $t:ident) => {
-        arithmetic!(@rounded checked_mul_round, checked_div_round, [const]);
+        arithmetic!(@rounded checked_mul_round, checked_div_round, const);
     };
     (@kernels scaled, Scaled256) => {
         fixed_ops!(batch_mul, checked_mul, "Multiply corresponding rows.", const; b => y);
-        arithmetic!(@quotient checked_div, [], [const]);
+        arithmetic!(@quotient checked_div, const);
     };
     (@kernels scaled, $t:ident) => {
-        arithmetic!(@rounded checked_mul, checked_div, [const]);
+        arithmetic!(@rounded checked_mul, checked_div, const);
     };
     (@kernels fixed, $t:ident) => {
-        arithmetic!(@rounded checked_mul, checked_div, []);
+        arithmetic!(@rounded checked_mul, checked_div, runtime);
     };
-    (@rounded $mul:ident, $div:ident, $fused:tt) => {
+    (@rounded $mul:ident, $div:ident, $fused:ident) => {
         fixed_ops!(batch_mul, $mul, "Multiply corresponding rows.", const; b => y);
-        arithmetic!(@quotient $div, [const], $fused);
+        arithmetic!(@quotient $div, $fused);
     };
-    // Whether the quotient and the fused product are constant functions.
-    (@quotient $div:ident, [$($qual:ident)?], [$($fused:ident)?]) => {
-        fixed_ops!(batch_div, $div, "Divide corresponding rows." $(, $qual)?; b => y);
-        fixed_ops!(batch_mul_add, checked_mul_add, "Fuse a × b + c with one rounding per row." $(, $fused)?; b => y, c => z);
+    (@fused const) => {
+        fixed_ops!(batch_mul_add, checked_mul_add, "Fuse a × b + c with one rounding per row.", const; b => y, c => z);
+    };
+    (@fused runtime) => {
+        fixed_ops!(batch_mul_add, checked_mul_add, "Fuse a × b + c with one rounding per row."; b => y, c => z);
+    };
+    (@quotient $div:ident, $fused:ident) => {
+        fixed_ops!(batch_div, $div, "Divide corresponding rows.", const; b => y);
+        arithmetic!(@fused $fused);
         fixed_ops!(const_batch_mul, const_mul, "Multiply in constant expressions.", const; b => y);
         fixed_ops!(const_batch_div, const_div, "Divide in constant expressions.", const; b => y);
         fixed_ops!(const_batch_mul_add, const_mul_add, "Fuse a × b + c in constant expressions.", const; b => y, c => z);
@@ -316,18 +321,18 @@ macro_rules! mixed {
                 mixed!(@product $t, out, a, b, mode)
             }
 
-            mixed!(@op $t $(<$p>)?, batch_div_to, checked_div_to, "Divide directly to the output scale.", const);
-            mixed!(@op $t $(<$p>)?, const_batch_mul_to, const_mul_to, "Multiply to scale in constant expressions.", const);
-            mixed!(@op $t $(<$p>)?, const_batch_div_to, const_div_to, "Divide to scale in constant expressions.", const);
+            mixed!(@op $t $(<$p>)?, batch_div_to, checked_div_to, "Divide directly to the output scale.");
+            mixed!(@op $t $(<$p>)?, const_batch_mul_to, const_mul_to, "Multiply to scale in constant expressions.");
+            mixed!(@op $t $(<$p>)?, const_batch_div_to, const_div_to, "Divide to scale in constant expressions.");
         }
     };
-    (@op $t:ident $(<$p:ident>)?, $name:ident, $kernel:ident, $doc:literal $(, $qual:ident)?) => {
+    (@op $t:ident $(<$p:ident>)?, $name:ident, $kernel:ident, $doc:literal) => {
         #[doc = $doc]
         ///
         /// # Errors
         ///
         /// Returns a length mismatch or the first scalar error. See [crate::batch].
-        pub $($qual)? fn $name<const B:i16, const OUT:i16>(
+        pub const fn $name<const B:i16, const OUT:i16>(
             a: &[Self], b: &[crate::$t<$($p,)? B>], out: &mut [crate::$t<$($p,)? OUT>], mode: Rounding,
         ) -> Result<(), BatchError> {
             rows!(out; a => x, b => y; x.$kernel(y, mode))

@@ -50,6 +50,7 @@ mod cbor;
 pub use cbor::{read_cbor_decimal, write_cbor_decimal};
 mod dotnet;
 mod dotnet_ops;
+mod fit;
 mod kernel;
 mod mixed;
 mod numeric;
