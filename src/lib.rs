@@ -28,6 +28,7 @@
 #[cfg(feature = "alloc")]
 extern crate alloc;
 
+pub mod batch;
 mod bounded;
 mod capabilities;
 mod const_convert;

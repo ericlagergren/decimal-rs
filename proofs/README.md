@@ -514,3 +514,11 @@ writing little-endian words. CI regenerates the file and compares every
 byte. Tests compare all 19 alignments to the small table and the original
 binary splitting reducer. MPFR and the transcendental series remain
 outside the Lean proofs.
+
+### Batch traversal
+
+[Batch.lean](Batch.lean) treats scalar results as arbitrary successes or
+errors. It proves length rejection, complete success and preservation of
+the old suffix starting at the first error, with its exact index. This is
+a traversal model. Rust regression tests check the connection to the
+slice loop, scalar results and per-row IEEE flags.
