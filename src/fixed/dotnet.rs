@@ -354,20 +354,11 @@ impl DotNetDecimal {
         if gap > 19 {
             return None;
         }
-        let power = power(gap) as u64 as u128;
-        let (x, y) = (x as u128, y as u128);
-        Some(if s >= t {
-            (x, y * power, s)
-        } else {
-            (x * power, y, t)
-        })
-    }
-
-    /// Align a signed magnitude without dropping digits.
-    const fn aligned(self, scale: u8) -> Option<i128> {
-        let v = self.coefficient() as i128;
-        (if self.is_sign_negative() { -v } else { v })
-            .checked_mul(power(scale - self.scale()) as i128)
+        // Scale both, one of them by one, since either can be the coarser.
+        let power = power(gap) as u64;
+        let finest = s >= t;
+        let (p, q, scale) = if finest { (1, power, s) } else { (power, 1, t) };
+        Some((x as u128 * p as u128, y as u128 * q as u128, scale))
     }
 
     /// Prices and quantities take the short path. Its results are the same
@@ -391,19 +382,9 @@ impl DotNetDecimal {
         self.add_sub_general(b, sub)
     }
 
-    /// Align the two scales before performing signed addition or subtraction.
+    /// Add on limbs at the finer scale, and round once if needed.
+    #[inline(never)]
     const fn add_sub_general(self, b: Self, sub: bool) -> Result<Self, ConversionError> {
-        let s = if self.scale() > b.scale() {
-            self.scale()
-        } else {
-            b.scale()
-        };
-        if let (Some(a), Some(b)) = (self.aligned(s), b.aligned(s))
-            && let Some(z) = a.checked_add(if sub { -b } else { b })
-            && z.unsigned_abs() <= Self::MAX_COEFFICIENT
-        {
-            return Self::new(z < 0, z.unsigned_abs(), s);
-        }
         let ((n, x, s), (m, y, t)) = (self.parts(), b.parts());
         let half = Some(Rounding::HalfEven);
         if let Some((neg, m, scale)) =
@@ -412,8 +393,16 @@ impl DotNetDecimal {
         {
             return Ok(z);
         }
+        self.general_sum(b, sub)
+    }
+
+    /// Round a sum in 512 bits, which also decides the errors.
+    #[cold]
+    #[inline(never)]
+    const fn general_sum(self, b: Self, sub: bool) -> Result<Self, ConversionError> {
         let mut y = b.fields();
-        y.neg ^= sub;
+        // A zero sum is positive, even for two negative zeros.
+        y.neg = (y.neg != sub) && y.coeff != 0;
         Self::fit(
             self.fields().wide().sum(y.wide(), false),
             Some(Rounding::HalfEven),
@@ -485,6 +474,13 @@ impl DotNetDecimal {
         if let Some(z) = self.fitted_product(b, Some(mode)) {
             return Ok(z);
         }
+        self.general_product(b, mode)
+    }
+
+    /// Round a product in 512 bits, which also decides the errors.
+    #[cold]
+    #[inline(never)]
+    const fn general_product(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
         Self::fit(Value::product(self.fields(), b.fields()), Some(mode))
     }
 
@@ -744,6 +740,32 @@ mod tests {
             .flat_map(|m| [m.saturating_sub(1), m, (m + 1).min(D::MAX_COEFFICIENT)])
             .flat_map(|m| [0, 1, 2, 8, 9, 14, 19, 20, 27, 28].map(|s| (m, s)))
             .flat_map(|(m, s)| [false, true].map(|neg| D::new(neg, m, s).unwrap()))
+    }
+
+    /// Every zero sum is positive at the finer scale, however far apart the
+    /// scales are and however many digits cancel.
+    #[test]
+    fn zero_sums_are_positive() {
+        use super::DotNetDecimal;
+        for s in 0..=28u8 {
+            for t in 0..=28u8 {
+                let finer = s.max(t);
+                let want = DotNetDecimal::new(false, 0, finer).unwrap().to_bits();
+                for (n, m) in [(false, false), (false, true), (true, false), (true, true)] {
+                    let x = DotNetDecimal::new(n, 0, s).unwrap();
+                    let y = DotNetDecimal::new(m, 0, t).unwrap();
+                    assert_eq!(x.checked_add(y).unwrap().to_bits(), want);
+                    assert_eq!(x.checked_sub(y).unwrap().to_bits(), want);
+                }
+                // The same number with as many digits as fit at both scales.
+                let power = |k: u8| 10u128.pow(u32::from(k));
+                let (gap, m) = (s.abs_diff(t), 7 * power(28 - s.abs_diff(t)));
+                let coefficient = |k: u8| if k == finer { m * power(gap) } else { m };
+                let x = DotNetDecimal::new(true, coefficient(s), s).unwrap();
+                let y = DotNetDecimal::new(true, coefficient(t), t).unwrap();
+                assert_eq!(x.checked_sub(y).unwrap().to_bits(), want, "{x} - {y}");
+            }
+        }
     }
 
     #[test]
