@@ -75,6 +75,11 @@ const fn term(dst: &mut Bins, a: i128, b: i128, exp: i64, subtract: bool) {
     }
 }
 
+/// The larger of two positions.
+const fn larger(a: i64, b: i64) -> i64 {
+    if a > b { a } else { b }
+}
+
 /// Extract a signed coefficient, or request the unbounded-span path.
 #[inline]
 const fn compact(v: Value) -> Option<i128> {
@@ -103,35 +108,19 @@ impl<const N: usize> Block<N> {
             i += 1;
         }
     }
-
-    /// Subtract a block of the convolution. A bin can receive at most
-    /// five digits per diagonal term. Even the signed i32 scale range
-    /// contains fewer than 2^29 input positions, leaving ample i128 room.
-    #[expect(clippy::indexing_slicing, reason = "used never exceeds block capacity")]
-    const fn subtract_product(&self, dst: &mut Bins, rhs: &Self) {
-        let mut i = 0;
-        while i < self.used {
-            if self.bins[i] != 0 {
-                let mut j = 0;
-                while j < rhs.used {
-                    term(
-                        dst,
-                        self.bins[i],
-                        rhs.bins[j],
-                        18 * (self.low + rhs.low + (i + j) as i64),
-                        true,
-                    );
-                    j += 1;
-                }
-            }
-            i += 1;
-        }
-    }
 }
 
 /// Visit only occupied blocks, retaining a bounded stack even at the
 /// opposite extremes of a runtime scale.
 const WIDTH: usize = 16;
+
+/// Columns of either axis held during one pass of a wide centered moment.
+/// More of them mean fewer scans of the input but a larger stack frame.
+const HELD: usize = 128;
+
+/// Bins that a term can reach from its own position. Totals are below
+/// 10^18 * 2^64, so a product of two has at most 75 digits.
+const REACH: i64 = 5;
 
 /// Public methods shared by the slice, trait and context implementations.
 macro_rules! operations {
@@ -351,7 +340,7 @@ macro_rules! bounded {
             const fn sparse_moment<const K:usize>(
                 mut xs:&[Self],mut ys:&[Self],p:Population,
             )->Option<Moment>{
-                let mut state=stream::State::<WIDTH,K>::EMPTY;
+                let mut state=State::<WIDTH,K>::EMPTY;
                 while let ([x,xt @ ..],[y,yt @ ..])=(xs,ys) {
                     let Some(a)=x.finite_value() else{return None};
                     let b=if K==2 {a} else {
@@ -362,6 +351,59 @@ macro_rules! bounded {
                     (xs,ys)=(xt,yt);
                 }
                 match state.finish(p){Ok(z)=>Some(z),Err(_)=>None}
+            }
+
+            /// Sum the values into the lowest occupied positions from `low` on.
+            const fn moment_columns(mut xs:&[Self],low:i64)->Column<HELD>{
+                // Nearby scales fit one block, which needs no sorting.
+                let block=Self::moment_block(xs,&[],low);
+                if block.next==i64::MAX {return Column::dense(&block);}
+                let mut out=Column::EMPTY;
+                while let [x,rest @ ..]=xs {
+                    let Some(v)=x.finite_value() else {break};
+                    out.admit(v,low);
+                    xs=rest;
+                }
+                out
+            }
+
+            /// Replay the products that overlap each output window. A pass
+            /// scans either axis once per [`HELD`] columns, not once per
+            /// pair of columns, and leaves out pairs in other windows.
+            #[inline(never)]
+            const fn wide_moment(xs:&[Self],ys:&[Self],(lx,ly):(i64,i64),hy:i64,n:u64)->Bins{
+                let mut out=Bins::new(18*(lx+ly));
+                // Alignment included, a value spans at most ten bins.
+                let top=hy.div_euclid(18)+9;
+                loop {
+                    let (low,end)=out.window();
+                    let reach=low+1-REACH;
+                    let mut k=larger(lx+ly,reach);
+                    while k!=i64::MAX {
+                        if k>=end {out.later(k);break;}
+                        let dot=Self::moment_block(xs,ys,k);
+                        dot.times_count(&mut out,n);
+                        k=dot.next;
+                    }
+                    let mut i=larger(lx,reach-top);
+                    loop {
+                        let a=Self::moment_columns(xs,i);
+                        let Some((first,last))=a.ends() else {break};
+                        if first+ly>=end {out.later(first+ly);break;}
+                        let mut j=larger(ly,reach-last);
+                        loop {
+                            let b=Self::moment_columns(ys,j);
+                            a.subtract_product(&mut out,&b);
+                            match b.ends() {
+                                Some((_,up)) if b.full() && first+up<end => j=up+1,
+                                _ => break,
+                            }
+                        }
+                        if !a.full() {break;}
+                        i=last+1;
+                    }
+                    if !out.advance(){return out;}
+                }
             }
 
             /// Distribute the product over exact input windows. For nearby
@@ -382,27 +424,7 @@ macro_rules! bounded {
                     return Ok(z);
                 }
                 let (lx,ly)=(ex.div_euclid(18),ey.div_euclid(18));
-                let mut out=Bins::new(18*(lx+ly));
-                loop {
-                    let mut k=lx+ly;
-                    while k!=i64::MAX {
-                        let dot=Self::moment_block(xs,ys,k);
-                        dot.times_count(&mut out,n);
-                        k=dot.next;
-                    }
-                    let mut i=lx;
-                    while i!=i64::MAX {
-                        let a=Self::moment_block(xs,&[],i);
-                        let mut j=ly;
-                        while j!=i64::MAX {
-                            let b=Self::moment_block(ys,&[],j);
-                            a.subtract_product(&mut out,&b);
-                            j=b.next;
-                        }
-                        i=a.next;
-                    }
-                    if !out.advance(){break;}
-                }
+                let out=Self::wide_moment(xs,ys,(lx,ly),hy,n);
                 Ok(Moment::new(&out,n,divisor,ex+ey))
             }
             operations!(concrete);
@@ -555,4 +577,5 @@ fn centered_decimal(
 }
 
 mod stream;
+use stream::{Column, State};
 pub use stream::{ExactCovariance, ExactVariance, SparseDot, SparseSum};
