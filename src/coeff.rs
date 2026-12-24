@@ -227,6 +227,30 @@ impl Coeff {
         }
     }
 
+    /// Read the digits of a significand that can contain a point, given
+    /// their number. Every other byte must be a digit.
+    pub fn from_text(s: &[u8], count: usize) -> Option<Self> {
+        let mut words = Vec::with_capacity(count.div_ceil(19));
+        // Only the leading word can be short.
+        let mut room = (count + 18) % 19 + 1;
+        let mut word = 0u64;
+        for mut part in s.split(|&b| b == b'.') {
+            while !part.is_empty() {
+                let (head, rest) = part.split_at(part.len().min(room).min(16));
+                let n = crate::literal::sixteen(crate::literal::load(head))?;
+                word = word * 10u64.pow(head.len() as u32) + n;
+                room -= head.len();
+                if room == 0 {
+                    words.push(word);
+                    (word, room) = (0, 19);
+                }
+                part = rest;
+            }
+        }
+        words.reverse();
+        Some(Self::pack(words))
+    }
+
     /// Export only for consumers of a binary integer.
     pub fn big(&self) -> BigUint {
         match self {
@@ -245,7 +269,9 @@ impl Coeff {
         if let Some((top, rest)) = w.split_last() {
             let _ = write!(s, "{top}");
             for x in rest.iter().rev() {
-                let _ = write!(s, "{x:019}");
+                let mut digits = [0; 19];
+                crate::literal::put(&mut digits, *x);
+                s.push_str(core::str::from_utf8(&digits).unwrap_or_default());
             }
         }
         s

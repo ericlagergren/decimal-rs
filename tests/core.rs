@@ -636,3 +636,54 @@ fn large_significand_separates_point_exponent_and_payload() {
     assert_eq!(d(&payload).to_string(), payload);
     assert!(format!("{digits}x").parse::<Decimal>().is_err());
 }
+
+/// The digits are read and written in words of 19, and up to 38 of them use
+/// the scanner of the bounded types.
+#[test]
+fn text_at_word_boundaries() {
+    for n in (1..=60).chain([75, 76, 77, 94, 95, 96, 113, 114, 115, 1000]) {
+        let digits: String = "9081726354".chars().cycle().take(n).collect();
+        let value = digits
+            .bytes()
+            .fold(BigUint::ZERO, |m, b| m * 10u8 + (b - b'0'));
+        for point in [0, 1, 18, 19, 20, 38, n / 2, n] {
+            if point > n {
+                continue;
+            }
+            let (whole, fraction) = digits.split_at(n - point);
+            let zeros = "0".repeat(n % 23);
+            for s in [
+                format!("{whole}.{fraction}"),
+                format!("+{zeros}{whole}.{fraction}e0"),
+                format!("{digits}E-{point}"),
+            ] {
+                let x = d(&s);
+                assert_eq!(
+                    (x.coefficient(), x.exponent()),
+                    (value.clone(), -(point as i64))
+                );
+            }
+            let mut canonical = match (whole, fraction) {
+                (_, "") => whole.to_string(),
+                ("", _) => format!("0.{fraction}"),
+                _ => format!("{whole}.{fraction}"),
+            };
+            let x = d(&canonical);
+            assert_eq!(x.to_string(), canonical);
+            assert_eq!(format!("{x:>1100}"), format!("{canonical:>1100}"));
+            canonical.insert(0, '-');
+            assert_eq!((-x).to_string(), canonical);
+        }
+        // Any other byte is rejected in every position.
+        for bad in ['/', ':', ' ', '_', 'x', '\u{b2}'] {
+            for at in [0, 1, n / 2, n] {
+                if at <= n {
+                    let mut s = digits.clone();
+                    s.insert(at, bad);
+                    assert!(s.parse::<Decimal>().is_err(), "{s}");
+                }
+            }
+        }
+        assert!(format!("{digits}.1.").parse::<Decimal>().is_err());
+    }
+}
