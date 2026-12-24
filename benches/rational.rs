@@ -56,5 +56,10 @@ fn main() -> Result<(), decimal::ConversionError> {
     measure("fixed/round-third", || {
         decimal::Fixed64::<2>::from_rational_round(black_box(third), decimal::Rounding::HalfEven)
     });
+    let lo = decimal::Rational64::new(3333, 10000)?;
+    let hi = decimal::Rational64::new(3334, 10000)?;
+    measure("64/interval", || {
+        decimal::Rational64::simplest_between(black_box(lo), black_box(hi))
+    });
     Ok(())
 }

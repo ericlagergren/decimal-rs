@@ -288,3 +288,50 @@ impl Rational {
         a.checked_div_exact(&b)
     }
 }
+
+impl Rational {
+    /// Minimum denominator in a closed interval, breaking ties by magnitude.
+    ///
+    /// # Errors
+    ///
+    /// Rejects reversed endpoints.
+    pub fn simplest_between(lo: &Self, hi: &Self) -> Result<Self, ConversionError> {
+        if lo > hi {
+            return Err(ConversionError::Invalid);
+        }
+        if lo.neg != hi.neg {
+            return Ok(Self::ZERO);
+        }
+        let (a, b) = if lo.neg { (hi, lo) } else { (lo, hi) };
+        let (n, d) = super::approx::big_interval(a.n.big(), a.d.big(), b.n.big(), b.d.big());
+        Ok(Self::reduced(lo.neg, n.into(), d.into()))
+    }
+
+    /// Exact expansion, starting at the mathematical floor.
+    ///
+    /// # Errors
+    ///
+    /// Forwards denominator validation from the ratio iterator.
+    pub fn continued_fraction(&self) -> Result<crate::ContinuedFraction<BigInt>, ConversionError> {
+        crate::ContinuedFraction::from_big_ratio(self.numerator(), self.denominator())
+    }
+
+    /// Successive reduced prefixes of the exact expansion.
+    ///
+    /// # Errors
+    ///
+    /// Forwards denominator validation from the ratio iterator.
+    pub fn convergents(&self) -> Result<crate::Convergents<BigInt>, ConversionError> {
+        Ok(self.continued_fraction()?.convergents())
+    }
+
+    /// Closest fraction under a positive denominator cap.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a zero cap.
+    pub fn limit_denominator(&self, max: u64) -> Result<Self, ConversionError> {
+        let (n, d) = self.continued_fraction()?.limit_denominator(max)?;
+        Self::from_ratio(n, d)
+    }
+}
