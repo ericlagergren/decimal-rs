@@ -439,42 +439,62 @@ macro_rules! fixed {
             /// Returns [`ConversionError::Range`] if the rounded
             /// coefficient cannot be represented.
             pub fn checked_mul(self, rhs: Self, r: Rounding) -> Result<Self, ConversionError> {
+                self.checked_mul_to(rhs, r)
+            }
+
+            /// Multiply at full width, rounding once to the requested scale.
+            ///
+            /// # Errors
+            ///
+            /// Rejects overflow of the rounded output coefficient.
+            #[inline]
+            pub fn checked_mul_to<const B: i16, const OUT: i16>(
+                self,
+                rhs: $name<B>,
+                r: Rounding,
+            ) -> Result<$name<OUT>, ConversionError> {
+                // The exact product has scale S + B. Widen before either
+                // operation since all three scales can independently be MIN.
+                let cut = i32::from(S) + i32::from(B) - i32::from(OUT);
                 let (a, b) = (i128::from(self.raw()), i128::from(rhs.raw()));
-                if S == 0 {
-                    return Self::narrow(a.checked_mul(b).ok_or(ConversionError::Range)?);
+                if cut == 0 {
+                    return $name::<OUT>::narrow(a.checked_mul(b).ok_or(ConversionError::Range)?);
                 }
                 let neg = (a < 0) ^ (b < 0);
                 // For a signed w-bit coefficient, |a*b| <= 2^(2w-2).
                 // At this scale every nonzero product lies below half a unit.
-                if S >= $tiny {
+                if cut >= $tiny {
                     let up = a != 0 && b != 0 && r.increment(neg, 0, Ordering::Less);
-                    return Self::narrow(if neg { -i128::from(up) } else { i128::from(up) });
+                    return $name::<OUT>::narrow(if neg {
+                        -i128::from(up)
+                    } else {
+                        i128::from(up)
+                    });
                 }
-                if S < 0 {
+                if cut < 0 {
                     // Restoring a negative scale only appends zeros. Every
                     // nonzero intermediate must fit the signed result.
                     if a == 0 || b == 0 {
-                        return Self::narrow(0);
+                        return $name::<OUT>::narrow(0);
                     }
                     // Even one unit expands past the magnitude of MIN.
-                    if S <= -$overflow {
+                    if cut <= -$overflow {
                         return Err(ConversionError::Range);
                     }
                     let m = 10i128
-                        .checked_pow(u32::from(S.unsigned_abs()))
+                        .checked_pow(cut.unsigned_abs())
                         .and_then(|k| a.checked_mul(b)?.checked_mul(k))
                         .ok_or(ConversionError::Range)?;
-                    return Self::narrow(m);
+                    return $name::<OUT>::narrow(m);
                 }
-                // The product has scale 2S. Divide by 10^S to
-                // restore scale S, keeping the full remainder.
+                // Discard exactly cut places, retaining the full remainder.
                 if let (Some(m), Some(d)) = (
                     a.unsigned_abs().checked_mul(b.unsigned_abs()),
-                    10u128.checked_pow(S as u32),
+                    10u128.checked_pow(cut as u32),
                 ) {
-                    return Self::narrow(signed(quick(m, d, neg, r)?, neg)?);
+                    return $name::<OUT>::narrow(signed(quick(m, d, neg, r)?, neg)?);
                 }
-                Self::fit(Value::product(self.fields(), rhs.fields()), Some(r))
+                $name::<OUT>::fit(Value::product(self.fields(), rhs.fields()), Some(r))
             }
 
             /// Divides two values of the same scale and rounds once.

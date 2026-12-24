@@ -626,6 +626,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("Fixed64 mixed product", || {
         black_box(price).checked_mul_to::<3, 2>(black_box(units), Rounding::HalfEven)
     });
+    measure("Fixed64 mixed midpoint", || {
+        black_box(Fixed64::<3>::from_raw(-1255))
+            .checked_mul_to::<0, 2>(black_box(Fixed64::from_raw(3)), Rounding::HalfEven)
+    });
+    measure("Fixed64 mixed expand", || {
+        black_box(price).checked_mul_to::<3, 9>(black_box(units), Rounding::HalfEven)
+    });
+    measure("Fixed128 mixed wide", || {
+        black_box(Fixed128::<20>::MAX)
+            .checked_mul_to::<20, 0>(black_box(Fixed128::MAX), Rounding::HalfEven)
+    });
     measure("Fixed64 mixed quotient", || {
         black_box(price).checked_div_to::<3, 2>(black_box(units), Rounding::HalfEven)
     });

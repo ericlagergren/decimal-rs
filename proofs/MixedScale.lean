@@ -45,3 +45,49 @@ theorem midpoint (n d : Nat) (hd : 0 < d) :
   omega
 
 end Decimal.MixedScale
+
+namespace Decimal.MixedScale
+
+-- checked_mul_to discards sa + sb - out digits. All intermediate
+-- operations fit i32. The same-scale call has exactly its original cut.
+theorem product_cut (sa sb out : Int)
+    (ha : -32768 ≤ sa ∧ sa ≤ 32767) (hb : -32768 ≤ sb ∧ sb ≤ 32767)
+    (ho : -32768 ≤ out ∧ out ≤ 32767) :
+    -65536 ≤ sa + sb ∧ sa + sb ≤ 65534 ∧
+    -98303 ≤ sa + sb - out ∧ sa + sb - out ≤ 98302 ∧
+    -(sa + sb) + out = -(sa + sb - out) ∧ sa + sa - sa = sa := by
+  omega
+
+-- Bound the absolute product by the square of the magnitude of MIN.
+-- Once the decimal divisor exceeds twice that bound the quotient is
+-- zero and the exact remainder lies strictly below the midpoint.
+theorem small_product (a b bound cut tiny : Nat)
+    (ha : a ≤ bound) (hb : b ≤ bound)
+    (h : 2 * (bound * bound) < 10^tiny) (hc : tiny ≤ cut) :
+    a*b / 10^cut = 0 ∧ a*b % 10^cut = a*b ∧ 2*(a*b) < 10^cut := by
+  have m := Nat.mul_le_mul ha hb
+  have d : 10^tiny ≤ 10^cut := Nat.pow_le_pow_right (by decide) hc
+  have lt : a*b < 10^cut := by omega
+  exact ⟨Nat.div_eq_of_lt lt, Nat.mod_eq_of_lt lt, by omega⟩
+
+-- For expansion even the smallest nonzero product exceeds the largest
+-- signed magnitude. Zero is handled before the overflow shortcut.
+theorem expansion (m bound places threshold : Nat) (nz : 0 < m)
+    (h : bound < 10^threshold) (hp : threshold ≤ places) :
+    bound < m * 10^places := by
+  calc
+    bound < 10^threshold := h
+    _ ≤ 10^places := Nat.pow_le_pow_right (by decide) hp
+    _ ≤ m * 10^places := by simpa using Nat.mul_le_mul_right (10^places) nz
+
+-- Both shortcut conditions for each of the four macro instantiations.
+def valid (bits tiny overflow : Nat) : Prop :=
+  let bound := 2^(bits-1)
+  2 * (bound * bound) < 10^tiny ∧ bound < 10^overflow
+
+theorem thresholds :
+    valid 32 19 10 ∧ valid 64 39 19 ∧ valid 96 58 29 ∧ valid 128 77 39 := by
+  unfold valid
+  decide +kernel
+
+end Decimal.MixedScale
