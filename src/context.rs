@@ -438,7 +438,7 @@ impl Context {
                     self.flags |= Status::UNDERFLOW;
                 }
                 if self.rounding.increment(x.neg, q.last(), half) {
-                    q = q.add(&Small(1));
+                    q.increment();
                 }
             }
             x.exp += cut;

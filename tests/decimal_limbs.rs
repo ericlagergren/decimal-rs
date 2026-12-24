@@ -1,5 +1,4 @@
-//! Arithmetic of contexts with at most 70 digits, whose intermediates stay
-//! in limbs. Every result is compared with exact integers rounded here.
+//! Context arithmetic compared with exact integers rounded here.
 
 #![cfg(feature = "alloc")]
 #![allow(clippy::unwrap_used, reason = "literals in this file are valid")]
@@ -102,6 +101,27 @@ fn product(x: &Exact, y: &Exact) -> Exact {
     (x.0 != y.0, &x.1 * &y.1, x.2 + y.2)
 }
 
+/// Square root with at least p + 2 digits. A final digit of one stands for
+/// the rest of an irrational root, and an exact root has the preferred exponent.
+fn root(x: &Exact, p: usize) -> Exact {
+    let places = 2 * (p as i64 + 2) + x.2.rem_euclid(2);
+    let (n, e) = (&x.1 * ten(places), (x.2 - places) / 2);
+    let mut q = n.sqrt();
+    if &q * &q != n {
+        return (false, q * 10u8 + 1u8, e - 1);
+    }
+    let zeros = (e..x.2.div_euclid(2))
+        .take_while(|_| {
+            let exact = &q % 10u8 == BigUint::ZERO;
+            if exact {
+                q /= 10u8;
+            }
+            exact
+        })
+        .count();
+    (false, q, e + zeros as i64)
+}
+
 /// Coefficients around the limits of one, two and four limbs, decades,
 /// ties and long runs of equal digits.
 fn coefficients(next: &mut impl FnMut(u64) -> u64) -> BigUint {
@@ -171,6 +191,19 @@ fn rounds_exact_intermediates_once() {
         let z = cx.div(u, v);
         let quotient = (a.0 != b.0, a.1.clone(), a.2 - b.2);
         check("div", z, cx.clear_status(), quotient, &b.1);
+        let z = cx.sqrt_round(&u.abs(), mode);
+        check("sqrt", z, cx.clear_status(), root(a, p), &one);
+        // Most squares are exact, unless the root is longer than p.
+        let square = (false, &b.1 * &b.1, 2 * b.2 + next(2) as i64);
+        let y = Decimal::from_parts(false, square.1.clone(), square.2).unwrap();
+        let z = cx.sqrt_round(&y, mode);
+        check(
+            "sqrt of a square",
+            z,
+            cx.clear_status(),
+            root(&square, p),
+            &one,
+        );
         let z = cx.fma(u, v, w);
         let exact = sum(&product(a, b), c, mode);
         check("fma", z, cx.clear_status(), exact, &one);
@@ -227,4 +260,94 @@ fn exponent_limits_use_the_general_path() {
     assert_eq!((z.exponent(), z.precision()), (31, 46));
     assert_eq!(z, Context::UNLIMITED.clone().mul(&x, &x));
     assert_eq!(cx.status(), Status::CLAMPED);
+}
+
+/// Cross a decimal word boundary in both directions, including an exact
+/// shift, ties, a borrow through zeros and a carry through nines.
+#[test]
+fn shifted_addition_rounds_once() {
+    let one = BigUint::from(1u8);
+    for p in [16, 34, 39, 57, 76, 100, 257] {
+        let power = ten(p);
+        let leading = &power / 10u8;
+        for gap in 1..=19.min(p - 1) {
+            let unit = ten(gap);
+            let half = &unit / 2u8;
+            for (a, b) in [
+                (&power - 1u8, &leading + &half),
+                (&leading * 3u8, &leading + &half - 1u8),
+                (&leading * 5u8, &leading + &half + 1u8),
+                (&leading * 8u8, leading.clone()),
+                (leading.clone(), &power - 1u8),
+                (&power - &leading / &unit - 1u8, &leading + &half),
+            ] {
+                let x = Decimal::from_parts(false, a.clone(), 0).unwrap();
+                let y = Decimal::from_parts(false, b.clone(), -gap).unwrap();
+                for mode in MODES {
+                    let mut cx = Context::new(p as usize).unwrap().with_rounding(mode);
+                    for neg in [false, true] {
+                        let z = if neg { cx.sub(&y, &x) } else { cx.add(&y, &x) };
+                        let exact = sum(&(neg, a.clone(), 0), &(false, b.clone(), -gap), mode);
+                        let (want, flags) = rounded(exact, &one, p as usize, mode);
+                        assert_eq!(z.total_cmp(&want), Ordering::Equal, "{x} {y} {mode:?}");
+                        assert_eq!(cx.clear_status(), flags, "{x} {y} {mode:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn shifted_rounding_promotes_inline_coefficient() {
+    let mut cx = Context::new(39).unwrap();
+    let x = Decimal::from(u128::MAX);
+    let y = Decimal::new(5, 1);
+    let z = cx.add(&x, &y);
+    assert_eq!(z.coefficient(), BigUint::from(u128::MAX) + 1u8);
+    assert_eq!(z.exponent(), 0);
+    assert_eq!(cx.status(), Status::ROUNDED | Status::INEXACT);
+}
+
+/// Alignment can require three words even when either input or the
+/// rounded result fits inline. Check the full quantum and flags.
+#[test]
+fn three_word_alignment() {
+    let one = BigUint::from(1u8);
+    let max = BigUint::from(u128::MAX);
+    let a = ten(33) * 5u8;
+    for (gap, left, right) in [
+        (5, a.clone(), ten(33) + 7u8),
+        (5, a.clone(), ten(38) * 4u8 + 49_999u32),
+        (5, a.clone(), ten(38) * 4u8 + 50_000u32),
+        (5, a.clone(), ten(38) * 4u8 + 50_001u32),
+        (5, a.clone(), ten(38) * 5u8),
+        (5, a.clone(), ten(38) * 5u8 + 1u8),
+        (5, a, ten(38) * 5u8 - 1u8),
+        (1, &max / 10u8, &max % 10u8),
+        (1, &max / 10u8, &max % 10u8 + 1u8),
+        (19, ten(38) - 1u8, ten(19) - 1u8),
+        (19, ten(38) - 1u8, ten(19)),
+    ] {
+        let x = Decimal::from_parts(false, left.clone(), 0).unwrap();
+        let y = Decimal::from_parts(false, right.clone(), -gap).unwrap();
+        for mode in MODES {
+            for p in [34, 37, 38, 40, 57] {
+                let mut cx = Context::new(p).unwrap().with_rounding(mode);
+                for (sx, sy) in [(false, false), (false, true), (true, false)] {
+                    let exact = sum(&(sx, left.clone(), 0), &(sy, right.clone(), -gap), mode);
+                    let (want, flags) = rounded(exact, &one, p, mode);
+                    let z = if sx {
+                        cx.sub(&y, &x)
+                    } else if sy {
+                        cx.sub(&x, &y)
+                    } else {
+                        cx.add(&x, &y)
+                    };
+                    assert_eq!(z.total_cmp(&want), Ordering::Equal, "{x} {y} {mode:?} {p}");
+                    assert_eq!(cx.clear_status(), flags, "{x} {y} {mode:?} {p}");
+                }
+            }
+        }
+    }
 }

@@ -115,17 +115,84 @@ impl Context {
         self.sum(&x.as_decimal(), &y.as_decimal(), true)
     }
 
+    /// When the higher-exponent operand fills the precision, align the
+    /// other operand to its right instead of expanding and then cutting
+    /// the entire sum. Cancellation may make the discarded digits significant
+    /// again, so commit no flags until the result width is known.
+    fn sum_at_precision(
+        &mut self,
+        a: &Decimal,
+        b: &Decimal,
+        neg: bool,
+        sub: bool,
+    ) -> Option<Decimal> {
+        // A gap of one decimal word or less leaves the entire fractional
+        // part in a u64. Reserve one extra exponent for a possible carry.
+        let places = usize::try_from(a.exp - b.exp).ok()?;
+        let divisor = *crate::limbs::TEN.get(places)?;
+        if self.exact || a.is_zero() || a.exp < self.etiny() || a.exp + self.p as i64 > self.emax {
+            return None;
+        }
+        let width = a.precision();
+        if width != self.p || b.precision() > self.p {
+            // Alignment can spill an inline operand into a third decimal
+            // word even when the rounded result fits inline.
+            if let Small(n) = a.coeff
+                && (39..=57).contains(&(width + places))
+            {
+                let (q, reversed, drop, sticky) = b.coeff.aligned_sum(n, places, sub, self.p)?;
+                let z = Decimal::raw(neg ^ reversed, q, b.exp + drop as i64);
+                return Some(self.finish(z, sticky));
+            }
+            return None;
+        }
+        // With p digits in a and at most p in b, a.exp > b.exp
+        // guarantees that the sign of a survives subtraction.
+        let (mut q, r) = a.coeff.shifted_sum(&b.coeff, places, sub)?;
+        let digits = q.digits();
+        if digits < self.p || q == Small(0) {
+            return None;
+        }
+        if digits > self.p {
+            // The extra leading digit leaves an explicit guard digit.
+            return Some(self.finish(Decimal::raw(neg, q, a.exp), r != 0));
+        }
+        self.flags |= Status::ROUNDED;
+        if r != 0 {
+            self.flags |= Status::INEXACT;
+            let half = r.cmp(&(divisor / 2));
+            if self.rounding.increment(neg, q.last(), half) {
+                q.increment();
+                if q.digits() > self.p {
+                    return Some(self.finish(Decimal::raw(neg, q, a.exp), false));
+                }
+            }
+        }
+        Some(Decimal::raw(neg, q, a.exp))
+    }
+
     /// Combine signs before alignment so subtraction never negates a NaN.
     fn sum(&mut self, x: &Decimal, y: &Decimal, subtract: bool) -> Decimal {
-        if let Some(n) = self.nan(&[x, y]) {
-            return n;
-        }
         let ys = y.neg ^ subtract;
-        if x.is_infinite() || y.is_infinite() {
+        if !x.is_finite() || !y.is_finite() {
+            if let Some(n) = self.nan(&[x, y]) {
+                return n;
+            }
             if x.is_infinite() && y.is_infinite() && x.neg != ys {
                 return self.invalid();
             }
             return Decimal::INFINITY.with_sign(if x.is_infinite() { x.neg } else { ys });
+        }
+
+        if x.exp != y.exp {
+            let (a, b, neg) = if x.exp > y.exp {
+                (x, y, x.neg)
+            } else {
+                (y, x, ys)
+            };
+            if let Some(z) = self.sum_at_precision(a, b, neg, x.neg != ys) {
+                return z;
+            }
         }
 
         let long = matches!((&x.coeff, &y.coeff), (Large(_), _) | (_, Large(_)));

@@ -53,6 +53,50 @@ fn main() {
     bench("Decimal add", || c.add(black_box(&x), black_box(&y)));
     bench("Decimal mul", || c.mul(black_box(&x), black_box(&y)));
     bench("Decimal div", || c.div(black_box(&x), black_box(&y)));
+    // Both coefficients fill the precision. Vary signs and scales so
+    // the sums exercise alignment, cancellation and rounding.
+    let mut seed = 72947u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let mut operand = |digits, gap: Option<u64>| {
+        let mut s = String::from(if next() % 2 == 0 { "" } else { "-" });
+        s.push(char::from(b'1' + (next() % 9) as u8));
+        for _ in 1..digits {
+            s.push(char::from(b'0' + (next() % 10) as u8));
+        }
+        format!("{s}E-{}", gap.unwrap_or_else(|| next() % 7))
+            .parse::<Decimal>()
+            .unwrap()
+    };
+    let addition = |name: &str, p, pairs: Vec<(Decimal, Decimal)>| {
+        let mut ctx = Context::new(p).unwrap();
+        let mut inputs = pairs.iter().cycle();
+        bench(name, || {
+            let (a, b) = inputs.next().unwrap();
+            ctx.add(black_box(a), black_box(b))
+        });
+    };
+    for p in [16, 34, 100, 1000, 4096] {
+        let pairs = (0..256)
+            .map(|_| (operand(p, None), operand(p, None)))
+            .collect();
+        addition(&format!("{p} digits mixed add"), p, pairs);
+    }
+    // A five-place shift crosses the inline boundary. Keep the whole
+    // sum in one case and round a wider second operand in the other.
+    for (name, digits, p) in [
+        ("34 digits exact add", 34, 40),
+        ("34 digits unaligned add", 39, 34),
+    ] {
+        let pairs = (0..256)
+            .map(|_| (operand(34, Some(0)), operand(digits, Some(5))))
+            .collect();
+        addition(name, p, pairs);
+    }
     let numerator = "9876543210".repeat(102).parse::<Decimal>().unwrap();
     let divisor = "1234567890".repeat(51).parse::<Decimal>().unwrap();
     let mut large_ctx = Context::new(1200).unwrap();

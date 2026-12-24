@@ -252,7 +252,7 @@ impl Coeff {
     }
 
     /// Return the decimal length, counting zero as one digit.
-    #[inline]
+    #[cfg_attr(not(debug_assertions), inline(always))]
     pub const fn digits(&self) -> usize {
         match self {
             Small(v) => compact_digits(*v),
@@ -324,13 +324,60 @@ impl Coeff {
         radix::scale(self.words(&mut [0; 3]), n)
     }
 
+    /// Split the sum at the receiver's units digit. The receiver fills
+    /// the precision and b has at most that many digits before shifting
+    /// right by 1..=19 places. The fraction is in units of 10^(-places).
+    #[inline]
+    pub(crate) fn shifted_sum(&self, b: &Self, places: usize, sub: bool) -> Option<(Self, u64)> {
+        match (self, b) {
+            (Large(a), _) => {
+                let mut buf = [0; 3];
+                let words = b.words(&mut buf);
+                Some(if sub {
+                    radix::shifted_sum::<true>(a, words, places)
+                } else {
+                    radix::shifted_sum::<false>(a, words, places)
+                })
+            }
+            (Small(a), Small(b)) => {
+                let d = *POW10.get(places)?;
+                let (q, r) = (b / d, b % d);
+                let (sum, fraction) = if !sub {
+                    (a.checked_add(q)?, r)
+                } else if r == 0 {
+                    (a - q, 0)
+                } else {
+                    (a - q - 1, d - r)
+                };
+                Some((Small(sum), fraction as u64))
+            }
+            _ => None,
+        }
+    }
+
+    /// Add one unit to the magnitude, promoting on overflow.
+    pub(crate) fn increment(&mut self) {
+        match self {
+            Large(words) => radix::increment(words),
+            Small(n) if *n < u128::MAX => *n += 1,
+            Small(_) => *self = self.add(&Small(1)),
+        }
+    }
+
     /// Add magnitudes without rounding.
+    #[inline]
     pub fn add(&self, b: &Self) -> Self {
         if let (Small(x), Small(y)) = (self, b)
             && let Some(z) = x.checked_add(*y)
         {
             return Small(z);
         }
+        self.add_words(b)
+    }
+
+    /// Add beyond one native integer, outside the caller's short path.
+    #[inline(never)]
+    fn add_words(&self, b: &Self) -> Self {
         radix::sum::<false>(self.words(&mut [0; 3]), b.words(&mut [0; 3]))
     }
 
@@ -770,12 +817,11 @@ impl Coeff {
         }
         match self {
             Small(n) => {
-                let mut i = 0;
-                while i < limit && *n % 10 == 0 {
-                    *n /= 10;
-                    i += 1;
-                }
-                i
+                let most = i64::try_from(limit).unwrap_or(i64::MAX);
+                let (q, i) =
+                    crate::limbs::strip_by_inverse::<2>([*n as u64, (*n >> 64) as u64], most);
+                *n = u128::from(q[1]) << 64 | u128::from(q[0]);
+                i as usize
             }
             Large(n) => {
                 let count = radix::trailing(n, limit);
