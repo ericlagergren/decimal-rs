@@ -1,0 +1,39 @@
+name: Full width native
+on:
+  push:
+    branches: [bench/full-width-runs]
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Compare native builds
+        run: |
+          set -euo pipefail
+          rustc -Vv
+          uname -m
+          lscpu
+          echo Native host $(uname -m)
+          for rev in fa6a7ab9750ce8ef578bc5ef0d494aad1320d7fd 08339d9bc963b5dd49364424e9da26af88120185 1bc4c3c94328fb3356de72d1a8ce37c3958f4890; do
+            echo "VERSION $rev"
+            mkdir "$rev"
+            git archive "$rev" | tar -x -C "$rev"
+            cp benches/full_width.rs "$rev/benches/"
+            (
+              cd "$rev"
+              if ! grep -q 'name = "full_width"' Cargo.toml; then
+                printf '\n[[bench]]\nname = "full_width"\nharness = false\n' >> Cargo.toml
+              fi
+              cargo bench --locked --bench full_width
+            )
+          done
