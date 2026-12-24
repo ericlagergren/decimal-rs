@@ -256,6 +256,19 @@ impl Bins {
         }
     }
 
+    /// Lowest bin of the current window and the first one above it.
+    pub(super) const fn window(&self) -> (i64, i64) {
+        (self.block.low, self.block.low + WINDOW as i64)
+    }
+
+    /// Ask for a later window at a bin above the current one. An empty bin
+    /// only costs a pass.
+    pub(super) const fn later(&mut self, k: i64) {
+        if k < self.block.next {
+            self.block.next = k;
+        }
+    }
+
     /// Add an exact term to the current window.
     pub(super) const fn add(&mut self, x: Value) {
         self.block.add(x);

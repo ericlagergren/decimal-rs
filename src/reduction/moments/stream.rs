@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 
 pub use sparse::{SparseDot, SparseSum};
 
-use super::{Moment, Population, term};
+use super::{Moment, Population, REACH, term};
 use crate::{
     ConversionError, DecimalMoments, Rounding, Status,
     bounded::{Value, product_256},
@@ -15,7 +15,7 @@ use crate::{
 /// Separate arrays avoid per-slot padding on targets with 16-byte i128 alignment.
 /// Only the first `used` entries are live, each with a distinct radix position.
 #[derive(Clone, Debug)]
-struct Column<const N: usize> {
+pub(super) struct Column<const N: usize> {
     /// Signed totals. An accepted row adds less than 10^18 per position.
     digits: [i128; N],
     /// Exponents in powers of 10^18.
@@ -26,7 +26,7 @@ struct Column<const N: usize> {
 
 impl<const N: usize> Column<N> {
     /// No input digits.
-    const EMPTY: Self = Self {
+    pub(super) const EMPTY: Self = Self {
         digits: [0; N],
         positions: [0; N],
         used: 0,
@@ -83,16 +83,14 @@ impl<const N: usize> Column<N> {
     }
 }
 
-impl Column<10> {
-    /// A full product has at most 154 digits and alignment adds at most
-    /// 17 more, so ten radix digits suffice for any individual input.
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "a single block contains at most ten digits"
-    )]
-    const fn single(x: Value) -> Self {
-        let mut block = Block::<10>::new(x.e.div_euclid(18));
-        block.add(x);
+/// Columns of a slice in increasing order of position, for replaying a
+/// moment that has too many of them. These never mix with [`Self::combine`],
+/// which appends new positions in input order.
+impl<const N: usize> Column<N> {
+    /// Occupied bins of a block, which holds no more of them than this.
+    #[expect(clippy::indexing_slicing, reason = "used never exceeds capacity")]
+    pub(super) const fn dense<const M: usize>(block: &Block<M>) -> Self {
+        const { assert!(M <= N) };
         let mut out = Self::EMPTY;
         let mut i = 0;
         while i < block.used {
@@ -104,6 +102,100 @@ impl Column<10> {
             i += 1;
         }
         out
+    }
+
+    /// Add the digits of one value at positions from `low` on. When there
+    /// are too many positions, only the lowest are kept.
+    #[expect(clippy::indexing_slicing, reason = "used never exceeds capacity")]
+    pub(super) const fn admit(&mut self, x: Value, low: i64) {
+        let k = x.e.div_euclid(18);
+        if k + 10 <= low || (self.full() && k > self.positions[N - 1]) {
+            return;
+        }
+        let row = Column::single(x);
+        let mut i = 0;
+        while i < row.used {
+            if row.positions[i] >= low {
+                self.insert(row.positions[i], row.digits[i]);
+            }
+            i += 1;
+        }
+    }
+
+    /// Add to a position, dropping the highest one if there is no room. The
+    /// kept positions only get lower, so that one never returns.
+    #[expect(clippy::indexing_slicing, reason = "used never exceeds capacity")]
+    const fn insert(&mut self, k: i64, digit: i128) {
+        let mut slot = self.used;
+        while slot > 0 && self.positions[slot - 1] > k {
+            slot -= 1;
+        }
+        if slot > 0 && self.positions[slot - 1] == k {
+            self.digits[slot - 1] += digit;
+            return;
+        }
+        if slot == N {
+            return;
+        }
+        if self.used < N {
+            self.used += 1;
+        }
+        let mut i = self.used - 1;
+        while i > slot {
+            self.positions[i] = self.positions[i - 1];
+            self.digits[i] = self.digits[i - 1];
+            i -= 1;
+        }
+        self.positions[slot] = k;
+        self.digits[slot] = digit;
+    }
+
+    /// Whether positions above the last one may be missing.
+    pub(super) const fn full(&self) -> bool {
+        self.used == N
+    }
+
+    /// Lowest and highest position.
+    #[expect(clippy::indexing_slicing, reason = "used never exceeds capacity")]
+    pub(super) const fn ends(&self) -> Option<(i64, i64)> {
+        if self.used == 0 {
+            None
+        } else {
+            Some((self.positions[0], self.positions[self.used - 1]))
+        }
+    }
+
+    /// Subtract the products that overlap the current window, and ask for
+    /// the next window that any of the others needs.
+    #[expect(clippy::indexing_slicing, reason = "used never exceeds capacity")]
+    pub(super) const fn subtract_product(&self, dst: &mut Bins, rhs: &Self) {
+        let (low, end) = dst.window();
+        let mut i = 0;
+        while i < self.used {
+            let mut j = 0;
+            while j < rhs.used {
+                let k = self.positions[i] + rhs.positions[j];
+                if k >= end {
+                    dst.later(k);
+                    break;
+                }
+                if k + REACH > low {
+                    term(dst, self.digits[i], rhs.digits[j], 18 * k, true);
+                }
+                j += 1;
+            }
+            i += 1;
+        }
+    }
+}
+
+impl Column<10> {
+    /// A full product has at most 154 digits and alignment adds at most
+    /// 17 more, so ten radix digits suffice for any individual input.
+    const fn single(x: Value) -> Self {
+        let mut block = Block::<10>::new(x.e.div_euclid(18));
+        block.add(x);
+        Self::dense(&block)
     }
 }
 
