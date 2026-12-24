@@ -13,7 +13,8 @@
 //! and all `alloc` functionality. Enable `serde` to serialize
 //! all numeric types as strings or, in binary formats, as bytes. Enable `num-traits` for numeric identities, signs,
 //! bounds, primitive conversions and fused multiply-add where supported.
-//! Enable `postgres-types` to use decimals as NUMERIC parameters and columns.
+//! Enable `postgres-types`, `sqlx` or `diesel` to use decimals as NUMERIC
+//! parameters and columns. Enable `serde_json` for exact JSON numbers.
 //! The `arbitrary` and `proptest` features generate difficult inputs for all
 //! numeric types.
 //! Enable `rand` for uniform random numbers.

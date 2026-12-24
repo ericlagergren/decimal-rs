@@ -355,8 +355,8 @@ The [fixed-width checks](comparison/fixed.md) cover encoding, arithmetic,
 allocation and sampled math results. Transcendental functions use guard
 digits and have no universal correct-rounding guarantee. The extended functions use
 guard precision and can signal `INSUFFICIENT_STORAGE` for very large
-precision requests. Special functions such as gamma and erf are outside
-the current API.
+precision requests. The error functions and gamma are guard-digit
+approximations too.
 
 ## Constant evaluation of fused operations
 
@@ -444,6 +444,7 @@ slice operations above.
 | `Decimal::postgres_text`, `Parts` | Text formatting and database components with `alloc` |
 | `ArrowDecimal`, `ByteOrder` | Scalar fields of 4, 8, 16 or 32 bytes in the declared byte order |
 | `ParquetDecimal`, `ParquetStorage` | Integer, fixed-length or variable-length byte payloads |
+| `PackedDecimal` | COBOL `COMP-3` and Db2 `DECIMAL` fields of up to 76 digits |
 | `read_cbor_decimal`, `write_cbor_decimal` | Definite-length CBOR decimal fractions via `Scaled256` |
 
 The caller supplies buffers and handles nulls, transport and framing.
@@ -459,9 +460,12 @@ Every feature has the name of the package that defines the traits.
 | `arbitrary` | `Arbitrary` for all numeric types |
 | `bytemuck` | `Pod` for IEEE words, `Fixed*`, `Compact64`, `Dpd` and `Bits96`. `NoUninit` and `Zeroable` for `DotNetDecimal`, which has invalid bit patterns |
 | `ctutils` | `CtAssign` and `CtSelect` for all fixed-width types. `CtEq`, `CtGt` and `CtLt` for `Fixed*` and `Numeric`. `CtEq` for the raw words `Dpd` and `Bits96` |
+| `diesel` | `ToSql`, `FromSql` and expression traits between `Numeric` and all numeric types on the PostgreSQL backend. Enables `std` |
 | `postgres-types` | `ToSql` and `FromSql` between NUMERIC and all numeric types, for the `postgres` and `tokio-postgres` drivers. Enables `std` |
 | `proptest` | `Arbitrary` for all numeric types, shrinking toward zero |
 | `rand` | `StandardUniform` for IEEE types and `random_range` for `Fixed*` and `Numeric` |
+| `serde_json` | Exact [JSON numbers](#json-numbers). Enables `serde` and `alloc` |
+| `sqlx` | `Type`, `Encode` and `Decode` between NUMERIC and all numeric types for PostgreSQL, including arrays. Enables `std` |
 | `zeroize` | `Zeroize` for all fixed-width types |
 
 `arbitrary` and `proptest` share one distribution. It favors small exponents,
@@ -495,7 +499,11 @@ fixed-point types do not have.
 
 NUMERIC conversions never round. A value with more digits than the
 destination is an error in both directions. A fixed scale cannot hold NaN
-or infinity, and PostgreSQL drops the sign and payload of a NaN.
+or infinity, and PostgreSQL drops the sign and payload of a NaN. This holds
+for `postgres-types`, `sqlx` and `diesel`, which share one codec.
+
+The macros of `sqlx` choose a Rust type from the column type, so name the
+decimal in the query: `SELECT price AS "price: Fixed64<2>" FROM items`.
 
 ## Serde representation
 
@@ -521,6 +529,49 @@ Because the exponent is always present, a field can move to a different
 scale or to another type in the last row. A value that does not fit exactly
 is an error. BID and DPD words do not identify their encoding or width.
 Readers must use the same type as the writer.
+
+### JSON numbers
+
+Decimals are JSON strings by default, because many parsers read numbers as
+binary floats. If an API requires numbers, enable `serde_json` and put
+`#[serde(with = "decimal::json_number")]` on the field. Use
+`decimal::json_number::option` for an `Option` and wrap the elements of
+a collection in `JsonNumber`. Every digit is preserved in both
+directions, without the global effects of the `arbitrary_precision` feature
+of `serde_json`.
+
+Reading accepts numbers and strings. Special values have no JSON number and
+return an error on output. Do not go through `serde_json::Value`, which
+stores numbers as `f64`. Fields under `#[serde(flatten)]` or in an untagged
+enum return an error.
+
+## Decimal literals
+
+`dec!(1.50 as Fixed64<2>)` is a constant of any numeric type, and `dec!(1.50)`
+is a `Decimal`. Digits may be separated with underscores. A literal that
+the type cannot hold exactly is a compile error. The compiler evaluates
+constants while it generates code, so `cargo build` reports this error and
+`cargo check` might not.
+
+## Dividing an amount
+
+| Method | Result |
+| --- | --- |
+| `allocate_into(&weights, &mut out)` | Shares in proportion to unsigned integers or fixed-point numbers |
+| `allocate(&weights)` | The same as a `Vec`, with `alloc` |
+| `allocate_evenly(count)` | Iterator over equal shares |
+
+The shares of `Fixed*` and `Numeric` amounts always add up to the amount. The
+units lost to rounding go to the largest discarded fractions, then to the
+earlier share. For the interest or tax on each line, round each line instead.
+
+## Digit groups
+
+`Grouping` formats and parses text such as `1,234.56`. The constants `COMMA`,
+`PERIOD`, `SPACE`, `APOSTROPHE` and `INDIAN` cover common styles, and `new`
+accepts other characters. `FromStr` still rejects separators. Parsing with
+a grouping rejects a misplaced one, which often means that the text uses
+another style.
 
 ## Decimal256 resource bounds
 
@@ -748,6 +799,14 @@ signed zeros and flags just as their scalar counterparts do.
 Lengths are checked before writing. On a scalar error, `batch::BatchError::Row`
 identifies the first failure. Output at and after this index is unchanged.
 See [the module example](src/batch.rs) and `cargo bench --bench batch`.
+
+For `Fixed32`, `Fixed64` and `Fixed128`, multiplication and rescaling run in
+small blocks without branches. So do addition and subtraction for the
+first two. A block takes the scalar path if a row could overflow, if a product or
+coefficient needs more than 63 bits before rounding, or with `ZeroFiveUp`.
+The results are the same either way. These types also have `batch_sum`,
+where only the total has to fit. To compare two columns, write a loop
+with `<`, which the compiler already vectorizes.
 
 ## Batch parsing
 
