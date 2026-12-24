@@ -588,6 +588,36 @@ fn shared_components_after_reciprocal() -> Result<(), ConversionError> {
 
 #[cfg(feature = "alloc")]
 #[test]
+fn matched_crosses() -> Result<(), ConversionError> {
+    use decimal::{BigInt, BigUint, Rational};
+    for k in [60usize, 120, 128, 129, 1024, 4096] {
+        let n = BigUint::from(1u8) << k;
+        let d = &n + 1u8;
+        let x = Rational::from_ratio(BigInt::from(n.clone()), d.clone())?;
+        let y = Rational::from_ratio(-BigInt::from(n.clone()), d.clone())?;
+        assert_eq!(x.checked_div(&x.clone())?, Rational::ONE);
+        assert_eq!(x.checked_div(&y)?, -Rational::ONE);
+        assert_eq!(&x * &y.checked_recip()?, -Rational::ONE);
+        // Only one pair matches. The other pair shares a nontrivial factor.
+        let third = Rational::from_ratio(BigInt::from(&d * 3u8), n)?;
+        assert_eq!(&x * &third, Rational::from_integer(3));
+        assert_eq!(&third * &y, Rational::from_integer(-3));
+        let p = Rational::from_ratio(BigInt::from(3u8), d)?;
+        assert_eq!(x.checked_div(&p)?.numerator(), BigInt::from(1u8) << k);
+        assert_eq!(x.checked_div(&p)?.denominator(), BigUint::from(3u8));
+    }
+    assert_eq!(
+        Rational::ZERO.checked_div(&Rational::ZERO),
+        Err(ConversionError::DivisionByZero)
+    );
+    let negative = Rational::new(-1, 7)?;
+    assert_eq!(Rational::ZERO * &negative, Rational::ZERO);
+    assert_eq!(negative * Rational::ZERO, Rational::ZERO);
+    Ok(())
+}
+
+#[cfg(feature = "alloc")]
+#[test]
 fn inline_shared_products() -> Result<(), ConversionError> {
     use decimal::{BigInt, BigUint, Rational};
     let w = 1u128 << 64;

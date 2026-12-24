@@ -86,11 +86,8 @@ fn reduce(n: Coeff, d: Coeff) -> (Coeff, Coeff) {
 }
 
 /// Borrow uncancelled components so large inputs can feed the multiplier
-/// directly. Equal cross factors are known to be nonzero.
+/// directly. The caller handles equal magnitudes before computing a GCD.
 fn cross<'a>(a: &'a Coeff, b: &'a Coeff) -> (Cow<'a, Coeff>, Cow<'a, Coeff>) {
-    if a == b {
-        return (Cow::Owned(Small(1)), Cow::Owned(Small(1)));
-    }
     let g = common(a, b);
     if g == Small(1) {
         (Cow::Borrowed(a), Cow::Borrowed(b))
@@ -294,7 +291,22 @@ impl Rational {
         if self.n == *n {
             return Self::reduced(neg, super::square::square(n), multiply(&self.d, d));
         }
+        // After reciprocal selection, each matched pair cancels to one.
+        // Both matches give a signed unit, including x / (-x). Neither
+        // matched magnitude can be zero because it equals a denominator.
+        let first = self.n == *d;
+        let second = self.d == *n;
+        if first && second {
+            return Self::reduced(neg, Small(1), Small(1));
+        }
+        if first {
+            let (c, b) = cross(n, &self.d);
+            return Self::reduced(neg, c.into_owned(), b.into_owned());
+        }
         let (a, d) = cross(&self.n, d);
+        if second {
+            return Self::reduced(neg, a.into_owned(), d.into_owned());
+        }
         let (c, b) = cross(n, &self.d);
         Self::reduced(neg, multiply(&a, &c), multiply(&b, &d))
     }
