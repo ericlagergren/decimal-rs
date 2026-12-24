@@ -1,0 +1,51 @@
+name: Integrated decimal engine
+on:
+  push:
+    branches: [bench/radix19-engine-20261224]
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+          - os: ubuntu-24.04
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 81873d1897bf6fb264ed3ea43b3f6b48a8c6c41a
+          persist-credentials: false
+          path: after
+      - uses: actions/checkout@v4
+        with:
+          ref: fa6a7ab9750ce8ef578bc5ef0d494aad1320d7fd
+          persist-credentials: false
+          path: before
+      - name: Compare full series with its original main revision
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          lscpu | head -25
+          rustc -Vv
+          for dir in before after; do
+            git -C "$dir" rev-parse HEAD
+            cp after/tools/radix-native.rs "$dir/examples/radix_native.rs"
+            (cd "$dir" && cargo build --locked --release --features alloc --example radix_native)
+          done
+          cpu=$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')
+          for suite in storage large; do
+            mkdir "$suite"
+            (cd "$suite" && taskset -c "$cpu" python3 ../after/tools/radix-native.py "$suite" ../before/target/release/examples/radix_native ../after/target/release/examples/radix_native | tee medians.csv)
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-${{ matrix.arch }}
+          path: |
+            storage/*.csv
+            large/*.csv
