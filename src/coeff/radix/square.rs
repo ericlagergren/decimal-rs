@@ -1,5 +1,5 @@
 //! Known squares in base 10^19. The caller owns the output and scratch.
-use super::{column_split, mul, product, school, space};
+use super::{column_split, mul, ntt, product, school, space, transform_len, use_transform};
 
 /// Tiny rows avoid the cost of normalizing each diagonal.
 const ROW: usize = 14;
@@ -8,12 +8,21 @@ const LEAF: usize = 64;
 
 /// Scratch in words, excluding the double-width output.
 pub(super) const fn workspace(n: usize) -> usize {
-    if n <= LEAF { 0 } else { space(n) }
+    if use_transform(n) {
+        // Two double-width residue arrays plus the spectrum and roots.
+        4 * n + 2 * transform_len(n)
+    } else if n <= LEAF {
+        0
+    } else {
+        space(n)
+    }
 }
 
 /// Fill all 2n words, including a possible high zero.
 pub(super) const fn write(z: &mut [u64], a: &[u64], s: &mut [u64]) {
-    if a.len() > LEAF {
+    if use_transform(a.len()) {
+        ntt::apply::<true>(z, a, a, s, transform_len(a.len()));
+    } else if a.len() > LEAF {
         product(z, a, a, s);
     } else if a.len() < ROW {
         school(z, a, a);
@@ -95,6 +104,71 @@ fn triangle_columns() {
             write(&mut out, &a, &mut vec![u64::MAX; workspace(n)]);
             assert!(out.iter().all(|&d| d < BASE));
             assert_eq!(value(&out), want);
+        }
+    }
+}
+
+/// Force linear transforms and every side of the cyclic repair boundary.
+/// Check exact-size, dirty scratch and both end canaries.
+#[test]
+fn transform_squares() {
+    use alloc::vec;
+
+    use num_bigint::BigUint;
+
+    use super::{BASE, NTT};
+
+    let mut seed = 0x84ed_2901_u64;
+    for n in [
+        NTT - 1,
+        NTT,
+        NTT + 1,
+        511,
+        512,
+        513,
+        575,
+        576,
+        577,
+        639,
+        640,
+        641,
+        831,
+        832,
+        833,
+        1023,
+        1024,
+        1025,
+        1279,
+        1280,
+        1281,
+        2047,
+        2048,
+        2049,
+    ] {
+        let mut a = vec![BASE - 1; n];
+        for pattern in 0..2 {
+            if pattern == 1 {
+                for word in &mut a {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    *word = seed % BASE;
+                }
+            }
+            let mut expected = vec![0; 2 * n];
+            product(&mut expected, &a, &a, &mut vec![0; space(n)]);
+            let len = transform_len(n);
+            let need = 4 * n + 2 * len;
+            let mut tmp = vec![u64::MAX; need + 2];
+            let mut z = vec![u64::MAX; 2 * n];
+            ntt::apply::<true>(&mut z, &a, &a, &mut tmp[1..=need], len);
+            assert_eq!(z, expected, "length {n}");
+            assert_eq!((tmp[0], tmp[need + 1]), (u64::MAX, u64::MAX));
+            if use_transform(n) {
+                assert_eq!(workspace(n), need);
+            }
+            let value = |x: &[u64]| x.iter().rev().fold(BigUint::ZERO, |v, &d| v * BASE + d);
+            assert_eq!(value(&z), value(&a).pow(2));
         }
     }
 }
