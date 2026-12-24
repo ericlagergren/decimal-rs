@@ -97,6 +97,12 @@ fn main() {
             .collect();
         addition(name, p, pairs);
     }
+    // A changing accumulator keeps its width throughout each run.
+    let mut accumulator = large.clone();
+    bench("1024 digit += 1", || {
+        accumulator += black_box(&Decimal::ONE);
+        black_box(&accumulator);
+    });
     let numerator = "9876543210".repeat(102).parse::<Decimal>().unwrap();
     let divisor = "1234567890".repeat(51).parse::<Decimal>().unwrap();
     let mut large_ctx = Context::new(1200).unwrap();
