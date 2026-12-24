@@ -10,6 +10,7 @@ use crate::{
     Rounding, Status,
     bounded::{Value, compact::compact_digits},
     integer::extend,
+    limbs::{self, Limbs, Tables},
     midpoint::compare_half,
 };
 
@@ -124,12 +125,48 @@ impl Format {
         }
         self.round(Value::new(neg, extend(m), e), r)
     }
+
+    /// Round a number of any length.
+    pub(super) const fn round_value(self, v: Value, r: Rounding) -> (Word, Status) {
+        let (p, range) = (self.p as i64, (self.etiny(), self.etop()));
+        match rounded_value(&v, p, range, r) {
+            Some(([a, b, ..], e, flags)) => (Word::finite(v.neg, limbs::pair([a, b]), e), flags),
+            None => self.round(v, r),
+        }
+    }
+}
+
+/// Drop the digits beyond p from a number of more than p digits, and round
+/// once. Return the coefficient and exponent. None if the exponent
+/// limits could matter, or the number is too long for the tables.
+pub(super) const fn rounded_value(
+    v: &Value,
+    p: i64,
+    (least, top): (i64, i64),
+    r: Rounding,
+) -> Option<([u64; 4], i64, Status)> {
+    let k = crate::bounded::digits(v.m) - p;
+    // Leave room for a carry at the top.
+    if k <= 0 || v.e + k < least || v.e + k >= top {
+        return None;
+    }
+    let Some((q, lost)) = crate::fixed::narrowed_value(v, k, r) else {
+        return None;
+    };
+    // A carry leaves one more digit, which is a zero.
+    let limit = &<Limbs as Tables<4>>::TEN[p as usize].0;
+    let (q, k) = if limbs::sub(q, *limit, false).1 {
+        (q, k)
+    } else {
+        (<Limbs as Tables<4>>::TEN[p as usize - 1].0, k + 1)
+    };
+    Some((q, v.e + k, discarded(lost)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Format, Rounding, Status, Value, Word, extend};
-    use crate::bounded::Wide;
+    use crate::bounded::{POWERS, Wide};
 
     const MODES: [Rounding; 8] = [
         Rounding::HalfEven,
@@ -184,6 +221,53 @@ mod tests {
                                 (x.neg, x.kind, x.coeff, x.exp, a),
                                 (y.neg, y.kind, y.coeff, y.exp, b),
                                 "{p} {m}e{e} {r:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The same for longer numbers, with and without a tail.
+    #[test]
+    fn long_input_matches_general_rounding() {
+        let mut values = std::vec![Wide::MAX >> 2, Wide::ONE << 128, Wide::ONE << 256];
+        for k in 1..150 {
+            let ten = POWERS[k];
+            values.extend([
+                ten,
+                POWERS[k + 1] - Wide::ONE,
+                ten + (ten >> 1),
+                ten * Wide::from(25),
+            ]);
+            values.push(POWERS[k + 1] - (POWERS[k.saturating_sub(16)] >> 1));
+        }
+        for (bits, exponent_bits, p, emax) in FORMATS {
+            let f = Format {
+                bits,
+                exponent_bits,
+                p,
+                emax,
+            };
+            for m in &values {
+                let n = crate::bounded::digits(*m) - p as i64;
+                for e in [
+                    0,
+                    f.etiny() - n - 1,
+                    f.etiny() - n,
+                    f.etop() - n - 1,
+                    f.etop() - n,
+                ] {
+                    for (i, r) in MODES.into_iter().enumerate() {
+                        for tail in [false, true] {
+                            let mut v = Value::new(i % 2 == 0, *m, e);
+                            v.tail = tail;
+                            let ((x, a), (y, b)) = (f.round_value(v, r), f.round(v, r));
+                            assert_eq!(
+                                (x.neg, x.kind, x.coeff, x.exp, a),
+                                (y.neg, y.kind, y.coeff, y.exp, b),
+                                "{p} {m}e{e} {tail} {r:?}"
                             );
                         }
                     }

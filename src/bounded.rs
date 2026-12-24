@@ -207,16 +207,20 @@ impl Value {
     }
 
     /// Strip up to n low zeros without changing the value.
-    pub(crate) const fn strip(&mut self, n: i64) {
-        let mut count = 0;
-        while count < n {
-            let (q, r) = div_small(self.m, 10);
-            if r != 0 {
-                break;
+    pub(crate) const fn strip(&mut self, mut n: i64) {
+        // Halve the number of places after each failure.
+        let mut places = 16;
+        while places > 0 {
+            if places <= n {
+                let (q, r) = div_small(self.m, 10u64.pow(places as u32));
+                if r == 0 {
+                    self.m = q;
+                    self.e += places;
+                    n -= places;
+                    continue;
+                }
             }
-            self.m = q;
-            self.e += 1;
-            count += 1;
+            places /= 2;
         }
     }
 }
@@ -224,6 +228,21 @@ impl Value {
 #[cfg(test)]
 mod tests {
     use super::{Ordering, Value, Wide, ten};
+
+    #[test]
+    fn strip_removes_every_zero() {
+        for zeros in 0..70 {
+            for most in 0..75 {
+                let mut v = Value::new(false, Wide::from(13) * ten(zeros as usize), 0);
+                v.strip(most);
+                let left = (zeros - most).max(0);
+                assert_eq!(
+                    (v.m, v.e),
+                    (Wide::from(13) * ten(left as usize), zeros - left)
+                );
+            }
+        }
+    }
 
     /// Exercise both sides of the last representable power-of-ten divisor.
     #[test]

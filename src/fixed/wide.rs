@@ -168,6 +168,12 @@ impl<const S: i16> Fixed256<S> {
             let m = kernel::rescaled(v.neg, [a, b, c, d], places, mode);
             return Self::close(m, v.neg);
         }
+        if let Some(mode) = mode {
+            let places = (-(S as i64)).saturating_sub(v.e);
+            if let Some((m, _)) = kernel::narrowed_value(&v, places, mode) {
+                return Self::close(Ok(m), v.neg);
+            }
+        }
         Self::finish(v, Self::ZERO, mode)
     }
 
