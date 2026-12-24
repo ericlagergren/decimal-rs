@@ -70,3 +70,17 @@ fn checked_block() {
     assert_eq!(cx.checked(|_| 42), Ok(42));
     assert_eq!(cx.check(), Err(Status::INEXACT));
 }
+
+#[test]
+fn eval_with_binds_tuples_and_arrays_in_one_scope() {
+    let mut cx = Context::new(2).unwrap().with_traps(Status::INEXACT);
+    let one = Decimal::ONE;
+    let eight = Fixed64::<2>::from_raw(800);
+    let result = cx.eval_with((&one, &eight), |(a, b)| a / b);
+    assert_eq!(result, Err(Status::INEXACT));
+    assert_eq!(cx.status(), Status::INEXACT | Status::ROUNDED);
+    assert_eq!(cx.eval_with((&one,), |(x,)| x), Ok(Decimal::ONE));
+    let result = cx.eval_with([&one; 13], |[a, b, c, ..]| (a + b) * c);
+    assert_eq!(result, Ok(Decimal::from(2)));
+    assert_eq!(cx.status(), Status::INEXACT | Status::ROUNDED);
+}
