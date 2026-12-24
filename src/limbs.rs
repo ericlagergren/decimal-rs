@@ -1087,6 +1087,25 @@ pub(crate) const fn divide_power<const N: usize>(
     let low = shift_left_bits(lo, 0, t.shift);
     let mut rem = shift_left_bits(hi, lo[N - 1], t.shift);
     let (mut q, mut j) = ([0; N], N);
+    // When normalization supplies a whole zero limb, divide both
+    // arguments by B = 2^64 first. This is the 2^k factor of 10^k
+    // combined with the normalizing shift. Save the omitted low word
+    // to reconstruct the exact remainder, including all midpoint bits.
+    if t.scaled[0] == 0 {
+        let last = rem[0];
+        let d = unshift(t.scaled, 64);
+        rem = unshift(rem, 64);
+        // For a two-word divisor ending in zero, the inverse of (d, 0)
+        // is exactly the inverse of d. Longer divisors keep both top words.
+        while j > 0 {
+            j -= 1;
+            let next = if j == N - 1 { last } else { low[j + 1] };
+            (q[j], rem) = digit(rem, next, &d, t.inverse, t.len - 1);
+        }
+        rem = shift_left(rem, 64);
+        rem[0] = low[0];
+        return (q, rem);
+    }
     // A constant length unrolls the loop of the longest divisors.
     if t.len == N {
         while j > 0 {
@@ -1283,7 +1302,15 @@ mod tests {
                 let y = wide(t.power);
                 assert_eq!(y, Uint::from(10).pow(Uint::from(k)));
                 let (q, x) = (wide(next()), wide(next()));
-                for rem in [Uint::ZERO, y - Uint::from(1), y >> 1, x % y] {
+                let mid = y >> 1;
+                for rem in [
+                    Uint::ZERO,
+                    y - Uint::from(1),
+                    mid,
+                    mid.saturating_sub(Uint::from(1)),
+                    (mid + Uint::from(1)) % y,
+                    x % y,
+                ] {
                     let m = q * y + rem;
                     let l = m.as_limbs();
                     let half = |i: usize| core::array::from_fn(|j| l[i + j]);

@@ -53,6 +53,18 @@ fn wide(seed: &mut u64) -> [u64; 4] {
     [next(seed), next(seed), hi as u64, (hi >> 64) as u64]
 }
 
+// A positive magnitude with exactly bits - 1 significant bits.
+fn fraction(seed: &mut u64, bits: u32) -> [u64; 4] {
+    let mut words = [0; 4];
+    for (i, w) in words.iter_mut().enumerate() {
+        let n = (bits - 1).saturating_sub(64 * i as u32).min(64);
+        if n > 0 {
+            *w = (next(seed) >> (64 - n)) | (1 << (n - 1));
+        }
+    }
+    words
+}
+
 fn main() -> Result<(), ConversionError> {
     let mut seed = 0xA8A67FA001;
     macro_rules! pairs {
@@ -126,6 +138,31 @@ fn main() -> Result<(), ConversionError> {
         Fixed256::<18>::from_raw(wide(&mut seed)),
         Fixed256::from_i128(signed(&mut seed, 61))
     );
+    // Operand widths keep the rescaled result representable at every
+    // transition. The left input always fills the signed coefficient.
+    macro_rules! transition {
+        ($k:literal,$bits:literal) => {{
+            let mixed = pairs!(
+                Fixed256::<$k>::from_raw(wide(&mut seed)),
+                Fixed256::from_raw(fraction(&mut seed, $bits))
+            );
+            measure(
+                concat!("fixed256s", stringify!($k), "/cut"),
+                &mixed,
+                |a, b| a.checked_mul(b, MODE),
+            )?;
+        }};
+    }
+    transition!(19, 64);
+    transition!(20, 67);
+    transition!(27, 90);
+    transition!(28, 94);
+    transition!(38, 127);
+    transition!(39, 130);
+    transition!(55, 183);
+    transition!(56, 187);
+    transition!(57, 190);
+    transition!(58, 193);
     let full = pairs!(
         Fixed64::<19>::from_raw(signed(&mut seed, 64) as i64),
         Fixed64::<19>::from_raw(signed(&mut seed, 64) as i64)
