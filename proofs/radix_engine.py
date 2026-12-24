@@ -71,3 +71,17 @@ n,x,a=z.Reals("n x a")
 prove("Newton step stays above floor root",[a>=0,x>0,n>=a*a],
       x*x+n>=2*a*x)
 prove("Newton stop certifies root",[a>=0,x>0,n<(a+1)**2,a<=x,n>=x*x],x<a+1)
+
+a,b,k,u,v,c=z.Ints("a b k u v c")
+minimum=lambda a,b:z.If(a<=b,a,b)
+prove("complementary product valuation",
+      [a>=0,b>=0,k>0],minimum(k,minimum(a,b+k))==minimum(a,k))
+prove("cancel shared tens and remaining primes",
+      [a>=0,b>=0,u>=0,v>=0,c==minimum(minimum(a,b),minimum(u,v))],
+      z.And(a-c-minimum(a-c,u-c)==a-minimum(a,u),
+            b-c-minimum(b-c,v-c)==b-minimum(b,v)))
+prove("minimal terminating scale",
+      [a>=0,b>=0,k==z.If(a>b,a,b)],
+      z.And(k-a>=0,k-b>=0,z.Or(k-a==0,k-b==0),z.Or(k-1<a,k-1<b)))
+a,b,u,v=z.Reals("num den comp scale")
+prove("exact scaling identity",[a>0,b>0,u>0,b*u==v],a*u*b==a*v)

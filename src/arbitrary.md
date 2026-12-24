@@ -8,8 +8,8 @@
   alignment, rounding and the basic arithmetic operations work on these
   decimal words. [`Decimal::from_parts`] and [`Decimal::coefficient`]
   retain the binary integer API and convert large values at the boundary.
-  Integer square root also uses the decimal words. Exact denominator
-  factorization and some transcendental routines still use binary integers.
+  Integer square root and exact division also use the decimal words.
+  Some transcendental routines still use binary integers.
 - [`d32`], [`d64`] and [`d128`] are IEEE decimal interchange
   values in [BID][bid] encoding. [`Dpd32`], [`Dpd64`] and [`Dpd128`]
   have the same arithmetic in densely packed decimal encoding.

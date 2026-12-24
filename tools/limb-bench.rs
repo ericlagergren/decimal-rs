@@ -1,7 +1,7 @@
 //! Focused public API comparison against the immediate PR parent. Widths count 19-digit words.
 use std::{hint::black_box, time::Instant};
 
-use decimal::{Context, Decimal};
+use decimal::Decimal;
 
 fn text(n: usize, s: &mut u64) -> String {
     (0..19 * n)
@@ -37,21 +37,20 @@ fn fingerprint(x: &Decimal) -> u64 {
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     let mut seed = args[2].parse().unwrap();
-    for n in [2usize, 3, 4, 5, 8, 16, 32, 128, 512, 2048, 4096] {
-        let x: Decimal = text(n, &mut seed).parse().unwrap();
-        let mut c = Context::new(40 * n).unwrap();
-        let square = c.mul(&x, &x);
-        let mut c = Context::new(19 * n).unwrap();
-        let (v, t) = timed((10000 / n / n).clamp(1, 128), || c.sqrt(black_box(&square)));
-        assert_eq!(v, x);
-        println!(
-            "square,{},{n},{t:.3},{:x}-{:?}",
-            n * 2,
-            fingerprint(&v),
-            c.status()
-        );
-        let mut c = Context::new((19 * n).div_ceil(2)).unwrap();
-        let (v, t) = timed((10000 / n / n).clamp(1, 128), || c.sqrt(black_box(&x)));
-        println!("sqrt,{n},0,{t:.3},{:x}-{:?}", fingerprint(&v), c.status());
+    for n in [64usize, 256, 1024, 4096, 16384, 65536] {
+        let x: Decimal = text(1, &mut seed).parse().unwrap();
+        for p in [2u8, 5u8] {
+            let power = decimal::BigUint::from(p).pow(n as u32);
+            let y = Decimal::from(power);
+            let (v, t) = timed((65536 / n).clamp(1, 96), || {
+                black_box(&x).checked_div_exact(black_box(&y)).unwrap()
+            });
+            println!("power{p},{n},0,{t:.3},{:x}", fingerprint(&v));
+        }
+        let y = Decimal::from((decimal::BigUint::from(1u8) << n) * 7u8);
+        let (v, t) = timed((65536 / n).clamp(1, 96), || {
+            Decimal::ONE.checked_div_exact(black_box(&y)).unwrap_err()
+        });
+        println!("repeat,{n},0,{t:.3},{v:?}");
     }
 }
