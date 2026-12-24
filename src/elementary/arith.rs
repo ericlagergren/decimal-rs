@@ -98,16 +98,18 @@ pub(crate) const fn by_word(x: Int, d: u64) -> Int {
 }
 
 /// The Gaussian tail uses a 14-limb numerator and a seven-limb
-/// divisor on every iteration. Keep one implementation of Knuth D.
+/// divisor on every iteration. Its quotient is at most 32 * 10^128,
+/// so even the largest step needs only seven quotient words.
 pub(super) const fn tail_quotient(x: Int, y: Int) -> Int {
     debug_assert!(x.bit_len().div_ceil(64) == 14 && y.bit_len().div_ceil(64) == 7);
-    divide_words(x, y, 14, 7).0
+    debug_assert!(x.bit_len() < y.bit_len() + 7 * 64);
+    divide_words::<true>(x, y, 14, 7).0
 }
 
 /// Determine the active widths for unconstrained operands.
 #[inline(always)]
 const fn divide(x: Int, y: Int) -> (Int, Int) {
-    divide_words(x, y, x.bit_len().div_ceil(64), y.bit_len().div_ceil(64))
+    divide_words::<false>(x, y, x.bit_len().div_ceil(64), y.bit_len().div_ceil(64))
 }
 
 /// Let the optimizer specialize the divisor width and elide unused remainders.
@@ -116,7 +118,7 @@ const fn divide(x: Int, y: Int) -> (Int, Int) {
     clippy::indexing_slicing,
     reason = "n <= m <= 16, n >= 2 in the long path and j+n <= m in the 17-limb dividend"
 )]
-const fn divide_words(x: Int, y: Int, m: usize, n: usize) -> (Int, Int) {
+const fn divide_words<const TAIL: bool>(x: Int, y: Int, m: usize, n: usize) -> (Int, Int) {
     assert!(n != 0);
     if m < n {
         return (Int::ZERO, x);
@@ -150,7 +152,9 @@ const fn divide_words(x: Int, y: Int, m: usize, n: usize) -> (Int, Int) {
     }
     u[m] = high;
     let d = v[n - 1] as u128;
-    let mut j = m - n + 1;
+    // Normalization preserves the quotient. For the tail the leading
+    // remainder is already below the divisor, so skip the zero digit.
+    let mut j = if TAIL { 7 } else { m - n + 1 };
     while j != 0 {
         j -= 1;
         let top = ((u[j + n] as u128) << 64) | u[j + n - 1] as u128;

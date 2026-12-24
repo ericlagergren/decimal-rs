@@ -22,6 +22,7 @@ use crate::{
 /// ```
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 #[repr(transparent)]
+#[cfg_attr(feature = "bytemuck", derive(bytemuck::Pod, bytemuck::Zeroable))]
 pub struct Fixed256<const S: i16>(U256);
 
 const _: () = assert!(size_of::<Fixed256<0>>() == 32);
