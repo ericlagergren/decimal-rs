@@ -386,7 +386,7 @@ macro_rules! arithmetic {
                 rhs: Self,
                 cx: RationalContext,
             ) -> Result<(Self, crate::Status), ConversionError> {
-                Self::finish(self.parts().product(rhs.parts(), false), cx)
+                Self::finish(self.product_parts(rhs, false), cx)
             }
             /// Divide and round once.
             ///
@@ -401,7 +401,7 @@ macro_rules! arithmetic {
                 if rhs.parts().n.bit_len() == 0 {
                     return Err(ConversionError::DivisionByZero);
                 }
-                Self::finish(self.parts().product(rhs.parts(), true), cx)
+                Self::finish(self.product_parts(rhs, true), cx)
             }
             /// Exact sum after denominator cancellation.
             ///
@@ -425,7 +425,7 @@ macro_rules! arithmetic {
             ///
             /// Returns Range if the reduced result does not fit.
             pub const fn checked_mul(self, rhs: Self) -> Result<Self, ConversionError> {
-                Self::fit(self.parts().product(rhs.parts(), false))
+                Self::fit(self.product_parts(rhs, false))
             }
             /// Exact quotient without first storing a reciprocal.
             ///
@@ -439,7 +439,7 @@ macro_rules! arithmetic {
                 if self.same(rhs) {
                     return Ok(Self::ONE);
                 }
-                Self::fit(self.parts().product(rhs.parts(), true))
+                Self::fit(self.product_parts(rhs, true))
             }
             /// Exact multiplicative inverse.
             ///
@@ -529,6 +529,19 @@ macro_rules! native {
                     self.parts().sum(rhs.parts(),sub)
                 }
             }
+            /// Cross-cancel native magnitudes before widening the products.
+            const fn product_parts(self,rhs:Self,div:bool)->Parts {
+                let n=rhs.n.unsigned_abs();
+                let (c,d)=if div {(rhs.d,n)} else {(n,rhs.d)};
+                let (a,d,_)=cancel::cancel(self.n.unsigned_abs() as u128,d as u128);
+                let (c,b,_)=cancel::cancel(c as u128,self.d as u128);
+                let neg=(self.n<0) ^ (rhs.n<0);
+                if <$u>::BITS<=64 {
+                    Parts{neg,n:extend(a*c),d:extend(b*d)}
+                } else {
+                    Parts{neg,n:crate::bounded::product_128(a,c),d:crate::bounded::product_128(b,d)}
+                }
+            }
             /// Widen without negating a signed minimum.
             const fn parts(self)->Parts {
                 Parts{neg:self.n<0,n:extend(self.n.unsigned_abs() as u128),d:extend(self.d as u128)}
@@ -595,6 +608,11 @@ impl Rational256 {
         let [m, n, o, p] = rhs.d;
         (a ^ e) | (b ^ f) | (c ^ g) | (d ^ h) | (i ^ m) | (j ^ n) | (k ^ o) | (l ^ p) == 0
     }
+    /// The widest format needs the full scratch width after cancellation.
+    const fn product_parts(self, rhs: Self, div: bool) -> Parts {
+        self.parts().product(rhs.parts(), div)
+    }
+
     /// Use the full intermediate width for both operations.
     const fn sum_parts(self, rhs: Self, sub: bool) -> Parts {
         self.parts().sum(rhs.parts(), sub)

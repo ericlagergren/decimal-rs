@@ -27,6 +27,8 @@ fn main() -> Result<(), decimal::ConversionError> {
     let a = decimal::Rational64::new(71, 84)?;
     let b = decimal::Rational64::new(35, 132)?;
     measure("64/add", || black_box(a).checked_add(black_box(b)));
+    measure("64/mul", || black_box(a).checked_mul(black_box(b)));
+    measure("64/div", || black_box(a).checked_div(black_box(b)));
     let x = decimal::Rational128::new(i128::MAX, u128::MAX)?;
     measure("128/div", || black_box(x).checked_div(black_box(x)));
     measure("cancel/word", || {
