@@ -29,3 +29,18 @@ x,y,u,v,d,c,e,f = z.Reals("x y u v d c e f")
 prove("paired multiply-subtract chains the borrow",
       [u-d*x-c==a-e*B,v-d*y-e==b-f*B],
       u+B*v-d*(x+B*y)-c==a+B*b-f*B*B)
+
+x,y,c = z.BitVecs("x y c",64)
+wide = lambda v:z.ZeroExt(1,v)
+valid = [z.ULT(x,B),z.ULT(y,B),z.ULE(c,1)]
+bias = x-B
+t = bias+(y+c)
+overflow = z.ULT(t,bias)
+word = z.If(overflow,t,t+B)
+prove("biased carry and residue",valid,
+      z.And(z.ULT(word,B),wide(y+c)==wide(y)+wide(c),
+            wide(word)+z.If(overflow,z.BitVecVal(B,65),z.BitVecVal(0,65))==wide(x)+wide(y)+wide(c)))
+borrow = z.ULT(x,y+c)
+word = z.If(borrow,x-y-c+B,x-y-c)
+prove("borrow through common prefix or unmatched tail",valid,
+      z.And(z.ULT(word,B),wide(word)+wide(y)+wide(c)==wide(x)+z.If(borrow,z.BitVecVal(B,65),z.BitVecVal(0,65))))

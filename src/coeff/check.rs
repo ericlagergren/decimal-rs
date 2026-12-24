@@ -161,3 +161,19 @@ fn columns_and_paired_subtract() {
         }
     }
 }
+
+#[test]
+fn machine_and_decimal_carry_boundaries() {
+    for n in [3, 4, 17, 48, 129, 2048] {
+        let high = ten(19 * n);
+        let ones = Coeff::from(&high - 1u8);
+        let limit = Coeff::from(high.clone());
+        assert_eq!(ones.add(&Small(1)), limit);
+        assert_eq!(limit.sub(&Small(1)), ones);
+        assert_eq!(ones.add(&ones).big(), &high * 2u8 - 2u8);
+        for digit in [0, 1, u64::MAX - BASE, BASE - 2, BASE - 1] {
+            let x = Coeff::pack(vec![digit; n]);
+            assert_eq!(x.add(&ones).sub(&ones), x);
+        }
+    }
+}
