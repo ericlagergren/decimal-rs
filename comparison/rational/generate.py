@@ -27,3 +27,13 @@ for k in [256, 1024, 4096, 16384, 65536, 32768]:
     for _ in range(32):
         a,b = word(k),word(k)
         print('gcd',k,a,b,gcd(a,b),sep='\t')
+
+# Replay the independent 256-bit inputs from the Intel comparison.
+# Consume the smaller widths in the original order for each seed.
+for seed in range(1, 11):
+    r = Random(seed)
+    for k in [14, 30, 60, 120, 256]:
+        for _ in range(32):
+            x, y = val(k), val(k)
+            if k == 256:
+                write(f'independent-seed-{seed:02}', k, x, y)

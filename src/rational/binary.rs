@@ -37,7 +37,10 @@ pub(super) const fn odd(a: Wide, b: Wide) -> Wide {
         if n == 0 {
             return super::odd(wide(x), wide(y));
         }
-        (x, y) = (apply(x, y, f, n), apply(x, y, s, n));
+        // GCD is symmetric. Exchange two packed coefficients once,
+        // instead of selecting four whole operands inside the two rows.
+        let (u, v, w, z) = orient(f, s);
+        (x, y) = (apply(x, y, u, v, n), apply(y, x, w, z, n));
     }
     extend(cancel::gcd(x.0, y.0))
 }
@@ -68,18 +71,28 @@ const fn steps(mut x: u64, mut y: u64) -> (u64, u64, u32) {
     (f, s, n)
 }
 
-/// Evaluate (u*x+v*y)/2^n. Rows have opposite sign patterns. Preserve
-/// the extra carry above bit 255 until the exact shift, even when the
-/// final result fits in four words.
+/// Each step subtracts one row from the other and scales the
+/// unchanged row. The two sign patterns (+,-) and (-,+) persist,
+/// allowing a zero on the untouched axis. After the first subtraction
+/// the first row has no zero coefficient.
 #[inline]
-const fn apply(x: Pair, y: Pair, row: u64, n: u32) -> Pair {
-    let l = row as i32 as i64;
-    let r = ((row as i64) - l) >> 32;
-    let (a, b, u, v) = if r > 0 {
-        (y, x, r as u64, (-l) as u64)
-    } else {
-        (x, y, l as u64, (-r) as u64)
-    };
+const fn orient(f: u64, s: u64) -> (u64, u64, u64, u64) {
+    let (x, y) = if f as i32 > 0 { (f, s) } else { (s, f) };
+    let a = x as i32 as i64;
+    let b = (x as i64 - a) >> 32;
+    let c = y as i32 as i64;
+    let d = (y as i64 - c) >> 32;
+    debug_assert!(a > 0 && b <= 0 && c <= 0 && d > 0);
+    (a as u64, (-b) as u64, d as u64, (-c) as u64)
+}
+
+/// Evaluate (u*a-v*b)/2^n. Retain the carry above bit 255.
+/// The shift is in 1..=30, so every output word spans at most two
+/// adjacent input words. The mask exposes that bound to the compiler.
+#[inline]
+const fn apply(a: Pair, b: Pair, u: u64, v: u64, n: u32) -> Pair {
+    debug_assert!(n > 0 && n <= 30);
+    let n = n & 31;
     let p = cancel::difference(a.0 as u64, u, b.0 as u64, v, 0);
     let q = cancel::difference(
         (a.0 >> 64) as u64,
@@ -97,17 +110,35 @@ const fn apply(x: Pair, y: Pair, row: u64, n: u32) -> Pair {
         (t >> 64) as i64,
     );
     let lo = p as u64 as u128 | (q as u128) << 64;
+    let mid = q as u64 as u128 | (t as u128) << 64;
     let hi = t as u64 as u128 | (h as u128) << 64;
     debug_assert!(h >= 0 && h >> (64 + n) == 0 && lo.trailing_zeros() >= n);
     (
-        lo >> n | hi << (128 - n),
-        hi >> n | ((h >> 64) as u128) << (128 - n),
+        super::join([(lo >> n) as u64, (mid >> n) as u64]),
+        super::join([(hi >> n) as u64, (h >> n) as u64]),
     )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Wide, odd, steps};
+    use super::{Wide, apply, odd, orient, steps};
+
+    #[test]
+    fn row_order_and_top_carry() {
+        const U: u64 = 1 << 32;
+        // Rows (1,-1) and (0,2), or (-1,1) and (2,0).
+        assert_eq!(orient(1u64.wrapping_sub(U), 2 * U), (1, 1, 2, 0));
+        assert_eq!(orient(U - 1, 2), (2, 0, 1, 1));
+        let x = (u128::MAX, u128::MAX);
+        for n in 1..=30 {
+            assert_eq!(apply(x, (0, 0), 1 << n, 0, n), x);
+            let y = (u128::MAX - (1 << n), 0);
+            assert_eq!(
+                apply(x, y, 1, 1, n),
+                (1 | (u128::MAX << (128 - n)), u128::MAX >> n)
+            );
+        }
+    }
 
     #[test]
     fn shift_budget_and_order_guard() {
