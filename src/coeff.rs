@@ -258,9 +258,9 @@ impl Coeff {
             Small(v) => compact_digits(*v),
             Large(w) => {
                 19 * (w.len() - 1)
-                    + compact_digits(match w.as_slice().last() {
-                        Some(n) => *n as u128,
-                        None => 0,
+                    + compact_digits(match w.as_slice() {
+                        [.., n] => *n as u128,
+                        [] => 0,
                     })
             }
         }
@@ -270,7 +270,7 @@ impl Coeff {
     pub const fn odd(&self) -> bool {
         match self {
             Small(n) => *n & 1 == 1,
-            Large(n) => matches!(n.as_slice().first(),Some(w) if *w&1==1),
+            Large(n) => matches!(n.as_slice(), [w, ..] if *w & 1 == 1),
         }
     }
 
@@ -278,9 +278,9 @@ impl Coeff {
     pub const fn last(&self) -> u8 {
         match self {
             Small(n) => (*n % 10) as u8,
-            Large(n) => match n.as_slice().first() {
-                Some(w) => (*w % 10) as u8,
-                None => 0,
+            Large(n) => match n.as_slice() {
+                [w, ..] => (*w % 10) as u8,
+                [] => 0,
             },
         }
     }
