@@ -1322,7 +1322,16 @@ mod tests {
                 let half: $ty = format!("5e{}", $layout::TOP - $layout::BIAS - 1)
                     .parse()
                     .unwrap();
+                // Just below a power of ten only one digit is dropped. Here it
+                // is a five with a distant tail, which is not a tie.
+                let five = format!(
+                    "5{}1e{}",
+                    "0".repeat($layout::P - 2),
+                    -2 * $layout::P as i64
+                );
+                let five: $ty = five.parse().unwrap();
                 for (a, b) in [
+                    ($ty::ONE, -five),
                     (t, t),
                     (n, -t),
                     (n, t),
