@@ -107,7 +107,7 @@ impl Column<10> {
 /// Two columns for variance, three for covariance. Keep the dot product
 /// first and the x sum second. For variance the y sum aliases the x sum.
 #[derive(Clone, Debug)]
-struct State<const N: usize, const K: usize> {
+pub(super) struct State<const N: usize, const K: usize> {
     /// Exact signed columns.
     columns: [Column<N>; K],
     /// Number of accepted observations.
@@ -120,7 +120,7 @@ struct State<const N: usize, const K: usize> {
 
 impl<const N: usize, const K: usize> State<N, K> {
     /// Initial exponents are sentinels until the first accepted observation.
-    const EMPTY: Self = Self {
+    pub(super) const EMPTY: Self = Self {
         columns: [const { Column::EMPTY }; K],
         len: 0,
         ex: i64::MAX,
@@ -160,7 +160,7 @@ impl<const N: usize, const K: usize> State<N, K> {
 
     /// Expand only a single observation. No copy of the accumulated bins
     /// is needed, even if the caller selected a large capacity.
-    const fn push(&mut self, x: Value, y: Value) -> Result<(), ConversionError> {
+    pub(super) const fn push(&mut self, x: Value, y: Value) -> Result<(), ConversionError> {
         let mut row = State::<10, K>::EMPTY;
         row.len = 1;
         row.ex = x.e;
@@ -179,7 +179,7 @@ impl<const N: usize, const K: usize> State<N, K> {
         clippy::indexing_slicing,
         reason = "K is two or three and each loop stops at used"
     )]
-    const fn finish(&self, p: Population) -> Result<Moment, ConversionError> {
+    pub(super) const fn finish(&self, p: Population) -> Result<Moment, ConversionError> {
         let Some(d) = p.divisor(self.len) else {
             return Err(ConversionError::Invalid);
         };
