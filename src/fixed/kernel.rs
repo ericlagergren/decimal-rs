@@ -121,31 +121,6 @@ const fn whole<const N: usize>(m: ([u64; N], [u64; N])) -> Result<[u64; N], Conv
     }
 }
 
-/// Round an exact magnitude after a shift that does not append places.
-#[cfg_attr(not(debug_assertions), inline(always))]
-const fn dropped<const N: usize>(
-    neg: bool,
-    m: ([u64; N], [u64; N]),
-    shift: &Shift<N>,
-    mode: Rounding,
-) -> Result<[u64; N], ConversionError> {
-    let Shift::Drop(d) = shift else {
-        return whole(m);
-    };
-    if !sub(m.1, d.power, false).1 {
-        return Err(ConversionError::Range);
-    }
-    if is_zero(&m.1) && is_word(&m.0) && is_word(&d.power) {
-        // The compiler turns this into a multiplication.
-        let (n, d) = (m.0[0], d.power[0]);
-        let (q, rem) = (n / d, n % d);
-        let half = side([rem], &[d]);
-        return finish(neg, word(q), rem != 0, half, mode);
-    }
-    let (q, rem) = divide_power(m, d);
-    finish(neg, q, !is_zero(&rem), side(rem, &d.scaled), mode)
-}
-
 /// Round a × b × 10^-places, where the shift was made for the same places.
 #[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn product<const N: usize>(
@@ -159,7 +134,20 @@ pub(super) const fn product<const N: usize>(
     let m = mul(a, b);
     match shift {
         Shift::None => whole(m),
-        Shift::Drop(_) => dropped(neg, m, shift, mode),
+        Shift::Drop(d) => {
+            if !sub(m.1, d.power, false).1 {
+                return Err(ConversionError::Range);
+            }
+            if is_zero(&m.1) && is_word(&m.0) && is_word(&d.power) {
+                // The compiler turns this into a multiplication.
+                let (n, d) = (m.0[0], d.power[0]);
+                let (q, rem) = (n / d, n % d);
+                let half = side([rem], &[d]);
+                return finish(neg, word(q), rem != 0, half, mode);
+            }
+            let (q, rem) = divide_power(m, d);
+            finish(neg, q, !is_zero(&rem), side(rem, &d.scaled), mode)
+        }
         Shift::Raise(f) => match whole(m) {
             Ok(m) => whole(mul(m, *f)),
             Err(e) => Err(e),
@@ -337,7 +325,21 @@ pub(super) const fn fused<const N: usize>(
     };
     let (lo, hi, negative) = limbs::accumulate(m, c, neg != minus);
     let neg = neg != negative;
-    Some((neg, dropped(neg, (lo, hi), shift, mode)))
+    let z = match shift {
+        Shift::Drop(d) if is_zero(&hi) && is_word(&lo) && is_word(&d.power) => {
+            // The compiler turns this into a multiplication.
+            let (n, d) = (lo[0], d.power[0]);
+            let rem = n % d;
+            finish(neg, word(n / d), rem != 0, side([rem], &[d]), mode)
+        }
+        Shift::Drop(d) if sub(hi, d.power, false).1 => {
+            let (q, rem) = divide_power((lo, hi), d);
+            finish(neg, q, !is_zero(&rem), side(rem, &d.scaled), mode)
+        }
+        Shift::Drop(_) => Err(ConversionError::Range),
+        _ => whole((lo, hi)),
+    };
+    Some((neg, z))
 }
 
 /// Square root of a coefficient, where the shift appends as many places as

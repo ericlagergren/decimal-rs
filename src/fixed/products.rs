@@ -46,6 +46,7 @@ macro_rules! compact {
             /// # Errors
             ///
             /// Rejects an unrepresentable result.
+            #[inline]
             pub const fn checked_mul_add(self, b: Self, c: Self, mode: Rounding) -> Result<Self, ConversionError> {
                 $(
                     if $s >= 0 && let Some(d) = 10i128.checked_pow($s as u32)
@@ -54,6 +55,10 @@ macro_rules! compact {
                         return match n {Ok(n)=>Self::narrow(n),Err(e)=>Err(e)};
                     }
                 )?
+                self.long_fma(b, c, mode)
+            }
+            /// Fuse on limbs, or in the general code if the result might not fit.
+            const fn long_fma(self, b: Self, c: Self, mode: Rounding) -> Result<Self, ConversionError> {
                 if let Some(z) = self.fitted_fma(b, c, mode) {
                     return Ok(z);
                 }

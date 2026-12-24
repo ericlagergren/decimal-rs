@@ -460,6 +460,7 @@ where
     /// # Errors
     ///
     /// Rejects overflow.
+    #[inline]
     pub const fn checked_mul_add(
         self,
         b: Self,
