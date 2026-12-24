@@ -226,3 +226,31 @@ fn native_square_neighbors() {
         }
     }
 }
+
+#[test]
+fn native_factor_ladder() {
+    for p in [2u8, 5] {
+        for n in [0u32, 1, 18, 19, 20, 56, 57, 58, 133, 134, 1025, 4096] {
+            let power = BigUint::from(p).pow(n);
+            for cap in [0, 1, 18, 19, 20, 55, 76, 512, 8192] {
+                let mut x = Coeff::from(&power * 7u8);
+                let k = x.remove_prime(p, cap);
+                assert_eq!(k, cap.min(n as usize));
+                assert_eq!(x.big() * BigUint::from(p).pow(k as u32), &power * 7u8);
+            }
+            let d = Coeff::from(&power * 3u8);
+            assert_eq!(
+                Small(1).exact_ratio(&d),
+                Err(crate::ExactDivisionError::NonTerminating)
+            );
+            let (val, k) = Small(3).exact_ratio(&d).unwrap();
+            assert_eq!(k, n as usize);
+            assert_eq!(val.big(), BigUint::from(10 / p).pow(n));
+        }
+    }
+    let x = Coeff::from(ten(256) * 25u8);
+    let d = Coeff::from(ten(300) * 32u8);
+    let (q, k) = x.exact_ratio(&d).unwrap();
+    assert_eq!(k, 49);
+    assert_eq!(q.big() * d.big(), x.big() * ten(k));
+}

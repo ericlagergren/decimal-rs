@@ -2,11 +2,9 @@
 
 use core::cmp::Ordering;
 
-use num_integer::Integer;
-
 use crate::{
-    BigUint, Context, Decimal, DecimalOperand, ExactDivisionError, MAX_PRECISION, Rounding, Small,
-    Status, bounded::Value, coeff::fives as factors, interchange::Decoded,
+    BigUint, Context, Decimal, DecimalOperand, ExactDivisionError, Rounding, Small, Status,
+    bounded::Value, interchange::Decoded,
 };
 
 /// Exponent gap below which aligning a dividend always beats reducing the
@@ -432,28 +430,8 @@ impl Context {
             }
         }
         if self.exact {
-            // Split off the twos and fives of the divisor. The quotient
-            // terminates in base ten iff the rest divides the dividend.
-            // Shift by the full bit count, even on 32-bit targets.
-            let mut b = y.coefficient();
-            let mut twos = b.trailing_zeros().unwrap_or(0);
-            b >>= twos;
-            let mut fives = factors(&mut b, u64::MAX);
-            let (mut a, r) = x.coefficient().div_rem(&b);
-            if r != BigUint::ZERO {
-                return Err(ExactDivisionError::NonTerminating);
-            }
-            let common = a.trailing_zeros().unwrap_or(0).min(twos);
-            a >>= common;
-            twos -= common;
-            fives -= factors(&mut a, fives);
-            let k = twos.max(fives);
-            if k > MAX_PRECISION as u64 {
-                return Err(ExactDivisionError::Limit);
-            }
-            a <<= k - twos;
-            a *= num_traits::Pow::pow(BigUint::from(5u8), k - fives);
-            return Ok((Decimal::raw(neg, a.into(), exp - k as i64), false));
+            let (a, k) = x.coeff.exact_ratio(&y.coeff)?;
+            return Ok((Decimal::raw(neg, a, exp - k as i64), false));
         }
 
         // Exact division may shed only zeros introduced by scaling.

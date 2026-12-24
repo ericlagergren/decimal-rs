@@ -338,6 +338,106 @@ impl Coeff {
         radix::multiply(self.words(&mut [0; 3]), b.words(&mut [0; 3]))
     }
 
+    /// Exponentiation by squaring using the same product dispatch as Decimal.
+    fn pow_word(p: u8, mut n: usize) -> Self {
+        let mut result = Small(1);
+        let mut power = Small(p as u128);
+        while n > 0 {
+            if n & 1 == 1 {
+                result = result.mul(&power);
+            }
+            n >>= 1;
+            if n > 0 {
+                power = power.mul(&power);
+            }
+        }
+        result
+    }
+
+    /// Remove up to limit factors of p (2 or 5) from a positive integer.
+    /// The low word determines the first 19 factors. For larger valuations
+    /// multiply by (10/p)^step and count decimal zeros. Capping that count at
+    /// step gives exactly min(step,v_p(n)), even when both primes divide n.
+    fn remove_prime(&mut self, p: u8, limit: usize) -> usize {
+        if limit == 0 || !self.last().is_multiple_of(p) || *self == Small(0) {
+            return 0;
+        }
+        let mut word = self.words(&mut [0; 3]).first().copied().unwrap_or_default();
+        let mut count = 0;
+        let mut divisor = 1u128;
+        while count < limit && count < 19 && word.is_multiple_of(p as u64) {
+            word /= p as u64;
+            divisor *= p as u128;
+            count += 1;
+        }
+        *self = self.div_rem(&Small(divisor)).0;
+        if count < 19 {
+            return count;
+        }
+        let other = 10 / p;
+        let mut step = 38;
+        let mut factor = Self::pow_word(other, step);
+        while count < limit && self.last().is_multiple_of(p) {
+            if step > limit - count {
+                step = limit - count;
+                factor = Self::pow_word(other, step);
+            }
+            let scaled = self.mul(&factor);
+            let take = scaled.trailing().min(step);
+            if take < step {
+                *self = self
+                    .mul(&Self::pow_word(other, take))
+                    .discard(take as i64, false)
+                    .0;
+                return count + take;
+            }
+            *self = scaled.discard(step as i64, false).0;
+            count += step;
+            if count < limit && self.last().is_multiple_of(p) && step <= (limit - count) / 2 {
+                factor = factor.mul(&factor);
+                step *= 2;
+            }
+        }
+        count
+    }
+
+    /// Return the exact quotient coefficient and required decimal places.
+    /// Check the coprime part before applying the precision limit.
+    pub(crate) fn exact_ratio(
+        &self,
+        den: &Self,
+    ) -> Result<(Self, usize), crate::ExactDivisionError> {
+        let mut d = den.clone();
+        let common = d.strip(usize::MAX);
+        let mut twos = common + d.remove_prime(2, usize::MAX);
+        let mut fives = common + d.remove_prime(5, usize::MAX);
+        let mut a = if d == Small(1) {
+            self.clone()
+        } else {
+            let (q, r) = self.div_rem(&d);
+            if r != Small(0) {
+                return Err(crate::ExactDivisionError::NonTerminating);
+            }
+            q
+        };
+        let canceled = a.strip(twos.min(fives));
+        twos -= canceled;
+        fives -= canceled;
+        twos -= a.remove_prime(2, twos);
+        fives -= a.remove_prime(5, fives);
+        let k = twos.max(fives);
+        if k > crate::MAX_PRECISION {
+            return Err(crate::ExactDivisionError::Limit);
+        }
+        if twos < k {
+            a = a.mul(&Self::pow_word(2, k - twos));
+        }
+        if fives < k {
+            a = a.mul(&Self::pow_word(5, k - fives));
+        }
+        Ok((a, k))
+    }
+
     /// Try an exact quotient without allocating the requested precision.
     /// After common factors cancel, a finite decimal denominator has only
     /// twos and fives. The binary case can use a shift instead of a gcd.
