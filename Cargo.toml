@@ -110,6 +110,13 @@ num-traits = ["dep:num-traits"]
 # Serialize decimal values as strings in human-readable formats, otherwise as bytes.
 serde = ["dep:serde"]
 
+# Read and write JSON numbers without a binary float.
+serde_json = [
+	"alloc",
+	"dep:serde_json",
+	"serde",
+]
+
 # Standard-library builds include the allocation-backed API.
 std = [
 	"alloc",
@@ -135,6 +142,10 @@ proptest = { version = "1.5", optional = true, default-features = false, feature
 rand = { version = "0.10", optional = true, default-features = false }
 ruint = { version = "1.21.1", default-features = false }
 serde = { version = "1.0.230", optional = true, default-features = false }
+serde_json = { version = "1.0.127", optional = true, default-features = false, features = [
+	"alloc",
+	"raw_value",
+] }
 zeroize = { version = "1.8", optional = true, default-features = false }
 
 [dev-dependencies]

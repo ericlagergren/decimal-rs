@@ -73,6 +73,8 @@ pub mod dpd;
 #[cfg(feature = "alloc")]
 mod expression;
 pub mod fixed;
+#[cfg(feature = "serde_json")]
+pub mod json_number;
 #[cfg(feature = "alloc")]
 mod logical;
 #[cfg(feature = "alloc")]
