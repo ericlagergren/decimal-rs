@@ -440,7 +440,10 @@ pub(super) const fn compare<T: Layout<N>, const N: usize>(
 mod tests {
     use std::{format, string::String, vec::Vec};
 
-    use super::*;
+    use super::{
+        Finite, K32, K64, K96, K128, K256, Layout, Ordering, Pair, Reciprocal, Rounding, Status,
+        compare, encode, limbs, powers, product, reciprocals, sub, sum,
+    };
     use crate::{Bid32, Bid64, Bid96, Bid128, Bid256, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256};
 
     /// Coefficients at ties, carries and the ends of the precision.
@@ -523,7 +526,7 @@ mod tests {
     // Building 144 reciprocals of 512 bits exceeds the lint's step count.
     #[allow(long_running_const_eval)]
     mod wide {
-        use super::*;
+        use super::{Layout, Pair, Reciprocal, powers, reciprocals};
         layouts!(8, 142: K512 512);
     }
     use wide::K512;

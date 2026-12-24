@@ -343,7 +343,7 @@ pub(crate) const fn digits<const N: usize>(
 mod tests {
     use ruint::Uint;
 
-    use super::*;
+    use super::{accumulate, digits, mul, powers, reciprocals, split, sub};
 
     /// Edge limbs and a simple mixing generator.
     fn limb(state: &mut u64) -> u64 {
