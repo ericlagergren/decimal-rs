@@ -9,7 +9,8 @@ use crate::{
     ConversionError, Rounding,
     bounded::{Value, compact::POW10},
     interchange::Decoded,
-    limbs, literal,
+    limbs::{self, Term},
+    literal,
 };
 #[cfg(feature = "alloc")]
 use crate::{Decimal, Small};
@@ -62,6 +63,21 @@ impl DotNetDecimal {
     const fn parts(self) -> (bool, [u64; 2], i64) {
         let m = limbs::unpair(self.coefficient());
         (self.is_sign_negative(), m, self.scale() as i64)
+    }
+
+    /// Sign, magnitude and exponent.
+    pub(crate) const fn limb_term(self) -> Term<2> {
+        let (neg, m, scale) = self.parts();
+        (neg, m, -scale)
+    }
+
+    /// Store an exact number at a scale from 0 through 28, unless the
+    /// coefficient does not fit.
+    pub(crate) const fn from_limb_term((neg, m, e): Term<2>) -> Option<Self> {
+        if limbs::pair(m) > Self::MAX_COEFFICIENT {
+            return None;
+        }
+        Self::fitted(neg, Some((m, -e)))
     }
 
     /// Pack a magnitude below 2^96 at a scale in range.

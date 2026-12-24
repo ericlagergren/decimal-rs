@@ -18,7 +18,8 @@ use crate::{
     ConversionError, Rounding,
     bounded::{Value, Wide, ten},
     interchange::Decoded,
-    limbs, literal,
+    limbs::{self, Term},
+    literal,
 };
 
 /// A signed 96-bit coefficient and a signed 32-bit decimal scale.
@@ -195,6 +196,21 @@ macro_rules! runtime {
             pub(super) const fn fitted_root(self, mode: Rounding) -> Option<Self> {
                 let (_, a, s) = self.parts();
                 Self::fitted(false, fit::root::<Self, $n>(a, s, mode))
+            }
+
+            /// Sign, magnitude and exponent.
+            pub(crate) const fn limb_term(self) -> Term<$n> {
+                let (neg, m, scale) = self.parts();
+                (neg, m, -scale)
+            }
+
+            /// Store an exact number at a supported scale, unless the
+            /// coefficient does not fit.
+            pub(crate) const fn from_limb_term((neg, m, e): Term<$n>) -> Option<Self> {
+                match Self::narrow_limbs(wide((m, [0; $n])), neg, -e as i32) {
+                    Ok(z) => Some(z),
+                    Err(_) => None,
+                }
             }
 
             /// Move the coefficient to another scale.

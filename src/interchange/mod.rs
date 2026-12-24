@@ -9,7 +9,8 @@ use self::encoding::Format;
 #[cfg(feature = "alloc")]
 use crate::{Context, Decimal};
 use crate::{
-    ConversionError, DecimalEncoding, DecimalOperand, Kind, ParseError, Rounding, Status, literal,
+    ConversionError, DecimalEncoding, DecimalOperand, Kind, ParseError, Rounding, Status,
+    limbs::Term, literal,
 };
 
 mod wide;
@@ -1124,6 +1125,20 @@ macro_rules! interchange {
             const fn encode(x: Fields) -> Self {
                 Self(x.encode($dpd))
             }
+            /// Sign, magnitude and exponent of a finite number.
+            pub(crate) const fn limb_term(self) -> Term<4> {
+                let x = self.fields();
+                (x.neg, x.coeff.into_limbs(), x.exp)
+            }
+            /// Store an exact number at a supported exponent, unless it has
+            /// too many digits.
+            pub(crate) const fn from_limb_term((neg, m, e): Term<4>) -> Option<Self> {
+                const LIMIT: [u64; 4] = Fields::MAX.into_limbs();
+                if crate::limbs::sub(LIMIT, m, false).1 {
+                    return None;
+                }
+                Some(Self::encode(Fields::new(neg, Bits256::from_limbs(m), e)))
+            }
             /// Unpack the native word.
             pub(crate) const fn fields(self) -> Fields {
                 Fields::decode(self.0, $dpd)
@@ -1334,6 +1349,20 @@ macro_rules! interchange {
             #[inline]
             pub(crate) const fn encode(x: Decoded) -> Self {
                 Self::from_word(Self::FORMAT.encode(x, $dpd))
+            }
+            /// Sign, magnitude and exponent of a finite number.
+            pub(crate) const fn limb_term(self) -> Term<2> {
+                let x = self.fields();
+                (x.neg, crate::limbs::unpair(x.coeff), x.exp)
+            }
+            /// Store an exact number at a supported exponent, unless it has
+            /// too many digits.
+            pub(crate) const fn from_limb_term((neg, m, e): Term<2>) -> Option<Self> {
+                let m = crate::limbs::pair(m);
+                if m >= 10u128.pow($p) {
+                    return None;
+                }
+                Some(Self::encode(Decoded::finite(neg, m, e)))
             }
 
             #[cfg(feature = "alloc")]
