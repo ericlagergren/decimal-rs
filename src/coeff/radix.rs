@@ -8,6 +8,23 @@ use alloc::{vec, vec::Vec};
 
 use super::Coeff;
 
+mod inverse;
+mod ntt;
+mod toom;
+
+/// First width where five evaluations beat Karatsuba.
+const TOOM: usize = if cfg!(target_arch = "aarch64") {
+    160
+} else {
+    320
+};
+/// Minimum width for a three-prime transform.
+const NTT: usize = if cfg!(target_arch = "aarch64") {
+    384
+} else {
+    448
+};
+
 /// Decimal radix. A product and two added digits fit in u128.
 pub(super) const BASE: u64 = 10_000_000_000_000_000_000;
 /// Widened radix.
@@ -103,14 +120,49 @@ pub(super) const fn trailing(words: &[u64], limit: usize) -> usize {
     places
 }
 
-/// A Karatsuba recursion needs at most six words per operand word.
+/// Scratch in words. Above the transform limit, Toom children may still
+/// use transforms, so reserve the full worst-case transform bound.
 const fn space(n: usize) -> usize {
-    if n < KAR { 0 } else { 6 * n }
+    if n > ntt::LIMIT {
+        16 * n
+    } else if n >= NTT {
+        4 * n + 3 * (2 * n).next_power_of_two()
+    } else if n >= TOOM {
+        8 * n
+    } else if n >= KAR {
+        6 * n
+    } else {
+        0
+    }
 }
 
 /// Fill a double-width product from equal-width factors.
 const fn product(out: &mut [u64], a: &[u64], b: &[u64], s: &mut [u64]) {
-    kar(out, a, b, s);
+    let n = a.len();
+    if n >= NTT && n <= ntt::LIMIT {
+        let length = (2 * n).next_power_of_two();
+        let floor = length / 4;
+        if floor >= NTT && n - floor <= 4 {
+            extended(out, a, b, floor, s);
+            return;
+        }
+        // Avoid doubling the transform size just past 512 words.
+        let gap = n > 512
+            && n < if cfg!(target_arch = "aarch64") {
+                576
+            } else {
+                704
+            };
+        if !gap && s.len() >= 4 * n + 3 * length {
+            ntt::multiply(out, a, b, s, length);
+            return;
+        }
+    }
+    if n >= TOOM {
+        toom::multiply(out, a, b, s);
+    } else {
+        kar(out, a, b, s);
+    }
 }
 
 /// Multiply longer operands in blocks, reusing the same scratch.
@@ -163,7 +215,12 @@ pub(super) fn quotient(a: &[u64], v: &[u64]) -> (Coeff, Coeff) {
         long(&mut u, v, &mut q);
     } else {
         let w = k.min(m.div_ceil(2));
-        let mut s = vec![0; 3 * w + space(w)];
+        let work = if use_inverse(n, m) {
+            21 * m + 6
+        } else {
+            3 * w + space(w)
+        };
+        let mut s = vec![0; work];
         blocks(&mut u, v, &mut q, &mut s);
     }
     u.truncate(m);
@@ -591,10 +648,29 @@ const fn fit(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64]) {
     }
 }
 
+/// A full Barrett window reuses the inverse. Near a padding boundary
+/// two half-width products can remain cheaper even after several windows.
+const fn use_inverse(n: usize, m: usize) -> bool {
+    if m < 2048 {
+        return false;
+    }
+    let windows = (n - m) / m;
+    let base = 1usize << m.ilog2();
+    let extra = m - base;
+    (windows >= 4 && (extra <= 4 || extra >= 3 * base / 4)) || (windows >= 12 && extra > 8)
+}
+
 /// Produce the leading word and consume partial and full quotient windows.
 const fn blocks(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64]) {
     let m = v.len();
     let mut k = q.len() - 1;
+    let (mu, s) = if use_inverse(u.len(), m) {
+        let (mu, t) = s.split_at_mut(m + 2);
+        inverse::invert(v, mu, t);
+        (Some(&*mu), t)
+    } else {
+        (None, s)
+    };
     let top = u.split_at_mut(k).1;
     if less(top, v) {
         q[k] = 0;
@@ -608,7 +684,92 @@ const fn blocks(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64]) {
         let i = k - width;
         let window = u.split_at_mut(i).1.split_at_mut(m + width).0;
         let out = q.split_at_mut(i).1.split_at_mut(width).0;
-        fit(window, v, out, s);
+        if let Some(mu) = mu
+            && width == m
+        {
+            inverse::barrett(window, v, out, mu, s);
+        } else {
+            fit(window, v, out, s);
+        }
         k = i;
+    }
+}
+
+/// Number of significant limbs.
+const fn len(x: &[u64]) -> usize {
+    let mut n = x.len();
+    while n > 0 && x[n - 1] == 0 {
+        n -= 1;
+    }
+    n
+}
+/// Add digit * x to the running product. The spill beyond x fits one limb.
+const fn row(out: &mut [u64], x: &[u64], digit: u64) {
+    if digit == 0 {
+        return;
+    }
+    let mut carry = 0;
+    let mut i = 0;
+    while i < x.len() {
+        (carry, out[i]) = split(x[i] as u128 * digit as u128 + out[i] as u128 + carry as u128);
+        i += 1;
+    }
+    if carry != 0 {
+        let overflow = update::<false>(out.split_at_mut(i).1, &[carry]);
+        debug_assert!(!overflow);
+    }
+}
+
+/// Product of two numbers with small overhangs. Keeping the main product at
+/// width n avoids doubling the NTT length at a power-of-two boundary.
+const fn extended(out: &mut [u64], x: &[u64], y: &[u64], n: usize, s: &mut [u64]) {
+    let (lo, hi) = out.split_at_mut(2 * n);
+    let a = x.split_at(n).0;
+    product(lo, a, y.split_at(n).0, s);
+    clear(hi);
+    let mut i = n;
+    while i < y.len() {
+        row(out.split_at_mut(i).1, a, y[i]);
+        i += 1;
+    }
+    i = n;
+    while i < x.len() {
+        row(out.split_at_mut(i).1, y, x[i]);
+        i += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BASE, inverse, ntt, toom, use_inverse};
+
+    /// Force each kernel at compile time independently of runtime thresholds.
+    const ANSWERS: ([u64; 52], [u64; 52], [u64; 28]) = {
+        let d = [BASE - 1; 26];
+        let mut t = [0; 52];
+        let mut u = [0; 52];
+        let mut v = [0; 28];
+        let mut s = [0; 524];
+        toom::multiply(&mut t, &d, &d, &mut s);
+        ntt::multiply(&mut u, &d, &d, &mut s, 64);
+        inverse::invert(&d, &mut v, &mut s);
+        (t, u, v)
+    };
+
+    #[test]
+    fn const_large_kernels() {
+        // (B^26 - 1)^2 and floor(B^52 / (B^26 - 1)).
+        let mut square = [0; 52];
+        square[0] = 1;
+        square[26] = BASE - 2;
+        square[27..].fill(BASE - 1);
+        let mut inverse = [0; 28];
+        inverse[0] = 1;
+        inverse[26] = 1;
+        assert_eq!(ANSWERS, (square, square, inverse));
+        assert!(!use_inverse(4 * 2048, 2048));
+        assert!(use_inverse(5 * 2048, 2048));
+        assert!(!use_inverse(5 * 2053, 2053));
+        assert!(use_inverse(13 * 2100, 2100));
     }
 }
