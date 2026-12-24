@@ -64,7 +64,7 @@ pub(super) const fn join<const N: usize>(m: [u64; N]) -> u128 {
 }
 
 /// Place a magnitude in eight limbs.
-const fn wide<const N: usize>((lo, hi): ([u64; N], [u64; N])) -> [u64; 8] {
+pub(super) const fn wide<const N: usize>((lo, hi): ([u64; N], [u64; N])) -> [u64; 8] {
     const { assert!(N <= 4) };
     let (mut z, mut i) = ([0; 8], 0);
     while i < N {
@@ -332,7 +332,7 @@ const fn raise(m: [u64; 8], places: u32) -> Option<[u64; 8]> {
 /// product. If expanding it overflows, dividing by at most 2^255 cannot bring
 /// it into range. If the denominator overflows, even 2^510 is below half a
 /// unit. Without a rounding mode the quotient must be exact.
-const fn ratio_limbs(
+pub(super) const fn ratio_limbs(
     neg: bool,
     a: [u64; 8],
     b: [u64; 8],

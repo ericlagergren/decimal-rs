@@ -62,6 +62,7 @@ macro_rules! compact {
                         return match n {Ok(n)=>Self::narrow(n),Err(e)=>Err(e)};
                     }
                 )?
+                compact!(@fitted self, b, c, mode $(, $op)?);
                 let v = self.fields().product_plus(b.fields(), c.fields(), mode);
                 Self::fit(v, Some(mode))
             }
@@ -75,6 +76,12 @@ macro_rules! compact {
             }
         }
     };
+    (@fitted $a:ident,$b:ident,$c:ident,$r:ident,$op:ident) => {
+        if let Some(z) = $a.fitted_fma($b, $c, $r) {
+            return Ok(z);
+        }
+    };
+    (@fitted $a:ident,$b:ident,$c:ident,$r:ident) => {};
     (@product $a:ident,$b:ident,$r:ident,$op:ident) => { $a.$op($b,$r) };
     (@product $a:ident,$b:ident,$r:ident) => { $a.checked_mul($b,$r) };
     (@call $a:ident,$b:ident,$c:ident,$r:ident,$s:ident) => { $a.try_mul_add_round(&$b,&$c,$r) };

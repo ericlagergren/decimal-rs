@@ -9,16 +9,17 @@ use core::{
 use ruint::{Uint, aliases::U256};
 
 use super::{
-    Fixed256, Scaled128,
+    Fixed256, Scaled128, fit,
+    kernel::{ratio_limbs, wide},
     products::product,
-    scaled::{candidate, compare_coefficients, remainder, runtime},
+    scaled::{candidate, clamp_scale, compare_coefficients, remainder, runtime},
 };
 #[cfg(feature = "alloc")]
 use crate::Decimal;
 use crate::{
     ConversionError, Rounding,
     bounded::{Value, Wide, power, ten},
-    literal,
+    limbs, literal,
 };
 
 /// A signed 256-bit coefficient times ten raised to the negative scale.
@@ -67,7 +68,7 @@ impl Scaled128 {
     }
 }
 
-runtime!(Scaled256, 77, i32, mixed_sum);
+runtime!(Scaled256, 77, i32, 4, 255, mixed_sum);
 
 impl Scaled256 {
     /// Most negative representable number.
@@ -198,6 +199,29 @@ impl Scaled256 {
         (x, (c ^ sign) | (d ^ sign))
     }
 
+    /// Sign, magnitude and scale.
+    const fn parts(self) -> (bool, [u64; 4], i64) {
+        let x = self.fixed();
+        let m = x.magnitude().into_limbs();
+        (x.is_sign_negative(), m, self.scale as i64)
+    }
+
+    /// Pack a magnitude below 2^255 at a scale in range.
+    const fn fitted(neg: bool, z: Option<fit::Fitted<4>>) -> Option<Self> {
+        let Some((m, scale)) = z else { return None };
+        let m = U256::from_limbs(m);
+        let m = if neg { m.wrapping_neg() } else { m };
+        Some(Self::new(m.into_limbs(), scale as i32))
+    }
+
+    /// Check a rounded magnitude against the signed range.
+    const fn narrow_limbs(m: [u64; 8], neg: bool, scale: i32) -> Result<Self, ConversionError> {
+        match Fixed256::<0>::narrow(Wide::from_limbs(m), neg) {
+            Ok(z) => Ok(Self::new(z.raw(), scale)),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Input to generic operations.
     pub(crate) const fn fields(self) -> Value {
         let mut v = self.fixed().fields();
@@ -238,6 +262,11 @@ impl Scaled256 {
         {
             return Ok(Self::new(z.raw(), scale as i32));
         }
+        let [a, b, c, d, e, f, g, h] = m.into_limbs();
+        let p = ([a, b, c, d], [e, f, g, h]);
+        if let Some(z) = Self::fitted(neg, fit::fit::<Self, 4>(neg, p, scale, mode)) {
+            return Ok(z);
+        }
         Self::fit(Value::new(neg, m, -scale), mode)
     }
 
@@ -268,6 +297,9 @@ impl Scaled256 {
         c: Self,
         mode: Rounding,
     ) -> Result<Self, ConversionError> {
+        if let Some(z) = self.fitted_fma(b, c, mode) {
+            return Ok(z);
+        }
         let p = product(self.fields(), b.fields());
         Self::fit(fused_sum(p, c.fields(), false), Some(mode))
     }
@@ -282,45 +314,34 @@ impl Scaled256 {
         }
         Ok(Value::guarded_quotient(x, y, 77))
     }
-    /// Generate at least one guard digit for every nonterminating quotient.
-    fn quotient(self, b: Self) -> Result<Value, ConversionError> {
-        let (a, b) = (self.fields(), b.fields());
-        if b.m.is_zero() {
-            return Err(ConversionError::DivisionByZero);
-        }
-        if a.m.is_zero() {
-            return Ok(Value::new(false, Wide::ZERO, a.e - b.e));
-        }
-        Ok(Value::long_quotient(a, b, 77))
-    }
     /// Divide, retaining the preferred scale for terminating results.
     ///
     /// # Errors
     ///
     /// Rejects overflow or a zero divisor.
-    pub fn checked_div(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
-        Self::fit(self.quotient(b)?, Some(mode))
+    pub const fn checked_div(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
+        self.const_div(b, mode)
     }
     /// Divide directly to a specified scale.
     ///
     /// # Errors
     ///
     /// Rejects overflow or a zero divisor.
-    pub fn checked_div_to(
+    pub const fn checked_div_to(
         self,
         b: Self,
         scale: i32,
         mode: Rounding,
     ) -> Result<Self, ConversionError> {
-        Self::at(self.quotient(b)?, scale, Some(mode))
+        self.const_div_to(b, scale, mode)
     }
     /// Divide exactly.
     ///
     /// # Errors
     ///
     /// Rejects a zero divisor, inexactness or overflow.
-    pub fn checked_div_exact(self, b: Self) -> Result<Self, ConversionError> {
-        Self::fit(self.quotient(b)?, None)
+    pub const fn checked_div_exact(self, b: Self) -> Result<Self, ConversionError> {
+        self.const_div_exact(b)
     }
     /// Exact remainder with the dividend's sign.
     ///
@@ -328,6 +349,9 @@ impl Scaled256 {
     ///
     /// Rejects a zero divisor.
     pub fn checked_rem(self, b: Self) -> Result<Self, ConversionError> {
+        if let Some(z) = self.fitted_remainder(b) {
+            return Ok(z);
+        }
         Self::fit(remainder(self.fields(), b.fields())?, None)
     }
     /// Equal leading positions limit the alignment distance to 76 digits.

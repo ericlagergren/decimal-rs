@@ -1,0 +1,511 @@
+//! Results at the finest scale that fits a runtime-scaled coefficient.
+//!
+//! Every type with a stored scale rounds the same way. Take the exact result,
+//! drop the fewest digits that make the coefficient fit, and round once. The
+//! coefficient limit is a power of two, so the number of digits to drop is
+//! the decimal length of the result divided by that power. No scale has to be
+//! tried.
+//!
+//! None stands for a result next to the scale limits, or for one that only
+//! the general code can report as an error.
+#![expect(
+    clippy::indexing_slicing,
+    reason = "each table index is bounded by the length of a coefficient"
+)]
+
+use crate::{
+    Rounding,
+    limbs::{
+        self, Limbs, Pair, Tables, accumulate, add, bits, digits, divide, divide_power, increments,
+        is_word, is_zero, mul_wide, scale, shift_left, shift_right, sub, word,
+    },
+};
+
+/// Limits of a runtime-scaled type.
+pub(super) trait Format<const N: usize> {
+    /// Every magnitude is below 2^BITS, except the most negative integer.
+    const BITS: u32;
+    /// Coarsest and finest scale.
+    const SCALES: (i64, i64);
+    /// Whether the coefficient is an integer in two's complement, which has
+    /// no negative zero but one more negative number.
+    const SIGNED: bool = true;
+    /// Whether division removes trailing zeros from a rounded quotient too.
+    const STRIPS: bool = false;
+}
+
+/// Magnitude and scale of a result.
+pub(super) type Fitted<const N: usize> = ([u64; N], i64);
+
+/// The shared powers of ten.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn ten<const N: usize>(k: i64) -> Option<&'static Pair<N>>
+where
+    Limbs: Tables<N>,
+{
+    if k < 0 || k >= Limbs::TEN.len() as i64 {
+        return None;
+    }
+    Some(&Limbs::TEN[k as usize])
+}
+
+/// Drop as few digits as possible from an exact magnitude below
+/// 2^(64 N + BITS).
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn fit<F: Format<N>, const N: usize>(
+    neg: bool,
+    m: Pair<N>,
+    scale: i64,
+    mode: Option<Rounding>,
+) -> Option<Fitted<N>>
+where
+    Limbs: Tables<N>,
+{
+    let high = shift_right(m.0, m.1, F::BITS);
+    let mut k = digits((high, [0; N]), Limbs::TEN) as i64;
+    let least = k;
+    let (min, max) = F::SCALES;
+    if scale - max > k {
+        k = scale - max;
+    }
+    if scale - k < min || k >= Limbs::DIVISORS.len() as i64 {
+        return None;
+    }
+    if k == 0 {
+        return Some((m.0, scale));
+    }
+    if F::SIGNED && neg && least > 0 {
+        // One digit less can leave 2^BITS, the most negative integer. The
+        // high part is then at most 10^(k - 1) (1 + 2^-BITS).
+        let power = Limbs::TEN[least as usize - 1].0;
+        let slack = shift_right(power, [0; N], F::BITS);
+        if !sub(slack, sub(high, power, false).0, false).1 {
+            return None;
+        }
+    }
+    let d = &Limbs::DIVISORS[k as usize];
+    let (q, rem) = divide_power(m, d);
+    let q = match round::<F, N>(neg, q, rem, &d.scaled, mode) {
+        Some(q) => q,
+        None => return None,
+    };
+    Some((q, scale - k))
+}
+
+/// Round a quotient that is below 2^BITS. None if it leaves that range or is
+/// inexact without a rounding mode.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn round<F: Format<N>, const N: usize>(
+    neg: bool,
+    q: [u64; N],
+    rem: [u64; N],
+    divisor: &[u64; N],
+    mode: Option<Rounding>,
+) -> Option<[u64; N]> {
+    if is_zero(&rem) {
+        return Some(q);
+    }
+    let Some(mode) = mode else { return None };
+    let (twice, carry) = limbs::double(rem, false);
+    let (gap, below) = sub(twice, *divisor, false);
+    let (below, tie) = (below & !carry, is_zero(&gap) & !carry);
+    increment::<F, N>(neg, q, below, tie, mode)
+}
+
+/// Round an inexact quotient, given whether the discarded part is below half
+/// a unit or equal to it.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn increment<F: Format<N>, const N: usize>(
+    neg: bool,
+    q: [u64; N],
+    below: bool,
+    tie: bool,
+    mode: Rounding,
+) -> Option<[u64; N]> {
+    let (q, carry) = add(q, [0; N], increments(neg, &q, below, tie, mode));
+    // Only a carry past the largest coefficient sets a higher bit.
+    if carry || !is_zero(&shift_right(q, [0; N], F::BITS)) {
+        return None;
+    }
+    Some(q)
+}
+
+/// Remove trailing zeros, up to a limit.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn strip<const N: usize>(mut q: [u64; N], most: i64) -> ([u64; N], i64)
+where
+    Limbs: Tables<N>,
+{
+    // Each decimal zero is also a binary one.
+    let mut left = most;
+    if q[0] != 0 && (q[0].trailing_zeros() as i64) < left {
+        left = q[0].trailing_zeros() as i64;
+    }
+    let (mut zeros, mut step) = (0, 16 * N as i64);
+    while step > 0 && left > 0 {
+        if step <= left {
+            let (z, exact) = if is_word(&q) && step <= 16 {
+                let d = limbs::TEN[step as usize];
+                (word(q[0] / d), q[0].is_multiple_of(d))
+            } else {
+                let (z, rem) = divide_power((q, [0; N]), &Limbs::DIVISORS[step as usize]);
+                (z, is_zero(&rem))
+            };
+            if exact {
+                q = z;
+                zeros += step;
+                left -= step;
+            }
+        }
+        step /= 2;
+    }
+    (q, zeros)
+}
+
+/// Divide nonzero magnitudes whose quotient has the given preferred scale.
+///
+/// An exact quotient keeps no zeros beyond that scale. Any other has as many
+/// digits as fit.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn quotient<F: Format<N>, const N: usize>(
+    neg: bool,
+    a: [u64; N],
+    b: [u64; N],
+    preferred: i64,
+    mode: Option<Rounding>,
+) -> Option<Fitted<N>>
+where
+    Limbs: Tables<N>,
+{
+    let (min, max) = F::SCALES;
+    // Find the largest t with a × 10^t < b × 2^BITS. Binary lengths leave two
+    // candidates, and 1233/4096 underestimates log10(2) by less than 5e-6.
+    let gap = (F::BITS + bits(&b)) as i64 - bits(&a) as i64;
+    if gap < 1 {
+        return None;
+    }
+    let mut t = ((gap - 1) * 1233) >> 12;
+    if t > max - preferred {
+        t = max - preferred;
+    }
+    let Some(power) = ten(t) else { return None };
+    let mut m = mul_wide(a, power);
+    if t < max - preferred {
+        let (lo, c) = scale(m.0, 10, 0);
+        let (hi, c) = scale(m.1, 10, c);
+        let bound = (
+            shift_left(b, F::BITS),
+            shift_right(b, [0; N], 64 * N as u32 - F::BITS),
+        );
+        if c == 0 && limbs::sub_pair((lo, hi), &bound).1 {
+            m = (lo, hi);
+            t += 1;
+        }
+    }
+    let z = divide(m, b);
+    let Some(mut q) = round::<F, N>(neg, z.quotient, z.rem, &z.divisor, mode) else {
+        return None;
+    };
+    let mut scale = preferred + t;
+    if is_zero(&z.rem) || F::STRIPS {
+        let least = if F::STRIPS && preferred < 0 {
+            0
+        } else {
+            preferred
+        };
+        let zeros;
+        (q, zeros) = strip(q, scale - least);
+        scale -= zeros;
+    }
+    if scale < min {
+        return None;
+    }
+    Some((q, scale))
+}
+
+/// Append zeros if the result stays below 2^most.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn raise<const N: usize>(m: Pair<N>, places: i64, most: u32) -> Option<Pair<N>>
+where
+    Limbs: Tables<N>,
+{
+    if places == 0 {
+        return Some(m);
+    }
+    let Some(power) = ten(places) else {
+        return None;
+    };
+    let len = if is_zero(&m.1) {
+        bits(&m.0)
+    } else {
+        64 * N as u32 + bits(&m.1)
+    } as i64;
+    // 3402/1024 is just above log2(10).
+    if len + ((places * 3402) >> 10) + 1 > most as i64 {
+        return None;
+    }
+    // Either the number or the power fits N limbs.
+    Some(if is_zero(&m.1) {
+        mul_wide(m.0, power)
+    } else {
+        mul_wide(power.0, &m)
+    })
+}
+
+/// Add an exact product and a coefficient at the finer scale, then round
+/// once. A zero sum is left to the general code, which determines its sign.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn fused<F: Format<N>, const N: usize>(
+    (neg, m, scale): (bool, Pair<N>, i64),
+    (minus, c, s): (bool, [u64; N], i64),
+    mode: Option<Rounding>,
+) -> Option<Fused<N>>
+where
+    Limbs: Tables<N>,
+{
+    let (up, down) = if scale < s {
+        (s - scale, 0)
+    } else {
+        (0, scale - s)
+    };
+    // The sum has one more bit. Its part above 2^BITS must fit N limbs.
+    let most = 64 * N as u32 + F::BITS - 1;
+    let (Some(x), Some(y)) = (raise(m, up, most), raise((c, [0; N]), down, most)) else {
+        return None;
+    };
+    let (lo, hi, negative) = accumulate(x, y, neg != minus);
+    if is_zero(&lo) && is_zero(&hi) {
+        return None;
+    }
+    let neg = neg != negative;
+    let finer = if scale < s { s } else { scale };
+    match fit::<F, N>(neg, (lo, hi), finer, mode) {
+        Some((m, scale)) => Some((neg, m, scale)),
+        None => None,
+    }
+}
+
+/// Sign, magnitude and scale of a sum.
+pub(super) type Fused<const N: usize> = (bool, [u64; N], i64);
+
+/// Remainder of truncating division at the finer scale, for a nonzero
+/// divisor.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn remainder<const N: usize>(
+    (a, s): ([u64; N], i64),
+    (b, t): ([u64; N], i64),
+) -> Option<Fitted<N>>
+where
+    Limbs: Tables<N>,
+{
+    let (mut m, mut d, scale) = ((a, [0; N]), b, s);
+    let scale = if s >= t {
+        if s > t {
+            let y = match ten(s - t) {
+                Some(p) => mul_wide(b, p),
+                // The table covers every number of 2N limbs.
+                None => return Some((a, s)),
+            };
+            if !is_zero(&y.1) {
+                // The divisor exceeds N limbs, and so the dividend.
+                return Some((a, s));
+            }
+            d = y.0;
+        }
+        scale
+    } else {
+        let Some(x) = raise(m, t - s, 128 * N as u32) else {
+            return None;
+        };
+        m = x;
+        t
+    };
+    if is_zero(&m.1) {
+        if is_word(&m.0) && is_word(&d) {
+            return Some((word(m.0[0] % d[0]), scale));
+        }
+        if N == 2 {
+            let rem = limbs::pair(m.0) % limbs::pair(d);
+            return Some((limbs::unpair(rem), scale));
+        }
+        if sub(m.0, d, false).1 {
+            return Some((m.0, scale));
+        }
+    } else if !sub(m.1, d, false).1 {
+        // The quotient has more than N limbs. Reduce the high half first.
+        let z = divide((m.1, [0; N]), d);
+        m.1 = shift_right(z.rem, [0; N], z.shift);
+    }
+    let z = divide(m, d);
+    Some((shift_right(z.rem, [0; N], z.shift), scale))
+}
+
+/// Compare the kernel with the general code, which rounds in 512 bits and
+/// tries the scales in turn.
+#[cfg(test)]
+mod tests {
+    use std::vec::Vec;
+
+    use super::super::{products::product, scaled::remainder, scaled256::fused_sum};
+    use crate::{
+        Compact64, DotNetDecimal, Rounding, Scaled96, Scaled128, Scaled256, bounded::Value,
+    };
+
+    const MODES: [Rounding; 4] = [
+        Rounding::HalfEven,
+        Rounding::HalfDown,
+        Rounding::Floor,
+        Rounding::ZeroFiveUp,
+    ];
+
+    /// Signed coefficients around ties, powers of ten and both limits.
+    fn coefficients(bits: u32) -> Vec<i128> {
+        let top = 1u128 << bits.min(126);
+        let ten = 10u128.pow(bits.min(126) * 3 / 10);
+        let mut all = Vec::new();
+        for m in [
+            1,
+            2,
+            3,
+            5,
+            8,
+            25,
+            144,
+            1000,
+            ten / 100 + 5,
+            ten / 2,
+            ten - 1,
+            ten,
+            top / 3,
+            top - 1,
+        ] {
+            all.extend([m as i128, -(m as i128)]);
+        }
+        all
+    }
+
+    macro_rules! matches_general {
+        ($($test:ident $t:ident $bits:literal, |$c:ident, $s:ident| $new:expr, |$x:ident| $term:expr, $scales:expr;)+) => {$(
+            #[test]
+            fn $test() {
+                let new = |$c: i128, $s: i32| -> $t { $new };
+                let term = |$x: $t| -> Value { $term };
+                let (mut hits, mut i) = ([0; 3], 0usize);
+                let all = coefficients($bits);
+                for &a in &all {
+                    for &b in &all {
+                        for (s, t) in $scales {
+                            i += 1;
+                            let (x, y) = (new(a, s), new(b, t));
+                            let z = new(all[i % all.len()], [s, t, 3, 17][i / 3 % 4]);
+                            let mode = MODES[i % 4];
+                            let (u, v) = (term(x), term(y));
+                            let bits = |z: $t| (z.coefficient(), z.scale(), z.is_sign_negative());
+                            if let Some(q) = x.fitted_quotient(y, Some(mode)) {
+                                let want = $t::fit(Value::guarded_quotient(u, v, 77), Some(mode));
+                                assert_eq!(bits(q), bits(want.unwrap()), "{x} / {y} {mode:?}");
+                                hits[0] += 1;
+                            }
+                            if let Some(r) = x.fitted_remainder(y) {
+                                let want = $t::fit(remainder(u, v).unwrap(), None);
+                                assert_eq!(bits(r), bits(want.unwrap()), "{x} % {y}");
+                                hits[1] += 1;
+                            }
+                            if let Some(f) = x.fitted_fma(y, z, mode) {
+                                let sum = fused_sum(product(u, v), term(z), false);
+                                let want = $t::fit(sum, Some(mode));
+                                assert_eq!(bits(f), bits(want.unwrap()), "{x} * {y} + {z} {mode:?}");
+                                hits[2] += 1;
+                            }
+                            let want = $t::fit(product(u, v), Some(mode)).map(bits);
+                            assert_eq!(x.checked_mul(y, mode).map(bits), want, "{x} * {y} {mode:?}");
+                        }
+                    }
+                }
+                assert!(hits.iter().all(|n| *n > i / 2), "{hits:?} of {i}");
+            }
+        )+};
+    }
+    const SCALES: [(i32, i32); 7] = [
+        (2, 2),
+        (0, 7),
+        (19, 1),
+        (-5, 12),
+        (40, 38),
+        (3, -30),
+        (90, 60),
+    ];
+    matches_general! {
+        compact64 Compact64 55, |c, s| Compact64::new(c, s).unwrap(), |x| x.fields().wide(), SCALES;
+        scaled96 Scaled96 95, |c, s| Scaled96::new(c, s).unwrap(), |x| x.fields().wide(), SCALES;
+        scaled128 Scaled128 127, |c, s| Scaled128::new(c, s), |x| x.fields().wide(), SCALES;
+        scaled256 Scaled256 255, |c, s| spread(c, s), |x| x.fields(), SCALES;
+    }
+
+    /// Let every fifth coefficient fill four words.
+    fn spread(c: i128, s: i32) -> Scaled256 {
+        if c % 5 != 0 {
+            return Scaled256::from_i128(c, s);
+        }
+        let (low, high) = (c as u64, (c >> 64) as u64);
+        Scaled256::new([!low, high, low, high ^ (1 << 62)], s)
+    }
+
+    /// Results at the limits of the coefficient and of the scale.
+    #[test]
+    fn limits() {
+        let c = |m, s| Compact64::new(m, s).unwrap();
+        let bits = |z: Compact64| (z.coefficient(), z.scale());
+        let (max, min) = ((1i128 << 55) - 1, -(1i128 << 55));
+        let even = Rounding::HalfEven;
+        // Only the negative limit is a power of two. One digit less rounds
+        // the original 36028797018963967.5, not the integer above it.
+        let half = |m| c(m, 0).checked_mul_add(c(1, 0), c(5 * m.signum(), 1), Rounding::HalfUp);
+        assert_eq!(half(max).map(bits), Ok((3_602_879_701_896_397, -1)));
+        assert_eq!(half(-max).map(bits), Ok((min, 0)));
+        assert_eq!(c(min, 0).checked_mul(c(1, 0), even).map(bits), Ok((min, 0)));
+        // The finest scale limits a quotient, and the coarsest a product.
+        let z = c(1, 127).checked_div(c(3, 0), even).map(bits);
+        assert_eq!(z, Ok((0, 127)));
+        let z = c(1, 120).checked_div(c(3, 0), even).map(bits);
+        assert_eq!(z, Ok((3_333_333, 127)));
+        assert!(c(max, -128).checked_mul(c(10, 0), even).is_err());
+        // Aligning the addend takes 34 places, which leaves a sum of 2^122.
+        let z = c(-274_576, 26).checked_mul_add(c(1_336_275, 25), c(266, 17), even);
+        assert_eq!(z.map(bits), Ok((26_600_000_000_000_000, 31)));
+    }
+
+    /// Unlike the signed types, .NET strips a rounded quotient as well, and
+    /// keeps the sign of zero.
+    #[test]
+    fn dotnet() {
+        let d = |s: &str| s.parse::<DotNetDecimal>().unwrap();
+        let mut hits = 0;
+        for (i, a) in coefficients(95).into_iter().enumerate() {
+            for b in coefficients(95) {
+                for (s, t) in [(2, 2), (0, 7), (28, 1), (14, 28), (28, 28)] {
+                    let new = |c: i128, s| DotNetDecimal::new(c < 0, c.unsigned_abs(), s).unwrap();
+                    let (x, y, mode) = (new(a, s), new(b, t), MODES[i % 4]);
+                    let (u, v) = (x.fields().wide(), y.fields().wide());
+                    if let Some(z) = x.fitted_product(y, Some(mode)) {
+                        let want = DotNetDecimal::fit(product(u, v), Some(mode)).unwrap();
+                        assert_eq!(z.to_bits(), want.to_bits(), "{x} * {y} {mode:?}");
+                        hits += 1;
+                    }
+                    if let Some(z) = x.fitted_quotient(y, Some(mode)) {
+                        let want = Value::guarded_quotient(u, v, 77);
+                        let want = DotNetDecimal::fit(want, Some(mode)).unwrap();
+                        // Equality ignores the trailing zeros.
+                        assert_eq!(z, want, "{x} / {y} {mode:?}");
+                        let preferred = s.saturating_sub(t);
+                        assert!(z.scale() == preferred || z.coefficient() % 10 != 0);
+                        hits += 1;
+                    }
+                }
+            }
+        }
+        assert!(hits > 4_000, "{hits}");
+        let z = d("2").checked_div(d("3")).unwrap().to_string();
+        assert_eq!(z, "0.6666666666666666666666666667");
+    }
+}
