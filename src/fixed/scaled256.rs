@@ -6,18 +6,18 @@ use core::{
     str::FromStr,
 };
 
-use ruint::Uint;
+use ruint::{Uint, aliases::U256};
 
 use super::{
     Fixed256, Scaled128,
     mixed::product,
-    scaled::{candidate, remainder, runtime},
+    scaled::{candidate, compare_coefficients, remainder, runtime},
 };
 #[cfg(feature = "alloc")]
 use crate::Decimal;
 use crate::{
     ConversionError, Rounding,
-    bounded::{Value, Wide, ten},
+    bounded::{Value, Wide, power, ten},
     literal,
 };
 
@@ -67,7 +67,7 @@ impl Scaled128 {
     }
 }
 
-runtime!(Scaled256, 77, i32);
+runtime!(Scaled256, 77, i32, mixed_sum);
 
 impl Scaled256 {
     /// Most negative representable number.
@@ -131,23 +131,73 @@ impl Scaled256 {
             Err(e) => Err(e),
         }
     }
-    /// Reuse the checked signed four-limb operations at a common scale.
+    /// Scale only the coarser operand. Even the largest magnitude times
+    /// 10^76 fits the 512-bit product. No nonzero coefficient fits at 77.
+    #[inline]
+    const fn expand(self, gap: u32) -> Option<Fixed256<0>> {
+        let x = self.fixed();
+        if gap > 76 {
+            return if x.magnitude().bit_len() == 0 {
+                Some(x)
+            } else {
+                None
+            };
+        }
+        let [a, b, c, d, ..] = power(gap as usize).into_limbs();
+        let m = x.magnitude().widening_mul(U256::from_limbs([a, b, c, d]));
+        match Fixed256::narrow(m, x.is_sign_negative()) {
+            Ok(z) => Some(z),
+            Err(_) => None,
+        }
+    }
+
+    /// Keep the equal-scale operation independent of the widening multiply.
     #[inline]
     const fn direct_sum(self, b: Self, subtract: bool) -> Option<Self> {
         if self.scale != b.scale {
             return None;
         }
-        let (x, y) = (self.fixed(), b.fixed());
+        Self::sum_at(self.fixed(), b.fixed(), self.scale, subtract)
+    }
+
+    /// Expand only the coarser coefficient and retain the finer scale.
+    #[inline]
+    const fn mixed_sum(self, b: Self, subtract: bool) -> Option<Self> {
+        let gap = self.scale.abs_diff(b.scale);
+        if self.scale < b.scale {
+            let Some(x) = self.expand(gap) else {
+                return None;
+            };
+            Self::sum_at(x, b.fixed(), b.scale, subtract)
+        } else {
+            let Some(y) = b.expand(gap) else { return None };
+            Self::sum_at(self.fixed(), y, self.scale, subtract)
+        }
+    }
+
+    /// Apply signed addition or subtraction after both inputs are aligned.
+    #[inline]
+    const fn sum_at(x: Fixed256<0>, y: Fixed256<0>, scale: i32, subtract: bool) -> Option<Self> {
         let n = if subtract {
             x.checked_sub(y)
         } else {
             x.checked_add(y)
         };
         match n {
-            Ok(z) => Some(Self::new(z.raw(), self.scale)),
+            Ok(z) => Some(Self::new(z.raw(), scale)),
             Err(_) => None,
         }
     }
+    /// Return the low half and a mask that vanishes exactly when the
+    /// upper half is its sign extension.
+    #[inline]
+    const fn short(self) -> (i128, u64) {
+        let [a, b, c, d] = self.raw();
+        let x = (b as i128) << 64 | a as i128;
+        let sign = (x >> 127) as u64;
+        (x, (c ^ sign) | (d ^ sign))
+    }
+
     /// Input to generic operations.
     pub(crate) const fn fields(self) -> Value {
         let mut v = self.fixed().fields();
@@ -170,13 +220,34 @@ impl Scaled256 {
         };
         Ok(Self::new(coefficient.raw(), scale))
     }
+    /// Keep the whole 4 by 4 product for a single rounding if either
+    /// the signed coefficient or the preferred scale fails to fit.
+    #[inline]
+    const fn runtime_product(
+        self,
+        b: Self,
+        mode: Option<Rounding>,
+    ) -> Result<Self, ConversionError> {
+        let (x, y) = (self.fixed(), b.fixed());
+        let neg = x.is_sign_negative() != y.is_sign_negative();
+        let m = x.magnitude().widening_mul(y.magnitude());
+        let scale = self.scale as i64 + b.scale as i64;
+        if scale >= i32::MIN as i64
+            && scale <= i32::MAX as i64
+            && let Ok(z) = Fixed256::<0>::narrow(m, neg)
+        {
+            return Ok(Self::new(z.raw(), scale as i32));
+        }
+        Self::fit(Value::new(neg, m, -scale), mode)
+    }
+
     /// Multiply, rounding once if needed to fit the result.
     ///
     /// # Errors
     ///
     /// Rejects overflow.
-    pub fn checked_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
-        Self::fit(product(self.fields(), b.fields()), Some(mode))
+    pub const fn checked_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
+        self.runtime_product(b, Some(mode))
     }
     /// Exact product at the finest compatible scale.
     ///
@@ -184,7 +255,7 @@ impl Scaled256 {
     ///
     /// Rejects inexactness and overflow.
     pub const fn checked_mul_exact(self, b: Self) -> Result<Self, ConversionError> {
-        Self::fit(super::products::product(self.fields(), b.fields()), None)
+        self.runtime_product(b, None)
     }
     /// Fuse multiplication and addition, rounding only the sum.
     ///
@@ -417,7 +488,29 @@ pub(crate) const fn fused_sum(a: Value, b: Value, floor: bool) -> Value {
 }
 
 impl Ord for Scaled256 {
+    #[inline]
     fn cmp(&self, b: &Self) -> Ordering {
+        if self.scale == b.scale {
+            return self.fixed().cmp(&b.fixed());
+        }
+        let (x, hx) = self.short();
+        let (y, hy) = b.short();
+        if hx | hy == 0 {
+            return compare_coefficients(x, self.scale, y, b.scale);
+        }
+        // A non-sign bit in the top nibble of the coarser operand
+        // implies magnitude >= 2^252. Even one extra decimal place
+        // puts it beyond the entire signed 256-bit interval.
+        let first = self.scale < b.scale;
+        let coarse = if first { self } else { b };
+        let top = (coarse.raw()[3] as i64) >> 60;
+        if !(-1..=0).contains(&top) {
+            return if first == (top < 0) {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            };
+        }
         let neg = self.is_sign_negative();
         b.is_sign_negative().cmp(&neg).then_with(|| {
             if neg {
