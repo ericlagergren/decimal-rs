@@ -23,7 +23,7 @@ impl Work {
     fn correction(&self, z: &BigInt, pi: &BigInt) -> BigInt {
         let square = self.mul(pi, pi);
         let mut coefficients = Vec::new();
-        let mut weight = self.div(&self.unit, &(self.mul(&square, z) * 4));
+        let mut weight = self.div(&self.one(), &(self.mul(&square, z) * 4));
         let denominator = self.mul(&square, &self.mul(z, z)) * 4;
         let mut sum = BigInt::ZERO;
         // The weight ratio is (2k-1)*2k/(2πz)^2. At k=places
@@ -57,23 +57,24 @@ impl Work {
     /// Raise the argument by integer steps. Normalize the accumulated
     /// recurrence factor so its allocation remains proportional to precision.
     fn log_gamma_one_plus(&self, a: BigInt, pi: &BigInt, ln10: &BigInt) -> BigInt {
-        let mut z = a + &self.unit;
-        let mut product = self.unit.clone();
+        let unit = self.one();
+        let mut z = a + &unit;
+        let mut product = unit.clone();
         let mut shift = 0u64;
-        let target = &self.unit * self.places;
-        let threshold = &self.unit * 1_000_000u32;
+        let target = &unit * self.places;
+        let threshold = &unit * 1_000_000u32;
         while z < target {
             product = self.mul(&product, &z);
             if product >= threshold {
                 product /= 1_000_000u32;
                 shift += 6;
             }
-            z += &self.unit;
+            z += &unit;
         }
-        let log_z = self.ln(&self.decimal(z.clone()), ln10);
-        let main = self.mul(&(&z - &self.unit / 2), &log_z) - &z;
-        main + self.ln_mantissa(pi * 2) / 2 + self.correction(&z, pi)
-            - self.ln(&self.decimal(product), ln10)
+        let log_z = self.ln(&self.decimal(&z));
+        let main = self.mul(&(&z - &unit / 2), &log_z) - &z;
+        main + self.ln_mantissa(&(pi * 2)) / 2 + self.correction(&z, pi)
+            - self.ln(&self.decimal(&product))
             - ln10 * shift
     }
 }
@@ -131,26 +132,38 @@ impl Context {
             let negative = !x.coeff.discard(-x.exp, false).0.odd();
             return self.extreme(negative, false);
         }
-        let Some(w) = self.math_work(16) else {
-            return Decimal::NAN;
+        let Some(value) = self.gamma_value(&x, 16) else {
+            return self.limit();
         };
+        // Next to an integer the result can lie just beside a factorial.
+        if self.certain(&value) {
+            return self.approximate(value, false);
+        }
+        let more = self.retry(16, &[&x]);
+        let value = self.gamma_value(&x, more).unwrap_or(value);
+        let value = self.settle(value);
+        self.approximate(value, false)
+    }
+
+    /// Evaluate a noninteger argument with a number of extra places.
+    fn gamma_value(&mut self, x: &Decimal, extra: usize) -> Option<Decimal> {
+        let w = self.math_work(extra)?;
         let pi = w.pi();
         let ln10 = w.ln10();
-        let g = w.log_gamma_one_plus(w.fixed(&x).abs(), &pi, &ln10);
+        let g = w.log_gamma_one_plus(w.fixed(x).abs(), &pi, &ln10);
         let (log, neg) = if x.neg {
             let mut guard = Self {
                 p: w.places,
                 ..Self::DEFAULT
             };
-            let sine = guard.sin_pi(x.as_ref());
+            let sine = guard.sin_pi(x);
             if !sine.is_finite() || sine.is_zero() {
-                return self.limit();
+                return None;
             }
-            (w.ln_mantissa(pi) - w.ln(&sine, &ln10) - g, sine.neg)
+            (w.ln_mantissa(&pi) - w.ln(&sine) - g, sine.neg)
         } else {
-            (g - w.ln(&x, &ln10), false)
+            (g - w.ln(x), false)
         };
-        let value = w.exp(&log, &ln10).with_sign(neg);
-        self.approximate(value, false)
+        Some(w.exp(&log).with_sign(neg))
     }
 }

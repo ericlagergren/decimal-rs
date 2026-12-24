@@ -477,12 +477,14 @@ macro_rules! math {
     (context, powi, $x:ident, $n:ident) => {
         Ok(Context::default().powi($x, $n))
     };
-    (bounded, powi, $x:ident, $n:ident) => {
-        Self::finish_math(elementary::pow(
-            $x.fields().into(),
-            Decoded::finite($n < 0, u128::from($n.unsigned_abs()), 0).into(),
-        ),Rounding::HalfEven)
-    };
+    (bounded, powi, $x:ident, $n:ident) => {{
+        let x = elementary::Input::from($x.fields());
+        let n = Decoded::finite($n < 0, u128::from($n.unsigned_abs()), 0).into();
+        if let Some(z) = Self::quick(elementary::plan::pow(&x, &n), Rounding::HalfEven) {
+            return Ok(z);
+        }
+        Self::finish_math(elementary::pow(x, n), Rounding::HalfEven)
+    }};
     (bounded, pi) => { Self::try_pi() };
     (bounded, e) => { Self::try_e() };
     (bounded, cbrt, $x:ident) => { $x.try_cbrt() };
@@ -536,9 +538,29 @@ macro_rules! math {
     (ieee, $op:ident $(, $arg:ident)*) => {
         math!(bounded, $op $(, $arg)*)
     };
-    (bounded, $op:ident $(, $arg:ident)*) => {
-        Self::finish_math(elementary::$op($(elementary::Input::from($arg.fields())),*),Rounding::HalfEven)
+    // These have no fast kernel.
+    (bounded, erf, $x:ident) => { math!(@wide erf, $x) };
+    (bounded, erfc, $x:ident) => { math!(@wide erfc, $x) };
+    (bounded, gamma, $x:ident) => { math!(@wide gamma, $x) };
+    (@wide $op:ident, $x:ident) => {
+        Self::finish_math(elementary::$op($x.fields().into()), Rounding::HalfEven)
     };
+    (bounded, $op:ident, $x:ident) => {{
+        let x = elementary::Input::from($x.fields());
+        math!(@planned $op, x)
+    }};
+    (bounded, $op:ident, $x:ident, $y:ident) => {{
+        let x = elementary::Input::from($x.fields());
+        let y = elementary::Input::from($y.fields());
+        math!(@planned $op, x, y)
+    }};
+    // Fall back to the wide workspace when the fast result is uncertain.
+    (@planned $op:ident $(, $arg:ident)+) => {{
+        if let Some(z) = Self::quick(elementary::plan::$op($(&$arg),+), Rounding::HalfEven) {
+            return Ok(z);
+        }
+        Self::finish_math(elementary::$op($($arg),+), Rounding::HalfEven)
+    }};
     (@impl $backend:ident, $root:ident, $t:ident $(<$($scale:ident),+>)? $(where $prec:ident)?) => {
         impl$(<$(const $scale: i16),+>)? DecimalRoots for $t$(<$($scale),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn try_sqrt(&self) -> Result<Self, ConversionError> {
@@ -718,6 +740,12 @@ macro_rules! interchange {
         }
 
         impl $t {
+            /// Round a fast approximation if the result is certain.
+            #[inline(never)]
+            pub(crate) const fn quick(op: Option<elementary::approx::Op>, mode: Rounding) -> Option<Self> {
+                Self::quick_round(crate::elementary::kernel::some!(op), mode)
+            }
+
             /// Round a bounded result or preserve the diagnostic payload.
             pub(crate) const fn finish_math(z: Output, mode:Rounding) -> Result<Self, ConversionError> {
                 match z {
@@ -840,6 +868,8 @@ macro_rules! fixed {
         fixed!(@operand $t$(<$($scale),+>)?);
         fixed!(@impl $t$(<$($scale),+>)? $(where $prec)?, $neg $(, $round)?);
     };
+    (@constant) => { false };
+    (@constant <$($scale:ident),+>) => { true };
     (@operand Fixed256<S>) => {};
     (@operand Numeric<P,S>) => {};
     (@operand Scaled256) => {};
@@ -860,6 +890,38 @@ macro_rules! fixed {
     };
     (@impl $t:ident $(<$($scale:ident),+>)? $(where $prec:ident)?, $neg:expr $(, $round:expr)?) => {
         impl$(<$(const $scale: i16),+>)? $t$(<$($scale),+>)? $(where (): crate::NumericPrecision<$prec>)? {
+            /// Fit both ends of a fast approximation. A runtime scale also
+            /// depends on whether the result is exact. Truncation separates
+            /// the ends of an interval around a representable value.
+            #[inline(never)]
+            pub(crate) const fn quick(op: Option<elementary::approx::Op>, mode: Rounding) -> Option<Self> {
+                let op = crate::elementary::kernel::some!(op);
+                let (lo, hi) = crate::elementary::kernel::some!(match size_of::<Self>() {
+                    ..=8 => crate::elementary::kernel::some!(op.eval::<2>()).interval(),
+                    9..=20 => crate::elementary::kernel::some!(op.eval::<3>()).interval(),
+                    _ => crate::elementary::kernel::some!(op.eval::<5>()).interval(),
+                });
+                if !fixed!(@constant $(<$($scale),+>)?) {
+                    crate::elementary::kernel::some!(Self::same(lo, hi, Rounding::Down));
+                }
+                Self::same(lo, hi, mode)
+            }
+
+            /// Common rounded value of both ends of an interval.
+            const fn same(
+                lo: crate::bounded::Value,
+                hi: crate::bounded::Value,
+                mode: Rounding,
+            ) -> Option<Self> {
+                let (Ok(a), Ok(b)) = (Self::fit(lo, Some(mode)), Self::fit(hi, Some(mode))) else {
+                    return None;
+                };
+                if a.fields().elementary().same(&b.fields().elementary()) {
+                    return Some(a);
+                }
+                None
+            }
+
             /// Apply the destination scale once and reject special values.
             pub(crate) const fn finish_math(z: Output, mode:Rounding) -> Result<Self, ConversionError> {
                 match z {

@@ -44,6 +44,12 @@ fn split(lo: u64, hi: u64) -> (BigUint, BigUint, BigUint) {
     (p * u, q * v, sum)
 }
 
+/// Q and T with pi = 426880 sqrt(10005) Q / T to at least `bits` bits.
+pub(super) fn chudnovsky(bits: usize) -> (BigUint, BigUint) {
+    let (_, q, t) = split(0, (bits as u64 + 64).div_ceil(47) + 1);
+    (q, t)
+}
+
 /// Candidate for 2^(2k) / (q sqrt(10005)) with q normalized to k bits.
 /// Double the precision with Newton's inverse-square-root iteration.
 /// The caller checks the final candidate independently of convergence.

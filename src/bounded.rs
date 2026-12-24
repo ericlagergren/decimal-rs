@@ -119,6 +119,13 @@ pub(crate) fn ten(n: usize) -> Wide {
     }
 }
 
+/// Exact power of ten for n <= 154.
+#[expect(clippy::indexing_slicing, reason = "callers keep n within the table")]
+#[inline]
+pub(crate) const fn power(n: usize) -> Wide {
+    POWERS[n]
+}
+
 /// Decimal length including a single digit for zero.
 #[expect(
     clippy::indexing_slicing,

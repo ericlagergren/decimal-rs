@@ -152,11 +152,13 @@ fn wide_fma(a: i128, b: i128, c: i128, d: u128, mode: Rounding) -> Result<i128, 
 /// Signed 32-bit integer in units of 10^(-S).
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
+#[cfg_attr(feature = "bytemuck", derive(bytemuck::Pod, bytemuck::Zeroable))]
 pub struct Fixed32<const S: i16>(i32);
 
 /// Signed 64-bit integer in units of 10^(-S).
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
+#[cfg_attr(feature = "bytemuck", derive(bytemuck::Pod, bytemuck::Zeroable))]
 pub struct Fixed64<const S: i16>(i64);
 
 /// A signed 96-bit integer in units of `10^(-S)`.
@@ -166,11 +168,13 @@ pub struct Fixed64<const S: i16>(i64);
 /// [`Self::raw`] sign-extends the value to an `i128`.
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
-pub struct Fixed96<const S: i16>([u32; 3]);
+#[cfg_attr(feature = "bytemuck", derive(bytemuck::Pod, bytemuck::Zeroable))]
+pub struct Fixed96<const S: i16>(pub(crate) [u32; 3]);
 
 /// Signed 128-bit integer in units of 10^(-S).
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
+#[cfg_attr(feature = "bytemuck", derive(bytemuck::Pod, bytemuck::Zeroable))]
 pub struct Fixed128<const S: i16>(i128);
 const _: () = {
     assert!(size_of::<Fixed32<0>>() == 4);

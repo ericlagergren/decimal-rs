@@ -107,7 +107,9 @@ precisions!(
 /// ```
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 #[repr(transparent)]
-pub struct Numeric<const P: i16, const S: i16>(Array<u8, <() as NumericPrecision<P>>::Width>)
+pub struct Numeric<const P: i16, const S: i16>(
+    pub(crate) Array<u8, <() as NumericPrecision<P>>::Width>,
+)
 where
     (): NumericPrecision<P>;
 

@@ -3,7 +3,7 @@
 use alloc::borrow::Cow;
 use core::cmp::Ordering;
 
-use num_bigint::{BigInt, BigUint};
+use num_bigint::BigUint;
 use num_integer::Integer;
 use num_traits::ToPrimitive;
 
@@ -62,66 +62,6 @@ fn join_digits(digits: &[u8], powers: &[BigUint]) -> Option<BigUint> {
     }
 }
 
-/// Bits in a radicand above which multiplication beats long division.
-const ROOT_BITS: u64 = 1 << 14;
-
-/// Approximate 2^k / sqrt(N) for the fraction N in [1/4,1) with the given
-/// leading bits, by Newton's division-free iteration.
-fn inverse_root(top: &BigUint, bits: usize, k: usize) -> BigUint {
-    let one = BigUint::from(1u8);
-    if k <= 64 {
-        return ((one << (2 * k + bits)) / top).sqrt();
-    }
-    let half = k / 2 + 8;
-    let r = inverse_root(top, bits, half);
-    // Sixteen extra places of N keep its truncation out of the result.
-    let places = bits.min(k + 16);
-    let t = (&r * &r * (top >> (bits - places))) >> (2 * half + places - k);
-    let three = BigUint::from(3u8) << k;
-    if t >= three {
-        return r << (k - half);
-    }
-    (r * (three - t)) >> (half + 1)
-}
-
-/// Integer square root and whether it is exact. The approximation needs no
-/// proof because the remainder is checked and corrected at the end.
-fn root(n: &BigUint) -> (BigUint, bool) {
-    let long = |n: &BigUint| {
-        let q = n.sqrt();
-        let exact = &q * &q == *n;
-        (q, exact)
-    };
-    if n.bits() < ROOT_BITS {
-        return long(n);
-    }
-    // sqrt(n) = sqrt(N) 2^b. Find half its bits, then correct with the
-    // remainder and the same reciprocal.
-    let Ok(b) = usize::try_from(n.bits().div_ceil(2)) else {
-        return long(n);
-    };
-    let h = b / 2 + 16;
-    let top = n >> (2 * b - h - 16);
-    let r = inverse_root(&top, h + 16, h);
-    let mut q = BigInt::from((&top * &r) >> (h + 16)) << (b - h);
-    let n = BigInt::from(n.clone());
-    let rest = (&n - &q * &q) >> (b - 16);
-    q += (rest * BigInt::from(r)) >> (h + 17);
-    let mut rest = &n - &q * &q;
-    for _ in 0..8 {
-        if rest < BigInt::ZERO {
-            q -= 1u8;
-            rest += 2u8 * &q + 1u8;
-        } else if rest > 2u8 * &q {
-            rest -= 2u8 * &q + 1u8;
-            q += 1u8;
-        } else {
-            return (q.into_parts().1, rest == BigInt::ZERO);
-        }
-    }
-    long(&n.into_parts().1)
-}
-
 /// Divide out as many factors of the base as the limit allows. Double the
 /// power after each success and halve it once one fails, so the work
 /// follows the factors present rather than the limit.
@@ -155,6 +95,126 @@ pub(crate) fn divide_out(
 /// Remove factors of five and return their number.
 pub(crate) fn fives(n: &mut BigUint, limit: u64) -> u64 {
     divide_out(n, limit, |k| num_traits::Pow::pow(BigUint::from(5u8), k))
+}
+
+/// Leading 128 bits of 10^(2^i), truncated, and the exponent of the unit.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "the compiler evaluates the entire table at build time"
+)]
+const SQUARES: [(u128, u64); 40] = {
+    let mut table = [(0, 0); 40];
+    let mut m = 10u128 << 124;
+    let mut e = 3;
+    let mut i = 0;
+    while i < 40 {
+        // The value is m 2^(e - 127), at least 2^e.
+        table[i] = (m, e);
+        let (z, carry) = normal_product(m, m);
+        m = z;
+        e = 2 * e + carry;
+        i += 1;
+    }
+    table
+};
+
+/// Product of two normalized significands in [1, 2) with 127 fractional
+/// bits, truncated and renormalized, and whether it reached two. The
+/// omitted low product and the shift cost less than six units.
+const fn normal_product(a: u128, b: u128) -> (u128, u64) {
+    const LOW: u128 = u64::MAX as u128;
+    let (a1, a0) = (a >> 64, a & LOW);
+    let (b1, b0) = (b >> 64, b & LOW);
+    let mid = ((a1 * b0) >> 64) + ((a0 * b1) >> 64);
+    let hi = a1 * b1 + mid;
+    if hi >> 127 != 0 {
+        (hi, 1)
+    } else {
+        (hi << 1, 0)
+    }
+}
+
+/// Compare with 10^n using leading bits, unless they are too close.
+///
+/// A relative error of one unit per operand doubles for each square. The
+/// table entry i thus errs by less than 6 * 2^(i+1) units and the product
+/// of all selected entries by less than 16 n + 512 units.
+fn compare_ten(v: &BigUint, n: usize) -> Option<Ordering> {
+    let (bits, n) = (v.bits(), n as u64);
+    if bits < 128 || n >> 40 != 0 {
+        return None;
+    }
+    let mut m = 1u128 << 127;
+    let mut e = 0;
+    for (i, &(z, k)) in SQUARES.iter().enumerate() {
+        if n >> i & 1 != 0 {
+            let (p, carry) = normal_product(m, z);
+            m = p;
+            e += k + carry;
+        }
+    }
+    if bits - 1 != e {
+        return Some((bits - 1).cmp(&e));
+    }
+    let mut words = v.iter_u64_digits().rev();
+    let mut next = || u128::from(words.next().unwrap_or(0));
+    let (a, b, c) = (next(), next(), next());
+    let skip = a.leading_zeros() - 64;
+    let lead = if skip == 0 {
+        a << 64 | b
+    } else {
+        a << (64 + skip) | b << skip | c >> (64 - skip)
+    };
+    let error = 16 * u128::from(n) + 1024;
+    (lead.abs_diff(m) > error).then(|| lead.cmp(&m))
+}
+
+/// Integer square root and whether it is exact, by Zimmermann's recursion.
+/// The root of the leading half determines the next half by one division.
+pub(crate) fn root(n: &BigUint) -> (BigUint, bool) {
+    /// Root and remainder for a leading digit of at least a quarter of
+    /// the radix, i.e. a bit length equal to `bits` or one less.
+    fn parts(n: BigUint, bits: u64) -> (BigUint, BigUint) {
+        if bits <= 128 {
+            let m = n.to_u128().unwrap_or_default();
+            let r = m.isqrt();
+            return (r.into(), (m - r * r).into());
+        }
+        // Digits of l bits, with 4 l <= bits and an even leading part.
+        let l = bits / 4;
+        let mask = (BigUint::from(1u8) << l) - 1u8;
+        let low = &n & &mask;
+        let mid = (&n >> l) & &mask;
+        let (s, r) = parts(n >> (2 * l), bits - 2 * l);
+        let (q, u) = ((r << l) + mid).div_rem(&(&s << 1usize));
+        let mut root = (s << l) + &q;
+        let mut rest = (u << l) + low;
+        let square = &q * &q;
+        if rest < square {
+            // One correction suffices for a normalized argument.
+            rest += (&root << 1usize) - 1u8;
+            root -= 1u8;
+        }
+        (root, rest - square)
+    }
+    let bits = n.bits();
+    if bits == 0 {
+        return (BigUint::ZERO, true);
+    }
+    // An even shift to an even length halves exactly in the root.
+    let shift = bits & 1;
+    let wide = bits + shift;
+    // Pad so that every level splits into whole digits.
+    let mut size = wide;
+    let mut pad = 0;
+    if size > 128 {
+        let target = size.next_multiple_of(8);
+        pad = target - size;
+        size = target;
+    }
+    // An exact root of the padded square ends in half the padding.
+    let (root, rest) = parts(n << pad, size);
+    (root >> (pad / 2), rest == BigUint::ZERO)
 }
 
 /// Each removable decimal zero needs a factor of two. A bit count
@@ -215,7 +275,8 @@ impl Coeff {
             Large(v) => {
                 // floor(log10(2) * 2^48). The estimate for the top bit is at most one digit low.
                 let d = (((v.bits() - 1) as u128 * 84732411018727) >> 48) as usize + 1;
-                d + usize::from(v >= &ten(d))
+                let above = compare_ten(v, d).unwrap_or_else(|| v.cmp(&ten(d)));
+                d + usize::from(above.is_ge())
             }
         }
     }
@@ -436,9 +497,36 @@ impl Coeff {
                 (Small(x / d), r != 0, r.cmp(&(d / 2)))
             }
             _ => {
-                let d = ten(n as usize);
-                let (q, r) = self.as_big().div_rem(&d);
-                (q.into(), r != BigUint::ZERO, (r << 1usize).cmp(&d))
+                // Divide floor(c / 2^n) by 5^n. With f the discarded bits as
+                // a fraction, the remainder over 10^n is (r + f) / 5^n, and
+                // half of the odd divisor is h + 1/2 for h = floor(5^n / 2).
+                let n = n as u64;
+                let d = num_traits::Pow::pow(BigUint::from(5u8), n);
+                let (m, bits, top) = match self {
+                    Small(c) => {
+                        let low = u64::from(c.trailing_zeros());
+                        let half = n <= 128 && c >> (n - 1) & 1 != 0;
+                        (
+                            BigUint::from(c.checked_shr(n as u32).unwrap_or(0)),
+                            low,
+                            half,
+                        )
+                    }
+                    Large(c) => (c >> n, c.trailing_zeros().unwrap_or(0), c.bit(n - 1)),
+                };
+                // The fraction is zero, below, equal to or above one half.
+                let exact = bits >= n || *self == Small(0);
+                let (q, r) = m.div_rem(&d);
+                let side = r.cmp(&(d >> 1usize)).then_with(|| {
+                    if !top {
+                        Ordering::Less
+                    } else if bits == n - 1 {
+                        Ordering::Equal
+                    } else {
+                        Ordering::Greater
+                    }
+                });
+                (q.into(), !exact || r != BigUint::ZERO, side)
             }
         };
         (q, nonzero || sticky, half.then(sticky.cmp(&false)))
@@ -474,8 +562,55 @@ impl Coeff {
 #[cfg(test)]
 mod tests {
     use alloc::{vec, vec::Vec};
+    use core::cmp::Ordering;
 
-    use super::{BigUint, Coeff, Small, fives, from_digits, root, strip_limit, ten};
+    use super::{BigUint, Coeff, Small, compare_ten, fives, from_digits, root, strip_limit, ten};
+
+    /// Leading bits decide unless the numbers nearly coincide.
+    #[test]
+    fn power_comparison() {
+        for n in (39..400).chain([1023, 1024, 4095, 10_007, 65_535]) {
+            let t = ten(n);
+            for (v, want) in [
+                (&t - 1u8, Ordering::Less),
+                (t.clone(), Ordering::Equal),
+                (&t + 1u8, Ordering::Greater),
+                (&t - (&t >> 90), Ordering::Less),
+                (&t + (&t >> 90), Ordering::Greater),
+                (&t * 9u8, Ordering::Greater),
+                (&t / 9u8, Ordering::Less),
+            ] {
+                if let Some(got) = compare_ten(&v, n) {
+                    assert_eq!(got, want, "n={n}");
+                }
+                let digits = n + usize::from(want != Ordering::Less);
+                assert_eq!(Coeff::from(v).digits(), digits);
+            }
+            assert!(compare_ten(&(&t + (&t >> 90)), n).is_some());
+            assert!(compare_ten(&t, n).is_none());
+        }
+    }
+
+    /// The defining inequality, near squares and at every length.
+    #[test]
+    fn integer_roots() {
+        let mut n = BigUint::from(3u8);
+        for i in 0..700u32 {
+            n = (&n * &n + i) % (BigUint::from(1u8) << (i + 1)) + (BigUint::from(1u8) << i);
+            for v in [n.clone(), &n * &n, &n * &n - 1u8, &n * &n + 1u8] {
+                let (r, exact) = root(&v);
+                assert_eq!(&r * &r == v, exact);
+                assert!(&r * &r <= v, "{v}");
+                assert!((&r + 1u8) * (&r + 1u8) > v, "{v}");
+            }
+        }
+        for bits in [4095, 4096, 4097, 20_000] {
+            let ones: BigUint = (BigUint::from(1u8) << bits) - 1u8;
+            assert_eq!(root(&(&ones * &ones)), (ones.clone(), true));
+            assert_eq!(root(&(&ones * &ones - 1u8)), (&ones - 1u8, false));
+            assert_eq!(root(&ones).0, ones.sqrt());
+        }
+    }
 
     #[test]
     fn binary_zero_count_can_exceed_a_word() {
@@ -485,6 +620,38 @@ mod tests {
             assert_eq!(strip_limit(twos, 0), 0);
         }
         assert_eq!(strip_limit(17, 73), 17);
+    }
+
+    /// Quotient, inexactness and midpoint against the defining division.
+    #[test]
+    fn discard_matches_division() {
+        for n in [39usize, 40, 63, 64, 65, 128, 200] {
+            let d = ten(n);
+            let half = &d >> 1usize;
+            for q in [0u32, 1, 7, 1_000_000_007] {
+                let base = &d * q;
+                for r in [
+                    BigUint::ZERO,
+                    1u8.into(),
+                    BigUint::from(1u8) << (n - 1),
+                    &half - 1u8,
+                    half.clone(),
+                    &half + 1u8,
+                    &d - 1u8,
+                ] {
+                    let c = Coeff::from(&base + &r);
+                    for sticky in [false, true] {
+                        let got = c.discard(n as i64, sticky);
+                        let side = (&r << 1usize).cmp(&d).then(sticky.cmp(&false));
+                        let inexact = sticky || r != BigUint::ZERO;
+                        assert_eq!((&got.0, got.1), (&Coeff::from(BigUint::from(q)), inexact));
+                        if inexact {
+                            assert_eq!(got.2, side, "{n} {q} {r}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
