@@ -333,8 +333,82 @@ impl Context {
         if !self.short() {
             return None;
         }
+        if let (Small(a), Small(b)) = (&x.coeff, &y.coeff)
+            && self.p <= 34
+            && let Some(z) = self.product_pair(x.neg ^ y.neg, *a, *b, x.exp + y.exp)
+        {
+            return Some(z);
+        }
         let z = Term::product(x, y)?;
         self.seal(z.neg, z.m, z.exp, false)
+    }
+
+    /// Square root of a positive number, with a guard digit.
+    pub(crate) fn root_limbs(&mut self, x: &Decimal, r: Rounding) -> Option<Decimal> {
+        if !self.short() {
+            return None;
+        }
+        let a = x.coeff.quad()?;
+        let odd = x.exp.rem_euclid(2);
+        let len = digits((a, [0; 4]), TEN) as i64;
+        // A radicand of 2p + 1 or 2p + 2 digits has a root of p + 1.
+        let need = 2 * (self.p as i64 + 1) - len;
+        let shift = need - (need + odd) % 2;
+        let shift = if shift < odd { return None } else { shift };
+        let m = mul_wide(a, &TEN[shift as usize]);
+        let mut q = if is_zero(&m.1) {
+            let [u, v] = limbs::root(([m.0[0], m.0[1]], [m.0[2], m.0[3]]));
+            [u, v, 0, 0]
+        } else {
+            limbs::root(m)
+        };
+        let rem = limbs::sub(m.0, limbs::mul_low(q, q), false).0;
+        let sticky = !is_zero(&rem);
+        let mut exp = (x.exp - shift) / 2;
+        if !sticky {
+            let ideal = x.exp.div_euclid(2);
+            let (z, zeros) = limbs::strip_by_inverse(q, ideal - exp);
+            q = z;
+            exp += zeros;
+        }
+        let mode = core::mem::replace(&mut self.rounding, r);
+        let z = self.seal(false, (q, [0; 4]), exp, sticky);
+        self.rounding = mode;
+        z
+    }
+
+    /// Round the product of two inline coefficients in two limbs.
+    #[inline]
+    fn product_pair(&mut self, neg: bool, a: u128, b: u128, exp: i64) -> Option<Decimal> {
+        use crate::interchange::double::{CUT, TEN};
+        let m = limbs::mul::<2>(limbs::unpair(a), limbs::unpair(b));
+        if is_zero(&m.1) {
+            return None;
+        }
+        let len = digits(m, TEN);
+        let places = len - self.p;
+        if places >= CUT.len() {
+            return None;
+        }
+        let adjusted = exp + len as i64 - 1;
+        let mut exp = exp + places as i64;
+        if adjusted < self.emin || adjusted >= self.emax || exp >= self.etop() {
+            return None;
+        }
+        let t = &CUT[places];
+        let (mut q, rem) = split(m, t);
+        self.flags |= Status::ROUNDED;
+        if !is_zero(&rem) {
+            self.flags |= Status::INEXACT;
+            let (gap, below) = limbs::sub(limbs::double(rem, false).0, t.divisor, false);
+            let up = limbs::increments(neg, &q, below, is_zero(&gap), self.rounding);
+            q = limbs::add(q, [0; 2], up).0;
+            if q == TEN[self.p].0 {
+                q = TEN[self.p - 1].0;
+                exp += 1;
+            }
+        }
+        Some(Decimal::raw(neg, Small(limbs::pair(q)), exp))
     }
 
     /// Divide nonzero numbers with the scaling of the general path.

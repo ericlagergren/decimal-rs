@@ -103,7 +103,7 @@ mod encoding;
 mod fast;
 mod kernel;
 #[cfg(feature = "alloc")]
-pub(crate) use kernel::quad;
+pub(crate) use kernel::{double, quad};
 mod narrow;
 pub(crate) use narrow::split_group;
 mod reciprocal;

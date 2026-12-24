@@ -365,12 +365,19 @@ impl Coeff {
     }
 
     /// Add magnitudes without rounding.
+    #[inline]
     pub fn add(&self, b: &Self) -> Self {
         if let (Small(x), Small(y)) = (self, b)
             && let Some(z) = x.checked_add(*y)
         {
             return Small(z);
         }
+        self.add_words(b)
+    }
+
+    /// Add beyond one native integer, outside the caller's short path.
+    #[inline(never)]
+    fn add_words(&self, b: &Self) -> Self {
         radix::sum::<false>(self.words(&mut [0; 3]), b.words(&mut [0; 3]))
     }
 
@@ -810,12 +817,11 @@ impl Coeff {
         }
         match self {
             Small(n) => {
-                let mut i = 0;
-                while i < limit && *n % 10 == 0 {
-                    *n /= 10;
-                    i += 1;
-                }
-                i
+                let most = i64::try_from(limit).unwrap_or(i64::MAX);
+                let (q, i) =
+                    crate::limbs::strip_by_inverse::<2>([*n as u64, (*n >> 64) as u64], most);
+                *n = u128::from(q[1]) << 64 | u128::from(q[0]);
+                i as usize
             }
             Large(n) => {
                 let count = radix::trailing(n, limit);

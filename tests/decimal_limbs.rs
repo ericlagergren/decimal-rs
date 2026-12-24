@@ -101,6 +101,27 @@ fn product(x: &Exact, y: &Exact) -> Exact {
     (x.0 != y.0, &x.1 * &y.1, x.2 + y.2)
 }
 
+/// Square root with at least p + 2 digits. A final digit of one stands for
+/// the rest of an irrational root, and an exact root has the preferred exponent.
+fn root(x: &Exact, p: usize) -> Exact {
+    let places = 2 * (p as i64 + 2) + x.2.rem_euclid(2);
+    let (n, e) = (&x.1 * ten(places), (x.2 - places) / 2);
+    let mut q = n.sqrt();
+    if &q * &q != n {
+        return (false, q * 10u8 + 1u8, e - 1);
+    }
+    let zeros = (e..x.2.div_euclid(2))
+        .take_while(|_| {
+            let exact = &q % 10u8 == BigUint::ZERO;
+            if exact {
+                q /= 10u8;
+            }
+            exact
+        })
+        .count();
+    (false, q, e + zeros as i64)
+}
+
 /// Coefficients around the limits of one, two and four limbs, decades,
 /// ties and long runs of equal digits.
 fn coefficients(next: &mut impl FnMut(u64) -> u64) -> BigUint {
@@ -170,6 +191,19 @@ fn rounds_exact_intermediates_once() {
         let z = cx.div(u, v);
         let quotient = (a.0 != b.0, a.1.clone(), a.2 - b.2);
         check("div", z, cx.clear_status(), quotient, &b.1);
+        let z = cx.sqrt_round(&u.abs(), mode);
+        check("sqrt", z, cx.clear_status(), root(a, p), &one);
+        // Most squares are exact, unless the root is longer than p.
+        let square = (false, &b.1 * &b.1, 2 * b.2 + next(2) as i64);
+        let y = Decimal::from_parts(false, square.1.clone(), square.2).unwrap();
+        let z = cx.sqrt_round(&y, mode);
+        check(
+            "sqrt of a square",
+            z,
+            cx.clear_status(),
+            root(&square, p),
+            &one,
+        );
         let z = cx.fma(u, v, w);
         let exact = sum(&product(a, b), c, mode);
         check("fma", z, cx.clear_status(), exact, &one);
