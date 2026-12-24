@@ -165,3 +165,27 @@ prove("floor estimate needs at most one increment",
       z.And(0<=r,r<W,r<2*B,q+z.If(r>=B,1,0)==S/B))
 prove("wrapping subtraction recovers the full column residue",
       [0<=r,r<W,r==S-q*B],(y-(q%W)*B)%W==r)
+
+# Low zero words in the divisor need no arithmetic. The dividend low
+# part is arbitrary and is retained in the remainder.
+scale,d,q,r,a,l=z.Ints("scale divisor quotient rem high low_part")
+prove("restore unaligned low remainder",
+      [scale>=1,d>=1,q>=0,r>=0,r<d,0<=l,l<scale,a==q*d+r],
+      z.And(a*scale+l==q*(d*scale)+r*scale+l,0<=r*scale+l,r*scale+l<d*scale))
+width,terms,incoming,x,y,carry=z.Ints("width products debt dst digit carry_out")
+bounds=[1<=width,width<W//8,0<=x,x<B,0<=terms,terms<=width*(B-1)**2,
+        0<=incoming,incoming<width*B]
+value=terms+incoming+B-1-x
+prove("fused column fits the same accumulator",bounds,
+      z.And(value<width*B*B,incoming+B-1-x<W*W,value>=0))
+prove("complemented subtraction recurrence",bounds+[value==carry*B+y,0<=y,y<B],
+      z.And(x-terms-incoming==B-1-y-carry*B,carry>=0,carry<width*B))
+# At the last column the processed low positions have total weight T-1.
+# The raw product fits B*T and the complemented destination adds at most T-1.
+T,prod,comp,extra=z.Ints("final_weight raw_product complemented last_borrow")
+prove("final column permits a full radix borrow",
+      [T>0,0<=prod,prod<B*T,0<=comp,comp<T,carry*T<=prod+comp,
+       prod+comp<(carry+1)*T],
+      z.And(0<=carry,carry<=B))
+prove("full borrow skips one limb",[0<=x,x<B,carry==B],
+      x+B*extra-carry==x+B*(extra-1))

@@ -33,15 +33,15 @@ const B: u128 = BASE as u128;
 const KAR: usize = if cfg!(target_arch = "x86_64") { 40 } else { 48 };
 /// Recursive division entry in quotient words.
 const RECURSIVE: usize = if cfg!(target_arch = "aarch64") {
-    128
+    48
 } else {
-    96
+    32
 };
 /// Minimum quotient width for truncating the divisor.
 const TRUNCATED: usize = if cfg!(target_arch = "aarch64") {
-    64
+    32
 } else {
-    40
+    24
 };
 
 /// Add or subtract magnitudes, with a >= b for subtraction.
@@ -204,19 +204,31 @@ pub(super) fn multiply(a: &[u64], b: &[u64]) -> Coeff {
 
 /// Exact Euclidean division, with a nonzero canonical divisor.
 pub(super) fn quotient(a: &[u64], v: &[u64]) -> (Coeff, Coeff) {
-    let (n, m) = (a.len(), v.len());
-    if n < m {
+    if a.len() < v.len() {
         return (Coeff::Small(0), Coeff::pack(a.to_vec()));
     }
+    // For v = d B^skip, divide the high dividend by d. Its remainder
+    // occupies the high part of the result. The low words pass through
+    // even if they are nonzero. Keep both parts in one owned buffer.
+    let skip = v.iter().take_while(|&&word| word == 0).count();
+    let v = &v[skip..];
+    let (n, m) = (a.len() - skip, v.len());
     let k = n - m;
     let mut q = vec![0; k + 1];
     if m == 1 {
-        let r = short(a, v[0], &mut q);
+        let r = short(&a[skip..], v[0], &mut q);
+        if skip != 0 {
+            let mut result = Vec::with_capacity(skip + 1);
+            result.extend_from_slice(&a[..skip]);
+            result.push(r);
+            return (Coeff::pack(q), Coeff::pack(result));
+        }
         return (Coeff::pack(q), Coeff::Small(r as u128));
     }
-    let mut u = a.to_vec();
+    let mut result = a.to_vec();
+    let u = &mut result[skip..];
     if (k < TRUNCATED || m < TRUNCATED) && !skinny(k, m) {
-        long(&mut u, v, &mut q);
+        long(u, v, &mut q);
     } else {
         let w = k.min(m.div_ceil(2));
         let work = if use_inverse(n, m) {
@@ -225,10 +237,10 @@ pub(super) fn quotient(a: &[u64], v: &[u64]) -> (Coeff, Coeff) {
             3 * w + space(w)
         };
         let mut s = vec![0; work];
-        blocks(&mut u, v, &mut q, &mut s);
+        blocks(u, v, &mut q, &mut s);
     }
-    u.truncate(m);
-    (Coeff::pack(q), Coeff::pack(u))
+    result.truncate(skip + m);
+    (Coeff::pack(q), Coeff::pack(result))
 }
 /// Zero the entire slice.
 const fn clear(a: &mut [u64]) {
@@ -328,15 +340,22 @@ const fn column_split(wraps: u64, low: u128) -> (u128, u64) {
 /// Sum one diagonal before normalizing. Each partial sum is a pair
 /// (wraps, low) in radix 2^128. There are at most min(a.len(),b.len())
 /// products per column, so wraps is bounded by the shorter slice length.
-const fn diagonal(z: &mut [u64], a: &[u64], b: &[u64]) {
+/// In subtract mode adding B-1-z[k] folds the destination into the column.
+/// Complement the resulting digit to subtract the product and propagate
+/// its borrow via the same carry. The final carry can reach the guard.
+const fn diagonal<const SUB: bool>(z: &mut [u64], a: &[u64], b: &[u64]) {
     let mut carry = 0u128;
     let mut k = 0;
-    while k < z.len() - 1 {
+    while k < a.len() + b.len() - 1 {
         let start = (k + 1).saturating_sub(b.len());
         let end = if k < a.len() { k + 1 } else { a.len() };
         let mut wraps = 0u64;
         let mut i = start;
-        let mut low = carry;
+        let mut low = if SUB {
+            carry + (BASE - 1 - z[k]) as u128
+        } else {
+            carry
+        };
         while i < end {
             let (v, c) = low.overflowing_add(mul(a[i], b[k - i]));
             wraps += c as u64;
@@ -344,15 +363,28 @@ const fn diagonal(z: &mut [u64], a: &[u64], b: &[u64]) {
             i += 1;
         }
         (carry, z[k]) = column_split(wraps, low);
+        if SUB {
+            z[k] = BASE - 1 - z[k];
+        }
         k += 1;
     }
-    debug_assert!(carry < B);
-    z[k] = carry as u64;
+    if SUB {
+        // A maximal top digit plus the incoming borrow can be exactly B.
+        debug_assert!(carry <= B);
+        if carry == B {
+            update::<true>(z.split_at_mut(k + 1).1, &[1]);
+        } else {
+            update::<true>(z.split_at_mut(k).1, &[carry as u64]);
+        }
+    } else {
+        debug_assert!(carry < B);
+        z[k] = carry as u64;
+    }
 }
 /// Use a row product for narrow factors.
 const fn school(z: &mut [u64], a: &[u64], b: &[u64]) {
     if a.len() >= 14 && b.len() >= 14 {
-        return diagonal(z, a, b);
+        return diagonal::<false>(z, a, b);
     }
     let n = b.len();
     clear(z.split_at_mut(n).0);
@@ -654,6 +686,11 @@ const fn rectangular(out: &mut [u64], q: &[u64], tail: &[u64], pad: &mut [u64], 
 /// Subtract q times the omitted tail in chunks, retaining one signed guard digit.
 const fn subtract_tail(u: &mut [u64], tail: &[u64], q: &[u64], s: &mut [u64]) {
     let k = q.len();
+    // For a short quotient, stream the entire rectangular product into
+    // the signed window instead of normalizing overlapping chunks.
+    if k <= 32 && tail.len() >= 2 * k {
+        return diagonal::<true>(u, q, tail);
+    }
     let (prod, s) = s.split_at_mut(2 * k);
     let (pad, s) = s.split_at_mut(k);
     // Process disjoint product intervals in two passes. Even an all-zero
@@ -764,7 +801,11 @@ const fn use_inverse(n: usize, m: usize) -> bool {
     let windows = (n - m) / m;
     let base = 1usize << m.ilog2();
     let extra = m - base;
-    (windows >= 4 && (extra <= 4 || extra >= 3 * base / 4)) || (windows >= 12 && extra > 8)
+    // The cyclic repair keeps each repeated product short near the
+    // first quarter of a transform interval. Amortize setup there.
+    (windows >= 4 && (extra <= 4 || extra >= 3 * base / 4))
+        || (windows >= 8 && (extra <= base / 4 || m >= 4096))
+        || (windows >= 12 && extra > 8)
 }
 
 /// Produce the leading word and consume partial and full quotient windows.
@@ -878,6 +919,8 @@ mod tests {
         assert!(use_inverse(5 * 2048, 2048));
         assert!(!use_inverse(5 * 2053, 2053));
         assert!(use_inverse(13 * 2100, 2100));
+        assert!(!use_inverse(8 * 2077, 2077));
+        assert!(use_inverse(9 * 2077, 2077));
     }
 }
 
@@ -958,5 +1001,25 @@ mod column_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod subtract_tests {
+    use super::{BASE, diagonal};
+
+    // - (B²-1)(B⁴-1) mod B⁸. The final column owes B, including a borrow.
+    const NEGATIVE: [u64; 8] = {
+        let mut z = [0; 8];
+        diagonal::<true>(&mut z, &[BASE - 1; 2], &[BASE - 1; 4]);
+        z
+    };
+
+    #[test]
+    fn borrow_reaches_guard() {
+        assert_eq!(
+            NEGATIVE,
+            [BASE - 1, BASE - 1, 0, 0, 1, 0, BASE - 1, BASE - 1]
+        );
     }
 }
