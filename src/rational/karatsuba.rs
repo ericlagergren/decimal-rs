@@ -1,5 +1,5 @@
 //! Bounded Karatsuba products for promoted components of similar size.
-//! At most three splits, with eight-word product and 16-word square
+//! At most three splits, with eight-word product and square
 //! leaves. All intermediate blocks stay on the stack.
 use super::magnitude::Coeff;
 use crate::BigUint;
@@ -97,8 +97,7 @@ const fn leaf(x: &[u64; 8], y: &[u64; 8]) -> [u64; 16] {
     out
 }
 
-/// Save 64 word products at the 16-word level. Squares already
-/// omit the second triangle, so keep their existing cutoff.
+/// Save 64 word products at the 16-word level.
 #[inline(never)]
 fn base(x: &[u64; 16], y: &[u64; 16]) -> [u64; 32] {
     split::<false, 8, 16, 32>(x, y, leaf)
@@ -235,38 +234,41 @@ fn split<const SQUARE: bool, const N: usize, const L: usize, const M: usize>(
     out
 }
 
-/// Double one two-word block of the triangle and add its diagonal.
-/// The incoming carry is at most two. Even (2^64-1)^2 + 2 fits u128.
-#[inline(always)]
-#[expect(clippy::indexing_slicing, reason = "I < 16 and 2*I+1 < 32")]
-const fn diagonal<const I: usize>(x: &[u64; 16], t: &mut [u64; 32], carry: u64) -> u64 {
-    const {
-        assert!(I < 16);
-    }
-    let d = x[I] as u128 * x[I] as u128 + carry as u128;
-    let pair = (t[2 * I + 1] as u128) << 64 | t[2 * I] as u128;
-    let (sum, k) = (pair << 1).overflowing_add(d);
-    t[2 * I] = sum as u64;
-    t[2 * I + 1] = (sum >> 64) as u64;
-    (pair >> 127) as u64 + k as u64
-}
-
-/// Expose fixed row lengths to the optimizer without unrolling the
-/// outer levels. Only one copy of each off-diagonal product is needed.
+/// Accumulate one triangle in the same eight-word rows as multiplication.
+/// Doubling it cannot overflow because the diagonal is nonnegative and
+/// the whole square fits 16 words. Both passes use a single carry bit.
 #[inline(never)]
-const fn square16(x: &[u64; 16]) -> [u64; 32] {
-    let mut t = [0; 32];
-    let mut carry = 0;
+#[expect(clippy::indexing_slicing, reason = "i < 8 and 2*i+1 < 16")]
+const fn square8(x: &[u64; 8]) -> [u64; 16] {
+    let mut t = [0; 16];
     macro_rules! rows {
         ($($i:literal),+) => {
-            $(accumulate::<$i,{$i+1},16,32>(x,x[$i],&mut t);)+
-            $(carry=diagonal::<$i>(x,&mut t,carry);)+
+            $(accumulate::<$i,{$i+1},8,16>(x,x[$i],&mut t);)+
         };
     }
-    rows!(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14);
-    carry = diagonal::<15>(x, &mut t, carry);
-    debug_assert!(carry == 0);
+    rows!(0, 1, 2, 3, 4, 5, 6);
+    let mut carry = false;
+    let mut i = 0;
+    while i < 16 {
+        (t[i], carry) = adc(t[i], t[i], carry);
+        i += 1;
+    }
+    debug_assert!(!carry);
+    i = 0;
+    while i < 8 {
+        let d = x[i] as u128 * x[i] as u128;
+        (t[2 * i], carry) = adc(t[2 * i], d as u64, carry);
+        (t[2 * i + 1], carry) = adc(t[2 * i + 1], (d >> 64) as u64, carry);
+        i += 1;
+    }
+    debug_assert!(!carry);
     t
+}
+
+/// Three 36-product squares replace one 136-product triangle.
+#[inline(never)]
+fn square16(x: &[u64; 16]) -> [u64; 32] {
+    split::<true, 8, 16, 32>(x, x, |z, _| square8(z))
 }
 
 /// Split a square once, using just one half-width difference.
@@ -303,6 +305,19 @@ fn large(x: &[u64; 64], y: &[u64; 64]) -> [u64; 128] {
 #[cfg(test)]
 mod tests {
     use super::{BigUint, Coeff, multiply};
+
+    #[test]
+    fn square_leaf_carry_chains() {
+        use super::{pack, square8, square16};
+        for mask in 0u16..256 {
+            let a = core::array::from_fn(|i| if mask & (1 << i) == 0 { 0 } else { u64::MAX });
+            let b = a.map(|v| !v);
+            let mut x = [0; 16];
+            x.copy_from_slice([a, b].as_flattened());
+            assert_eq!(pack(&square8(&a)), pack(&a) * pack(&a));
+            assert_eq!(pack(&square16(&x)), pack(&x) * pack(&x));
+        }
+    }
 
     #[test]
     fn row_top_word_and_shifted_carries() {
