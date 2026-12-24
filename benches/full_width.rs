@@ -87,6 +87,26 @@ fn main() -> Result<(), ConversionError> {
     both!("scaled96", Scaled96::new(signed(&mut seed, 96), 9)?);
     both!("scaled128", Scaled128::new(signed(&mut seed, 128), 19));
     both!("scaled256", Scaled256::new(wide(&mut seed), 18));
+    // Controls for the two regressions from the shared kernel.
+    let small = pairs!(
+        Fixed64::<2>::from_raw(signed(&mut seed, 22) as i64),
+        Fixed64::<2>::from_raw(signed(&mut seed, 22) as i64)
+    );
+    measure("fixed64s2/price", &small, |a, b| a.checked_mul(b, MODE))?;
+    let mid = pairs!(
+        Fixed64::<8>::from_raw(signed(&mut seed, 43) as i64),
+        Fixed64::<8>::from_raw(signed(&mut seed, 43) as i64)
+    );
+    measure("fixed64s8/medium", &mid, |a, b| {
+        a.checked_mul(b, Rounding::HalfUp)
+    })?;
+    let mid = pairs!(
+        Fixed96::<9>::from_raw(signed(&mut seed, 66))?,
+        Fixed96::<9>::from_raw(signed(&mut seed, 56))?
+    );
+    measure("fixed96s9/medium", &mid, |a, b| {
+        a.checked_mul(b, Rounding::HalfUp)
+    })?;
     let net = pairs!(
         DotNetDecimal::new(false, signed(&mut seed, 97).unsigned_abs(), 16)?,
         DotNetDecimal::new(true, signed(&mut seed, 97).unsigned_abs(), 16)?

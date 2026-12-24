@@ -75,3 +75,46 @@ fn four_word_runtime() {
         assert_eq!(min.checked_div_exact(one).map(fields), Ok(fields(min)));
     }
 }
+
+#[test]
+fn compact_product_limits() -> Result<(), ConversionError> {
+    use decimal::{Fixed64, Fixed96};
+    const ONE: Fixed64<8> = Fixed64::from_raw(100_000_000);
+    const MIN: Result<Fixed64<8>, ConversionError> = Fixed64::MIN.checked_mul(ONE, EVEN);
+    assert_eq!(MIN?, Fixed64::MIN);
+    type F = Fixed96<9>;
+    let one = F::from_raw(1_000_000_000)?;
+    assert_eq!(F::MIN.checked_mul(one, EVEN)?, F::MIN);
+    assert_eq!(
+        F::MIN.checked_mul(F::from_raw(-one.raw())?, EVEN),
+        Err(ConversionError::Range)
+    );
+    assert_eq!(
+        F::MIN.checked_mul(F::MIN, Rounding::Down),
+        Err(ConversionError::Range)
+    );
+    // One more place *can* accommodate an exact product above u128::MAX.
+    type G = Fixed96<10>;
+    let one = G::from_raw(10_000_000_000)?;
+    assert_eq!(G::MIN.checked_mul(one, EVEN)?, G::MIN);
+    for mode in [
+        EVEN,
+        Rounding::HalfUp,
+        Rounding::HalfDown,
+        Rounding::Floor,
+        Rounding::Ceiling,
+        Rounding::Up,
+        Rounding::Down,
+        Rounding::ZeroFiveUp,
+    ] {
+        for a in [i64::MIN, i64::MAX, -15, -5, 0, 5, 15, 25, 35] {
+            for b in [49_999_999, 50_000_000, 50_000_001, -50_000_000] {
+                let small = Fixed64::<8>::from_raw(a).checked_mul(Fixed64::from_raw(b), mode)?;
+                let big = Fixed256::<8>::from_i128(a.into())
+                    .checked_mul(Fixed256::from_i128(b.into()), mode)?;
+                assert_eq!(big, Fixed256::from_i128(small.raw().into()));
+            }
+        }
+    }
+    Ok(())
+}
