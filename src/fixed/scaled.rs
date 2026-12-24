@@ -231,6 +231,9 @@ macro_rules! runtime {
                 v: Value,
                 r: Option<Rounding>,
             ) -> Result<Self, ConversionError> {
+                if let Some(z) = Self::fitted(v.neg, fit::unchanged::<Self, $n>(v)) {
+                    return Ok(z);
+                }
                 if v.exact_zero() {
                     return Self::zero_at($crate::fixed::scaled::clamp_scale(
                         -v.e,

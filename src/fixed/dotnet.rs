@@ -212,6 +212,9 @@ impl DotNetDecimal {
     /// Round directly from the exact intermediate. At most two candidate
     /// scales can fit a 29-digit coefficient near the 96-bit boundary.
     pub(crate) const fn fit(v: Value, r: Option<Rounding>) -> Result<Self, ConversionError> {
+        if let Some(z) = Self::fitted(v.neg, fit::unchanged::<Self, 2>(v)) {
+            return Ok(z);
+        }
         let mut s = if v.e >= 0 {
             0
         } else if v.e < -28 {

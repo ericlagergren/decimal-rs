@@ -18,6 +18,7 @@ use core::cmp::Ordering;
 use super::kernel::quotient_parts;
 use crate::{
     Rounding,
+    bounded::Value,
     limbs::{
         self, Limbs, Pair, Tables, accumulate, add, bits, digits, divide, divide_power, increments,
         is_word, is_zero, mul_low, mul_wide, scale, shift_left, shift_right, sub, word,
@@ -50,6 +51,31 @@ where
         return None;
     }
     Some(&Limbs::TEN[k as usize])
+}
+
+/// The input itself if the format holds it without a change of scale. That is
+/// also the finest scale that preserves the quantum.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn unchanged<F: Format<N>, const N: usize>(v: Value) -> Option<Fitted<N>> {
+    let (min, max) = F::SCALES;
+    if v.tail || v.e > -min || v.e < -max {
+        return None;
+    }
+    let a = v.m.into_limbs();
+    let (mut m, mut above, mut i) = ([0; N], 0, 0);
+    while i < a.len() {
+        if i < N {
+            m[i] = a[i];
+        } else {
+            above |= a[i];
+        }
+        i += 1;
+    }
+    above |= m[N - 1] >> (F::BITS - 64 * (N as u32 - 1));
+    if above != 0 {
+        return None;
+    }
+    Some((m, -v.e))
 }
 
 /// Drop as few digits as possible from an exact magnitude below
