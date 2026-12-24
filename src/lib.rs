@@ -121,6 +121,8 @@ pub use Bid96 as d96;
 pub use Bid128 as d128;
 /// Short name for [`Bid256`].
 pub use Bid256 as d256;
+#[cfg(feature = "alloc")]
+pub use arithmetic::destination::{DecimalBuffer, DecimalDestination};
 #[doc(inline)]
 pub use bid::{Bid32, Bid64, Bid96, Bid128, Bid256};
 pub use capabilities::{
