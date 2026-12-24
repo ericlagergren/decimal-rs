@@ -5,8 +5,9 @@ use core::{fmt, fmt::Write, num::IntErrorKind};
 use crate::{
     ConversionError, Kind, ParseError, Rounding,
     bounded::{Value, Wide},
+    fixed::rescaled,
     interchange::{Decoded, split_group},
-    limbs,
+    limbs::{self, Limbs, Tables},
 };
 
 /// Compare an ASCII keyword with a lowercase spelling on the minimum Rust version.
@@ -390,7 +391,7 @@ pub(crate) fn display(x: Decoded, f: &mut fmt::Formatter<'_>, fixed: bool) -> fm
     if x.kind != Kind::Finite {
         return special(x.kind, x.neg, x.coeff, x.coeff != 0, f);
     }
-    if let Some(done) = plain::<96, 0>(x.neg, (x.coeff, []), x.exp, f, fixed) {
+    if let Some(done) = plain_short(x.neg, x.coeff, x.exp, f, fixed) {
         return done;
     }
     finite(x.wide(), f, fixed)
@@ -447,7 +448,71 @@ fn put_groups<const K: usize>(out: &mut [u8], top: u128, lower: [u128; K]) -> Op
     Some(at)
 }
 
-/// Render a coefficient above 128 bits like [`plain`].
+/// Round to a multiple of 10^finest, with ties to even. Return the
+/// coefficient and its exponent.
+#[inline]
+fn rounded<const N: usize>(neg: bool, m: [u64; N], e: i64, finest: i64) -> Option<([u64; N], i64)>
+where
+    Limbs: Tables<N>,
+{
+    if e >= finest {
+        return Some((m, e));
+    }
+    let m = rescaled(neg, m, finest - e, Some(Rounding::HalfEven)).ok()?;
+    Some((m, finest))
+}
+
+/// Exponent of the last digit to print, if there is a precision.
+fn finest(f: &fmt::Formatter<'_>) -> Option<i64> {
+    f.precision()
+        .map_or(Some(i64::MIN), |p| Some(-i64::try_from(p).ok()?))
+}
+
+/// Render a coefficient of up to 128 bits. None if the text is too long for
+/// the buffer.
+fn plain_short(
+    neg: bool,
+    m: u128,
+    e: i64,
+    f: &mut fmt::Formatter<'_>,
+    fixed: bool,
+) -> Option<fmt::Result> {
+    let (m, e) = rounded(neg, limbs::unpair::<2>(m), e, finest(f)?)?;
+    plain::<96, 0>(neg, (limbs::pair(m), []), e, f, fixed)
+}
+
+/// Write a finished magnitude with its sign and padding.
+#[inline]
+fn emit(
+    f: &mut fmt::Formatter<'_>,
+    neg: bool,
+    out: &mut [u8],
+    begin: usize,
+    end: usize,
+) -> Option<fmt::Result> {
+    if f.width().is_some() || f.sign_plus() {
+        let text = core::str::from_utf8(out.get(begin..end)?).ok()?;
+        return Some(f.pad_integral(!neg, "", text));
+    }
+    let begin = begin.checked_sub(usize::from(neg))?;
+    if neg {
+        *out.get_mut(begin)? = b'-';
+    }
+    let text = core::str::from_utf8(out.get(begin..end)?).ok()?;
+    Some(f.write_str(text))
+}
+
+/// Write an exponent and return the end of the text.
+fn put_exponent(out: &mut [u8], mut end: usize, mark: &[u8], e: i64) -> Option<usize> {
+    out.get_mut(end..end + mark.len())?.copy_from_slice(mark);
+    end += mark.len();
+    let power = e.unsigned_abs();
+    let k = crate::bounded::compact::compact_digits(u128::from(power));
+    put(out.get_mut(end..end + k)?, power);
+    Some(end + k)
+}
+
+/// Render a coefficient above 128 bits like [`plain_short`].
 fn plain_wide(
     neg: bool,
     m: [u64; 4],
@@ -455,6 +520,10 @@ fn plain_wide(
     f: &mut fmt::Formatter<'_>,
     fixed: bool,
 ) -> Option<fmt::Result> {
+    let (m, e) = rounded(neg, m, e, finest(f)?)?;
+    if let [a, b, 0, 0] = m {
+        return plain::<96, 0>(neg, (limbs::pair([a, b]), []), e, f, fixed);
+    }
     let (q, low) = limbs::split_half(m);
     if let [a, b, 0, 0] = q {
         return plain::<152, 1>(neg, (limbs::pair([a, b]), [low]), e, f, fixed);
@@ -463,9 +532,9 @@ fn plain_wide(
     plain::<152, 2>(neg, (limbs::pair(q), [middle, low]), e, f, fixed)
 }
 
-/// Render without any formatting options in one write. Return None if
-/// there are options or the text does not fit in the buffer. The coefficient
-/// is split as in [`put_groups`].
+/// Render a number that has no digits beyond the precision in one write.
+/// Return None if the text does not fit in the buffer. The coefficient is
+/// split as in [`put_groups`].
 fn plain<const SIZE: usize, const K: usize>(
     neg: bool,
     (top, lower): (u128, [u128; K]),
@@ -473,9 +542,7 @@ fn plain<const SIZE: usize, const K: usize>(
     f: &mut fmt::Formatter<'_>,
     fixed: bool,
 ) -> Option<fmt::Result> {
-    if f.width().is_some() || f.precision().is_some() || f.sign_plus() {
-        return None;
-    }
+    let precision = f.precision();
     // The digits start here. Everything else is already a zero, so
     // leading and trailing zeros only move the ends.
     const START: usize = 48;
@@ -484,19 +551,14 @@ fn plain<const SIZE: usize, const K: usize>(
     let (mut begin, mut end) = (START, START + n);
 
     let adjusted = e.checked_add(n as i64 - 1)?;
-    if !fixed && (e > 0 || adjusted < -6) {
+    if !fixed && precision.is_none() && (e > 0 || adjusted < -6) {
         if n > 1 {
             begin -= 1;
             *out.get_mut(begin)? = *out.get(START)?;
             *out.get_mut(START)? = b'.';
         }
         let sign = if adjusted < 0 { b'-' } else { b'+' };
-        out.get_mut(end..end + 2)?.copy_from_slice(&[b'E', sign]);
-        end += 2;
-        let power = adjusted.unsigned_abs();
-        let k = crate::bounded::compact::compact_digits(u128::from(power));
-        put(out.get_mut(end..end + k)?, power);
-        end += k;
+        end = put_exponent(&mut out, end, &[b'E', sign], adjusted)?;
     } else if e < 0 {
         // Without leading zeros the integer digits move left by one.
         match usize::try_from(adjusted + 1) {
@@ -514,12 +576,42 @@ fn plain<const SIZE: usize, const K: usize>(
     } else if top != 0 {
         end = end.checked_add(usize::try_from(e).ok()?)?;
     }
-    if neg {
-        begin = begin.checked_sub(1)?;
-        *out.get_mut(begin)? = b'-';
+    if let Some(p) = precision {
+        let places = usize::try_from(-e).unwrap_or(0);
+        if places == 0 && p > 0 {
+            *out.get_mut(end)? = b'.';
+            end += 1;
+        }
+        end = end.checked_add(p.checked_sub(places)?)?;
     }
-    let text = core::str::from_utf8(out.get(begin..end)?).ok()?;
-    Some(f.write_str(text))
+    emit(f, neg, &mut out, begin, end)
+}
+
+/// Render one digit before the point and an exponent, in one write.
+fn exponential<const SIZE: usize, const K: usize>(
+    neg: bool,
+    (top, lower): (u128, [u128; K]),
+    e: i64,
+    f: &mut fmt::Formatter<'_>,
+    marker: u8,
+) -> Option<fmt::Result> {
+    const START: usize = 2;
+    let mut out = [b'0'; SIZE];
+    let n = put_groups(out.get_mut(START..)?, top, lower)?;
+    // A carry past the precision leaves one more digit, which is a zero.
+    let fraction = f.precision().unwrap_or(n - 1);
+    let mut end = START + 1;
+    if fraction > 0 {
+        *out.get_mut(START - 1)? = *out.get(START)?;
+        *out.get_mut(START)? = b'.';
+        end = end.checked_add(fraction)?;
+    }
+    let begin = START - usize::from(fraction > 0);
+    let e = if top == 0 { 0 } else { e + n as i64 - 1 };
+    let mark = if e < 0 { [marker, b'-'] } else { [marker, 0] };
+    let mark = mark.get(..1 + usize::from(e < 0))?;
+    end = put_exponent(&mut out, end, mark, e)?;
+    emit(f, neg, &mut out, begin, end)
 }
 
 /// Render a signed diagnostic of either interchange width.
@@ -545,13 +637,18 @@ pub(crate) fn special(
 /// Stream a finite value without narrowing a wide coefficient.
 pub(crate) fn finite(x: Value, f: &mut fmt::Formatter<'_>, fixed: bool) -> fmt::Result {
     let done = match x.m.into_limbs() {
-        [a, b, 0, 0, 0, 0, 0, 0] => plain::<96, 0>(x.neg, (limbs::pair([a, b]), []), x.e, f, fixed),
+        [a, b, 0, 0, 0, 0, 0, 0] => plain_short(x.neg, limbs::pair([a, b]), x.e, f, fixed),
         [a, b, c, d, 0, 0, 0, 0] => plain_wide(x.neg, [a, b, c, d], x.e, f, fixed),
         _ => None,
     };
     if let Some(done) = done {
         return done;
     }
+    streamed(x, f, fixed)
+}
+
+/// Write each part of the text separately, whatever its length.
+fn streamed(x: Value, f: &mut fmt::Formatter<'_>, fixed: bool) -> fmt::Result {
     let mut m = x.m;
     let mut e = x.e;
     let precision = f.precision();
@@ -596,9 +693,45 @@ pub(crate) fn scientific(x: Decoded, f: &mut fmt::Formatter<'_>, marker: char) -
     scientific_finite(x.wide(), f, marker)
 }
 
+/// Round to the precision and render with [`exponential`]. None if the text
+/// is too long for the buffer.
+fn exponential_text(x: Value, f: &mut fmt::Formatter<'_>, marker: char) -> Option<fmt::Result> {
+    let marker = u8::try_from(marker).ok()?;
+    let n = crate::bounded::digits(x.m);
+    let finest = match f.precision() {
+        Some(p) => (x.e + n - 1).checked_sub(i64::try_from(p).ok()?)?,
+        None => i64::MIN,
+    };
+    let [a, b, c, d, 0, 0, 0, 0] = x.m.into_limbs() else {
+        return None;
+    };
+    if c | d == 0 {
+        let (m, e) = rounded(x.neg, [a, b], x.e, finest)?;
+        return exponential::<96, 0>(x.neg, (limbs::pair(m), []), e, f, marker);
+    }
+    let (m, e) = rounded(x.neg, [a, b, c, d], x.e, finest)?;
+    if let [a, b, 0, 0] = m {
+        return exponential::<96, 0>(x.neg, (limbs::pair([a, b]), []), e, f, marker);
+    }
+    let (q, low) = limbs::split_half(m);
+    if let [a, b, 0, 0] = q {
+        return exponential::<152, 1>(x.neg, (limbs::pair([a, b]), [low]), e, f, marker);
+    }
+    let (q, middle) = limbs::split_half(q);
+    exponential::<152, 2>(x.neg, (limbs::pair(q), [middle, low]), e, f, marker)
+}
+
 /// Place the decimal point after the leading digit, even for full-width
 /// fixed coefficients. A rounding carry can advance the exponent.
 pub(crate) fn scientific_finite(x: Value, f: &mut fmt::Formatter<'_>, marker: char) -> fmt::Result {
+    if let Some(done) = exponential_text(x, f, marker) {
+        return done;
+    }
+    streamed_exponential(x, f, marker)
+}
+
+/// Write each part of the text separately, whatever its length.
+fn streamed_exponential(x: Value, f: &mut fmt::Formatter<'_>, marker: char) -> fmt::Result {
     let mut m = x.m;
     let n = crate::bounded::digits(m) as usize - 1;
     let mut e = if m.is_zero() { 0 } else { x.e + n as i64 };
@@ -737,7 +870,10 @@ impl Write for Buffer {
 mod tests {
     use std::format;
 
-    use super::{Decoded, Kind, Value, Wide, display, eight, finite, fmt, long, scan, short};
+    use super::{
+        Decoded, Kind, Value, Wide, display, eight, finite, fmt, long, scan, scientific_finite,
+        short, streamed, streamed_exponential,
+    };
 
     /// Every byte at every position, with digits everywhere else.
     #[test]
@@ -863,70 +999,110 @@ mod tests {
         }
     }
 
-    /// Choose the formatter for a wide coefficient.
-    struct Finite(Value, bool);
-    impl fmt::Display for Finite {
+    /// Which notation to use.
+    #[derive(Clone, Copy)]
+    enum Style {
+        Fixed,
+        General,
+        Exponential,
+    }
+
+    /// Render in one write, or in the general way for reference.
+    struct Text(Value, Style, bool);
+    impl fmt::Display for Text {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            finite(self.0, f, self.1)
+            let &Self(x, style, reference) = self;
+            match (style, reference) {
+                (Style::Fixed, false) => finite(x, f, true),
+                (Style::General, false) => finite(x, f, false),
+                (Style::Exponential, false) => scientific_finite(x, f, 'e'),
+                (Style::Fixed, true) => streamed(x, f, true),
+                (Style::General, true) => streamed(x, f, false),
+                (Style::Exponential, true) => streamed_exponential(x, f, 'e'),
+            }
         }
     }
 
-    /// Compare the digits with ruint, and both formatters with each other.
+    /// Compare every option that changes the text.
+    fn check(m: Wide, e: i64) {
+        let n = format!("{m}").len();
+        for neg in [false, true] {
+            let v = Value::new(neg, m, e);
+            for style in [Style::Fixed, Style::General, Style::Exponential] {
+                // These would stream every zero.
+                let long = e.abs() > 100;
+                if long && matches!(style, Style::Fixed) {
+                    continue;
+                }
+                let (x, y) = (Text(v, style, false), Text(v, style, true));
+                assert_eq!(format!("{x}"), format!("{y}"), "{m}e{e}");
+                assert_eq!(format!("{x:+}"), format!("{y:+}"), "{m}e{e}");
+                assert_eq!(format!("{x:*^90}"), format!("{y:*^90}"), "{m}e{e}");
+                if long && matches!(style, Style::General) {
+                    continue;
+                }
+                let places = usize::try_from(-e).unwrap_or(0).min(200);
+                let last = places.saturating_sub(1);
+                for p in [0, 1, 2, 7, last, places, places + 3, n - 1, n, 45, 140] {
+                    assert_eq!(format!("{x:.p$}"), format!("{y:.p$}"), "{m}e{e} {p}");
+                    assert_eq!(
+                        format!("{x:<+30.p$}"),
+                        format!("{y:<+30.p$}"),
+                        "{m}e{e} {p}"
+                    );
+                    assert_eq!(format!("{x:040.p$}"), format!("{y:040.p$}"), "{m}e{e} {p}");
+                }
+            }
+        }
+    }
+
+    /// Compare the digits with ruint, and the text with the general code.
     #[test]
-    fn wide_text_matches_ruint() {
-        let mut values = std::vec![Wide::MAX, (Wide::ONE << 256) - Wide::ONE, Wide::ONE << 256];
-        for k in 0..78 {
+    fn text_matches_streamed_text() {
+        let mut values = std::vec![(Wide::ONE << 128) - Wide::ONE, Wide::ONE << 128];
+        values.extend([(Wide::ONE << 256) - Wide::ONE, Wide::ONE << 256]);
+        let step = if cfg!(debug_assertions) { 7 } else { 1 };
+        for k in (0..78).step_by(step) {
             let ten = Wide::from(10).pow(Wide::from(k));
             let sevens = ten / Wide::from(3) * Wide::from(7);
+            // Half of a unit, with an even and an odd digit before it.
+            let ties = [ten * Wide::from(25) / Wide::from(10), ten + (ten >> 1)];
             values.extend([ten - Wide::ONE, ten, ten + Wide::ONE, sevens]);
+            values.extend(ties);
         }
         for m in values {
             let digits = format!("{m}");
             if digits.len() > 78 {
                 continue;
             }
-            assert_eq!(format!("{}", Finite(Value::new(false, m, 0), true)), digits);
-            for e in (-90i64..=60).chain([-1_572_932, 1_572_795]) {
-                for neg in [false, true] {
-                    for fixed in [false, true] {
-                        if fixed && e.abs() > 100 {
-                            continue;
-                        }
-                        let x = Finite(Value::new(neg, m, e), fixed);
-                        assert_eq!(format!("{x}"), format!("{x:0$}", 0), "{m}e{e}");
-                    }
-                }
+            let x = Text(Value::new(false, m, 0), Style::Fixed, false);
+            assert_eq!(format!("{x}"), digits);
+            for e in (-90..=30).step_by(step) {
+                check(m, e);
+            }
+            for e in [-1_572_932, -6176, 6111, 1_572_795] {
+                check(m, e);
             }
         }
     }
 
-    /// An explicit zero width selects the streaming formatter.
+    /// Native coefficients enter the same code by another way.
     #[test]
-    fn plain_text_matches_streamed_text() {
-        /// Choose the expansion that each family of types displays.
+    fn native_text_matches_streamed_text() {
         struct Shown(Decoded, bool);
         impl fmt::Display for Shown {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 display(self.0, f, self.1)
             }
         }
-        let mut values = std::vec![0, u128::from(u64::MAX), u128::from(u64::MAX) + 1, u128::MAX];
         for k in 0..39 {
-            let ten = 10u128.pow(k);
-            values.extend([ten - 1, ten, ten + 1, 7 * (ten / 3)]);
-        }
-        for m in values {
-            for e in (-60..=60).chain([-6176, 6111, i64::from(i32::MIN), i64::from(i32::MAX)]) {
-                for neg in [false, true] {
-                    let x = Decoded::finite(neg, m, e);
-                    for fixed in [false, true] {
-                        // Fixed expansion streams every zero.
-                        if fixed && e.abs() > 100 {
-                            continue;
-                        }
-                        let x = Shown(x, fixed);
-                        assert_eq!(format!("{x}"), format!("{x:0$}", 0));
-                    }
+            for m in [10u128.pow(k), 10u128.pow(k) - 1, u128::MAX - u128::from(k)] {
+                for e in -60..=60 {
+                    let x = Decoded::finite(k % 2 == 0, m, e);
+                    let (a, b) = (Shown(x, false), Text(x.wide(), Style::General, true));
+                    assert_eq!(format!("{a}|{a:.2}"), format!("{b}|{b:.2}"));
+                    let (a, b) = (Shown(x, true), Text(x.wide(), Style::Fixed, true));
+                    assert_eq!(format!("{a}|{a:.2}"), format!("{b}|{b:.2}"));
                 }
             }
         }
