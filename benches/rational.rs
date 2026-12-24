@@ -2,6 +2,10 @@
 use core::hint::black_box;
 use std::time::Instant;
 
+#[allow(
+    dead_code,
+    reason = "only the public benchmark inputs need the word kernel"
+)]
 #[path = "../src/cancel.rs"]
 mod kernel;
 
@@ -59,6 +63,16 @@ fn main() -> Result<(), decimal::ConversionError> {
     #[cfg(feature = "alloc")]
     {
         use decimal::{BigInt, BigUint, Rational};
+        let x = Rational::from_ratio(
+            ((BigUint::from(1u8) << 256usize) - 189u8).into(),
+            (BigUint::from(1u8) << 256usize) - 357u16,
+        )?;
+        let y = Rational::from_ratio(
+            ((BigUint::from(1u8) << 254usize) + 83u8).into(),
+            (BigUint::from(1u8) << 255usize) + 97u8,
+        )?;
+        measure("arbitrary/four-word-add", || black_box(&x) + black_box(&y));
+        measure("arbitrary/four-word-sub", || black_box(&x) - black_box(&y));
         let wide = Rational::from_ratio(BigInt::from(1u8) << 200usize, 3u8.into())?;
         let narrow = Rational::new(-7, 13)?;
         measure("arbitrary/mixed-inline-add", || {
