@@ -6,7 +6,8 @@ policy for calculations. The [API guide](SUPPORT.md) compares the formats.
 Rust 2024, minimum Rust 1.94. CI tests Rust 1.94.0 and the latest stable
 release. Pull requests run a subset, and `main` runs every feature
 combination. The default build uses only `core`.
-The crate forbids unsafe code.
+Unsafe code is denied except in one module of optional
+x86-64 [vector instructions](SUPPORT.md#vector-instructions).
 
 ## Which type should I use?
 

@@ -109,9 +109,27 @@ fn scalar(s: &mut u128) {
                     16,
                     |(a, b)| a.const_rem(b).to_bits(),
                 );
+                measure(
+                    &format!("{}-{name}-rem-round", $kind),
+                    $data,
+                    16,
+                    |(a, b)| a.rem_round(b, HalfEven),
+                );
+                measure(
+                    &format!("{}-{name}-const-rem-round", $kind),
+                    $data,
+                    16,
+                    |(a, b)| a.const_rem_round(b, HalfEven),
+                );
                 measure(&format!("{}-{name}-div", $kind), $data, 16, |(a, b)| {
                     (a / b).to_bits()
                 });
+                measure(
+                    &format!("{}-{name}-const-div-round", $kind),
+                    $data,
+                    16,
+                    |(a, b)| a.const_div_round(b, HalfEven),
+                );
                 measure(
                     &format!("{}-{name}-const-div", $kind),
                     $data,
@@ -135,7 +153,9 @@ fn scalar(s: &mut u128) {
             (a * b).to_bits()
         });
     }
-    for arg in ["1.25", "8.25", "16.25", "65.25"] {
+    for arg in [
+        "1.25", "8.25", "10.25", "12.25", "16.25", "24.25", "32.25", "65.25",
+    ] {
         let xs = [arg.parse::<D>().unwrap()];
         measure(&format!("erfc-{arg}"), &xs, 10, |a| {
             a.try_erfc().unwrap().to_bits()

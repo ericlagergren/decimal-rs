@@ -67,7 +67,7 @@ prove("extended row carry fits a limb",[digit(a,B),digit(b,B),digit(c,B),digit(d
       a*b+c+d<B*B)
 # Lucas certificates for the actual moduli. Complete factorization of p-1,
 # trial primality for every small factor, exact modular powers and GCDs.
-source=Path("src/coeff/wide/ntt.rs").read_text()
+source=Path("src/coeff/ntt.rs").read_text()
 P,Q,R=[int(x.replace('_','')) for x in re.findall(r'const [PQR]: u64 = ([0-9_]+);',source)]
 check(0<P<Q<R<2**62 and 5*P>B)
 check("LIMIT: usize = 1 << 26" in source)
@@ -85,6 +85,16 @@ for m,g,factors in certificates:
         check(pow(w,length//2,m)==m-1 and pow(w,length,m)==1)
         check((2**(128-j)*length-W**2)%m==0)
     check((m*(m-2)+1)%W==0)
+    # h=1 uses Montgomery one. After cancellation W * (out - x)
+    # is a multiple of m. W has a checked inverse modulo every prime.
+    inv=pow(W,-1,m)
+    check(W*inv % m == 1)
+    diff,k=z.Reals("diff k")
+    prove(f"unit twiddle lift {m}", [W*diff==k*m],
+          diff==m*(inv*k-((W*inv-1)//m)*diff), "QF_LRA")
+    x,out,k=z.Ints("x out k")
+    prove(f"canonical unit twiddle {m}",
+          [digit(x,m),digit(out,m),out-x==k*m],out==x,"QF_LIA")
     print("PASS Lucas certificate and 27 transform orders",m)
     # Explicit carry witness for exact cancellation of the Montgomery low word.
     x,k=z.Reals("x k")

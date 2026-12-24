@@ -112,7 +112,7 @@ const fn lanes(b: u8) -> u128 {
 /// each ASCII digit to its value and fill the unused low lanes with zeros.
 /// Longer input would lose bytes.
 #[inline]
-const fn load(s: &[u8]) -> u128 {
+pub(crate) const fn load(s: &[u8]) -> u128 {
     let up = 8 * (16 - s.len() as u32);
     // The two reads overlap on equal bytes, so OR joins them.
     let v = if let (Some(a), Some(b)) = (s.first_chunk::<8>(), s.last_chunk::<8>()) {
@@ -151,7 +151,7 @@ const fn delete(v: u128, at: u32) -> u128 {
 
 /// Value of 16 lanes, or None if one of them is above nine.
 #[inline]
-const fn sixteen(v: u128) -> Option<u64> {
+pub(crate) const fn sixteen(v: u128) -> Option<u64> {
     let high = lanes(0x80);
     if (((v & !high) + lanes(0x80 - 10)) | v) & high != 0 {
         return None;
@@ -162,7 +162,7 @@ const fn sixteen(v: u128) -> Option<u64> {
 /// Split off a leading sign without branching on it. Return whether it is
 /// negative and the remaining bytes.
 #[inline]
-const fn sign(bytes: &[u8]) -> (bool, &[u8]) {
+pub(crate) const fn sign(bytes: &[u8]) -> (bool, &[u8]) {
     let first = match bytes {
         [b, ..] => *b,
         [] => 0,
@@ -366,6 +366,23 @@ pub(crate) const fn short(s: &str) -> Option<(bool, u128, i64)> {
     grouped(s)
 }
 
+/// [`short`] outside constant expressions, using vectors if the CPU has them.
+#[cfg_attr(
+    not(target_arch = "x86_64"),
+    expect(
+        clippy::missing_const_for_fn,
+        reason = "other targets do not have vectors yet"
+    )
+)]
+#[inline]
+pub(crate) fn short_runtime(s: &str) -> Option<(bool, u128, i64)> {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(z) = crate::simd::short(s) {
+        return Some(z);
+    }
+    short(s)
+}
+
 /// [`short`] one group of digits at a time, for the longest input and for
 /// 32-bit targets.
 const fn grouped(s: &str) -> Option<(bool, u128, i64)> {
@@ -402,12 +419,19 @@ pub(crate) const fn general(s: &str, strict: bool) -> Result<(Kind, Value), Pars
     }
 }
 
-/// Parse for a destination with an error channel.
+/// Parse an untyped literal.
+#[cfg(feature = "alloc")]
 pub(crate) const fn parse(s: &str) -> Result<(Kind, Value), ParseError> {
     match short(s) {
-        Some((neg, m, e)) => Ok((Kind::Finite, Value::new(neg, crate::integer::extend(m), e))),
+        Some(z) => Ok((Kind::Finite, number(z))),
         None => general(s, true),
     }
+}
+
+/// Extend the result of [`short`].
+#[inline]
+const fn number((neg, m, e): (bool, u128, i64)) -> Value {
+    Value::new(neg, crate::integer::extend(m), e)
 }
 
 /// Scan every byte, keeping only enough leading digits for any destination.
@@ -503,7 +527,24 @@ pub(crate) const fn scan(s: &str, strict: bool) -> Result<(Kind, Value), ParseEr
 
 /// Parse a finite operand before the fixed-point destination chooses its scale.
 const fn finite_input(s: &str) -> Result<Value, ConversionError> {
-    match parse(s) {
+    match short(s) {
+        Some(z) => Ok(number(z)),
+        None => long_input(s),
+    }
+}
+
+/// [`finite_input`] outside constant expressions.
+#[inline]
+fn runtime_input(s: &str) -> Result<Value, ConversionError> {
+    match short_runtime(s) {
+        Some(z) => Ok(number(z)),
+        None => long_input(s),
+    }
+}
+
+/// Finite operand that the short scanners decline.
+const fn long_input(s: &str) -> Result<Value, ConversionError> {
+    match general(s, true) {
         Ok((Kind::Finite, v)) => Ok(v),
         Ok(_) => Err(ConversionError::NonFinite),
         Err(_) => Err(ConversionError::Invalid),
@@ -520,7 +561,15 @@ macro_rules! fixed_parser {
             /// # Errors
             ///
             /// Rejects malformed, nonfinite, inexact or overflowing input.
-            pub const fn parse_exact(s:&str)->Result<Self,ConversionError> {
+            pub fn parse_exact(s:&str)->Result<Self,ConversionError> {
+                Self::fit(runtime_input(s)?,None)
+            }
+            /// [`Self::parse_exact`] in a constant expression.
+            ///
+            /// # Errors
+            ///
+            /// Rejects malformed, nonfinite, inexact or overflowing input.
+            pub const fn const_parse_exact(s:&str)->Result<Self,ConversionError> {
                 match finite_input(s){Ok(v)=>Self::fit(v,None),Err(e)=>Err(e)}
             }
             /// Parse and round once to the destination scale and precision.
@@ -528,7 +577,15 @@ macro_rules! fixed_parser {
             /// # Errors
             ///
             /// Rejects malformed or nonfinite input and overflow.
-            pub const fn parse_round(s:&str,mode:Rounding)->Result<Self,ConversionError> {
+            pub fn parse_round(s:&str,mode:Rounding)->Result<Self,ConversionError> {
+                Self::fit(runtime_input(s)?,Some(mode))
+            }
+            /// [`Self::parse_round`] in a constant expression.
+            ///
+            /// # Errors
+            ///
+            /// Rejects malformed or nonfinite input and overflow.
+            pub const fn const_parse_round(s:&str,mode:Rounding)->Result<Self,ConversionError> {
                 match finite_input(s){Ok(v)=>Self::fit(v,Some(mode)),Err(e)=>Err(e)}
             }
             /// Parse exactly, preserving both the stored exponent and zero sign.
@@ -536,8 +593,19 @@ macro_rules! fixed_parser {
             /// # Errors
             ///
             /// Also rejects a changed exponent or loss of a negative zero.
-            pub const fn parse_quantum(s:&str)->Result<Self,ConversionError> {
-                let v=match finite_input(s){Ok(v)=>v,Err(e)=>return Err(e)};
+            pub fn parse_quantum(s:&str)->Result<Self,ConversionError> {
+                Self::fit_quantum(runtime_input(s)?)
+            }
+            /// [`Self::parse_quantum`] in a constant expression.
+            ///
+            /// # Errors
+            ///
+            /// Also rejects a changed exponent or loss of a negative zero.
+            pub const fn const_parse_quantum(s:&str)->Result<Self,ConversionError> {
+                match finite_input(s){Ok(v)=>Self::fit_quantum(v),Err(e)=>Err(e)}
+            }
+            /// Require the stored exponent and the sign of zero to survive.
+            const fn fit_quantum(v:Value)->Result<Self,ConversionError> {
                 let x=match Self::fit(v,None){Ok(x)=>x,Err(e)=>return Err(e)};
                 match x.finite_value(){
                     Some(y) if y.e==v.e && y.neg==v.neg=>Ok(x),

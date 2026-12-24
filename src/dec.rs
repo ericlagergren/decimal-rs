@@ -112,7 +112,7 @@ macro_rules! checked {
         impl$(<$(const $s:i16),+>)? crate::$t$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             #[doc(hidden)]
             pub const fn __dec(digits: &[u8]) -> Self {
-                match Self::parse_exact(text(digits)) {
+                match Self::const_parse_exact(text(digits)) {
                     Ok(x) => x,
                     Err(e) => reject(e),
                 }

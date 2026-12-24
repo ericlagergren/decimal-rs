@@ -103,17 +103,13 @@ where
     if k == 0 {
         return Some((m.0, scale));
     }
-    if F::SIGNED && neg && least > 0 {
-        // One digit less can leave 2^BITS, the most negative integer. The
-        // high part is then at most 10^(k - 1) (1 + 2^-BITS).
-        let power = Limbs::TEN[least as usize - 1].0;
-        let slack = shift_right(power, [0; N], F::BITS);
-        if !sub(slack, sub(high, power, false).0, false).1 {
-            return None;
-        }
-    }
     let d = &Limbs::DIVISORS[k as usize];
     let (q, rem) = divide_power(m, d);
+    // One digit less can leave 2^BITS, the most negative integer. Signs are
+    // unpredictable, so give up at either one.
+    if F::SIGNED && is_zero(&sub(q, const { tenth::<N>(F::BITS) }, false).0) && least > 0 {
+        return None;
+    }
     let q = match round::<F, N>(neg, q, rem, &d.scaled, mode) {
         Some(q) => q,
         None => return None,
@@ -152,6 +148,18 @@ const fn round<F: Format<N>, const N: usize>(
     divisor: &[u64; N],
     mode: Option<Rounding>,
 ) -> Option<[u64; N]> {
+    // Rounding to nearest compares the distance to the next integer with the
+    // remainder. A borrow also rounds up the tie. No exact quotient rounds up.
+    let tie = match mode {
+        Some(Rounding::HalfEven) => Some(q[0] & 1 == 1),
+        Some(Rounding::HalfUp) => Some(true),
+        Some(Rounding::HalfDown) => Some(false),
+        _ => None,
+    };
+    if let Some(tie) = tie {
+        let rest = sub(*divisor, rem, false).0;
+        return raised::<F, N>(q, sub(rest, rem, tie).1);
+    }
     if is_zero(&rem) {
         return Some(q);
     }
@@ -172,9 +180,15 @@ const fn increment<F: Format<N>, const N: usize>(
     tie: bool,
     mode: Rounding,
 ) -> Option<[u64; N]> {
-    let (q, carry) = add(q, [0; N], increments(neg, &q, below, tie, mode));
-    // Only a carry past the largest coefficient sets a higher bit.
-    if carry || !is_zero(&shift_right(q, [0; N], F::BITS)) {
+    raised::<F, N>(q, increments(neg, &q, below, tie, mode))
+}
+
+/// Add one unless the result needs more bits.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn raised<F: Format<N>, const N: usize>(q: [u64; N], up: bool) -> Option<[u64; N]> {
+    // The bit above the coefficient keeps the carry.
+    let q = add(q, [0; N], up).0;
+    if !is_zero(&shift_right(q, [0; N], F::BITS)) {
         return None;
     }
     Some(q)
@@ -339,7 +353,7 @@ const fn raise<const N: usize>(m: Pair<N>, places: i64, most: u32) -> Option<Pai
 where
     Limbs: Tables<N>,
 {
-    if places == 0 {
+    if N == 1 && places == 0 {
         return Some(m);
     }
     let Some(power) = ten(places) else {
@@ -377,14 +391,17 @@ pub(super) const fn fused<F: Format<N>, const N: usize>(
 where
     Limbs: Tables<N>,
 {
-    let (up, down) = if scale < s {
-        (s - scale, 0)
-    } else {
-        (0, scale - s)
-    };
+    // Scale the coarser operand. Either one can be, unpredictably, so swap
+    // them without a branch.
+    let swap = s < scale;
+    let gap = if swap { scale - s } else { s - scale };
+    let finer = if swap { scale } else { s };
+    let x = (limbs::select(swap, c.0, m.0), limbs::select(swap, c.1, m.1));
+    let y = (limbs::select(swap, m.0, c.0), limbs::select(swap, m.1, c.1));
+    let first = (neg & !swap) | (minus & swap);
     // The sum has one more bit. Its part above 2^BITS must fit N limbs.
     let most = 64 * N as u32 + F::BITS - 1;
-    let (Some(x), Some(y)) = (raise(m, up, most), raise(c, down, most)) else {
+    let Some(x) = raise(x, gap, most) else {
         return None;
     };
     let (lo, hi, negative) = accumulate(x, y, neg != minus);
@@ -392,8 +409,7 @@ where
     if is_zero(&lo) && is_zero(&hi) || bits(&hi) > F::BITS {
         return None;
     }
-    let neg = neg != negative;
-    let finer = if scale < s { s } else { scale };
+    let neg = first != negative;
     match fit::<F, N>(neg, (lo, hi), finer, mode) {
         Some((m, scale)) => Some((neg, m, scale)),
         None => None,

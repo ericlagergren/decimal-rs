@@ -251,6 +251,38 @@ fn division_dispatch_specials() {
     }
 }
 
+/// Exercise the scaled, full-width and exceptional branches during CTFE.
+#[test]
+fn const_division128() {
+    use super::{Bid128, Dpd128};
+
+    macro_rules! check {
+        ($t:ident) => {{
+            const THREE: $t = $t::ONE.const_add($t::ONE).const_add($t::ONE);
+            const SHORT: ($t, Status) = $t::ONE.const_div_round(THREE, Rounding::Up);
+            const FULL: ($t, Status) = $t::MAX.const_div_round(
+                $t::MAX.const_sub($t::MAX.const_div(THREE)),
+                Rounding::HalfEven,
+            );
+            const INVALID: ($t, Status) = $t::ZERO.const_div_round($t::ZERO, Rounding::Floor);
+            let expected = "0.3333333333333333333333333333333334"
+                .parse::<$t>()
+                .unwrap();
+            assert_eq!(SHORT.0.to_bits(), expected.to_bits());
+            assert_eq!(SHORT.1, Status::INEXACT | Status::ROUNDED);
+            assert_eq!(FULL.0.to_bits(), "1.5".parse::<$t>().unwrap().to_bits());
+            assert_eq!(FULL.1, Status::EMPTY);
+            assert!(INVALID.0.is_nan());
+            assert_eq!(
+                INVALID.1,
+                Status::INVALID_OPERATION | Status::DIVISION_UNDEFINED
+            );
+        }};
+    }
+    check!(Bid128);
+    check!(Dpd128);
+}
+
 /// Compare signs, preferred exponents and all status bits at both
 /// decimal shifts, at exact quotients and near the exponent limits.
 #[test]
@@ -314,6 +346,10 @@ fn divide128_rounding() {
                             "{a:?}/{b:?} {r:?} {narrow}"
                         );
                     }
+                    let (v, s) = Bid128::encode(a).const_div_round(Bid128::encode(b), r);
+                    assert_eq!((v.to_bits(), s), want, "{a:?} / {b:?} {r:?}");
+                    let (v, s) = Dpd128::encode(a).const_div_round(Dpd128::encode(b), r);
+                    assert_eq!((v.to_bid_bits(), s), want);
                     let (v, s) = Bid128::encode(a).div_round(Bid128::encode(b), r);
                     assert_eq!((v.to_bits(), s), want, "{a:?} / {b:?} {r:?}");
                     let (v, s) = Dpd128::encode(a).div_round(Dpd128::encode(b), r);

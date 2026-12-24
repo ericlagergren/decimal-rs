@@ -43,7 +43,7 @@ pub(crate) fn quotient(a: &BigUint, b: &BigUint) -> (BigUint, BigUint) {
     let (n, m) = (n as usize, m as usize);
     let w = (n - m).min(m.div_ceil(2));
     let work = if use_inverse(n, m) {
-        21 * m + 6
+        inverse::space(m)
     } else {
         3 * w + space(w)
     };
@@ -59,7 +59,7 @@ pub(crate) fn quotient(a: &BigUint, b: &BigUint) -> (BigUint, BigUint) {
     for (slot, word) in v.iter_mut().zip(b.iter_u64_digits()) {
         *slot = word;
     }
-    divide(u, v, q, s);
+    inverse::blocks(u, v, q, s);
     (integer(q), integer(&u[..m]))
 }
 
@@ -216,7 +216,7 @@ const fn block(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64]) {
 
 /// Divide a window of m+k limbs by m, k <= m. Split the quotient, including
 /// odd widths, with no rounding up to a multiple of the recursion depth.
-const fn fit(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64]) {
+pub(super) const fn fit(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64]) {
     let k = q.len();
     let m = v.len();
     if k < 8 {
@@ -236,40 +236,5 @@ const fn fit(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64]) {
         block(u.split_at_mut(m + h).0, v, q0, s);
     } else {
         long(u, v, q);
-    }
-}
-
-/// Produce the leading word and consume partial and full quotient windows.
-const fn divide(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64]) {
-    let m = v.len();
-    let mut k = q.len() - 1;
-    let (mu, s) = if use_inverse(u.len(), m) {
-        let (mu, t) = s.split_at_mut(m + 2);
-        inverse::invert(v, mu, t);
-        (Some(&*mu), t)
-    } else {
-        (None, s)
-    };
-    let top = u.split_at_mut(k).1;
-    if less(top, v) {
-        q[k] = 0;
-    } else {
-        long(top, v, q.split_at_mut(k).1);
-    }
-    // Strip a partial leading block first. A full leading zero block would
-    // otherwise force a second recursive division for a 2m-by-m input.
-    while k != 0 {
-        let width = if k.is_multiple_of(m) { m } else { k % m };
-        let i = k - width;
-        let window = u.split_at_mut(i).1.split_at_mut(m + width).0;
-        let out = q.split_at_mut(i).1.split_at_mut(width).0;
-        if let Some(mu) = mu
-            && width == m
-        {
-            inverse::barrett(window, v, out, mu, s);
-        } else {
-            fit(window, v, out, s);
-        }
-        k = i;
     }
 }

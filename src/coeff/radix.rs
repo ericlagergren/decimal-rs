@@ -8,9 +8,18 @@ use alloc::{vec, vec::Vec};
 
 use super::Coeff;
 
-mod inverse;
+/// Bind the shared reciprocal algorithm to this radix at compile time.
+mod inverse {
+    include!("inverse.rs");
+}
 mod ntt;
-mod toom;
+/// Bind Karatsuba and Toom to the local schoolbook kernel and digit operations.
+mod recursive {
+    include!("recursive.rs");
+}
+use recursive::{extended, kar};
+
+use super::words::{clear, len, less};
 
 /// First width where five evaluations beat Karatsuba.
 const TOOM: usize = if cfg!(target_arch = "aarch64") {
@@ -163,7 +172,7 @@ const fn product(out: &mut [u64], a: &[u64], b: &[u64], s: &mut [u64]) {
         }
     }
     if n >= TOOM {
-        toom::multiply(out, a, b, s);
+        recursive::toom(out, a, b, s);
     } else {
         kar(out, a, b, s);
     }
@@ -232,35 +241,30 @@ pub(super) fn quotient(a: &[u64], v: &[u64]) -> (Coeff, Coeff) {
     } else {
         let w = k.min(m.div_ceil(2));
         let work = if use_inverse(n, m) {
-            21 * m + 6
+            inverse::space(m)
         } else {
             3 * w + space(w)
         };
         let mut s = vec![0; work];
-        blocks(u, v, &mut q, &mut s);
+        inverse::blocks(u, v, &mut q, &mut s);
     }
     result.truncate(skip + m);
     (Coeff::pack(q), Coeff::pack(result))
 }
-/// Zero the entire slice.
-const fn clear(a: &mut [u64]) {
-    let mut i = 0;
-    while i < a.len() {
-        a[i] = 0;
-        i += 1;
-    }
+/// Decimal digits are below 10^19, so y plus the incoming borrow fits.
+#[inline]
+const fn sub(x: u64, y: u64, borrow: bool) -> (u64, bool) {
+    let (z, c) = x.overflowing_sub(y + borrow as u64);
+    (if c { z.wrapping_add(BASE) } else { z }, c)
 }
-/// Compare words of equal length.
-const fn less(a: &[u64], b: &[u64]) -> bool {
-    let mut i = a.len();
-    while i > 0 {
-        i -= 1;
-        if a[i] != b[i] {
-            return a[i] < b[i];
-        }
-    }
-    false
+
+/// Exact Toom interpolation only divides by two and three.
+#[inline]
+const fn divide_digit<const D: u64>(r: u64, digit: u64) -> (u64, u64) {
+    let t = digit % D + r * (BASE % D);
+    (digit / D + r * (BASE / D) + t / D, t % D)
 }
+
 /// Add or subtract with propagation beyond the shorter argument.
 #[inline]
 const fn update<const SUB: bool>(a: &mut [u64], b: &[u64]) -> bool {
@@ -273,9 +277,7 @@ const fn update_in<const SUB: bool>(a: &mut [u64], b: &[u64], mut c: bool) -> bo
     let mut i = 0;
     while i < b.len() {
         if SUB {
-            let (z, borrow) = head[i].overflowing_sub(b[i] + c as u64);
-            head[i] = if borrow { z.wrapping_add(BASE) } else { z };
-            c = borrow;
+            (head[i], c) = sub(head[i], b[i], c);
         } else {
             // Bias by 2^64−B so machine overflow is exactly decimal carry.
             // b[i]+c fits even for the largest input digit.
@@ -299,25 +301,6 @@ const fn update_in<const SUB: bool>(a: &mut [u64], b: &[u64], mut c: bool) -> bo
     c
 }
 
-/// |lo-hi| in a single pass after comparison. The high half may be one shorter.
-const fn difference(dst: &mut [u64], lo: &[u64], hi: &[u64]) -> bool {
-    let n = lo.len();
-    let m = hi.len();
-    let neg = (n == m || lo[n - 1] == 0) && less(lo.split_at(m).0, hi);
-    let mut borrow = false;
-    let mut i = 0;
-    while i < m {
-        let (x, y) = if neg { (hi[i], lo[i]) } else { (lo[i], hi[i]) };
-        let (z, c) = x.overflowing_sub(y + borrow as u64);
-        dst[i] = if c { z.wrapping_add(BASE) } else { z };
-        borrow = c;
-        i += 1;
-    }
-    if n > m {
-        dst[m] = lo[m] - borrow as u64;
-    }
-    neg
-}
 /// Divide a wide sum S = wraps*W² + hi*W + lo by B, W = 2^64.
 /// INV and NEXT are the fractional words of W/B. Keeping two for
 /// wraps and one for hi and lo gives an underestimate. Even after
@@ -405,36 +388,6 @@ const fn school(z: &mut [u64], a: &[u64], b: &[u64]) {
         row[n] = c;
         i += 1;
     }
-}
-
-/// Difference-form Karatsuba. Low and high products go straight into output.
-const fn kar(z: &mut [u64], a: &[u64], b: &[u64], s: &mut [u64]) {
-    let n = a.len();
-    if n < KAR {
-        school(z, a, b);
-        return;
-    }
-    let h = n.div_ceil(2);
-    let (a0, a1) = a.split_at(h);
-    let (b0, b1) = b.split_at(h);
-    let (z0, z1) = z.split_at_mut(2 * h);
-    kar(z0, a0, b0, s);
-    kar(z1, a1, b1, s);
-    let (mid, s) = s.split_at_mut(2 * h + 1);
-    let (d, s) = s.split_at_mut(2 * h + 1);
-    let (da, db) = mid.split_at_mut(2 * h).0.split_at_mut(h);
-    let neg = difference(da, a0, a1) ^ difference(db, b0, b1);
-    kar(d.split_at_mut(2 * h).0, da, db, s);
-    d[2 * h] = 0;
-    mid.split_at_mut(2 * h).0.copy_from_slice(z0);
-    mid[2 * h] = 0;
-    update::<false>(mid, z1);
-    if neg {
-        update::<false>(mid, d);
-    } else {
-        update::<true>(mid, d);
-    }
-    update::<false>(z.split_at_mut(h).1, mid);
 }
 
 /// Widen both operands before multiplying.
@@ -808,88 +761,9 @@ const fn use_inverse(n: usize, m: usize) -> bool {
         || (windows >= 12 && extra > 8)
 }
 
-/// Produce the leading word and consume partial and full quotient windows.
-const fn blocks(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64]) {
-    let m = v.len();
-    let mut k = q.len() - 1;
-    let (mu, s) = if use_inverse(u.len(), m) {
-        let (mu, t) = s.split_at_mut(m + 2);
-        inverse::invert(v, mu, t);
-        (Some(&*mu), t)
-    } else {
-        (None, s)
-    };
-    let top = u.split_at_mut(k).1;
-    if less(top, v) {
-        q[k] = 0;
-    } else {
-        long(top, v, q.split_at_mut(k).1);
-    }
-    // Strip a partial leading block first. A full leading zero block would
-    // otherwise force a second recursive division for a 2m-by-m input.
-    while k != 0 {
-        let width = if k.is_multiple_of(m) { m } else { k % m };
-        let i = k - width;
-        let window = u.split_at_mut(i).1.split_at_mut(m + width).0;
-        let out = q.split_at_mut(i).1.split_at_mut(width).0;
-        if let Some(mu) = mu
-            && width == m
-        {
-            inverse::barrett(window, v, out, mu, s);
-        } else {
-            fit(window, v, out, s);
-        }
-        k = i;
-    }
-}
-
-/// Number of significant limbs.
-const fn len(x: &[u64]) -> usize {
-    let mut n = x.len();
-    while n > 0 && x[n - 1] == 0 {
-        n -= 1;
-    }
-    n
-}
-/// Add digit * x to the running product. The spill beyond x fits one limb.
-const fn row(out: &mut [u64], x: &[u64], digit: u64) {
-    if digit == 0 {
-        return;
-    }
-    let mut carry = 0;
-    let mut i = 0;
-    while i < x.len() {
-        (carry, out[i]) = split(x[i] as u128 * digit as u128 + out[i] as u128 + carry as u128);
-        i += 1;
-    }
-    if carry != 0 {
-        let overflow = update::<false>(out.split_at_mut(i).1, &[carry]);
-        debug_assert!(!overflow);
-    }
-}
-
-/// Product of two numbers with small overhangs. Keeping the main product at
-/// width n avoids doubling the NTT length at a power-of-two boundary.
-const fn extended(out: &mut [u64], x: &[u64], y: &[u64], n: usize, s: &mut [u64]) {
-    let (lo, hi) = out.split_at_mut(2 * n);
-    let a = x.split_at(n).0;
-    product(lo, a, y.split_at(n).0, s);
-    clear(hi);
-    let mut i = n;
-    while i < y.len() {
-        row(out.split_at_mut(i).1, a, y[i]);
-        i += 1;
-    }
-    i = n;
-    while i < x.len() {
-        row(out.split_at_mut(i).1, y, x[i]);
-        i += 1;
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{BASE, inverse, ntt, toom, use_inverse};
+    use super::{BASE, inverse, ntt, recursive, use_inverse};
 
     /// Force each kernel at compile time independently of runtime thresholds.
     const ANSWERS: ([u64; 52], [u64; 52], [u64; 28]) = {
@@ -898,7 +772,7 @@ mod tests {
         let mut u = [0; 52];
         let mut v = [0; 28];
         let mut s = [0; 524];
-        toom::multiply(&mut t, &d, &d, &mut s);
+        recursive::toom(&mut t, &d, &d, &mut s);
         ntt::multiply(&mut u, &d, &d, &mut s, 64);
         inverse::invert(&d, &mut v, &mut s);
         (t, u, v)

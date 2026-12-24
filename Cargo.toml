@@ -18,7 +18,7 @@ missing_debug_implementations = "deny"
 missing_docs = "deny"
 rust_2018_idioms = { level = "deny", priority = -1 }
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(verus_keep_ghost)'] }
-unsafe_code = "forbid"
+unsafe_code = "deny"
 unused_lifetimes = "warn"
 unused_qualifications = "warn"
 

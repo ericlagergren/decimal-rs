@@ -70,7 +70,7 @@ prove("transform and Newton workspace",[n>=2,h>=2*n,h<4*n],
 
 # Lucas certificates for the actual moduli. Complete factorization of p-1,
 # trial primality for every small factor, exact modular powers and GCDs.
-source=Path("src/coeff/radix/ntt.rs").read_text()
+source=Path("src/coeff/ntt.rs").read_text()
 P,Q,R=[int(x.replace('_','')) for x in re.findall(r'const [PQR]: u64 = ([0-9_]+);',source)]
 check(0<P<Q<R<2**62 and 3*P>B)
 check("LIMIT: usize = 1 << 26" in source)
