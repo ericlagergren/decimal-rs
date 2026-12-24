@@ -67,7 +67,7 @@ prove("extended row carry fits a limb",[digit(a,B),digit(b,B),digit(c,B),digit(d
       a*b+c+d<B*B)
 # Lucas certificates for the actual moduli. Complete factorization of p-1,
 # trial primality for every small factor, exact modular powers and GCDs.
-source=Path("src/coeff/wide/ntt.rs").read_text()
+source=Path("src/coeff/ntt.rs").read_text()
 P,Q,R=[int(x.replace('_','')) for x in re.findall(r'const [PQR]: u64 = ([0-9_]+);',source)]
 check(0<P<Q<R<2**62 and 5*P>B)
 check("LIMIT: usize = 1 << 26" in source)

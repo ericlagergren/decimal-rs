@@ -7,6 +7,7 @@ on:
       - src/coeff/recursive.rs
       - src/coeff/words.rs
       - src/coeff/ntt.rs
+      - src/coeff/convolution.rs
       - src/coeff/bridge.rs
       - src/coeff/radix.rs
       - src/coeff/radix/**
