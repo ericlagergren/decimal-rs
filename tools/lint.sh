@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Run from the workspace root with the wasm32-unknown-unknown target installed.
+# Run from the workspace root. rust-lint.txt pins the toolchain, since each
+# release changes the lints. It needs clippy and the wasm32-unknown-unknown target.
 set -euo pipefail
 
 export CARGO_BUILD_WARNINGS=deny
 export CARGO_TERM_COLOR=never
+toolchain=$(cat rust-lint.txt)
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 
 # Some Cargo diagnostics, including unused manifest keys, still exit
 # successfully even with build.warnings=deny. Check their headers too.
 lint() {
-  cargo clippy --locked "$@" -- -D warnings 2>&1 | tee "$log"
+  cargo "+$toolchain" clippy --locked "$@" -- -D warnings 2>&1 | tee "$log"
   if grep -Eq '^warning(:|\[)' "$log"; then
     echo "Unexpected warning from cargo clippy $*" >&2
     exit 1
