@@ -159,13 +159,18 @@ const fn space(n: usize) -> usize {
     }
 }
 
-/// Fill a double-width product from equal-width factors.
-const fn product(out: &mut [u64], a: &[u64], b: &[u64], s: &mut [u64]) {
-    let n = a.len();
+/// Transform eligibility before checking the caller's workspace.
+const fn use_transform(n: usize) -> bool {
     // On x86 the first transform and the first full transform after the
     // cyclic range are more expensive than Toom for these widths.
     let prefer_toom = cfg!(target_arch = "x86_64") && (n < 512 || (n > 576 && n <= 832));
-    if n >= NTT && n <= ntt::LIMIT && !prefer_toom {
+    n >= NTT && n <= ntt::LIMIT && !prefer_toom
+}
+
+/// Fill a double-width product from equal-width factors.
+const fn product(out: &mut [u64], a: &[u64], b: &[u64], s: &mut [u64]) {
+    let n = a.len();
+    if use_transform(n) {
         let length = transform_len(n);
         if s.len() >= 4 * n + 3 * length {
             ntt::multiply(out, a, b, s, length);
