@@ -252,6 +252,29 @@ impl Scaled256 {
         b: Self,
         mode: Option<Rounding>,
     ) -> Result<Self, ConversionError> {
+        let ((x, high), (y, top)) = (self.short(), b.short());
+        let (u, v) = (x as i64, y as i64);
+        if high | top == 0
+            && u as i128 == x
+            && v as i128 == y
+            && let Some(scale) = self.scale.checked_add(b.scale)
+        {
+            let m = u as i128 * v as i128;
+            let (low, sign) = (m as u128, (m >> 127) as u64);
+            let raw = [low as u64, (low >> 64) as u64, sign, sign];
+            return Ok(Self::new(raw, scale));
+        }
+        self.rounded_product(b, mode)
+    }
+
+    /// Fit a product of any size. A separate function keeps its registers
+    /// out of the short path.
+    #[inline(never)]
+    const fn rounded_product(
+        self,
+        b: Self,
+        mode: Option<Rounding>,
+    ) -> Result<Self, ConversionError> {
         let (x, y) = (self.fixed(), b.fixed());
         let neg = x.is_sign_negative() != y.is_sign_negative();
         let m = x.magnitude().widening_mul(y.magnitude());
@@ -275,6 +298,7 @@ impl Scaled256 {
     /// # Errors
     ///
     /// Rejects overflow.
+    #[inline]
     pub const fn checked_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
         self.runtime_product(b, Some(mode))
     }
@@ -283,6 +307,7 @@ impl Scaled256 {
     /// # Errors
     ///
     /// Rejects inexactness and overflow.
+    #[inline]
     pub const fn checked_mul_exact(self, b: Self) -> Result<Self, ConversionError> {
         self.runtime_product(b, None)
     }
