@@ -5,16 +5,28 @@ use crate::coeff::Workspace;
 
 /// Keep coefficient capacity even when an intermediate result fits inline.
 /// Multiplication and division can also reuse their working storage.
+/// Repeated large, equal-width products in [`Context::mul_into`] and
+/// [`Context::fma_into`] may retain up to 768 KiB of transform tables
+/// in addition to the result and mutable scratch.
 /// Dropping the buffer or calling [`Self::into_inner`] frees spare storage.
 ///
 /// A plain [`Decimal`] also works as a destination when only the current
 /// coefficient needs to be retained.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct DecimalBuffer {
     /// Last result, initially positive zero.
     value: Decimal,
     /// Retained between operations, including inline results.
     work: Workspace,
+}
+
+impl Default for DecimalBuffer {
+    fn default() -> Self {
+        Self {
+            value: Decimal::ZERO,
+            work: Workspace::buffered(),
+        }
+    }
 }
 
 impl DecimalBuffer {

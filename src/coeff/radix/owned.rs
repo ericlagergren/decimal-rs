@@ -261,9 +261,19 @@ pub struct Workspace {
     temp: Vec<u64>,
     /// Recursive multiplication and division scratch.
     scratch: Scratch,
+    /// Only persistent destinations can amortize a transform plan.
+    plan: Option<super::ntt::Plan>,
 }
 
 impl Workspace {
+    /// Enable root retention for a caller-owned buffer.
+    pub(crate) fn buffered() -> Self {
+        Self {
+            plan: Some(super::ntt::Plan::default()),
+            ..Self::default()
+        }
+    }
+
     /// Copy the coefficient into the destination without cloning its Vec.
     pub(crate) fn copy(&mut self, a: &Coeff) -> Coeff {
         match a {
@@ -308,6 +318,11 @@ impl Workspace {
         let (a, b) = (a.words(&mut left), b.words(&mut right));
         self.words.clear();
         self.words.resize(a.len() + b.len(), 0);
+        if let Some(plan) = &mut self.plan
+            && plan.product(&mut self.words, a, b, &mut self.scratch)
+        {
+            return;
+        }
         write_product(&mut self.words, a, b, &mut self.scratch);
     }
 

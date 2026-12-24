@@ -4,6 +4,8 @@ use std::{env, fmt::Debug, hint::black_box as bb, mem::size_of, time::Instant};
 #[cfg(count)]
 #[path = "../noalloc/src/counter.rs"]
 mod counter;
+#[cfg(plan_probe)]
+mod plans;
 use decimal::{
     Bid128 as D, Bid256 as W, Dpd128 as Packed, ExactDot, ExactSum, ExactVariance, Fixed256,
     Numeric, Population, Rational256, Rounding::HalfEven,
@@ -12,7 +14,17 @@ use decimal::{
 const ONE: D = D::ONE.const_div(D::ONE);
 const ZERO: D = D::ONE.const_rem(D::ONE);
 
-fn measure<X: Copy, Y: Debug>(name: &str, xs: &[X], cycles: usize, mut f: impl FnMut(X) -> Y) {
+fn measure<X: Copy, Y: Debug>(name: &str, xs: &[X], cycles: usize, f: impl FnMut(X) -> Y) {
+    measure_after(name, xs, cycles, || {}, f);
+}
+
+fn measure_after<X: Copy, Y: Debug>(
+    name: &str,
+    xs: &[X],
+    cycles: usize,
+    prepare: impl FnOnce(),
+    mut f: impl FnMut(X) -> Y,
+) {
     // Validate every output outside the timed loop, including flags and errors.
     let mut fingerprint = 0xcbf29ce484222325u64;
     for &x in xs {
@@ -20,6 +32,7 @@ fn measure<X: Copy, Y: Debug>(name: &str, xs: &[X], cycles: usize, mut f: impl F
             fingerprint = (fingerprint ^ b as u64).wrapping_mul(0x100000001b3);
         }
     }
+    prepare();
     #[cfg(count)]
     let start = {
         use std::sync::atomic::Ordering::Relaxed;
@@ -393,6 +406,8 @@ fn main() {
         "ntt" => transforms(&mut s),
         #[cfg(feature = "alloc")]
         "scratch" => scratch(&mut s),
+        #[cfg(plan_probe)]
+        "plans" => plans::run(&mut s),
         _ => panic!("unknown suite"),
     }
 }
