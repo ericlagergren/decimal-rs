@@ -40,35 +40,46 @@ fn words<const N: usize>(a: &BigUint) -> [u64; N] {
     out
 }
 
-/// On ARM, form each partial product independently of the carry.
-/// Only the final low-word addition waits on the preceding limb.
+/// Add a complete product row or the part above a square's diagonal.
+/// First add all the low halves, then the high halves one word to the
+/// left. Each pass has one carry chain. The new top word starts empty
+/// and the previous row and the multiplicand each fit in N-START
+/// words. Adding their scaled values fits in N-START+1 words.
 #[inline(always)]
-const fn mac(x: u64, y: u64, z: u64, c: u64) -> (u64, u64) {
-    let p = x as u128 * y as u128 + z as u128;
-    if cfg!(target_arch = "aarch64") {
-        let (v, k) = (p as u64).overflowing_add(c);
-        (v, ((p >> 64) as u64).wrapping_add(k as u64))
-    } else {
-        let t = p + c as u128;
-        (t as u64, (t >> 64) as u64)
-    }
-}
-
-/// One row of the eight-word product. All row lengths and offsets
-/// are constants, so the accumulator stays in registers where possible.
-#[inline(always)]
-#[expect(clippy::indexing_slicing, reason = "I,j < 8 and I+8 < 16")]
-const fn add_row<const I: usize>(x: &[u64; 8], y: u64, out: &mut [u64; 16]) {
+#[expect(clippy::indexing_slicing, reason = "I,j < N and M = 2*N")]
+const fn accumulate<const I: usize, const START: usize, const N: usize, const M: usize>(
+    x: &[u64; N],
+    y: u64,
+    out: &mut [u64; M],
+) {
     const {
-        assert!(I < 8);
+        assert!(I < N && START < N && M == 2 * N);
     }
-    let mut c = 0u64;
-    let mut j = 0;
-    while j < 8 {
-        (out[I + j], c) = mac(x[j], y, out[I + j], c);
+    let mut high = [0u64; N];
+    let mut carry = false;
+    let mut j = START;
+    while j < N {
+        let p = x[j] as u128 * y as u128;
+        high[j] = (p >> 64) as u64;
+        (out[I + j], carry) = adc(out[I + j], p as u64, carry);
         j += 1;
     }
-    out[I + 8] = c;
+    out[I + N] = carry as u64;
+    carry = false;
+    j = START;
+    while j < N {
+        (out[I + j + 1], carry) = adc(out[I + j + 1], high[j], carry);
+        j += 1;
+    }
+    debug_assert!(!carry);
+}
+
+/// A pair of word additions can overflow at most once.
+#[inline(always)]
+const fn adc(a: u64, b: u64, carry: bool) -> (u64, bool) {
+    let (u, c0) = a.overflowing_add(b);
+    let (v, c1) = u.overflowing_add(carry as u64);
+    (v, c0 | c1)
 }
 
 /// Rotate eight rows through one accumulator, writing the new top word
@@ -78,7 +89,7 @@ const fn leaf(x: &[u64; 8], y: &[u64; 8]) -> [u64; 16] {
     let mut out = [0; 16];
     macro_rules! rows {
         ($($i:literal),+) => {
-            $(add_row::<$i>(x, y[$i], &mut out);)+
+            $(accumulate::<$i,0,8,16>(x, y[$i], &mut out);)+
         };
     }
     rows!(0, 1, 2, 3, 4, 5, 6, 7);
@@ -120,21 +131,16 @@ use portable as combine;
 #[expect(clippy::indexing_slicing, reason = "all three arrays have N words")]
 const fn portable<const N: usize>(a: &[u64; N], b: &[u64; N], sub: bool) -> ([u64; N], bool) {
     let mut out = [0u64; N];
-    let mut c = false;
+    // Subtraction adds the complement and a carry-in of one.
+    // In that case the outgoing carry means there was no borrow.
+    let mut c = sub;
+    let mask = 0u64.wrapping_sub(sub as u64);
     let mut i = 0;
     while i < N {
-        (out[i], c) = if sub {
-            let (t, c0) = a[i].overflowing_sub(b[i]);
-            let (v, c1) = t.overflowing_sub(c as u64);
-            (v, c0 | c1)
-        } else {
-            let (t, c0) = a[i].overflowing_add(b[i]);
-            let (v, c1) = t.overflowing_add(c as u64);
-            (v, c0 | c1)
-        };
+        (out[i], c) = adc(a[i], b[i] ^ mask, c);
         i += 1;
     }
-    (out, c)
+    (out, c != sub)
 }
 
 /// With B = 2^(64*N), the middle coefficient is
@@ -228,23 +234,6 @@ fn split<const SQUARE: bool, const N: usize, const L: usize, const M: usize>(
     out
 }
 
-/// One off-diagonal row of a triangular 16-word square. The row
-/// stops one word beyond its predecessor, so the carry is a store.
-#[inline(always)]
-#[expect(clippy::indexing_slicing, reason = "I < j < 16 and I+16 < 32")]
-const fn row<const I: usize>(x: &[u64; 16], t: &mut [u64; 32]) {
-    const {
-        assert!(I < 15);
-    }
-    let mut c = 0u64;
-    let mut j = I + 1;
-    while j < 16 {
-        (t[I + j], c) = mac(x[j], x[I], t[I + j], c);
-        j += 1;
-    }
-    t[I + 16] = c;
-}
-
 /// Double one two-word block of the triangle and add its diagonal.
 /// The incoming carry is at most two. Even (2^64-1)^2 + 2 fits u128.
 #[inline(always)]
@@ -269,7 +258,7 @@ const fn square16(x: &[u64; 16]) -> [u64; 32] {
     let mut carry = 0;
     macro_rules! rows {
         ($($i:literal),+) => {
-            $(row::<$i>(x,&mut t);)+
+            $(accumulate::<$i,{$i+1},16,32>(x,x[$i],&mut t);)+
             $(carry=diagonal::<$i>(x,&mut t,carry);)+
         };
     }
@@ -313,6 +302,25 @@ fn large(x: &[u64; 64], y: &[u64; 64]) -> [u64; 128] {
 #[cfg(test)]
 mod tests {
     use super::{BigUint, Coeff, multiply};
+
+    #[test]
+    fn row_top_word_and_shifted_carries() {
+        use super::{accumulate, pack};
+        for y in [0, 1, 1 << 63, u64::MAX - 1, u64::MAX] {
+            for x in [[u64::MAX; 8], [1; 8], [y; 8], [0; 8]] {
+                let mut t = core::array::from_fn(|i| if i < 11 { u64::MAX } else { 0 });
+                let expected = pack(&t) + ((pack(&x) * y) << 192usize);
+                accumulate::<3, 0, 8, 16>(&x, y, &mut t);
+                assert_eq!(pack(&t), expected);
+
+                let mut t = core::array::from_fn(|i| if i < 11 { u64::MAX } else { 0 });
+                let tail = (pack(&x) >> 256usize) << 256usize;
+                let expected = pack(&t) + ((tail * y) << 192usize);
+                accumulate::<3, 4, 8, 16>(&x, y, &mut t);
+                assert_eq!(pack(&t), expected);
+            }
+        }
+    }
 
     #[test]
     fn equal_prefixes_and_leaf_carries() {
