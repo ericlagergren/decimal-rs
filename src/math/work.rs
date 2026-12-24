@@ -125,17 +125,18 @@ impl Work {
 
     /// Convert to the working scale, truncating excess fractional digits.
     pub(super) fn fixed(&self, x: &Decimal) -> BigInt {
-        let m = x.coefficient();
         let z = if x.exp >= 0 {
-            (m * ten(x.exp as usize)) << self.bits
+            (x.coefficient() * ten(x.exp as usize)) << self.bits
         } else {
-            let n = x.exp.unsigned_abs() as usize;
-            let m = match self.bits.checked_sub(n) {
-                Some(shift) => m << shift,
-                None => m >> (n - self.bits),
-            };
+            // Digits after this many places are worth less than one unit,
+            // because 309/1024 exceeds log10(2). Drop them first, so that the
+            // power of five follows the workspace instead of the exponent.
+            let places = (self.bits * 309 / 1024 + 1) as i64;
+            let n = (-x.exp).min(places);
+            let m = x.coeff.discard(-x.exp - n, false).0.big();
             // Cancel the factor of two in the power of ten.
-            m / num_traits::Pow::pow(BigUint::from(5u8), n)
+            let n = n as usize;
+            (m << (self.bits - n)) / num_traits::Pow::pow(BigUint::from(5u8), n)
         };
         let z = BigInt::from(z);
         if x.neg { -z } else { z }
@@ -169,7 +170,12 @@ impl Work {
 
     /// Multiply two scaled integers and restore the original scale.
     pub(super) fn mul(&self, a: &BigInt, b: &BigInt) -> BigInt {
-        (a * b) >> self.bits
+        self.rescale(a * b)
+    }
+
+    /// Restore the scale of a product or of a sum of products.
+    pub(super) fn rescale(&self, v: BigInt) -> BigInt {
+        v >> self.bits
     }
 
     /// Divide by a nonzero scaled integer, truncating toward zero.

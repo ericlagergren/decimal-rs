@@ -16,8 +16,8 @@ use core::cmp::Ordering;
 
 mod steps;
 
-pub(crate) use steps::{add, digit, inverse_pair, scale, sub, three_by_two, word};
-use steps::{inverse, two_by_one};
+use steps::two_by_one;
+pub(crate) use steps::{add, digit, inverse, inverse_pair, scale, sub, three_by_two, word};
 
 use crate::Rounding;
 

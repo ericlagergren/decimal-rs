@@ -177,7 +177,7 @@ const fn seeds() -> [u16; 256] {
     requires d >= 9223372036854775808,
     ensures inverts(d as int,z as int,base()*base()),
 ))]
-pub(super) const fn inverse(d: u64) -> u64 {
+pub(crate) const fn inverse(d: u64) -> u64 {
     #[cfg(verus_keep_ghost)]
     proof! {
         math::fields(d);

@@ -1,5 +1,8 @@
-//! Clearing a fixed-width value overwrites it with zero. A `BigUint` gives
-//! no access to its buffer, so `Decimal` has no implementation.
+//! Clearing a fixed-width value overwrites it with the zero of its type. For
+//! the IEEE types this is 0E+0, whose biased exponent is not zero, so some
+//! bytes are not zero either. They are the same whatever the value was.
+//! A `BigUint` gives no access to its buffer, so `Decimal` has no
+//! implementation.
 
 use ::zeroize::{DefaultIsZeroes, Zeroize};
 

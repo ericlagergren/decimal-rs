@@ -1,12 +1,12 @@
 //! Decimal literals, formatting and JSON input.
 
-use alloc::{string::String, vec::Vec};
+use alloc::string::String;
 use core::{
     fmt::{self, Write},
     str::FromStr,
 };
 
-use crate::{Context, Decimal, Kind, MAX_EXPONENT, MAX_PRECISION, ParseError, Small};
+use crate::{Context, Decimal, Kind, MAX_EXPONENT, MAX_PRECISION, ParseError, Small, coeff::Coeff};
 
 impl FromStr for Decimal {
     type Err = ParseError;
@@ -25,27 +25,25 @@ impl Decimal {
     /// saturates outside every context, so the caller must round the result
     /// or reject it.
     pub(crate) fn scan(s: &str) -> Result<Self, ParseError> {
+        // Up to 38 digits share the scanner of the bounded types.
+        if let Some((neg, n, exp)) = crate::literal::short_runtime(s) {
+            return Ok(Self::raw(neg, Small(n), exp));
+        }
         let (neg, kind, s) = crate::literal::prefix(s);
         if kind == Kind::Infinite {
             return Ok(Self::INFINITY.with_sign(neg));
         }
         let mut point = None;
         let mut count = 0usize;
-        // Accumulate in a word while scanning. On overflow
-        // continue validating the syntax, then make a single
-        // pass over the significand to pack decimal limbs.
-        let mut value = Some(0u128);
+        let mut end = s.len();
         let mut exponent = 0i64;
         for (i, b) in s.bytes().enumerate() {
             match b {
-                b'0'..=b'9' => {
-                    count += 1;
-                    value =
-                        value.and_then(|v| v.checked_mul(10)?.checked_add(u128::from(b - b'0')));
-                }
+                b'0'..=b'9' => count += 1,
                 b'.' if kind == Kind::Finite && point.is_none() => point = Some(count),
                 b'e' | b'E' if kind == Kind::Finite => {
                     exponent = crate::literal::exponent(s.get(i + 1..).ok_or(ParseError)?)?;
+                    end = i;
                     break;
                 }
                 _ => return Err(ParseError),
@@ -57,21 +55,9 @@ impl Decimal {
         let exp = exponent
             .checked_sub((count - point.unwrap_or(count)) as i64)
             .ok_or(ParseError)?;
-        let coeff = if let Some(n) = value {
-            Small(n)
-        } else {
-            // The scan validated every byte. Feed numeric digits directly
-            // to the limb builder, stopping before the exponent.
-            let mut digits = Vec::with_capacity(count);
-            for b in s.bytes() {
-                match b {
-                    b'e' | b'E' => break,
-                    b'.' => continue,
-                    _ => digits.push(b - b'0'),
-                }
-            }
-            crate::coeff::from_digits(&digits).ok_or(ParseError)?
-        };
+        // The scan validated every byte before the exponent.
+        let digits = s.as_bytes().get(..end).ok_or(ParseError)?;
+        let coeff = Coeff::from_text(digits, count).ok_or(ParseError)?;
         Ok(Self {
             neg,
             coeff,
@@ -230,6 +216,15 @@ impl Decimal {
 
 impl fmt::Display for Decimal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Write an inline coefficient from a stack buffer. An explicit
+        // precision has other limits here than for the bounded types.
+        if let Small(n) = self.coeff
+            && self.is_finite()
+            && f.precision().is_none()
+            && let Some(done) = crate::literal::plain_short(self.neg, n, self.exp, f, false)
+        {
+            return done;
+        }
         self.format(f, None)
     }
 }

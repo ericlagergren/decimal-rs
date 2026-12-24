@@ -1,5 +1,6 @@
 //! Precision, exponent bounds, exceptional values and final rounding.
 
+use alloc::vec::Vec;
 use core::{cmp::Ordering, fmt};
 
 use crate::{Decimal, Kind, MAX_EXPONENT, MAX_PRECISION, Small, Status, midpoint::Rounding};
@@ -18,8 +19,8 @@ impl core::error::Error for InvalidContext {}
 
 /// Precision, exponent limits, rounding mode and sticky conditions.
 ///
-/// Use [`Self::eval`] for operator expressions or [`Self::checked`]
-/// for a block with an automatic trap check.
+/// Use [`Self::eval`] or [`Self::eval_with`] for scoped expressions,
+/// or [`Self::checked`] for a block with an automatic trap check.
 ///
 /// Arithmetic accumulates conditions in [`Self::status`]. A trap
 /// selects which of these conditions [`Self::check`] reports. It
@@ -129,6 +130,10 @@ impl Context {
     pub const DECIMAL256: Self = Self::ieee(70, 1_572_864);
 
     /// Exact basic arithmetic up to the precision ceiling. Nonterminating quotients are invalid.
+    ///
+    /// The length of a result follows the distance between the exponents of
+    /// the operands, up to [`MAX_PRECISION`] digits. Use a finite precision
+    /// for operands with untrusted exponents.
     pub const UNLIMITED: Self = Self {
         p: MAX_PRECISION,
         exact: true,
@@ -355,7 +360,18 @@ impl Context {
 
     /// Propagate the first signaling NaN, falling back to the first quiet
     /// NaN.
+    #[inline]
     pub(crate) fn nan(&mut self, args: &[&Decimal]) -> Option<Decimal> {
+        if args.iter().all(|x| x.is_finite()) {
+            return None;
+        }
+        self.diagnostic(args)
+    }
+
+    /// Operands that are not all finite, which can still be infinities.
+    #[cold]
+    #[inline(never)]
+    fn diagnostic(&mut self, args: &[&Decimal]) -> Option<Decimal> {
         // Signaling NaNs take priority over quiet NaNs. Within
         // each class propagate the leftmost diagnostic.
         let x = args
@@ -400,7 +416,28 @@ impl Context {
 
     /// A sticky remainder is strictly less than one unit of the input coefficient.
     /// Callers supply at least one explicit guard digit when sticky is set.
-    pub(crate) fn finish(&mut self, mut x: Decimal, sticky: bool) -> Decimal {
+    pub(crate) fn finish(&mut self, x: Decimal, sticky: bool) -> Decimal {
+        self.finish_inner::<false>(x, sticky, &mut Vec::new())
+    }
+
+    /// Round an owned intermediate, returning demoted storage to the caller.
+    pub(crate) fn finish_into(
+        &mut self,
+        x: Decimal,
+        sticky: bool,
+        spare: &mut Vec<u64>,
+    ) -> Decimal {
+        self.finish_inner::<true>(x, sticky, spare)
+    }
+
+    /// Returning operations compact their output even after a very large
+    /// cut. Only a reusable destination retains the larger workspace.
+    fn finish_inner<const REUSE: bool>(
+        &mut self,
+        mut x: Decimal,
+        sticky: bool,
+        spare: &mut Vec<u64>,
+    ) -> Decimal {
         if !x.is_finite() {
             return self.nan(&[&x]).unwrap_or(x);
         }
@@ -431,7 +468,11 @@ impl Context {
                 return self.limit();
             }
             self.flags |= Status::ROUNDED;
-            let (mut q, inexact, half) = x.coeff.discard_known(cut, sticky, digits);
+            let (mut q, inexact, half) = if REUSE {
+                x.coeff.discard_owned(cut, sticky, digits, spare)
+            } else {
+                x.coeff.discard_known(cut, sticky, digits)
+            };
             if inexact {
                 self.flags |= Status::INEXACT;
                 if tiny {
@@ -447,7 +488,11 @@ impl Context {
             // Rounding 99...9 up produces a power of ten.
             // Moving its last zero into the exponent is exact.
             if kept > self.p {
-                q = q.div_rem(&Small(10)).0;
+                q = if REUSE {
+                    q.discard_owned(1, false, kept as i64, spare).0
+                } else {
+                    q.div_rem(&Small(10)).0
+                };
                 x.exp += 1;
             }
             x.coeff = q;

@@ -224,7 +224,7 @@ proof fn difference(b:int, x:int, w:int)
 
 proof fn upper(h:int, l:int, d1:int, d0:int, k:int)
     requires base() <= 2*d1, d1 < base(), 0 <= d0 < base(), 0 <= h <= d1, 0 <= l < base(),
-        h*base()+l < d1*base()+d0, 
+        h*base()+l < d1*base()+d0,
         ({ let b=base(); let d = d1*b+d0; let x = b*b-d; 1 <= k <= d && k <= b*x }),
     ensures ({ let b = base(); let d = d1*b+d0; let x = b*b-d; b*(h*k+l*x+(b-1)*b-b*d) < x*x }),
 {

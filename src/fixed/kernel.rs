@@ -142,6 +142,15 @@ pub(super) const fn compact_product(
     let Some(m) = a.unsigned_abs().checked_mul(b.unsigned_abs()) else {
         return Err(ConversionError::Range);
     };
+    if m <= u64::MAX as u128 && d <= u64::MAX as u128 {
+        // The compiler divides a word by a constant with one multiplication.
+        let (m, d) = (m as u64, d as u64);
+        let (q, rem) = (m / d, m % d);
+        return match finish(neg, [q], rem != 0, side([rem], &[d]), mode) {
+            Ok([q]) => super::signed(q as u128, neg),
+            Err(e) => Err(e),
+        };
+    }
     match crate::midpoint::rounded_div(m, d, neg, mode) {
         Some(q) => super::signed(q, neg),
         None => Err(ConversionError::Range),

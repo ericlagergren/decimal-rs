@@ -307,6 +307,48 @@ fn large_roots() -> Result<(), ConversionError> {
     Ok(())
 }
 
+#[cfg(feature = "alloc")]
+#[test]
+fn large_powers() -> Result<(), ConversionError> {
+    use decimal::Rational as R;
+    // The recurrence through reduced products, for widths around each
+    // storage boundary and both parities and signs of the exponent.
+    for (n, d) in [(1, 2), (-3, 2), (12, 35), (-10_007, 9_973), (i128::MIN, 81)] {
+        let x = R::new(n, d.try_into().map_err(|_| ConversionError::Range)?)?;
+        let mut y = R::ONE;
+        for k in 0..70 {
+            assert_eq!(x.checked_powi(k)?, y, "({n}/{d})^{k}");
+            assert_eq!(x.checked_powi(-k)?, y.checked_recip()?, "({n}/{d})^-{k}");
+            y *= &x;
+        }
+    }
+
+    // The length of the result is bounded, not the exponent.
+    for x in [R::ONE, -R::ONE] {
+        assert_eq!(x.checked_powi(i32::MIN)?, R::ONE);
+        assert_eq!(x.checked_powi(i32::MAX)?, x);
+    }
+    assert_eq!(R::ZERO.checked_powi(i32::MAX)?, R::ZERO);
+    assert_eq!(R::ZERO.checked_powi(0)?, R::ONE);
+    assert_eq!(
+        R::ZERO.checked_powi(i32::MIN),
+        Err(ConversionError::DivisionByZero)
+    );
+    for x in [R::new(3, 2)?, R::new(1, 2)?, R::from_integer(i128::MIN)] {
+        for k in [i32::MIN, i32::MAX] {
+            assert_eq!(x.checked_powi(k), Err(ConversionError::Range), "{x}^{k}");
+        }
+    }
+    // 10,000,000 digits is 33,222,656 bits after rounding up.
+    let long = R::new(1, 2)?.checked_powi(33_222_656)?;
+    assert_eq!(long.denominator().bits(), 33_222_657);
+    assert_eq!(
+        R::new(1, 2)?.checked_powi(33_222_657),
+        Err(ConversionError::Range)
+    );
+    Ok(())
+}
+
 #[test]
 fn text_roundtrip() -> Result<(), ConversionError> {
     let x = Rational256::new(Fixed256::MIN, [u64::MAX; 4])?;

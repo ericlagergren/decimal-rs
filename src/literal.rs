@@ -653,7 +653,7 @@ const PAIRS: [[u8; 2]; 100] = {
 
 /// Fill the whole slice with decimal digits, two at a time from the right.
 #[inline]
-fn put(out: &mut [u8], mut n: u64) {
+pub(crate) fn put(out: &mut [u8], mut n: u64) {
     let mut pairs = out.rchunks_exact_mut(2);
     for pair in &mut pairs {
         #[expect(clippy::indexing_slicing, reason = "a remainder modulo 100")]
@@ -710,7 +710,7 @@ fn finest(f: &fmt::Formatter<'_>) -> Option<i64> {
 
 /// Render a coefficient of up to 128 bits. None if the text is too long for
 /// the buffer.
-fn plain_short(
+pub(crate) fn plain_short(
     neg: bool,
     m: u128,
     e: i64,

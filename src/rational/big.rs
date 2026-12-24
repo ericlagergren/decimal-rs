@@ -912,6 +912,22 @@ impl Rational {
     }
 }
 
+/// Raise one component by repeated squaring. A power of zero is one.
+fn power(x: &Coeff, mut e: u32) -> Coeff {
+    let mut x = x.clone();
+    let mut y = Small(1);
+    while e != 0 {
+        if e & 1 != 0 {
+            y = multiply(&y, &x);
+        }
+        e >>= 1;
+        if e != 0 {
+            x = super::square::square(&x);
+        }
+    }
+    y
+}
+
 /// Keep exact roots of compact integers in the shared bounded implementation.
 fn root(x: &Coeff, k: u32) -> Result<Coeff, ConversionError> {
     if let Small(n) = x {
@@ -936,27 +952,48 @@ fn root(x: &Coeff, k: u32) -> Result<Coeff, ConversionError> {
 impl Rational {
     /// Raise to a signed integer power by repeated squaring. Zero to zero is one.
     ///
+    /// ```
+    /// use decimal::{ConversionError, Rational};
+    /// let x = Rational::new(-3, 2)?;
+    /// assert_eq!(x.checked_powi(-3)?, Rational::new(-8, 27)?);
+    /// assert_eq!(x.checked_powi(i32::MAX), Err(ConversionError::Range));
+    /// # Ok::<(), ConversionError>(())
+    /// ```
+    ///
     /// # Errors
     ///
-    /// Rejects negative powers of zero.
+    /// Rejects negative powers of zero. Returns [`ConversionError::Range`]
+    /// instead of a numerator or denominator that is certain to exceed
+    /// [`MAX_PRECISION`](crate::MAX_PRECISION) digits. The bound uses bit
+    /// lengths, so a power of a small number can be up to 1.6 times as long.
     pub fn checked_powi(&self, k: i32) -> Result<Self, ConversionError> {
-        let mut x = if k < 0 {
-            self.checked_recip()?
-        } else {
-            self.clone()
-        };
-        let mut e = k.unsigned_abs();
-        let mut y = Self::ONE;
-        while e != 0 {
-            if e & 1 != 0 {
-                y *= &x;
-            }
-            e >>= 1;
-            if e != 0 {
-                x = &x * &x;
+        /// Bits of the longest component. 3402/1024 exceeds log2(10).
+        const LIMIT: u64 = crate::MAX_PRECISION as u64 * 3402 / 1024;
+        if self.zero() && k < 0 {
+            return Err(ConversionError::DivisionByZero);
+        }
+        let e = k.unsigned_abs();
+        let neg = self.negative() && e & 1 != 0;
+        if let Repr::Native(_, n, d) = self.0 {
+            // Both powers fit in 128 bits, so no product can overflow.
+            let bits = u128::BITS - (n | d).leading_zeros();
+            if u64::from(bits) * u64::from(e) <= 128 {
+                let (n, d) = (n.pow(e), d.pow(e));
+                let (n, d) = if k < 0 { (d, n) } else { (n, d) };
+                return Ok(Self(Repr::Native(neg, n, d)));
             }
         }
-        Ok(y)
+        let p = self.parts();
+        // x >= 2^(bits - 1), so this never rejects a shorter result.
+        let bits = p.n.as_big().bits().max(p.d.as_big().bits());
+        let bits = bits.saturating_sub(1);
+        if bits.saturating_mul(e.into()) > LIMIT {
+            return Err(ConversionError::Range);
+        }
+        // Powers of coprime components stay coprime.
+        let (n, d) = (power(&p.n, e), power(&p.d, e));
+        let (n, d) = if k < 0 { (d, n) } else { (n, d) };
+        Ok(Rational::reduced(neg, n, d))
     }
 
     /// Exact real root of a positive degree.

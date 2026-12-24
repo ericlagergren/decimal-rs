@@ -121,6 +121,8 @@ pub use Bid96 as d96;
 pub use Bid128 as d128;
 /// Short name for [`Bid256`].
 pub use Bid256 as d256;
+#[cfg(feature = "alloc")]
+pub use arithmetic::destination::{DecimalBuffer, DecimalDestination};
 #[doc(inline)]
 pub use bid::{Bid32, Bid64, Bid96, Bid128, Bid256};
 pub use capabilities::{
@@ -142,7 +144,7 @@ pub use dpd::{Dpd, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256};
 pub use errors::ExactDivisionError;
 pub use errors::{ConversionError, ParseError};
 #[cfg(feature = "alloc")]
-pub use expression::Expression;
+pub use expression::{EvalInputs, Expression};
 pub use fixed::{
     AllocationWeight, ArrowDecimal, ByteOrder, Compact64, DotNetDecimal, EvenShares, Fixed32,
     Fixed64, Fixed96, Fixed128, Fixed256, Numeric, NumericPrecision, PackedDecimal, ParquetDecimal,
@@ -236,6 +238,25 @@ enum Kind {
 /// Numerical equality ignores trailing zeros. Use [`Self::same_quantum`]
 /// to compare exponents or [`Self::total_cmp`] to order representations,
 /// including NaNs.
+///
+/// # Untrusted input
+///
+/// A few characters can stand for a very long number. The operators `+`,
+/// `-`, `*` and `%` and methods such as [`Self::to_bigint`] and
+/// [`Self::to_ratio`] are exact, so they can expand `1e9999999` to
+/// [`MAX_PRECISION`] digits. Check [`Self::adjusted`] and
+/// [`Self::exponent`] of values from outside first, or use a [`Context`],
+/// whose rounded operations follow its precision instead.
+///
+/// ```
+/// use decimal::{Context, Decimal};
+///
+/// let x: Decimal = "1e9999999".parse()?;
+/// // The operator would return ten million digits.
+/// let sum = Context::DEFAULT.add(&x, &Decimal::ONE);
+/// assert_eq!(sum.precision(), 16);
+/// # Ok::<(), decimal::ParseError>(())
+/// ```
 ///
 /// # Examples
 ///

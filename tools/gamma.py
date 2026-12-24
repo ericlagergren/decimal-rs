@@ -22,11 +22,24 @@ def coefficients():
             yield f"    ({c.numerator}, {c.denominator}),"
 
 
-def references():
+SAMPLES = ["-100.625", "-12.5", "-2.125", "-1.999969482421875", "-1.5",
+           "-0.5", "-0.125", "0.03125", "0.5", "0.75", "1.125",
+           "1.5", "3.25", "5", "30.5", "98", "99", "127.5", "128", "1024.5"]
+
+
+def near_integers():
+    """Arguments on both sides of integers and poles. Some reciprocals of the
+    distance are representable and the others do not terminate."""
     ctx = Context(prec=130)
-    for value in ["-100.625", "-12.5", "-2.125", "-1.999969482421875", "-1.5",
-                  "-0.5", "-0.125", "0.03125", "0.5", "0.75", "1.125",
-                  "1.5", "3.25", "5", "30.5", "98", "99", "127.5", "128", "1024.5"]:
+    for k in [-25, -3, -2, -1, 0, 1, 2, 3, 25]:
+        for e in ["1e-9", "8e-19", "1e-22", "3e-41", "7.5e-58", "123456789e-80"]:
+            for sign in "+-":
+                yield str(ctx.add(k, ctx.create_decimal(sign + e)))
+
+
+def references(samples):
+    ctx = Context(prec=130)
+    for value in samples:
         x = Real()
         lib.mpfr_init2(byref(x), 1024)
         try:
@@ -45,4 +58,5 @@ if __name__ == "__main__":
         "/// Absolute values of B(2k) / (2k*(2k-1)), starting at k=1.\n"
         "pub(super) const COEFFICIENTS: [(u128, u64); 29] = [\n"
         + "\n".join(coefficients()) + "\n];\n")
-    Path("tests/gamma.txt").write_text("\n".join(references()) + "\n")
+    Path("tests/gamma.txt").write_text("\n".join(references(SAMPLES)) + "\n")
+    Path("tests/gamma_near.txt").write_text("\n".join(references(near_integers())) + "\n")

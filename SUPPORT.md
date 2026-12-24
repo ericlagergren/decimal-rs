@@ -489,8 +489,10 @@ With `rand`, an IEEE type samples `[0, 1)` in steps of `10^-DIGITS`. A fixed
 scale samples every coefficient of a range with equal probability. Runtime
 scales have no canonical spacing, so they have neither distribution.
 
-`zeroize` clears the value itself, not copies left by arithmetic. `Decimal`
-has no implementation because `BigUint` does not expose its buffer.
+`zeroize` clears the value itself, not copies left by arithmetic. It writes
+the zero of the type. For an IEEE type that is `ZERO`, a constant whose
+exponent bytes are not all zero. `Decimal` has no implementation because
+`BigUint` does not expose its buffer.
 
 With `num-traits`, conversions to an integer truncate as `as` does for
 `f64`. Conversions from an integer round for a floating type and must be

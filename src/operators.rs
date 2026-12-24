@@ -1,5 +1,5 @@
 //! Shared forwarding implementations for floating-point arithmetic.
-//! The borrowed operation is the primitive for Decimal. The interchange
+//! Decimal assignments can consume the previous coefficient. The interchange
 //! types are Copy, so their primitive consumes two words.
 
 use core::{
@@ -55,6 +55,12 @@ macro_rules! op {
 
         op!(@forward $ty, $rhs, $trait, $name, $assign, $method);
     };
+    (@write Decimal, $trait:ident, $name:ident, $method:ident, $x:ident, $y:ident) => {
+        crate::arithmetic::assign::$method($x, $y)
+    };
+    (@write $ty:ident, $trait:ident, $name:ident, $method:ident, $x:ident, $y:ident) => {
+        *$x = ops::$trait::$name(&*$x, $y)
+    };
     (@forward $ty:ident, $rhs:ident, $trait:ident, $name:ident, $assign:ident, $method:ident) => {
         impl ops::$trait<&$rhs> for $ty {
             type Output = Self;
@@ -74,7 +80,7 @@ macro_rules! op {
 
         impl ops::$assign<&$rhs> for $ty {
             fn $method(&mut self, rhs: &$rhs) {
-                *self = ops::$trait::$name(&*self, rhs)
+                op!(@write $ty, $trait, $name, $method, self, rhs)
             }
         }
 

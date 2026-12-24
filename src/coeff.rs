@@ -14,6 +14,7 @@ mod bridge;
 pub(crate) use bridge::{import, leaf};
 mod ntt;
 mod radix;
+pub(crate) use radix::Workspace;
 pub(crate) mod uint;
 pub(crate) mod wide;
 mod words;
@@ -182,6 +183,17 @@ impl Coeff {
     /// Canonicalize at every arithmetic boundary, including a three-word
     /// coefficient that fits in 128 bits after cancellation.
     fn pack(mut words: Vec<u64>) -> Self {
+        let mut result = Self::pack_reusing(&mut words);
+        if let Large(words) = &mut result
+            && words.capacity() / 4 > words.len()
+        {
+            words.shrink_to_fit();
+        }
+        result
+    }
+
+    /// Keep spare capacity for the next operation when the value fits inline.
+    fn pack_reusing(words: &mut Vec<u64>) -> Self {
         while words.last() == Some(&0) {
             words.pop();
         }
@@ -192,10 +204,7 @@ impl Coeff {
         {
             return Small(x);
         }
-        if words.capacity() / 4 > words.len() {
-            words.shrink_to_fit();
-        }
-        Large(words)
+        Large(core::mem::take(words))
     }
 
     /// Borrow promoted limbs or unpack an inline magnitude into a local buffer.
@@ -218,6 +227,30 @@ impl Coeff {
         }
     }
 
+    /// Read the digits of a significand that can contain a point, given
+    /// their number. Every other byte must be a digit.
+    pub fn from_text(s: &[u8], count: usize) -> Option<Self> {
+        let mut words = Vec::with_capacity(count.div_ceil(19));
+        // Only the leading word can be short.
+        let mut room = (count + 18) % 19 + 1;
+        let mut word = 0u64;
+        for mut part in s.split(|&b| b == b'.') {
+            while !part.is_empty() {
+                let (head, rest) = part.split_at(part.len().min(room).min(16));
+                let n = crate::literal::sixteen(crate::literal::load(head))?;
+                word = word * 10u64.pow(head.len() as u32) + n;
+                room -= head.len();
+                if room == 0 {
+                    words.push(word);
+                    (word, room) = (0, 19);
+                }
+                part = rest;
+            }
+        }
+        words.reverse();
+        Some(Self::pack(words))
+    }
+
     /// Export only for consumers of a binary integer.
     pub fn big(&self) -> BigUint {
         match self {
@@ -236,7 +269,9 @@ impl Coeff {
         if let Some((top, rest)) = w.split_last() {
             let _ = write!(s, "{top}");
             for x in rest.iter().rev() {
-                let _ = write!(s, "{x:019}");
+                let mut digits = [0; 19];
+                crate::literal::put(&mut digits, *x);
+                s.push_str(core::str::from_utf8(&digits).unwrap_or_default());
             }
         }
         s
@@ -328,15 +363,21 @@ impl Coeff {
     /// the precision and b has at most that many digits before shifting
     /// right by 1..=19 places. The fraction is in units of 10^(-places).
     #[inline]
-    pub(crate) fn shifted_sum(&self, b: &Self, places: usize, sub: bool) -> Option<(Self, u64)> {
+    pub(crate) fn shifted_sum(
+        &self,
+        b: &Self,
+        places: usize,
+        sub: bool,
+        out: &mut Vec<u64>,
+    ) -> Option<(Self, u64)> {
         match (self, b) {
             (Large(a), _) => {
                 let mut buf = [0; 3];
                 let words = b.words(&mut buf);
                 Some(if sub {
-                    radix::shifted_sum::<true>(a, words, places)
+                    radix::shifted_sum::<true>(a, words, places, out)
                 } else {
-                    radix::shifted_sum::<false>(a, words, places)
+                    radix::shifted_sum::<false>(a, words, places, out)
                 })
             }
             (Small(a), Small(b)) => {

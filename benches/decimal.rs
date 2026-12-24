@@ -7,7 +7,8 @@
 use std::{hint::black_box, time::Instant};
 
 use decimal::{
-    Bid64, Bid128, Context, Decimal, DotNetDecimal, Fixed64, Fixed96, Fixed128, Rounding,
+    Bid64, Bid128, Context, Decimal, DecimalBuffer, DotNetDecimal, Fixed64, Fixed96, Fixed128,
+    Rounding,
 };
 
 fn bench<T>(name: &str, mut f: impl FnMut() -> T) {
@@ -79,6 +80,12 @@ fn main() {
             let (a, b) = inputs.next().unwrap();
             ctx.add(black_box(a), black_box(b))
         });
+        let mut out = DecimalBuffer::default();
+        let mut inputs = pairs.iter().cycle();
+        bench(&format!("{name} into"), || {
+            let (a, b) = inputs.next().unwrap();
+            black_box(ctx.add_into(&mut out, black_box(a), black_box(b)));
+        });
     };
     for p in [16, 34, 100, 1000, 4096] {
         let pairs = (0..256)
@@ -97,6 +104,12 @@ fn main() {
             .collect();
         addition(name, p, pairs);
     }
+    // A changing accumulator keeps its width throughout each run.
+    let mut accumulator = large.clone();
+    bench("1024 digit += 1", || {
+        accumulator += black_box(&Decimal::ONE);
+        black_box(&accumulator);
+    });
     let numerator = "9876543210".repeat(102).parse::<Decimal>().unwrap();
     let divisor = "1234567890".repeat(51).parse::<Decimal>().unwrap();
     let mut large_ctx = Context::new(1200).unwrap();

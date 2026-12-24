@@ -15,6 +15,8 @@ use crate::{Context, Decimal};
 /// `a*x² + b*x + c`. An empty slice represents zero. Each Horner step uses
 /// a fused multiply-add, with one rounding per step. The derivative uses
 /// the previous value before its update. Both results may accumulate error.
+/// A NaN argument gives NaN even for a constant or an empty slice. Infinity
+/// leaves them unchanged.
 ///
 /// ```
 /// use decimal::{DecimalPolynomial, Fixed64};
@@ -111,7 +113,13 @@ impl InterchangeContext {
         self.polynomial::<true, T>(x, coefficients)
     }
 
-    /// Multiplication by one quiets a lone signaling NaN with native flags.
+    /// A coefficient that no step combined with x. Multiplication quiets
+    /// a NaN in either one with native flags.
+    fn constant<T: DecimalInterchange>(&mut self, x: T, c: T) -> T {
+        self.mul(if x.is_nan() { x } else { T::ONE }, c)
+    }
+
+    /// The recurrence never reads x for a coefficient without a successor.
     fn polynomial<const BOTH: bool, T: DecimalInterchange>(
         &mut self,
         x: T,
@@ -119,11 +127,11 @@ impl InterchangeContext {
     ) -> (T, T) {
         let Ok((mut v, mut d)) =
             horner::<BOTH, _, Infallible>(coefficients, T::ZERO, |a, c| Ok(self.fma(*a, x, *c)));
-        if coefficients.len() == 1 {
-            v = self.mul(v, T::ONE);
+        if coefficients.len() == 1 || coefficients.is_empty() && x.is_nan() {
+            v = self.constant(x, v);
         }
-        if BOTH && coefficients.len() == 2 {
-            d = self.mul(d, T::ONE);
+        if BOTH && (coefficients.len() == 2 || coefficients.len() < 2 && x.is_nan()) {
+            d = self.constant(x, d);
         }
         (v, d)
     }
@@ -146,7 +154,8 @@ impl Context {
         self.polynomial::<true>(x, coefficients)
     }
 
-    /// Only unprocessed constants need a separate final rounding.
+    /// Only unprocessed constants need a separate final rounding. The
+    /// recurrence never reads x for them, so check it for a NaN.
     fn polynomial<const BOTH: bool>(
         &mut self,
         x: &Decimal,
@@ -157,11 +166,11 @@ impl Context {
             Decimal::ZERO,
             |a, c| Ok(self.fma(a, x, c)),
         );
-        if coefficients.len() == 1 {
-            v = self.round(&v);
+        if coefficients.len() < 2 {
+            v = self.nan(&[x, &v]).unwrap_or_else(|| self.round(&v));
         }
-        if BOTH && coefficients.len() == 2 {
-            d = self.round(&d);
+        if BOTH && coefficients.len() < 3 {
+            d = self.nan(&[x, &d]).unwrap_or_else(|| self.round(&d));
         }
         (v, d)
     }
