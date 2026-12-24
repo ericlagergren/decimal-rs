@@ -38,7 +38,9 @@
 
 use core::{cmp::Ordering, fmt, str::FromStr};
 
-use crate::{ConversionError, Rounding, bounded::Value, interchange::Decoded, literal};
+use crate::{
+    ConversionError, Rounding, bounded::Value, interchange::Decoded, limbs::Term, literal,
+};
 #[cfg(feature = "alloc")]
 use crate::{Decimal, Small};
 
@@ -69,6 +71,7 @@ mod wide;
 #[doc(inline)]
 pub use dotnet::DotNetDecimal;
 use kernel::Shift;
+pub(crate) use kernel::rescaled;
 pub use postgres::PostgresNumeric;
 pub use scaled::{Compact64, Scaled96, Scaled128};
 pub use scaled256::Scaled256;
@@ -346,6 +349,21 @@ macro_rules! fixed {
                 match (self.raw() as i128).checked_neg() {
                     Some(n) => Self::narrow(n),
                     None => Err(ConversionError::Range),
+                }
+            }
+
+            /// Sign, magnitude and exponent.
+            pub(crate) const fn limb_term(self) -> Term<$n> {
+                let a = self.raw() as i128;
+                (a < 0, kernel::limbs(a), -(S as i64))
+            }
+
+            /// Store an exact number, unless it does not fit.
+            pub(crate) const fn from_limb_term((neg, m, e): Term<$n>) -> Option<Self> {
+                let m = kernel::rescaled(neg, m, -(S as i64) - e, None);
+                match Self::close(m, neg) {
+                    Ok(z) => Some(z),
+                    Err(_) => None,
                 }
             }
 

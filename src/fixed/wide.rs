@@ -10,6 +10,7 @@ use crate::{BigUint, Decimal};
 use crate::{
     ConversionError, Rounding,
     bounded::{Value, Wide, digits, greater, last_digit, scale_256},
+    limbs::Term,
     literal,
 };
 
@@ -220,6 +221,21 @@ impl<const S: i16> Fixed256<S> {
             Ok(z)
         } else {
             Err(ConversionError::Range)
+        }
+    }
+
+    /// Sign, magnitude and exponent.
+    pub(crate) const fn limb_term(self) -> Term<4> {
+        let m = self.magnitude().into_limbs();
+        (self.is_sign_negative(), m, -(S as i64))
+    }
+
+    /// Store an exact number, unless it does not fit.
+    pub(crate) const fn from_limb_term((neg, m, e): Term<4>) -> Option<Self> {
+        let m = kernel::rescaled(neg, m, -(S as i64) - e, None);
+        match Self::close(m, neg) {
+            Ok(z) => Some(z),
+            Err(_) => None,
         }
     }
 
