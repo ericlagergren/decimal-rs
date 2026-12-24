@@ -110,3 +110,12 @@ pub(crate) const fn cancel(a: u128, b: u128) -> (u128, u128, u128) {
     }
     (exact(a, g), exact(b, g), g)
 }
+
+/// Accumulate a positive product minus a negative product and the
+/// previous signed carry. Both products are unsigned 64-by-64. Their
+/// difference plus the carry fits i128 because each multiplier is
+/// below 2^63 and each input limb is below 2^64.
+#[inline]
+pub(crate) const fn difference(x: u64, a: u64, y: u64, b: u64, carry: i64) -> i128 {
+    (x as u128 * a as u128) as i128 - (y as u128 * b as u128) as i128 + carry as i128
+}

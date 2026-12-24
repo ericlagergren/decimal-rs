@@ -30,64 +30,35 @@ const fn gcd(mut a: Wide, mut b: Wide) -> Wide {
         let r = div_small(a, v).1;
         return extend(cancel::gcd(v as u128, r as u128));
     }
-    // Inline arbitrary components can reuse the promoted Lehmer predictor
-    // with four stack words per residual. A rejected prediction leaves
-    // the pair unchanged for the binary fallback below.
-    #[cfg(feature = "alloc")]
-    if a.bit_len() <= 256 {
-        while a.bit_len() > 128 && b.bit_len() > 96 {
-            let shift = a.bit_len() - 128;
-            let (f, s) = lehmer::batch(short(a.wrapping_shr(shift)), short(b.wrapping_shr(shift)));
-            if f.1 == 0 {
-                break;
-            }
-            let (x, y) = (row(a, b, f), row(a, b, s));
-            if greater(y, x) {
-                (a, b) = (y, x);
-            } else {
-                (a, b) = (x, y);
-            }
-        }
-        if a.bit_len() <= 128 {
-            return extend(cancel::gcd(short(a), short(b)));
-        }
-    }
     let (x, y) = (a.trailing_zeros(), b.trailing_zeros());
     let shift = if x < y { x } else { y };
     a = a.wrapping_shr(x);
     b = b.wrapping_shr(y);
+    let g = if a.bit_len() <= 256 && b.bit_len() <= 256 {
+        binary::odd(a, b)
+    } else {
+        odd(a, b)
+    };
+    g.wrapping_shl(shift)
+}
+
+mod binary;
+
+/// Scalar fallback for positive odd magnitudes, including 512-bit sums.
+const fn odd(mut a: Wide, mut b: Wide) -> Wide {
     loop {
         if a.bit_len() <= 128 && b.bit_len() <= 128 {
-            return extend(cancel::gcd(short(a), short(b))).wrapping_shl(shift);
+            return extend(cancel::gcd(short(a), short(b)));
         }
         if greater(b, a) {
             (a, b) = (b, a);
         }
         a = a.wrapping_sub(b);
         if a.bit_len() == 0 {
-            return b.wrapping_shl(shift);
+            return b;
         }
         a = a.wrapping_shr(a.trailing_zeros());
     }
-}
-
-/// Exact residual of a guarded Lehmer row. The coefficients have
-/// opposite signs and magnitudes below 2^63. Each signed carry fits i64.
-#[cfg(feature = "alloc")]
-const fn row(a: Wide, b: Wide, f: lehmer::Row) -> Wide {
-    let (a, b, u, v) = if f.1 > 0 {
-        (b, a, f.1 as u64, (-f.0) as u64)
-    } else {
-        (a, b, f.0 as u64, (-f.1) as u64)
-    };
-    let [a0, a1, a2, a3, ..] = a.into_limbs();
-    let [b0, b1, b2, b3, ..] = b.into_limbs();
-    let x = lehmer::difference(a0, u, b0, v, 0);
-    let y = lehmer::difference(a1, u, b1, v, (x >> 64) as i64);
-    let z = lehmer::difference(a2, u, b2, v, (y >> 64) as i64);
-    let t = lehmer::difference(a3, u, b3, v, (z >> 64) as i64);
-    debug_assert!(t >> 64 == 0);
-    Wide::from_limbs([x as u64, y as u64, z as u64, t as u64, 0, 0, 0, 0])
 }
 
 /// Exact division by a positive common factor.
