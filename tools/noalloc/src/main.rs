@@ -185,6 +185,7 @@ pub extern "C" fn exercise_decimals() {
     let mut bytes = [0; 32];
     let mut offsets = [0; 4];
     let lanes = black_box([Fixed64::<3>::from_raw(1255); 3]);
+    let _ = black_box(Fixed64::std_dev(&lanes, decimal::Population::Sample));
     let _ = black_box(Fixed64::variance(&lanes, decimal::Population::Sample));
     let _ = black_box(Fixed64::covariance(
         &lanes,
@@ -193,6 +194,15 @@ pub extern "C" fn exercise_decimals() {
     ));
     let _ = black_box(decimal::batch::format(&lanes, &mut bytes, &mut offsets));
     black_box((bytes, offsets));
+    let mut state = decimal::ExactVariance::<Fixed64<3>>::new();
+    let mut pairs = decimal::ExactCovariance::<Fixed64<3>>::new();
+    for x in lanes {
+        let _ = black_box(state.push(x));
+        let _ = black_box(pairs.push(x, x));
+    }
+    let _ = black_box(state.merge(&state.clone()));
+    let _ = black_box(state.std_dev(decimal::Population::Entire));
+    let _ = black_box(pairs.covariance(decimal::Population::Sample));
     let mut cents = [Fixed64::<2>::ZERO; 3];
     let _ = black_box(Fixed64::batch_mul_to(
         &lanes,

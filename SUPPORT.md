@@ -74,7 +74,7 @@ representation. `try_powi` takes an `i32` and `try_sin_cos` returns a pair.
 | `DecimalFraction` | `try_continued_fraction`, `try_convergents`, `try_limit_denominator` |
 | `DecimalPolynomial` | `try_polyval`, `try_polyval_with_derivative` and both methods with a `_round` suffix |
 | `DecimalMean` | `try_mean`, `try_mean_round`, `try_mean_exact` |
-| `DecimalMoments` | `try_variance` and `try_covariance`, with `_round` and `_exact` variants |
+| `DecimalMoments` | `try_variance`, `try_std_dev` and `try_covariance`, with `_round` and `_exact` variants |
 | `DecimalWeightedMean` | `try_weighted_mean`, `try_weighted_mean_round`, `try_weighted_mean_exact` |
 | `DecimalPolynomialRoot` | `try_polyroot` |
 | `DecimalQuadrature` | `try_integrate`, `try_integrate_round`, `try_integrate_exact` |
@@ -844,3 +844,26 @@ reread the slices for each pair of occupied blocks and each output window.
 The workspace size is independent of input length and exponent spread.
 With `alloc`, `Decimal` uses exact intermediate sums subject to the existing
 expansion limits. Use `Context` to set the final precision.
+
+`std_dev` and its `_round` and `_exact` variants take the square root of
+the unrounded variance. They share the root kernel with RMS. For example,
+the population standard deviation of 0.00 and 0.02 is exactly 0.01, even
+though the variance 0.0001 rounds to zero at two fractional places.
+
+For one-pass inputs use `ExactVariance<T, N>` (also computes standard
+deviation) or `ExactCovariance<T, N>` (paired observations). Both are
+const and allocation-free for every bounded type. Use `push` per row,
+then `merge` partial states in any order. Query the same state repeatedly
+with different population choices or rounding modes. Only the final
+result is rounded.
+
+Each sum and product column can store N distinct base-10^18 positions.
+Each position costs 24 bytes per column, plus fixed metadata and padding.
+There are two columns for variance and three for covariance. Positions
+stay reserved after cancellation. The default N = 16 covers every
+fixed-scale type. For inputs with varying scales, increasing N allows
+more distinct positions. Gaps between occupied positions cost no space.
+A count above u64::MAX or insufficient capacity returns
+`ConversionError::Range` before changing the state. A partial state
+can be merged into a larger one before retrying. Use the slice methods
+when keeping the inputs is cheaper or the required capacity is unknown.

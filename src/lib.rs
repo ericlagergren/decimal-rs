@@ -158,7 +158,7 @@ pub use number::{
 pub use polynomial::DecimalPolynomial;
 pub use reduction::{
     DecimalInterpolate, DecimalMean, DecimalMoments, DecimalNorm, DecimalQuadrature,
-    DecimalWeightedMean, LinearTable, Population, Quadrature,
+    DecimalWeightedMean, ExactCovariance, ExactVariance, LinearTable, Population, Quadrature,
 };
 pub use roots::{DecimalPolynomialRoot, RootBracket, RootStop};
 #[cfg(feature = "alloc")]
