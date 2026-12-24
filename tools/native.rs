@@ -419,6 +419,33 @@ fn scaled256() {
         left.push(base::Scaled256::new(words, scale));
         right.push(trial::Scaled256::new(words, scale));
     }
+    // Full coefficients normally require rounding, even when their scales fit.
+    let pairs = |i: usize| (i, N - 1 - i);
+    let l: Vec<_> = (0..N).map(pairs).map(|(i, j)| (left[i], left[j])).collect();
+    let r: Vec<_> = (0..N)
+        .map(pairs)
+        .map(|(i, j)| (right[i], right[j]))
+        .collect();
+    fixed_pair(
+        "256,full,Scaled256,round_mul",
+        &l,
+        &r,
+        |&(x, y)| {
+            let z = x.checked_mul(y, base::Rounding::HalfEven).unwrap();
+            (z.raw(), z.scale())
+        },
+        |&(x, y)| {
+            let z = x.checked_mul(y, trial::Rounding::HalfEven).unwrap();
+            (z.raw(), z.scale())
+        },
+    );
+    fixed_pair(
+        "256,full,Scaled256,cmp",
+        &l,
+        &r,
+        |(x, y)| x.cmp(y),
+        |(x, y)| x.cmp(y),
+    );
     fixed_pair(
         "256,full,Scaled256,read",
         &left,

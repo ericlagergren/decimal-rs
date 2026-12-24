@@ -61,7 +61,7 @@ impl<const S: i16> Fixed256<S> {
     }
 
     /// Unsigned absolute value, including the asymmetric endpoint.
-    const fn magnitude(self) -> U256 {
+    pub(super) const fn magnitude(self) -> U256 {
         if self.is_sign_negative() {
             self.0.wrapping_neg()
         } else {
@@ -80,7 +80,7 @@ impl<const S: i16> Fixed256<S> {
     }
 
     /// Accept the negative endpoint but reject its positive counterpart.
-    const fn narrow(m: Wide, neg: bool) -> Result<Self, ConversionError> {
+    pub(super) const fn narrow(m: Wide, neg: bool) -> Result<Self, ConversionError> {
         let [a, b, c, d, e, f, g, h] = m.into_limbs();
         if e | f | g | h != 0 || (d >= 1 << 63 && !(neg && d == 1 << 63 && a | b | c == 0)) {
             return Err(ConversionError::Range);

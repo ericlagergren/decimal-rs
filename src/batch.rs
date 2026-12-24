@@ -241,7 +241,8 @@ macro_rules! arithmetic {
         arithmetic!(@rounded checked_mul_round, checked_div_round, const);
     };
     (@kernels scaled, Scaled256) => {
-        arithmetic!(@rounded checked_mul, checked_div);
+        fixed_ops!(batch_mul, checked_mul, "Multiply corresponding rows.", const; b => y);
+        arithmetic!(@quotient checked_div);
     };
     (@kernels scaled, $t:ident) => {
         arithmetic!(@rounded checked_mul, checked_div, const);

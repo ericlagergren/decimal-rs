@@ -6,7 +6,7 @@ use core::{
     str::FromStr,
 };
 
-use ruint::Uint;
+use ruint::{Uint, aliases::U256};
 
 use super::{
     Fixed256, Scaled128,
@@ -17,7 +17,7 @@ use super::{
 use crate::Decimal;
 use crate::{
     ConversionError, Rounding,
-    bounded::{Value, Wide, ten},
+    bounded::{Value, Wide, power, ten},
     literal,
 };
 
@@ -131,20 +131,57 @@ impl Scaled256 {
             Err(e) => Err(e),
         }
     }
-    /// Reuse the checked signed four-limb operations at a common scale.
+    /// Scale only the coarser operand. Even the largest magnitude times
+    /// 10^76 fits the 512-bit product. No nonzero coefficient fits at 77.
+    #[inline]
+    const fn expand(self, gap: u32) -> Option<Fixed256<0>> {
+        let x = self.fixed();
+        if gap > 76 {
+            return if x.magnitude().bit_len() == 0 {
+                Some(x)
+            } else {
+                None
+            };
+        }
+        let [a, b, c, d, ..] = power(gap as usize).into_limbs();
+        let m = x.magnitude().widening_mul(U256::from_limbs([a, b, c, d]));
+        match Fixed256::narrow(m, x.is_sign_negative()) {
+            Ok(z) => Some(z),
+            Err(_) => None,
+        }
+    }
+
+    /// Produce exact signed operands for addition, subtraction and comparison.
+    #[inline]
+    const fn aligned(self, b: Self) -> Option<(Fixed256<0>, Fixed256<0>, i32)> {
+        if self.scale == b.scale {
+            return Some((self.fixed(), b.fixed(), self.scale));
+        }
+        let gap = self.scale.abs_diff(b.scale);
+        if self.scale < b.scale {
+            let Some(x) = self.expand(gap) else {
+                return None;
+            };
+            Some((x, b.fixed(), b.scale))
+        } else {
+            let Some(y) = b.expand(gap) else { return None };
+            Some((self.fixed(), y, self.scale))
+        }
+    }
+
+    /// Reuse the checked four-limb operations after successful alignment.
     #[inline]
     const fn direct_sum(self, b: Self, subtract: bool) -> Option<Self> {
-        if self.scale != b.scale {
+        let Some((x, y, scale)) = self.aligned(b) else {
             return None;
-        }
-        let (x, y) = (self.fixed(), b.fixed());
+        };
         let n = if subtract {
             x.checked_sub(y)
         } else {
             x.checked_add(y)
         };
         match n {
-            Ok(z) => Some(Self::new(z.raw(), self.scale)),
+            Ok(z) => Some(Self::new(z.raw(), scale)),
             Err(_) => None,
         }
     }
@@ -170,13 +207,34 @@ impl Scaled256 {
         };
         Ok(Self::new(coefficient.raw(), scale))
     }
+    /// Keep the whole 4 by 4 product for a single rounding if either
+    /// the signed coefficient or the preferred scale fails to fit.
+    #[inline]
+    const fn runtime_product(
+        self,
+        b: Self,
+        mode: Option<Rounding>,
+    ) -> Result<Self, ConversionError> {
+        let (x, y) = (self.fixed(), b.fixed());
+        let neg = x.is_sign_negative() != y.is_sign_negative();
+        let m = x.magnitude().widening_mul(y.magnitude());
+        let scale = self.scale as i64 + b.scale as i64;
+        if scale >= i32::MIN as i64
+            && scale <= i32::MAX as i64
+            && let Ok(z) = Fixed256::<0>::narrow(m, neg)
+        {
+            return Ok(Self::new(z.raw(), scale as i32));
+        }
+        Self::fit(Value::new(neg, m, -scale), mode)
+    }
+
     /// Multiply, rounding once if needed to fit the result.
     ///
     /// # Errors
     ///
     /// Rejects overflow.
-    pub fn checked_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
-        Self::fit(product(self.fields(), b.fields()), Some(mode))
+    pub const fn checked_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
+        self.runtime_product(b, Some(mode))
     }
     /// Exact product at the finest compatible scale.
     ///
@@ -184,7 +242,7 @@ impl Scaled256 {
     ///
     /// Rejects inexactness and overflow.
     pub const fn checked_mul_exact(self, b: Self) -> Result<Self, ConversionError> {
-        Self::fit(super::products::product(self.fields(), b.fields()), None)
+        self.runtime_product(b, None)
     }
     /// Fuse multiplication and addition, rounding only the sum.
     ///
@@ -418,14 +476,20 @@ pub(crate) const fn fused_sum(a: Value, b: Value, floor: bool) -> Value {
 
 impl Ord for Scaled256 {
     fn cmp(&self, b: &Self) -> Ordering {
-        let neg = self.is_sign_negative();
-        b.is_sign_negative().cmp(&neg).then_with(|| {
-            if neg {
-                b.cmp_abs(*self)
-            } else {
-                self.cmp_abs(*b)
-            }
-        })
+        if let Some((x, y, _)) = self.aligned(*b) {
+            return x.cmp(&y);
+        }
+        // Only the coarser nonzero operand could have overflowed.
+        let less = if self.scale < b.scale {
+            self.is_sign_negative()
+        } else {
+            !b.is_sign_negative()
+        };
+        if less {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        }
     }
 }
 impl PartialOrd for Scaled256 {

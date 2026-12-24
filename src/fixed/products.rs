@@ -102,7 +102,7 @@ macro_rules! wide {
             ///
             /// Rejects overflow.
             pub const fn const_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
-                Self::fit(product(self.fields(),b.fields()),Some(mode))
+                wide!(@product self,b,mode $(,$s)?)
             }
             /// Constant-evaluable multiply-add with one final rounding.
             ///
@@ -115,6 +115,10 @@ macro_rules! wide {
             }
         }
     };
+    (@product $a:ident,$b:ident,$mode:ident,$s:ident) => {
+        Self::fit(product($a.fields(),$b.fields()),Some($mode))
+    };
+    (@product $a:ident,$b:ident,$mode:ident) => { $a.checked_mul($b,$mode) };
     (@finish $p:ident,$c:ident,$mode:ident,$s:ident) => {
         Self::finish_at($p,$c,Some($mode),$s as i32)
     };
