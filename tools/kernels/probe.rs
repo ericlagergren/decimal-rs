@@ -264,8 +264,11 @@ fn main() {
             .unwrap(),
         "scalar" => scalar(&mut s),
         "numeric" => {
+            numeric::<1>(&mut s);
+            numeric::<8>(&mut s);
             numeric::<9>(&mut s);
             numeric::<10>(&mut s);
+            numeric::<17>(&mut s);
             numeric::<18>(&mut s);
             numeric::<19>(&mut s);
         }

@@ -339,12 +339,32 @@ where
             Err(e) => Err(e),
         }
     }
+    /// Two nine-digit magnitudes sum to less than 2^31. Two
+    /// eighteen-digit magnitudes sum to less than 2^63. In both
+    /// cases only the declared decimal precision can overflow.
+    const fn narrow_sum<const SUB: bool>(self, b: Self) -> Result<Self, ConversionError> {
+        let n = if P <= 9 {
+            let (x, y) = (self.compact() as i32, b.compact() as i32);
+            (if SUB { x - y } else { x + y }) as i64
+        } else {
+            let (x, y) = (self.compact() as i64, b.compact() as i64);
+            if SUB { x - y } else { x + y }
+        };
+        if n.unsigned_abs() >= const { 10u64.saturating_pow(P as u32) } {
+            return Err(ConversionError::Range);
+        }
+        Ok(Self::pack(Fixed256::<S>::from_i128(n as i128).raw()))
+    }
+
     /// Exact sum.
     ///
     /// # Errors
     ///
     /// Rejects overflow.
     pub const fn checked_add(self, b: Self) -> Result<Self, ConversionError> {
+        if P <= 18 {
+            return self.narrow_sum::<false>(b);
+        }
         if P <= 38 {
             return match self.compact().checked_add(b.compact()) {
                 Some(n) => Self::from_i128(n),
@@ -362,6 +382,9 @@ where
     ///
     /// Rejects overflow.
     pub const fn checked_sub(self, b: Self) -> Result<Self, ConversionError> {
+        if P <= 18 {
+            return self.narrow_sum::<true>(b);
+        }
         if P <= 38 {
             return match self.compact().checked_sub(b.compact()) {
                 Some(n) => Self::from_i128(n),
