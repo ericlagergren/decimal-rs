@@ -67,7 +67,12 @@ macro_rules! layouts {
                     const TEN: &'static [Pair<$n>] = &TEN;
                     const CUT: &'static [Reciprocal<$n>] = &CUT;
                 }
-                const _: () = assert!($k <= 64 * $n && <$name as Layout<$n>>::P <= $p);
+                const _: () = {
+                    assert!($k % 32 == 0 && ($k as u32).div_ceil(64) == $n);
+                    assert!(<$name as Layout<$n>>::P <= $p);
+                    // Exponents and their pairwise sums must fit signed i64.
+                    assert!(<$name as Layout<$n>>::W <= 62);
+                };
             )+
         };
         $(
@@ -112,6 +117,19 @@ const fn place<const N: usize>(a: &mut [u64; N], at: u32, x: u64) {
     }
 }
 
+/// Return the low n bits and clear every higher bit.
+#[inline(always)]
+const fn low_bits<const N: usize>(mut a: [u64; N], n: u32) -> [u64; N] {
+    let j = (n / 64) as usize;
+    a[j] &= (1u64 << (n % 64)) - 1;
+    let mut i = j + 1;
+    while i < N {
+        a[i] = 0;
+        i += 1;
+    }
+    a
+}
+
 /// Decode a finite number, treating a noncanonical coefficient as zero.
 #[inline(always)]
 const fn decode<T: Layout<N>, const N: usize>((bits, dpd): Tagged<N>) -> Option<Finite<N>> {
@@ -147,16 +165,16 @@ const fn decode<T: Layout<N>, const N: usize>((bits, dpd): Tagged<N>) -> Option<
             coeff,
         });
     }
-    // The coefficient field ends within the high limb for every K.
-    let at = (T::K - 1 - T::W) % 64;
-    let (mut coeff, field) = (bits, (1 << T::W) - 1);
-    let exp = if comb >= 24 {
-        coeff[N - 1] = 1 << at | high & ((1 << (at - 2)) - 1);
-        (high >> (at - 2)) & field
+    // Use an absolute bit offset. For BID416 the exponent starts at bit 383.
+    let c = T::K - 1 - T::W;
+    let (exp, mut coeff) = if comb >= 24 {
+        let mut m = low_bits(bits, c - 2);
+        place(&mut m, c, 1);
+        (field(&bits, c - 2), m)
     } else {
-        coeff[N - 1] = high & ((1 << at) - 1);
-        (high >> at) & field
+        (field(&bits, c), low_bits(bits, c))
     };
+    let exp = exp & ((1u64 << T::W) - 1);
     // With one limb the short form is always canonical.
     if (N > 1 || comb >= 24) && !sub(coeff, T::LIMIT, false).1 {
         coeff = [0; N];
@@ -202,14 +220,16 @@ const fn encode<T: Layout<N>, const N: usize>(x: Finite<N>, dpd: bool) -> [u64; 
         z[N - 1] |= s | comb << (sign - 5);
         return z;
     }
-    let at = (T::K - 1 - T::W) % 64;
+    let c = T::K - 1 - T::W;
     let mut z = x.coeff;
-    let high = z[N - 1];
-    z[N - 1] = if high >> at == 0 {
-        s | e << at | high
+    if field(&z, c) == 0 {
+        place(&mut z, c, e);
     } else {
-        s | 3 << (sign - 2) | e << (at - 2) | high & ((1 << (at - 2)) - 1)
-    };
+        z = low_bits(z, c - 2);
+        place(&mut z, c - 2, e);
+        z[N - 1] |= 3 << (sign - 2);
+    }
+    z[N - 1] |= s;
     z
 }
 
@@ -681,5 +701,58 @@ mod tests {
         unused_width::<K160, 3>();
         unused_width::<K192, 3>();
         unused_width::<K512, 8>();
+    }
+}
+
+#[cfg(test)]
+#[allow(long_running_const_eval)]
+mod boundary_width {
+    use super::{Finite, Layout, Pair, Reciprocal, decode, encode, limbs, powers, reciprocals};
+    layouts!(7, 115: K416 416);
+    // Check raw fields independently of the round trip, including steering.
+    #[test]
+    fn bid416_cross_limb_fields() {
+        let f = Finite {
+            neg: false,
+            exp: K416::BIAS,
+            coeff: limbs::word(1),
+        };
+        assert_eq!(
+            encode::<K416, 7>(f, false),
+            [1, 0, 0, 0, 0, 0x8000_0000_0000_0000, 0x3000_0038]
+        );
+        for exp in [0, 1, 2, K416::BIAS, K416::TOP - 1, K416::TOP] {
+            for neg in [false, true] {
+                for coeff in [
+                    limbs::word(0),
+                    limbs::word(1),
+                    limbs::sub(K416::LIMIT, limbs::word(1), false).0,
+                ] {
+                    let f = Finite { exp, coeff, neg };
+                    let bits = encode::<K416, 7>(f, false);
+                    let g = decode::<K416, 7>((bits, false)).unwrap();
+                    assert_eq!((g.exp, g.coeff, g.neg), (exp, coeff, neg));
+                    assert_eq!(bits[6] >> 31, neg as u64);
+                    assert_eq!(bits[6] & 0x7fff_ffff, exp as u64 >> 1);
+                    assert_eq!(bits[5] >> 63, exp as u64 & 1);
+                }
+            }
+        }
+        let noncanonical =
+            decode::<K416, 7>(([1, 0, 0, 0, 0, 0xe000_0000_0000_0000, 0xe000_0000], false))
+                .unwrap();
+        assert_eq!(
+            (noncanonical.neg, noncanonical.exp, noncanonical.coeff),
+            (true, 7, [0; 7])
+        );
+        for dpd in [true, false] {
+            let bits = encode::<K416, 7>(f, dpd);
+            let g = decode::<K416, 7>((bits, dpd)).unwrap();
+            assert_eq!(
+                (g.exp, g.coeff, g.neg),
+                (f.exp, f.coeff, f.neg),
+                "dpd={dpd}, bits={bits:x?}"
+            );
+        }
     }
 }
