@@ -159,6 +159,9 @@ macro_rules! fixed {
             pub const fn checked_mul_add_mul(
                 self, b: Self, c: Self, d: Self, mode: Rounding,
             ) -> Result<Self, ConversionError> {
+                if let Some(z) = self.fitted_products(b, c, d, false, mode) {
+                    return Ok(z);
+                }
                 let args = [self.fields(), b.fields(), c.fields(), d.fields()];
                 Self::fit($kernel(args, false, matches!(mode, Rounding::Floor)), Some(mode))
             }
@@ -171,6 +174,9 @@ macro_rules! fixed {
             pub const fn checked_mul_sub_mul(
                 self, b: Self, c: Self, d: Self, mode: Rounding,
             ) -> Result<Self, ConversionError> {
+                if let Some(z) = self.fitted_products(b, c, d, true, mode) {
+                    return Ok(z);
+                }
                 let args = [self.fields(), b.fields(), c.fields(), d.fields()];
                 Self::fit($kernel(args, true, matches!(mode, Rounding::Floor)), Some(mode))
             }

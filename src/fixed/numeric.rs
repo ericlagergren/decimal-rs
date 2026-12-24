@@ -377,6 +377,33 @@ where
     pub(crate) const fn fixed64(self) -> Fixed64<S> {
         Fixed64::from_raw(self.compact() as i64)
     }
+    /// Add another product, or subtract it, before rounding once. None if the
+    /// general code has to decide the result.
+    pub(crate) const fn fitted_products(
+        self,
+        b: Self,
+        c: Self,
+        d: Self,
+        sub: bool,
+        mode: Rounding,
+    ) -> Option<Self> {
+        if P <= 18 {
+            let (a, b, c, d) = (self.fixed64(), b.fixed64(), c.fixed64(), d.fixed64());
+            return Self::from_narrow(a.fitted_products(b, c, d, sub, mode));
+        }
+        if P <= 38 {
+            let (a, b, c, d) = (self.fixed128(), b.fixed128(), c.fixed128(), d.fixed128());
+            return Self::from_native(a.fitted_products(b, c, d, sub, mode));
+        }
+        let (a, b, c, d) = (
+            self.into_fixed(),
+            b.into_fixed(),
+            c.into_fixed(),
+            d.into_fixed(),
+        );
+        Self::from_wide(a.fitted_products(b, c, d, sub, mode))
+    }
+
     /// Check the precision of a result at 64 bits.
     pub(crate) const fn from_narrow(z: Option<Fixed64<S>>) -> Option<Self> {
         match z {

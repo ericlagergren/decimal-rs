@@ -548,12 +548,20 @@ macro_rules! numeric {
                 v: crate::bounded::Value,
                 mode: Rounding,
             ) -> (Self, Status) {
+                if let [a, b, 0, 0, 0, 0, 0, 0] = v.m.into_limbs()
+                    && !v.tail
+                {
+                    let m = crate::limbs::pair([a, b]);
+                    if m < 10u128.pow(38) {
+                        return Self::result(Self::FORMAT.scanned(v.neg, m, v.e, mode));
+                    }
+                }
                 Self::result(Self::FORMAT.round(v, mode))
             }
 
             /// Round a bounded result to nearest with ties to even.
             pub(crate) const fn rounded(v: crate::bounded::Value) -> Self {
-                Self::result(Self::FORMAT.round(v, Rounding::HalfEven)).0
+                Self::reduction_round(v, Rounding::HalfEven).0
             }
 
             /// Convert a bounded operand with IEEE status in a constant expression.
@@ -595,10 +603,7 @@ macro_rules! numeric {
             pub(crate) const fn exact_finite(
                 v: crate::bounded::Value,
             ) -> Result<Self, ConversionError> {
-                Self::exact_result(
-                    Self::result(Self::FORMAT.round(v, Rounding::HalfEven)),
-                    false,
-                )
+                Self::exact_result(Self::reduction_round(v, Rounding::HalfEven), false)
             }
 
             /// An exact subnormal is valid. Discarding only zeros affects
