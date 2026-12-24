@@ -695,7 +695,9 @@ mod tests {
     /// Widen a term for the general code.
     fn value<const N: usize>((neg, m, e): Term<N>) -> Value {
         let mut limbs = [0; 8];
-        limbs[..N].copy_from_slice(&m);
+        for (to, from) in limbs.iter_mut().zip(m) {
+            *to = from;
+        }
         Value::new(neg, Wide::from_limbs(limbs), e)
     }
 

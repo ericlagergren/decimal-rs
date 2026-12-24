@@ -11,16 +11,6 @@ use crate::{
 impl crate::bounded::Value {
     /// Narrow a wide signed magnitude only after removing the scale.
     const fn integer_magnitude(self) -> Result<u128, ConversionError> {
-        if let [a, b, c, d, 0, 0, 0, 0] = self.m.into_limbs()
-            && let Ok(m) = rescaled(self.neg, [a, b, c, d], -self.e, None)
-        {
-            let [a, b, c, d] = m;
-            return if c | d == 0 {
-                Ok(limbs::pair([a, b]))
-            } else {
-                Err(ConversionError::Range)
-            };
-        }
         self.scaled(0, None)
     }
 }
