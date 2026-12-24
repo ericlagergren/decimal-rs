@@ -13,6 +13,7 @@ mod inverse {
     include!("inverse.rs");
 }
 mod ntt;
+mod owned;
 mod square;
 /// Bind Karatsuba and Toom to the local schoolbook kernel and digit operations.
 mod recursive {
@@ -395,9 +396,13 @@ pub(super) fn square(a: &[u64], scratch: &mut Scratch) -> Coeff {
 
 /// Multiply longer operands in blocks, reusing the same scratch.
 pub(super) fn multiply(a: &[u64], b: &[u64], scratch: &mut Scratch) -> Coeff {
+    write_product(vec![0; a.len() + b.len()], a, b, scratch)
+}
+
+/// The caller provides a zeroed output of exactly a.len() + b.len() words.
+fn write_product(mut out: Vec<u64>, a: &[u64], b: &[u64], scratch: &mut Scratch) -> Coeff {
     let (a, b) = if a.len() <= b.len() { (a, b) } else { (b, a) };
     let n = a.len();
-    let mut out = vec![0; a.len() + b.len()];
     if n < KAR {
         school(&mut out, a, b);
     } else if n == b.len() {

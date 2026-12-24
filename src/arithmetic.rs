@@ -1,5 +1,7 @@
 //! Basic arithmetic, quantization and adjacent representable values.
 
+pub(crate) mod assign;
+
 use core::cmp::Ordering;
 
 use crate::{
