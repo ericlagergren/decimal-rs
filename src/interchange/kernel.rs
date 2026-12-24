@@ -1,0 +1,758 @@
+//! Finite arithmetic for every interchange width and both encodings.
+//!
+//! IEEE 754 derives the precision, the exponent range and all field widths
+//! from the storage size K. A [`Layout`] adds the powers of ten that fit the
+//! limb count N. Every function is constant-evaluable, so that the `const_`
+//! methods and the runtime methods share one path.
+//!
+//! None stands for a nonfinite operand or for a result next to the exponent
+//! limits. The callers then use the general kernels.
+#![expect(
+    clippy::indexing_slicing,
+    reason = "each table index is bounded by the precision, as documented at its use"
+)]
+
+use core::cmp::Ordering;
+
+use super::{
+    encoding::{declets, pack},
+    reciprocal::split as short,
+};
+use crate::{
+    Rounding, Status,
+    limbs::{
+        self, Reciprocal, accumulate, add, digits, is_zero, powers, reciprocals, scale, split, sub,
+        word,
+    },
+};
+
+/// Low and high halves of a 2N-limb integer.
+type Pair<const N: usize> = ([u64; N], [u64; N]);
+
+/// Parameters of one storage width, all derived from K.
+pub(super) trait Layout<const N: usize> {
+    /// Storage bits.
+    const K: u32;
+    /// Precision in digits.
+    const P: usize = (9 * Self::K / 32 - 2) as usize;
+    /// Exponent field, including the two bits of the combination field.
+    const W: u32 = Self::K / 16 + 6;
+    /// Largest adjusted exponent.
+    const EMAX: i64 = 3 << (Self::K / 16 + 3);
+    /// Largest biased quantum exponent.
+    const TOP: i64 = 2 * Self::EMAX - 1;
+    /// Negated smallest quantum exponent.
+    const BIAS: i64 = Self::EMAX + Self::P as i64 - 2;
+    /// Declets below the leading digit.
+    const DECLETS: u32 = (Self::P as u32 - 1) / 3;
+    /// Powers of ten through 10^(2 P + 3).
+    const TEN: &'static [Pair<N>];
+    /// Reciprocals for cuts of at most P + 2 digits.
+    const CUT: &'static [Reciprocal<N>];
+    /// One past the largest coefficient, as an immediate operand.
+    const LIMIT: [u64; N] = Self::TEN[Self::P].0;
+    /// Smallest coefficient with P digits.
+    const DECADE: [u64; N] = Self::TEN[Self::P - 1].0;
+}
+
+/// Widths with the same limb count share the tables of the widest.
+macro_rules! layouts {
+    ($n:literal, $p:literal: $($name:ident $k:literal),+) => {
+        const _: () = {
+            const TEN: [Pair<$n>; 2 * $p + 4] = powers();
+            const CUT: [Reciprocal<$n>; $p + 3] = reciprocals($p);
+            $(
+                impl Layout<$n> for $name {
+                    const K: u32 = $k;
+                    const TEN: &'static [Pair<$n>] = &TEN;
+                    const CUT: &'static [Reciprocal<$n>] = &CUT;
+                }
+                const _: () = {
+                    assert!($k % 32 == 0 && ($k as u32).div_ceil(64) == $n);
+                    assert!(<$name as Layout<$n>>::P <= $p);
+                    // Exponents and their pairwise sums must fit signed i64.
+                    assert!(<$name as Layout<$n>>::W <= 62);
+                };
+            )+
+        };
+        $(
+            #[doc = concat!("The ", stringify!($k), "-bit formats.")]
+            pub(super) struct $name;
+        )+
+    };
+}
+layouts!(1, 16: K32 32, K64 64);
+layouts!(2, 34: K96 96, K128 128);
+layouts!(4, 70: K256 256);
+
+/// An operand word and whether it uses the DPD encoding.
+pub(super) type Tagged<const N: usize> = ([u64; N], bool);
+
+/// A decoded finite number.
+#[derive(Clone, Copy)]
+struct Finite<const N: usize> {
+    /// Sign, including on zeros.
+    neg: bool,
+    /// Exponent above Etiny.
+    exp: i64,
+    /// At most P digits.
+    coeff: [u64; N],
+}
+
+/// Read up to 64 bits at any offset.
+#[inline(always)]
+const fn field<const N: usize>(a: &[u64; N], at: u32) -> u64 {
+    let (i, s) = ((at / 64) as usize, at % 64);
+    let high = if i + 1 < N { a[i + 1] } else { 0 };
+    (a[i] >> s) | ((high << 1) << (63 - s))
+}
+
+/// Merge bits into zeros at any offset.
+#[inline(always)]
+const fn place<const N: usize>(a: &mut [u64; N], at: u32, x: u64) {
+    let (i, s) = ((at / 64) as usize, at % 64);
+    a[i] |= x << s;
+    if i + 1 < N {
+        a[i + 1] |= (x >> 1) >> (63 - s);
+    }
+}
+
+/// Return the low n bits and clear every higher bit.
+#[inline(always)]
+const fn low_bits<const N: usize>(mut a: [u64; N], n: u32) -> [u64; N] {
+    let j = (n / 64) as usize;
+    a[j] &= (1u64 << (n % 64)) - 1;
+    let mut i = j + 1;
+    while i < N {
+        a[i] = 0;
+        i += 1;
+    }
+    a
+}
+
+/// Decode a finite number, treating a noncanonical coefficient as zero.
+#[inline(always)]
+const fn decode<T: Layout<N>, const N: usize>((bits, dpd): Tagged<N>) -> Option<Finite<N>> {
+    let sign = (T::K - 1) % 64;
+    let high = bits[N - 1];
+    let comb = (high >> (sign - 5)) & 31;
+    if comb >= 30 {
+        return None;
+    }
+    let neg = (high >> sign) & 1 != 0;
+    if dpd {
+        let (top, lead) = if comb >= 24 {
+            ((comb >> 1) & 3, 8 | (comb & 1))
+        } else {
+            (comb >> 3, comb & 7)
+        };
+        // The leading digit joins the highest group of at most five
+        // declets. Six declets hold 18 digits in every other group.
+        let groups = T::DECLETS / 6;
+        let first = T::DECLETS % 6 * 10;
+        let mut coeff = word(declets(lead, field(&bits, groups * 60), first));
+        let mut i = groups;
+        while i > 0 {
+            i -= 1;
+            let low = declets(0, field(&bits, i * 60), 60);
+            coeff = scale(coeff, 1_000_000_000_000_000_000, low).0;
+        }
+        let tail = T::W - 2;
+        let exp = top << tail | field(&bits, T::DECLETS * 10) & ((1 << tail) - 1);
+        return Some(Finite {
+            neg,
+            exp: exp as i64,
+            coeff,
+        });
+    }
+    // Use an absolute bit offset. For BID416 the exponent starts at bit 383.
+    let c = T::K - 1 - T::W;
+    let (exp, mut coeff) = if comb >= 24 {
+        let mut m = low_bits(bits, c - 2);
+        place(&mut m, c, 1);
+        (field(&bits, c - 2), m)
+    } else {
+        (field(&bits, c), low_bits(bits, c))
+    };
+    let exp = exp & ((1u64 << T::W) - 1);
+    // With one limb the short form is always canonical.
+    if (N > 1 || comb >= 24) && !sub(coeff, T::LIMIT, false).1 {
+        coeff = [0; N];
+    }
+    Some(Finite {
+        neg,
+        exp: exp as i64,
+        coeff,
+    })
+}
+
+/// Encode a number that already fits the format.
+#[inline(always)]
+const fn encode<T: Layout<N>, const N: usize>(x: Finite<N>, dpd: bool) -> [u64; N] {
+    let sign = (T::K - 1) % 64;
+    let s = (x.neg as u64) << sign;
+    let e = x.exp as u64;
+    if dpd {
+        let (mut z, mut rest, mut i) = ([0; N], x.coeff, 0);
+        while i < T::DECLETS / 6 {
+            let low;
+            if N == 2 {
+                // The quotient is below 10^16, which takes one multiply.
+                let (q, x) = short(rest[0] as u128 | (rest[1] as u128) << 64, 18);
+                (rest, low) = (word(q), x);
+            } else {
+                let (q, x) = split((rest, [0; N]), &T::CUT[18]);
+                (rest, low) = (q, x[0]);
+            }
+            place(&mut z, i * 60, pack(low, 60).1);
+            i += 1;
+        }
+        let (lead, first) = pack(rest[0], T::DECLETS % 6 * 10);
+        place(&mut z, i * 60, first);
+        let tail = T::W - 2;
+        place(&mut z, T::DECLETS * 10, e & ((1 << tail) - 1));
+        let top = e >> tail;
+        let comb = if lead >= 8 {
+            24 | top << 1 | lead & 1
+        } else {
+            top << 3 | lead
+        };
+        z[N - 1] |= s | comb << (sign - 5);
+        return z;
+    }
+    let c = T::K - 1 - T::W;
+    let mut z = x.coeff;
+    if field(&z, c) == 0 {
+        place(&mut z, c, e);
+    } else {
+        z = low_bits(z, c - 2);
+        place(&mut z, c - 2, e);
+        z[N - 1] |= 3 << (sign - 2);
+    }
+    z[N - 1] |= s;
+    z
+}
+
+/// The exact rounded exponent exceeds the highest representable quantum.
+#[cold]
+const fn overflow<T: Layout<N>, const N: usize>(
+    neg: bool,
+    r: Rounding,
+    dpd: bool,
+) -> ([u64; N], Status) {
+    let z = if r.increment(neg, 9, Ordering::Greater) {
+        let mut z = [0u64; N];
+        place(&mut z, T::K - 6, 30 | ((neg as u64) << 5));
+        z
+    } else {
+        let coeff = sub(T::LIMIT, word(1), false).0;
+        encode::<T, N>(
+            Finite {
+                neg,
+                exp: T::TOP,
+                coeff,
+            },
+            dpd,
+        )
+    };
+    (
+        z,
+        Status(Status::OVERFLOW.0 | Status::INEXACT.0 | Status::ROUNDED.0),
+    )
+}
+
+/// Round an exact magnitude of at most 2 P + 2 digits and encode it.
+#[inline(always)]
+const fn round<T: Layout<N>, const N: usize>(
+    neg: bool,
+    m: Pair<N>,
+    exp: i64,
+    r: Rounding,
+    dpd: bool,
+) -> Option<([u64; N], Status)> {
+    if is_zero(&m.1) && sub(m.0, T::LIMIT, false).1 {
+        // A short coefficient can be subnormal below exponent P - 1.
+        if exp > T::TOP || exp < 0 {
+            return None;
+        }
+        let x = Finite {
+            neg,
+            exp,
+            coeff: m.0,
+        };
+        // The smallest normal coefficient at this quantum is 10^(P - 1 - exp).
+        let flags = if exp < T::P as i64 - 1
+            && !is_zero(&m.0)
+            && sub(m.0, T::TEN[T::P - 1 - exp as usize].0, false).1
+        {
+            Status::SUBNORMAL
+        } else {
+            Status::EMPTY
+        };
+        return Some((encode::<T, N>(x, dpd), flags));
+    }
+    // At most P + 2 digits are dropped. A full coefficient is normal at
+    // every exponent. At TOP only a carry can still cause overflow.
+    let cut = digits(m, T::TEN) - T::P;
+    let mut exp = exp + cut as i64;
+    if exp > T::TOP {
+        return Some(overflow::<T, N>(neg, r, dpd));
+    }
+    if exp < 0 {
+        return None;
+    }
+    let t = &T::CUT[cut];
+    let (mut q, rem) = split(m, t);
+    let mut flags = Status::ROUNDED;
+    if !is_zero(&rem) {
+        flags = Status(Status::ROUNDED.0 | Status::INEXACT.0);
+        let (gap, below) = sub(limbs::double(rem, false).0, t.divisor, false);
+        let tie = is_zero(&gap);
+        let up = if matches!(r, Rounding::HalfEven) {
+            (!below & !tie) | (tie & (q[0] & 1 == 1))
+        } else {
+            let half = if below {
+                Ordering::Less
+            } else if tie {
+                Ordering::Equal
+            } else {
+                Ordering::Greater
+            };
+            r.increment(neg, last_digit(&q), half)
+        };
+        q = add(q, [0; N], up).0;
+        if is_zero(&sub(q, T::LIMIT, false).0) {
+            q = T::DECADE;
+            exp += 1;
+            if exp > T::TOP {
+                return Some(overflow::<T, N>(neg, r, dpd));
+            }
+        }
+    }
+    let x = Finite { neg, exp, coeff: q };
+    Some((encode::<T, N>(x, dpd), flags))
+}
+
+/// Last decimal digit from its residues modulo two and five. The radix
+/// 2^64 is one modulo five.
+#[inline(always)]
+const fn last_digit<const N: usize>(a: &[u64; N]) -> u8 {
+    let (mut five, mut i) = (0, 0);
+    while i < N {
+        five += a[i] % 5;
+        i += 1;
+    }
+    let five = (five % 5) as u8;
+    if five % 2 == (a[0] % 2) as u8 {
+        five
+    } else {
+        five + 5
+    }
+}
+
+/// Align the operand with the smaller exponent to at most P + 1 places
+/// below the other. A nonzero tail moves the last digit off 0 and 5, so
+/// that it neither looks exact nor completes a tie. At least the last
+/// digit is dropped whenever the tail was cut.
+#[cold]
+#[inline(never)]
+const fn jam<T: Layout<N>, const N: usize>(x: Finite<N>, places: i64) -> Finite<N> {
+    let exp = x.exp + places;
+    if places > T::P as i64 {
+        // Below a tenth of a unit.
+        let coeff = word(!is_zero(&x.coeff) as u64);
+        return Finite { coeff, exp, ..x };
+    }
+    let (q, rem) = split((x.coeff, [0; N]), &T::CUT[places as usize]);
+    let sticky = !is_zero(&rem) && matches!(last_digit(&q), 0 | 5);
+    let coeff = add(q, [0; N], sticky).0;
+    Finite { coeff, exp, ..x }
+}
+
+/// Append at most P + 1 zeros. One word holds the usual power.
+#[inline(always)]
+const fn shift<T: Layout<N>, const N: usize>(coeff: [u64; N], places: i64) -> Pair<N> {
+    if N == 1 || places <= 19 {
+        let (lo, c) = scale(coeff, limbs::TEN[places as usize], 0);
+        (lo, word(c))
+    } else {
+        limbs::mul(coeff, T::TEN[places as usize].0)
+    }
+}
+
+/// Add or subtract, rounding once. The first operand selects the encoding.
+#[inline(always)]
+pub(super) const fn sum<T: Layout<N>, const N: usize>(
+    a: Tagged<N>,
+    b: Tagged<N>,
+    subtract: bool,
+    r: Rounding,
+) -> Option<([u64; N], Status)> {
+    let dpd = a.1;
+    let (Some(a), Some(mut b)) = (decode::<T, N>(a), decode::<T, N>(b)) else {
+        return None;
+    };
+    b.neg ^= subtract;
+    let (x, mut y) = if a.exp < b.exp { (b, a) } else { (a, b) };
+    let mut gap = x.exp - y.exp;
+    let most = T::P as i64 + 1;
+    if gap > most {
+        // A zero is the same at every exponent and needs no alignment.
+        if !is_zero(&x.coeff) {
+            y = jam::<T, N>(y, gap - most);
+        }
+        gap = most;
+    }
+    let m = shift::<T, N>(x.coeff, gap);
+    let (lo, hi, negative) = accumulate(m, y.coeff, x.neg != y.neg);
+    let neg = if x.neg != y.neg && is_zero(&lo) && is_zero(&hi) {
+        // Exact cancellation is negative only when rounding down.
+        matches!(r, Rounding::Floor)
+    } else {
+        x.neg != negative
+    };
+    round::<T, N>(neg, (lo, hi), y.exp, r, dpd)
+}
+
+/// Multiply, rounding once. The first operand selects the encoding.
+#[inline(always)]
+pub(super) const fn product<T: Layout<N>, const N: usize>(
+    a: Tagged<N>,
+    b: Tagged<N>,
+    r: Rounding,
+) -> Option<([u64; N], Status)> {
+    let dpd = a.1;
+    let (Some(a), Some(b)) = (decode::<T, N>(a), decode::<T, N>(b)) else {
+        return None;
+    };
+    let exp = a.exp + b.exp - T::BIAS;
+    if exp < 0 {
+        return None;
+    }
+    let m = limbs::mul(a.coeff, b.coeff);
+    round::<T, N>(a.neg != b.neg, m, exp, r, dpd)
+}
+
+/// Bound an alignment for comparison. Any nonzero multiple of 10^P
+/// exceeds every coefficient.
+#[inline(always)]
+const fn places(gap: i64, most: i64) -> i64 {
+    if gap < 0 {
+        0
+    } else if gap > most {
+        most
+    } else {
+        gap
+    }
+}
+
+/// Signed value of an aligned coefficient with a single limb.
+#[inline(always)]
+const fn signed<const N: usize>((lo, hi): Pair<N>, neg: bool) -> i128 {
+    let m = lo[0] as i128 | (hi[0] as i128) << 64;
+    if neg { -m } else { m }
+}
+
+/// Numerical order. Zeros are equal whatever their sign and exponent.
+#[inline(always)]
+pub(super) const fn compare<T: Layout<N>, const N: usize>(
+    a: Tagged<N>,
+    b: Tagged<N>,
+) -> Option<Ordering> {
+    let (Some(a), Some(b)) = (decode::<T, N>(a), decode::<T, N>(b)) else {
+        return None;
+    };
+    let most = T::P as i64;
+    if N == 1 {
+        // Signed words need no branch on the signs or the exponents.
+        let x = signed(shift::<T, N>(a.coeff, places(a.exp - b.exp, most)), a.neg);
+        let y = signed(shift::<T, N>(b.coeff, places(b.exp - a.exp, most)), b.neg);
+        return Some(if x < y {
+            Ordering::Less
+        } else if x > y {
+            Ordering::Greater
+        } else {
+            Ordering::Equal
+        });
+    }
+    if a.exp == b.exp && a.neg == b.neg {
+        let (gap, below) = sub(a.coeff, b.coeff, false);
+        return Some(if is_zero(&gap) {
+            Ordering::Equal
+        } else if below == a.neg {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        });
+    }
+    let swap = a.exp < b.exp;
+    let (x, y) = if swap { (b, a) } else { (a, b) };
+    let m = shift::<T, N>(x.coeff, places(x.exp - y.exp, most));
+    // Subtract signed values, so that the signs need no branch.
+    let (lo, hi, negative) = accumulate(m, y.coeff, x.neg == y.neg);
+    Some(if is_zero(&lo) && is_zero(&hi) {
+        Ordering::Equal
+    } else if (x.neg != negative) == swap {
+        Ordering::Greater
+    } else {
+        Ordering::Less
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{format, string::String, vec::Vec};
+
+    use super::{
+        Finite, K32, K64, K96, K128, K256, Layout, Ordering, Pair, Reciprocal, Rounding, Status,
+        compare, encode, limbs, powers, product, reciprocals, sub, sum,
+    };
+    use crate::{Bid32, Bid64, Bid96, Bid128, Bid256, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256};
+
+    /// Coefficients at ties, carries and the ends of the precision.
+    fn coefficients(p: usize) -> Vec<String> {
+        let nines = "9".repeat(p);
+        let zeros = |n| "0".repeat(n);
+        [
+            "0".into(),
+            "1".into(),
+            "5".into(),
+            "25".into(),
+            format!("1{}", zeros(p - 1)),
+            format!("5{}", zeros(p - 1)),
+            format!("5{}1", zeros(p - 2)),
+            format!("4{}", &nines[1..]),
+            format!("{}8", &nines[1..]),
+            format!("{}5", zeros(p - 1).replace('0', "3")),
+            nines,
+        ]
+        .into()
+    }
+
+    /// Every kernel result must match the general code in bits and flags.
+    macro_rules! matches_general {
+        ($($test:ident $layout:ident $a:ident $b:ident $p:literal $emax:literal;)+) => {$(
+            #[test]
+            fn $test() {
+                let (p, mut hits) = ($p as i64, [0; 3]);
+                let mut exps: Vec<i64> = Vec::new();
+                for base in [0, 1 - $emax, 2 - $emax - p, $emax + 1 - p, -$emax / 2] {
+                    exps.extend([-p - 3, -p - 2, -p - 1, -p, -20, -19, -2, -1, 0, 1, 2, p + 1, p + 2]
+                        .map(|d| base + d));
+                }
+                exps.retain(|e| (2 - $emax - p..=$emax + 1 - p).contains(e));
+                let modes = [Rounding::HalfEven, Rounding::HalfUp, Rounding::Floor, Rounding::ZeroFiveUp];
+                let coeffs = coefficients($p);
+                let pairs = coeffs.iter().flat_map(|x| coeffs.iter().map(move |y| (x, y)));
+                for (i, (x, y)) in pairs.enumerate() {
+                    for (j, (d, e)) in exps.iter().flat_map(|d| exps.iter().map(move |e| (d, e))).enumerate() {
+                        let sign = ["", "-"][(i + j) % 2];
+                        let a: $a = format!("{sign}{x}e{d}").parse().unwrap();
+                        let b: $a = format!("{y}e{e}").parse().unwrap();
+                        let (c, mode, minus) = ($b::from(b), modes[(i + j / 2) % 4], j % 3 == 0);
+                        macro_rules! same {
+                            ($n:literal, $fast:expr, $slow:expr) => {
+                                if let Some(z) = $fast {
+                                    let (z, f) = $a::native(z);
+                                    let (w, g) = $slow;
+                                    assert_eq!((z.to_bits(), f), (w.to_bits(), g), "{a} {b} {mode:?}");
+                                    hits[$n] += 1;
+                                }
+                            };
+                        }
+                        let general = c.tag_bits();
+                        same!(0, sum::<$layout, _>(a.tagged(), c.tagged(), minus, mode), a.rare_sum(general, minus, mode));
+                        same!(1, product::<$layout, _>(a.tagged(), c.tagged(), mode), a.rare_product(general, mode));
+                        if let Some(z) = compare::<$layout, _>(a.tagged(), c.tagged()) {
+                            assert_eq!(Some(z), a.rare_compare(b), "{a} {b}");
+                            hits[2] += 1;
+                        }
+                    }
+                }
+                assert!(hits.iter().all(|n| *n > 50_000), "{hits:?}");
+            }
+        )+};
+    }
+    matches_general! {
+        decimal32 K32 Bid32 Dpd32 7 96;
+        densely_packed32 K32 Dpd32 Bid32 7 96;
+        decimal64 K64 Bid64 Dpd64 16 384;
+        densely_packed64 K64 Dpd64 Bid64 16 384;
+        decimal96 K96 Bid96 Dpd96 25 1536;
+        densely_packed96 K96 Dpd96 Bid96 25 1536;
+        decimal128 K128 Bid128 Dpd128 34 6144;
+        densely_packed128 K128 Dpd128 Bid128 34 6144;
+        decimal256 K256 Bid256 Dpd256 70 1_572_864;
+        densely_packed256 K256 Dpd256 Bid256 70 1_572_864;
+    }
+
+    // Assert that these cases stay in the limb kernel. The general
+    // oracle independently selects infinity or maximum finite and flags.
+    #[test]
+    fn boundary_sums() {
+        macro_rules! check {
+            ($ty:ident, $layout:ident) => {{
+                let t = $ty::MIN_POSITIVE_SUBNORMAL;
+                let n = $ty::MIN_POSITIVE;
+                let top = $ty::MAX;
+                let ulp: $ty = format!("1e{}", $layout::TOP - $layout::BIAS)
+                    .parse()
+                    .unwrap();
+                let half: $ty = format!("5e{}", $layout::TOP - $layout::BIAS - 1)
+                    .parse()
+                    .unwrap();
+                for (a, b) in [
+                    (t, t),
+                    (n, -t),
+                    (n, t),
+                    (t, -t),
+                    (top, top),
+                    (top, ulp),
+                    (top, half),
+                    (top, -half),
+                ] {
+                    for r in [
+                        Rounding::HalfEven,
+                        Rounding::HalfUp,
+                        Rounding::HalfDown,
+                        Rounding::Floor,
+                        Rounding::Ceiling,
+                        Rounding::Up,
+                        Rounding::Down,
+                        Rounding::ZeroFiveUp,
+                    ] {
+                        for (x, y) in [(a, b), (-a, -b)] {
+                            let got = sum::<$layout, _>(x.tagged(), y.tagged(), false, r).unwrap();
+                            let (z, f) = $ty::native(got);
+                            let (w, g) = x.rare_sum(y.tag_bits(), false, r);
+                            assert_eq!((z.to_bits(), f), (w.to_bits(), g), "{x} + {y} {r:?}");
+                        }
+                    }
+                }
+            }};
+        }
+        check!(Bid32, K32);
+        check!(Dpd32, K32);
+        check!(Bid64, K64);
+        check!(Dpd64, K64);
+        check!(Bid96, K96);
+        check!(Dpd96, K96);
+        check!(Bid128, K128);
+        check!(Dpd128, K128);
+        check!(Bid256, K256);
+        check!(Dpd256, K256);
+    }
+
+    // Building 144 reciprocals of 512 bits exceeds the lint's step count.
+    #[allow(long_running_const_eval)]
+    mod wide {
+        use super::{Layout, Pair, Reciprocal, powers, reciprocals};
+        layouts!(8, 142: K512 512);
+    }
+    use wide::K512;
+    layouts!(3, 52: K160 160, K192 192);
+
+    /// The layouts that no public type uses yet follow the same rules.
+    fn unused_width<T: Layout<N>, const N: usize>() {
+        let one = |exp: i64, coeff: [u64; N]| Finite::<N> {
+            neg: false,
+            exp: exp + T::BIAS,
+            coeff,
+        };
+        for dpd in [false, true] {
+            let word = |x| (encode::<T, N>(x, dpd), dpd);
+            let most = sub(T::LIMIT, limbs::word(1), false).0;
+            // (10^P - 1)² = 10^2P - 2 × 10^P + 1 rounds to 99…98 × 10^P.
+            let (z, f) =
+                product::<T, N>(word(one(0, most)), word(one(0, most)), Rounding::HalfEven)
+                    .unwrap();
+            assert_eq!(
+                z,
+                word(one(T::P as i64, sub(most, limbs::word(1), false).0)).0
+            );
+            assert!(f.contains(Status::INEXACT));
+            // 99…9 + 0.5 is a tie that carries into the next decade.
+            let half = word(one(-1, limbs::word(5)));
+            let (z, _) = sum::<T, N>(word(one(0, most)), half, false, Rounding::HalfEven).unwrap();
+            assert_eq!(z, word(one(1, T::DECADE)).0);
+            // Exact cancellation, and a distant tail below one unit.
+            let (z, f) = sum::<T, N>(
+                word(one(3, most)),
+                word(one(3, most)),
+                true,
+                Rounding::HalfEven,
+            )
+            .unwrap();
+            assert_eq!((z, f), (word(one(3, [0; N])).0, Status::EMPTY));
+            let far = word(one(-200, limbs::word(7)));
+            let (z, _) = sum::<T, N>(word(one(0, most)), far, false, Rounding::Ceiling).unwrap();
+            assert_eq!(z, word(one(1, T::DECADE)).0);
+            assert_eq!(
+                compare::<T, N>(word(one(0, most)), far),
+                Some(Ordering::Greater)
+            );
+        }
+    }
+
+    #[test]
+    fn unused_widths() {
+        assert_eq!((K512::P, K512::W, K512::EMAX), (142, 38, 3 << 35i64));
+        assert_eq!((K160::P, K192::P), (43, 52));
+        unused_width::<K160, 3>();
+        unused_width::<K192, 3>();
+        unused_width::<K512, 8>();
+    }
+}
+
+#[cfg(test)]
+#[allow(long_running_const_eval)]
+mod boundary_width {
+    use super::{Finite, Layout, Pair, Reciprocal, decode, encode, limbs, powers, reciprocals};
+    layouts!(7, 115: K416 416);
+    // Check raw fields independently of the round trip, including steering.
+    #[test]
+    fn bid416_cross_limb_fields() {
+        let f = Finite {
+            neg: false,
+            exp: K416::BIAS,
+            coeff: limbs::word(1),
+        };
+        assert_eq!(
+            encode::<K416, 7>(f, false),
+            [1, 0, 0, 0, 0, 0x8000_0000_0000_0000, 0x3000_0038]
+        );
+        for exp in [0, 1, 2, K416::BIAS, K416::TOP - 1, K416::TOP] {
+            for neg in [false, true] {
+                for coeff in [
+                    limbs::word(0),
+                    limbs::word(1),
+                    limbs::sub(K416::LIMIT, limbs::word(1), false).0,
+                ] {
+                    let f = Finite { exp, coeff, neg };
+                    let bits = encode::<K416, 7>(f, false);
+                    let g = decode::<K416, 7>((bits, false)).unwrap();
+                    assert_eq!((g.exp, g.coeff, g.neg), (exp, coeff, neg));
+                    assert_eq!(bits[6] >> 31, neg as u64);
+                    assert_eq!(bits[6] & 0x7fff_ffff, exp as u64 >> 1);
+                    assert_eq!(bits[5] >> 63, exp as u64 & 1);
+                }
+            }
+        }
+        let noncanonical =
+            decode::<K416, 7>(([1, 0, 0, 0, 0, 0xe000_0000_0000_0000, 0xe000_0000], false))
+                .unwrap();
+        assert_eq!(
+            (noncanonical.neg, noncanonical.exp, noncanonical.coeff),
+            (true, 7, [0; 7])
+        );
+        for dpd in [true, false] {
+            let bits = encode::<K416, 7>(f, dpd);
+            let g = decode::<K416, 7>((bits, dpd)).unwrap();
+            assert_eq!(
+                (g.exp, g.coeff, g.neg),
+                (f.exp, f.coeff, f.neg),
+                "dpd={dpd}, bits={bits:x?}"
+            );
+        }
+    }
+}
