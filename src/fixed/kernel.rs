@@ -16,7 +16,8 @@ use crate::{
     ConversionError, Rounding,
     bounded::{Value, Wide, power},
     limbs::{
-        self, Divisor, add, divide, divide_power, is_word, is_zero, mul, pair, sub, unpair, word,
+        self, Divisor, Limbs, Tables, add, divide, divide_power, is_word, is_zero, mul, pair, sub,
+        unpair, word,
     },
 };
 
@@ -239,6 +240,108 @@ pub(super) const fn quotient<const N: usize>(
     }
 }
 
+/// Round a × 10^-places for a runtime number of places, which can be
+/// negative. Without a rounding mode the result must be exact.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn rescaled<const N: usize>(
+    neg: bool,
+    a: [u64; N],
+    places: i64,
+    mode: Option<Rounding>,
+) -> Result<[u64; N], ConversionError>
+where
+    Limbs: Tables<N>,
+{
+    if places == 0 || is_zero(&a) {
+        return Ok(a);
+    }
+    let far = places.unsigned_abs() >= Limbs::DIVISORS.len() as u64;
+    let k = if far {
+        0
+    } else {
+        places.unsigned_abs() as usize
+    };
+    if places < 0 {
+        // Even one unit exceeds N limbs if the power does.
+        return if far {
+            Err(ConversionError::Range)
+        } else {
+            whole(mul(a, Limbs::DIVISORS[k].power))
+        };
+    }
+    let (q, lost, half) = if far {
+        // The power is above 2^(64 N), and the coefficient at most half that.
+        ([0; N], true, Ordering::Less)
+    } else if N > 1 && k < 20 && is_word(&a) {
+        // Short coefficients take one step at every width.
+        let d = &<Limbs as Tables<1>>::DIVISORS[k];
+        let ([q], rem) = divide_power(([a[0]], [0]), d);
+        (word(q), rem[0] != 0, side(rem, &d.scaled))
+    } else {
+        let d = &Limbs::DIVISORS[k];
+        let (q, rem) = divide_power((a, [0; N]), d);
+        (q, !is_zero(&rem), side(rem, &d.scaled))
+    };
+    match mode {
+        _ if !lost => Ok(q),
+        Some(mode) => finish(neg, q, true, half, mode),
+        None => Err(ConversionError::Inexact),
+    }
+}
+
+/// Round to a multiple of 10^places, for a positive number of places.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn coarsened<const N: usize>(
+    neg: bool,
+    a: [u64; N],
+    places: i64,
+    mode: Rounding,
+) -> Result<[u64; N], ConversionError>
+where
+    Limbs: Tables<N>,
+{
+    match rescaled(neg, a, places, Some(mode)) {
+        Ok(q) => rescaled(neg, q, -places, None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Round (a × b + c × 10^S) × 10^-S, where the shift drops S places. Return
+/// the sign with the magnitude. None if S is negative or 10^S exceeds N
+/// limbs. One limb is too narrow for the sum.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn fused<const N: usize>(
+    (neg, a, b): (bool, [u64; N], [u64; N]),
+    (minus, c): (bool, [u64; N]),
+    shift: &Shift<N>,
+    mode: Rounding,
+) -> Option<(bool, Result<[u64; N], ConversionError>)> {
+    const { assert!(N > 1) };
+    let m = mul(a, b);
+    let c = match shift {
+        Shift::None => (c, [0; N]),
+        Shift::Drop(d) => mul(c, d.power),
+        _ => return None,
+    };
+    let (lo, hi, negative) = limbs::accumulate(m, c, neg != minus);
+    let neg = neg != negative;
+    let z = match shift {
+        Shift::Drop(d) if is_zero(&hi) && is_word(&lo) && is_word(&d.power) => {
+            // The compiler turns this into a multiplication.
+            let (n, d) = (lo[0], d.power[0]);
+            let rem = n % d;
+            finish(neg, word(n / d), rem != 0, side([rem], &[d]), mode)
+        }
+        Shift::Drop(d) if sub(hi, d.power, false).1 => {
+            let (q, rem) = divide_power((lo, hi), d);
+            finish(neg, q, !is_zero(&rem), side(rem, &d.scaled), mode)
+        }
+        Shift::Drop(_) => Err(ConversionError::Range),
+        _ => whole((lo, hi)),
+    };
+    Some((neg, z))
+}
+
 /// Square root of a coefficient, where the shift appends as many places as
 /// the scale has. None if the radicand is not an integer of 2N limbs.
 ///
@@ -441,8 +544,11 @@ mod tests {
 
     use ruint::aliases::U1024;
 
-    use super::{Shift, product, quotient, root};
-    use crate::{ConversionError, Rounding};
+    use super::{Shift, coarsened, fused, product, quotient, rescaled, root};
+    use crate::{
+        ConversionError, Rounding,
+        limbs::{Limbs, Tables},
+    };
 
     const MODES: [Rounding; 8] = [
         Rounding::HalfEven,
@@ -533,6 +639,96 @@ mod tests {
         check::<1>();
         check::<2>();
         check::<4>();
+    }
+
+    fn check_rescaled<const N: usize>()
+    where
+        Limbs: Tables<N>,
+    {
+        let mut state = 3 * N as u64;
+        for places in (-90..=90).chain([i64::MIN, -1 << 32, 1 << 32, i64::MAX]) {
+            // Every power beyond the tables behaves like this one.
+            let ten = U1024::from(10).pow(U1024::from(places.unsigned_abs().min(100)));
+            let one = U1024::from(1);
+            let (up, down) = if places < 0 { (ten, one) } else { (one, ten) };
+            for i in 0..400 {
+                let mut a = magnitude::<N>(&mut state);
+                if i % 5 == 0 && wide(a) >= down {
+                    // An exact multiple or an exact half.
+                    let half = if i % 2 == 0 { down >> 1 } else { U1024::ZERO };
+                    let m = wide(a) / down * down;
+                    let m = if m >= down { m - half } else { m };
+                    a.copy_from_slice(&m.as_limbs()[..N]);
+                }
+                let (neg, mode) = (i % 2 == 0, MODES[i / 2 % 8]);
+                let want = reference::<N>(neg, wide(a) * up, down, mode);
+                let z = rescaled(neg, a, places, Some(mode)).map(wide);
+                assert_eq!(z, want, "{a:?} / 10^{places} {mode:?}");
+                let z = rescaled(neg, a, places, None).map(wide);
+                if (wide(a) * up % down).is_zero() {
+                    assert_eq!(z, want, "{a:?} / 10^{places}");
+                } else {
+                    assert_eq!(z, Err(ConversionError::Inexact), "{a:?} / 10^{places}");
+                }
+                if places > 0 {
+                    let z = coarsened(neg, a, places, mode).map(wide);
+                    let want = want.unwrap() * down;
+                    let want = if want.bit_len() > 64 * N {
+                        Err(ConversionError::Range)
+                    } else {
+                        Ok(want)
+                    };
+                    assert_eq!(z, want, "{a:?} to 10^{places} {mode:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rescaling_matches_ruint() {
+        check_rescaled::<1>();
+        check_rescaled::<2>();
+        check_rescaled::<4>();
+    }
+
+    fn check_fused<const N: usize>() {
+        let mut state = 9 * N as u64;
+        for places in -2..=80 {
+            let shift = Shift::<N>::new(places);
+            let ten = U1024::from(10).pow(U1024::from(places.unsigned_abs()));
+            let covered = places >= 0 && ten.bit_len() <= 64 * N;
+            for i in 0..800 {
+                let (a, b) = (magnitude::<N>(&mut state), magnitude::<N>(&mut state));
+                let mut c = magnitude::<N>(&mut state);
+                let p = wide(a) * wide(b);
+                if i % 3 == 0 && (p / ten).bit_len() < 64 * N {
+                    // Cancel the product down to its discarded digits.
+                    c.copy_from_slice(&(p / ten).as_limbs()[..N]);
+                }
+                let (neg, minus) = (i % 2 == 0, i / 2 % 2 == 0);
+                let mode = MODES[i / 4 % 8];
+                let z = fused((neg, a, b), (minus, c), &shift, mode);
+                assert_eq!(z.is_some(), covered);
+                let Some((sign, z)) = z else { continue };
+                let q = wide(c) * ten;
+                let (m, want) = if neg == minus {
+                    (p + q, neg)
+                } else if p < q {
+                    (q - p, minus)
+                } else {
+                    (p - q, neg)
+                };
+                assert_eq!(sign, want, "{a:?} × {b:?} + {c:?} × 10^{places}");
+                let want = reference::<N>(want, m, ten, mode);
+                assert_eq!(z.map(wide), want, "{a:?} × {b:?} + {c:?} × 10^{places}");
+            }
+        }
+    }
+
+    #[test]
+    fn fusing_matches_ruint() {
+        check_fused::<2>();
+        check_fused::<4>();
     }
 
     /// The rounded root r of m satisfies (r - 1)² < m < (r + 1)², and the

@@ -223,6 +223,37 @@ impl<const S: i16> Fixed256<S> {
         }
     }
 
+    /// Round to a multiple of 10^places units, for a positive number of
+    /// places.
+    pub(crate) const fn coarsened(
+        self,
+        places: i64,
+        mode: Rounding,
+    ) -> Result<Self, ConversionError> {
+        let (neg, a) = (self.is_sign_negative(), self.magnitude().into_limbs());
+        Self::close(kernel::coarsened(neg, a, places, mode), neg)
+    }
+
+    /// Move to another scale at compile time.
+    pub(super) const fn moved<const OUT: i16>(
+        self,
+        mode: Option<Rounding>,
+    ) -> Result<Fixed256<OUT>, ConversionError> {
+        let (neg, a) = (self.is_sign_negative(), self.magnitude().into_limbs());
+        let places = S as i64 - OUT as i64;
+        Fixed256::close(kernel::rescaled(neg, a, places, mode), neg)
+    }
+
+    /// Drop places of the coefficient, or append them if negative.
+    pub(crate) const fn shifted(
+        self,
+        places: i64,
+        mode: Option<Rounding>,
+    ) -> Result<Self, ConversionError> {
+        let (neg, a) = (self.is_sign_negative(), self.magnitude().into_limbs());
+        Self::close(kernel::rescaled(neg, a, places, mode), neg)
+    }
+
     /// At scale S the coefficient of the root is sqrt(raw × 10^S).
     pub(crate) const fn rounded_root(self, mode: Rounding) -> Result<Self, ConversionError> {
         if self.is_sign_negative() {
@@ -272,19 +303,21 @@ impl<const S: i16> Fixed256<S> {
     /// # Errors
     ///
     /// Rejects a rounded result outside the signed range.
-    pub fn checked_mul_add(
+    pub const fn checked_mul_add(
         self,
         rhs: Self,
         add: Self,
         mode: Rounding,
     ) -> Result<Self, ConversionError> {
-        let a = self.fields();
-        let b = rhs.fields();
-        Self::finish(
-            Value::new(a.neg ^ b.neg, a.m * b.m, a.e + b.e),
-            add,
-            Some(mode),
-        )
+        let neg = self.is_sign_negative() ^ rhs.is_sign_negative();
+        let (a, b) = (self.magnitude().into_limbs(), rhs.magnitude().into_limbs());
+        let c = (add.is_sign_negative(), add.magnitude().into_limbs());
+        let shift = const { &Shift::new(S as i32) };
+        if let Some((neg, m)) = kernel::fused((neg, a, b), c, shift, mode) {
+            return Self::close(m, neg);
+        }
+        let p = super::products::product(self.fields(), rhs.fields());
+        Self::finish(p, add, Some(mode))
     }
 
     /// Divide and round once.

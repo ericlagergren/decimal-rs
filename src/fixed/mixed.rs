@@ -95,7 +95,7 @@ macro_rules! mixed {
                 self,
                 mode: Rounding,
             ) -> Result<$ty<$($p,)?OUT>, ConversionError> {
-                $ty::fit(self.mixed_term(), Some(mode))
+                self.moved(Some(mode))
             }
 
             /// Change scale without discarding any nonzero digit.
@@ -104,7 +104,7 @@ macro_rules! mixed {
             ///
             /// Rejects inexact conversions and overflow.
             pub const fn rescale_exact<const OUT: i16>(self) -> Result<$ty<$($p,)?OUT>, ConversionError> {
-                $ty::fit(self.mixed_term(), None)
+                self.moved(None)
             }
 
             /// Evaluate a mixed-scale product in constant expressions.

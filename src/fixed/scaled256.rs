@@ -10,7 +10,7 @@ use ruint::{Uint, aliases::U256};
 
 use super::{
     Fixed256, Scaled128, fit,
-    kernel::{ratio_limbs, wide},
+    kernel::{ratio_limbs, rescaled, wide},
     products::product,
     scaled::{candidate, clamp_scale, compare_coefficients, remainder, runtime},
 };
