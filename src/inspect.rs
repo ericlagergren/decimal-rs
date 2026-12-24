@@ -285,7 +285,7 @@ bounded!(Scaled256, wide);
 bounded!(DotNetDecimal, compact);
 
 #[cfg(feature = "alloc")]
-inspect!(Decimal, alloc::vec::IntoIter<u8>, []);
+inspect!(Decimal, alloc::vec::IntoIter<u8>, [const]);
 
 #[cfg(feature = "alloc")]
 impl Decimal {
@@ -300,13 +300,13 @@ impl Decimal {
     /// Iterate the coefficient from the leading digit.
     pub fn digits(&self) -> alloc::vec::IntoIter<u8> {
         if self.is_finite() {
-            self.coeff.as_big().to_radix_be(10).into_iter()
+            self.coeff.decimal_digits().into_iter()
         } else {
             Vec::new().into_iter()
         }
     }
     /// Stored coefficient length including trailing zeros.
-    pub fn coefficient_digits(&self) -> usize {
+    pub const fn coefficient_digits(&self) -> usize {
         if self.is_finite() {
             self.precision()
         } else {
@@ -314,34 +314,33 @@ impl Decimal {
         }
     }
     /// Count removable trailing zeros, zero for zero or specials.
-    pub fn trailing_zeros(&self) -> usize {
+    pub const fn trailing_zeros(&self) -> usize {
         if self.is_finite() {
-            self.coeff.clone().strip(usize::MAX)
+            self.coeff.trailing()
         } else {
             0
         }
     }
     /// Digit at 10^position, or None for nonfinite inputs.
-    pub fn digit_at(&self, position: i64) -> Option<u8> {
+    pub const fn digit_at(&self, position: i64) -> Option<u8> {
         if !self.is_finite() {
             return None;
         }
         if position < self.exp || position > self.adjusted() {
             return Some(0);
         }
-        Some(self.coeff.discard(position - self.exp, false).0.last())
+        Some(self.coeff.digit((position - self.exp) as usize))
     }
     /// True for 10^k for any integer k.
-    pub fn is_power_of_ten(&self) -> bool {
+    pub const fn is_power_of_ten(&self) -> bool {
         if !self.is_finite() || self.neg {
             return false;
         }
-        let mut m = self.coeff.clone();
-        m.strip(usize::MAX);
-        m == crate::Small(1)
+        let zeros = self.trailing_zeros();
+        self.precision() == zeros + 1 && self.coeff.digit(zeros) == 1
     }
     /// Extract parity from an exact integer only.
-    fn parity(&self) -> Option<bool> {
+    const fn parity(&self) -> Option<bool> {
         if !self.is_finite() {
             return None;
         }
@@ -351,7 +350,14 @@ impl Decimal {
         if self.exp == 0 {
             return Some(self.coeff.odd());
         }
-        let (q, lost, _) = self.coeff.discard(-self.exp, false);
-        if lost { None } else { Some(q.odd()) }
+        if self.is_zero() {
+            return Some(false);
+        }
+        let cut = self.exp.unsigned_abs();
+        if cut > self.trailing_zeros() as u64 {
+            None
+        } else {
+            Some(self.coeff.digit(cut as usize) & 1 == 1)
+        }
     }
 }

@@ -48,7 +48,7 @@ fn integer(a: &[u64]) -> BigUint {
 }
 
 /// Preserve BigUint's short, sparse and unbalanced paths. Pad only the high end.
-pub(super) fn multiply(a: &BigUint, b: &BigUint) -> BigUint {
+pub(crate) fn multiply(a: &BigUint, b: &BigUint) -> BigUint {
     let x = a.bits().div_ceil(64);
     let y = b.bits().div_ceil(64);
     let width = x.max(y);

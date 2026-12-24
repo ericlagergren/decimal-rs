@@ -821,6 +821,8 @@ mod karatsuba;
 #[cfg(feature = "alloc")]
 mod lehmer;
 #[cfg(feature = "alloc")]
+mod magnitude;
+#[cfg(feature = "alloc")]
 mod square;
 #[cfg(feature = "alloc")]
 pub use big::Rational;

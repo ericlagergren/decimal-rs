@@ -1,7 +1,8 @@
 //! Bounded Karatsuba products for promoted components of similar size.
 //! At most three splits, with eight-word product and 16-word square
 //! leaves. All intermediate blocks stay on the stack.
-use crate::{BigUint, Coeff};
+use super::magnitude::Coeff;
+use crate::BigUint;
 
 /// Only pad nearly full blocks. Keep skewed and larger products on
 /// the general path, including its unbounded recursion.

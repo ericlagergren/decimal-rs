@@ -90,7 +90,9 @@ macro_rules! scales {
                 let Some(offset) = Offset::new(d, mode) else {
                     return None;
                 };
-                if Self::magnitude_bits(a) + $t::magnitude_bits(b) > 63 {
+                // Even MIN × MIN is only 2^62 for i32. The wider rows
+                // still need a block bound before casting into one word.
+                if <$n>::BITS > 32 && Self::magnitude_bits(a) + $t::magnitude_bits(b) > 63 {
                     return None;
                 }
                 let mut out = [$t::<OUT>::ZERO; N];

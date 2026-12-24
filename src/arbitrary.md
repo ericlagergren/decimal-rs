@@ -3,7 +3,13 @@
 
 - [`Decimal`] stores an arbitrary-precision coefficient and a
   signed exponent. Use [`Context`] to control rounding and inspect
-  arithmetic conditions.
+  arithmetic conditions. Coefficients through `u128::MAX` stay inline.
+  Larger values use little-endian base-10¹⁹ words. Parsing, formatting,
+  alignment, rounding and the basic arithmetic operations work on these
+  decimal words. [`Decimal::from_parts`] and [`Decimal::coefficient`]
+  retain the binary integer API and convert large values at the boundary.
+  Integer square root and exact division also use the decimal words.
+  Some transcendental routines still use binary integers.
 - [`d32`], [`d64`] and [`d128`] are IEEE decimal interchange
   values in [BID][bid] encoding. [`Dpd32`], [`Dpd64`] and [`Dpd128`]
   have the same arithmetic in densely packed decimal encoding.
@@ -58,3 +64,28 @@ The elementary arithmetic operations round once. Transcendental
 functions use guard digits. Results near a rounding boundary or
 a pole can require more precision than the working context has.
 See the [verification notes](https://github.com/ericlagergren/decimal-rs/blob/main/VERIFICATION.md).
+
+### Native coefficient access
+
+Use [`Decimal::coefficient_limbs`] to read little-endian 19-digit words.
+[`Decimal::into_coefficient`] moves the magnitude into a [`DecimalUint`].
+[`Decimal::from_coefficient`] moves it back without converting the radix.
+Use [`Decimal::from_decimal_limbs`] for a borrowed input slice. The integer
+engine accepts leading zero words and rejects words at or above 10¹⁹.
+
+### Binary integer boundaries
+
+The decimal limb engine handles coefficient arithmetic, integer powers,
+integer square roots, exact denominator factors, shifts, rotation, splitting,
+rounding windows and large exponent-gap remainders. The remaining binary
+consumers have different representation requirements.
+
+- Binary integers and ratios in `convert`, diagnostics and byte serialization
+  convert explicitly. Fixed-format adapters may consume binary bytes.
+- The signed high-precision workspaces in `math/work`, `math/long` and
+  `math/phase` use binary scaling, shifts and masks. Other transcendental
+  routines and approximation adapters feed those workspaces.
+- Rational arithmetic and integer conversion APIs expose binary integers.
+  The `alloc` feature therefore still depends on `num-bigint`.
+
+The default core-only build does not include the arbitrary-precision engine.

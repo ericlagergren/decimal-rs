@@ -5,7 +5,8 @@ use core::{fmt, fmt::Write, num::IntErrorKind};
 use crate::{
     ConversionError, Kind, ParseError, Rounding,
     bounded::{Value, Wide},
-    interchange::Decoded,
+    interchange::{Decoded, split_group},
+    limbs,
 };
 
 /// Compare an ASCII keyword with a lowercase spelling on the minimum Rust version.
@@ -95,19 +96,33 @@ const fn eight(bytes: [u8; 8]) -> Option<u64> {
     Some((v & 0x0000_ffff_0000_ffff).wrapping_mul(10_000 * 4_294_967_296 + 1) >> 32)
 }
 
-/// Read a finite number with at most 38 digits, counting leading zeros,
-/// and an exponent of at most nine digits. Return its sign, coefficient and
-/// quantum. Leave everything else, including every error, to [`scan`].
-#[inline]
-pub(crate) const fn short(s: &str) -> Option<(bool, u128, i64)> {
+/// The digits of a finite number in groups of 19.
+struct Groups<const W: usize> {
+    /// Sign of the number, including zero.
+    neg: bool,
+    /// The groups in use, the most significant first.
+    words: [u64; W],
+    /// Index of the last group in use.
+    last: usize,
+    /// Number of digits in the last group.
+    len: u32,
+    /// Exponent of the last digit.
+    e: i64,
+}
+
+/// Read a finite number with at most 19 W digits, counting leading zeros,
+/// and an exponent of at most nine digits. Leave everything else, including
+/// every error, to [`scan`].
+#[inline(always)]
+#[expect(clippy::indexing_slicing, reason = "the index of a group is below W")]
+const fn groups<const W: usize>(s: &str) -> Option<Groups<W>> {
     let mut bytes = s.as_bytes();
     let mut neg = false;
     if let [sign @ (b'-' | b'+'), rest @ ..] = bytes {
         neg = *sign == b'-';
         bytes = rest;
     }
-    // The first word holds 19 digits once the second is in use.
-    let (mut high, mut word, mut room, mut second) = (0u64, 0u64, 19u32, false);
+    let (mut words, mut last, mut word, mut room) = ([0; W], 0, 0u64, 19u32);
     let (mut n, mut point) = (0i64, -1i64);
     loop {
         if room >= 8
@@ -123,11 +138,11 @@ pub(crate) const fn short(s: &str) -> Option<(bool, u128, i64)> {
         match bytes {
             [d @ b'0'..=b'9', rest @ ..] => {
                 if room == 0 {
-                    if second {
+                    if last == W - 1 {
                         return None;
                     }
-                    second = true;
-                    high = word;
+                    words[last] = word;
+                    last += 1;
                     word = 0;
                     room = 19;
                 }
@@ -167,19 +182,58 @@ pub(crate) const fn short(s: &str) -> Option<(bool, u128, i64)> {
     if !bytes.is_empty() {
         return None;
     }
-    let m = if second {
-        high as u128 * 10u64.pow(19 - room) as u128 + word as u128
+    words[last] = word;
+    Some(Groups {
+        neg,
+        words,
+        last,
+        len: 19 - room,
+        e,
+    })
+}
+
+/// Read a number with at most 38 digits. Return its sign, coefficient and
+/// quantum.
+#[inline]
+pub(crate) const fn short(s: &str) -> Option<(bool, u128, i64)> {
+    let Some(g) = groups::<2>(s) else { return None };
+    let [high, low] = g.words;
+    let m = if g.last == 0 {
+        high as u128
     } else {
-        word as u128
+        high as u128 * 10u64.pow(g.len) as u128 + low as u128
     };
-    Some((neg, m, e))
+    Some((g.neg, m, g.e))
+}
+
+/// Read a number with at most 76 digits. Every such integer fits 256 bits.
+#[expect(clippy::indexing_slicing, reason = "the loop ends at the last group")]
+const fn long(s: &str) -> Option<Value> {
+    let Some(g) = groups::<4>(s) else { return None };
+    let (mut m, mut i) = ([g.words[0], 0, 0, 0], 1);
+    while i <= g.last {
+        let ten = 10u64.pow(if i == g.last { g.len } else { 19 });
+        m = limbs::scale(m, ten, g.words[i]).0;
+        i += 1;
+    }
+    let [a, b, c, d] = m;
+    let m = Wide::from_limbs([a, b, c, d, 0, 0, 0, 0]);
+    Some(Value::new(g.neg, m, g.e))
+}
+
+/// Read a number of any length that [`short`] rejects.
+pub(crate) const fn general(s: &str, strict: bool) -> Result<(Kind, Value), ParseError> {
+    match long(s) {
+        Some(v) => Ok((Kind::Finite, v)),
+        None => scan(s, strict),
+    }
 }
 
 /// Parse for a destination with an error channel.
 pub(crate) const fn parse(s: &str) -> Result<(Kind, Value), ParseError> {
     match short(s) {
         Some((neg, m, e)) => Ok((Kind::Finite, Value::new(neg, crate::integer::extend(m), e))),
-        None => scan(s, true),
+        None => general(s, true),
     }
 }
 
@@ -197,6 +251,31 @@ pub(crate) const fn scan(s: &str, strict: bool) -> Result<(Kind, Value), ParseEr
     let (mut m, mut word, mut len) = (Wide::ZERO, 0u64, 0u32);
     let mut bytes = s.as_bytes();
     while let [b, rest @ ..] = bytes {
+        // Stay within the 19-digit word and the 78-digit guard.
+        // Leading zeros do not start a significant word. Beyond the guard
+        // the whole chunk contributes only to the exponent and sticky bit.
+        if ((n <= 70 && len <= 11 && (n != 0 || *b != b'0')) || n == 78)
+            && let Some((chunk, suffix)) = bytes.split_first_chunk::<8>()
+            && let Some(v) = eight(*chunk)
+        {
+            bytes = suffix;
+            any = true;
+            if n == 78 {
+                exp += if point { 0 } else { 8 };
+                tail |= v != 0;
+            } else {
+                exp -= if point { 8 } else { 0 };
+                word = word * 100_000_000 + v;
+                len += 8;
+                n += 8;
+                if len == 19 {
+                    m = append(m, word, len);
+                    word = 0;
+                    len = 0;
+                }
+            }
+            continue;
+        }
         bytes = rest;
         match *b {
             b'0'..=b'9' => {
@@ -311,7 +390,7 @@ pub(crate) fn display(x: Decoded, f: &mut fmt::Formatter<'_>, fixed: bool) -> fm
     if x.kind != Kind::Finite {
         return special(x.kind, x.neg, x.coeff, x.coeff != 0, f);
     }
-    if let Some(done) = plain(x.neg, x.coeff, x.exp, f, fixed) {
+    if let Some(done) = plain::<96, 0>(x.neg, (x.coeff, []), x.exp, f, fixed) {
         return done;
     }
     finite(x.wide(), f, fixed)
@@ -345,11 +424,51 @@ fn put(out: &mut [u8], mut n: u64) {
     }
 }
 
-/// Render without any formatting options in one write. Return None if
-/// there are options or the text does not fit in the buffer.
-fn plain(
+/// Write the digits of top × 10^(36 K) and of the K lower groups of 36
+/// digits, the most significant first. Return their number.
+#[inline(always)]
+fn put_groups<const K: usize>(out: &mut [u8], top: u128, lower: [u128; K]) -> Option<usize> {
+    let n = crate::bounded::compact::compact_digits(top);
+    let (mut rest, mut at) = (top, n);
+    while rest > u128::from(u64::MAX) {
+        let (high, low) = split_group(rest);
+        put(out.get_mut(at - 18..at)?, low);
+        rest = high;
+        at -= 18;
+    }
+    put(out.get_mut(..at)?, rest as u64);
+    at = n;
+    for group in lower {
+        let (high, low) = split_group(group);
+        put(out.get_mut(at..at + 18)?, high as u64);
+        put(out.get_mut(at + 18..at + 36)?, low);
+        at += 36;
+    }
+    Some(at)
+}
+
+/// Render a coefficient above 128 bits like [`plain`].
+fn plain_wide(
     neg: bool,
-    m: u128,
+    m: [u64; 4],
+    e: i64,
+    f: &mut fmt::Formatter<'_>,
+    fixed: bool,
+) -> Option<fmt::Result> {
+    let (q, low) = limbs::split_half(m);
+    if let [a, b, 0, 0] = q {
+        return plain::<152, 1>(neg, (limbs::pair([a, b]), [low]), e, f, fixed);
+    }
+    let (q, middle) = limbs::split_half(q);
+    plain::<152, 2>(neg, (limbs::pair(q), [middle, low]), e, f, fixed)
+}
+
+/// Render without any formatting options in one write. Return None if
+/// there are options or the text does not fit in the buffer. The coefficient
+/// is split as in [`put_groups`].
+fn plain<const SIZE: usize, const K: usize>(
+    neg: bool,
+    (top, lower): (u128, [u128; K]),
     e: i64,
     f: &mut fmt::Formatter<'_>,
     fixed: bool,
@@ -360,17 +479,9 @@ fn plain(
     // The digits start here. Everything else is already a zero, so
     // leading and trailing zeros only move the ends.
     const START: usize = 48;
-    let mut out = [b'0'; 96];
-    let n = crate::bounded::compact::compact_digits(m);
+    let mut out = [b'0'; SIZE];
+    let n = put_groups(out.get_mut(START..)?, top, lower)?;
     let (mut begin, mut end) = (START, START + n);
-    let (mut rest, mut at) = (m, end);
-    while rest > u128::from(u64::MAX) {
-        let (high, low) = crate::interchange::split_group(rest);
-        put(out.get_mut(at - 18..at)?, low);
-        rest = high;
-        at -= 18;
-    }
-    put(out.get_mut(START..at)?, rest as u64);
 
     let adjusted = e.checked_add(n as i64 - 1)?;
     if !fixed && (e > 0 || adjusted < -6) {
@@ -400,7 +511,7 @@ fn plain(
                 *out.get_mut(begin + 1)? = b'.';
             }
         }
-    } else if m != 0 {
+    } else if top != 0 {
         end = end.checked_add(usize::try_from(e).ok()?)?;
     }
     if neg {
@@ -433,9 +544,12 @@ pub(crate) fn special(
 }
 /// Stream a finite value without narrowing a wide coefficient.
 pub(crate) fn finite(x: Value, f: &mut fmt::Formatter<'_>, fixed: bool) -> fmt::Result {
-    if let Ok(m) = u128::try_from(x.m)
-        && let Some(done) = plain(x.neg, m, x.e, f, fixed)
-    {
+    let done = match x.m.into_limbs() {
+        [a, b, 0, 0, 0, 0, 0, 0] => plain::<96, 0>(x.neg, (limbs::pair([a, b]), []), x.e, f, fixed),
+        [a, b, c, d, 0, 0, 0, 0] => plain_wide(x.neg, [a, b, c, d], x.e, f, fixed),
+        _ => None,
+    };
+    if let Some(done) = done {
         return done;
     }
     let mut m = x.m;
@@ -454,11 +568,7 @@ pub(crate) fn finite(x: Value, f: &mut fmt::Formatter<'_>, fixed: bool) -> fmt::
         }
     }
     let mut digits = Buffer::default();
-    if let Ok(n) = u128::try_from(m) {
-        write!(digits, "{n}")?;
-    } else {
-        write!(digits, "{m}")?;
-    }
+    digits.integer(m)?;
     let d = digits.text()?;
     let adjusted = e + d.len() as i64 - 1;
     if !fixed && precision.is_none() && (e > 0 || adjusted < -6) {
@@ -505,7 +615,7 @@ pub(crate) fn scientific_finite(x: Value, f: &mut fmt::Formatter<'_>, marker: ch
         }
     }
     let mut d = Buffer::default();
-    write!(d, "{m}")?;
+    d.integer(m)?;
     let mut suffix = Buffer::default();
     write!(suffix, "{marker}{e}")?;
     write_digits(f, x.neg, d.text()?, 1, p, suffix.text()?)
@@ -586,6 +696,25 @@ impl Default for Buffer {
 }
 
 impl Buffer {
+    /// Append an integer.
+    fn integer(&mut self, m: Wide) -> fmt::Result {
+        let out = self.bytes.get_mut(self.len..).ok_or(fmt::Error)?;
+        let n = match m.into_limbs() {
+            [a, b, 0, 0, 0, 0, 0, 0] => put_groups(out, limbs::pair([a, b]), []),
+            [a, b, c, d, 0, 0, 0, 0] => {
+                let (q, low) = limbs::split_half([a, b, c, d]);
+                let (q, middle) = limbs::split_half(q);
+                if limbs::is_zero(&q) {
+                    put_groups(out, middle, [low])
+                } else {
+                    put_groups(out, limbs::pair(q), [middle, low])
+                }
+            }
+            _ => return write!(self, "{m}"),
+        };
+        self.len += n.ok_or(fmt::Error)?;
+        Ok(())
+    }
     /// Borrow the initialized bytes as a string.
     pub(crate) fn text(&self) -> Result<&str, fmt::Error> {
         core::str::from_utf8(self.bytes.get(..self.len).ok_or(fmt::Error)?).map_err(|_| fmt::Error)
@@ -608,7 +737,7 @@ impl Write for Buffer {
 mod tests {
     use std::format;
 
-    use super::{Decoded, Kind, Wide, display, eight, fmt, scan, short};
+    use super::{Decoded, Kind, Value, Wide, display, eight, finite, fmt, long, scan, short};
 
     /// Every byte at every position, with digits everywhere else.
     #[test]
@@ -676,6 +805,99 @@ mod tests {
             }
         }
         assert!(accepted > 5_000);
+    }
+
+    #[test]
+    fn group_boundaries_and_sticky_tail() {
+        let digits = "901234567800000000".repeat(6);
+        for len in 38..=digits.len() {
+            let input = &digits[..len];
+            let (kept, discarded) = input.split_at(len.min(78));
+            let expected = kept
+                .bytes()
+                .fold(Wide::ZERO, |n, b| n * Wide::from(10) + Wide::from(b - b'0'));
+            for point in 0..=len {
+                let (a, b) = input.split_at(point);
+                let s = format!("-000{a}.{b}e+5");
+                let (_, v) = scan(&s, true).unwrap();
+                assert_eq!(v.m, expected, "{s}");
+                assert_eq!(v.e, 5 - b.len() as i64 + discarded.len() as i64, "{s}");
+                assert_eq!(v.tail, discarded.bytes().any(|c| c != b'0'), "{s}");
+                assert!(v.neg);
+                assert!(scan(&format!("{a}x{b}"), false).is_err());
+            }
+        }
+        for suffix in ["00000000", "00000001", "10000000"] {
+            let s = format!("1.{}{suffix}", "0".repeat(77));
+            let (_, v) = scan(&s, true).unwrap();
+            assert_eq!(v.e, -77);
+            assert_eq!(v.tail, suffix != "00000000");
+        }
+    }
+
+    /// The same for numbers of up to four groups of digits.
+    #[test]
+    fn long_scan_matches_general_scan() {
+        let digits = "90817263544453627180".repeat(4);
+        let nines = "9".repeat(80);
+        let zeros = format!("{}1{}", "0".repeat(19), "0".repeat(60));
+        for digits in [&digits, &nines, &zeros] {
+            for n in 0..=digits.len() {
+                for point in 0..=n + 1 {
+                    for tail in ["", "E+12", "e-999999999", "e1234567890", "e", "."] {
+                        let (a, b) = digits[..n].split_at(point.min(n));
+                        let dot = if point > n { "" } else { "." };
+                        let s = format!("-{a}{dot}{b}{tail}");
+                        let want = scan(&s, true);
+                        let Some(v) = long(&s) else {
+                            assert!(n == 0 || n > 76 || want.is_err() || tail == "e1234567890");
+                            continue;
+                        };
+                        assert!(n <= 76);
+                        let (kind, w) = want.unwrap();
+                        assert_eq!(kind, Kind::Finite, "{s}");
+                        assert_eq!((v.neg, v.m, v.e, v.tail), (w.neg, w.m, w.e, w.tail), "{s}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Choose the formatter for a wide coefficient.
+    struct Finite(Value, bool);
+    impl fmt::Display for Finite {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            finite(self.0, f, self.1)
+        }
+    }
+
+    /// Compare the digits with ruint, and both formatters with each other.
+    #[test]
+    fn wide_text_matches_ruint() {
+        let mut values = std::vec![Wide::MAX, (Wide::ONE << 256) - Wide::ONE, Wide::ONE << 256];
+        for k in 0..78 {
+            let ten = Wide::from(10).pow(Wide::from(k));
+            let sevens = ten / Wide::from(3) * Wide::from(7);
+            values.extend([ten - Wide::ONE, ten, ten + Wide::ONE, sevens]);
+        }
+        for m in values {
+            let digits = format!("{m}");
+            if digits.len() > 78 {
+                continue;
+            }
+            assert_eq!(format!("{}", Finite(Value::new(false, m, 0), true)), digits);
+            for e in (-90i64..=60).chain([-1_572_932, 1_572_795]) {
+                for neg in [false, true] {
+                    for fixed in [false, true] {
+                        if fixed && e.abs() > 100 {
+                            continue;
+                        }
+                        let x = Finite(Value::new(neg, m, e), fixed);
+                        assert_eq!(format!("{x}"), format!("{x:0$}", 0), "{m}e{e}");
+                    }
+                }
+            }
+        }
     }
 
     /// An explicit zero width selects the streaming formatter.

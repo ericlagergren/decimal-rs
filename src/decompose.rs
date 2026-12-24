@@ -321,8 +321,7 @@ impl Decimal {
         if self.adjusted() < 0 {
             return Ok((zero, self.clone()));
         }
-        let d = crate::coeff::ten((-self.exp) as usize);
-        let r = (self.coefficient() % d).into();
+        let r = self.coeff.low((-self.exp) as usize);
         Ok((
             Self::raw(self.neg, self.coeff.sub(&r), self.exp),
             Self::raw(self.neg, r, self.exp),

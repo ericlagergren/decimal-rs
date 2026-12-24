@@ -141,7 +141,11 @@ impl Arg {
         let mut c = [0; 4];
         match &x.coeff {
             crate::Small(n) => c = [*n as u64, (*n >> 64) as u64, 0, 0],
-            crate::Coeff::Large(n) => {
+            crate::Coeff::Large(_) => {
+                if x.precision() > 78 {
+                    return None;
+                }
+                let n = x.coeff.big();
                 if n.bits() > 256 {
                     return None;
                 }
