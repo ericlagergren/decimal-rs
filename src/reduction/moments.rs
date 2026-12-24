@@ -55,6 +55,11 @@ impl Moment {
         }
     }
 
+    /// The two axes coincide, so the preferred exponent is even.
+    const fn std_dev(self) -> Value {
+        super::norms::root(self.head, self.preferred / 2)
+    }
+
     /// Narrow only after exact cancellation and division.
     const fn value(self) -> Value {
         self.head.value(self.neg, self.preferred)
@@ -142,6 +147,16 @@ macro_rules! operations {
             xs
         );
         $emit!(
+            std_dev,
+            std_dev_round,
+            std_dev_exact,
+            try_std_dev,
+            try_std_dev_round,
+            try_std_dev_exact,
+            "Standard deviation computed before rounding the variance",
+            xs
+        );
+        $emit!(
             covariance,
             covariance_round,
             covariance_exact,
@@ -214,6 +229,16 @@ macro_rules! forward {
     };
 }
 
+/// Select the final projection without rounding a variance on the way to a root.
+macro_rules! project {
+    (std_dev,$moment:ident) => {
+        $moment.std_dev()
+    };
+    ($other:ident,$moment:ident) => {
+        $moment.value()
+    };
+}
+
 /// Use const scalar decoding and destination rounding for all bounded formats.
 macro_rules! concrete {
     ($name:ident,$round:ident,$exact:ident,$t:ident,$tr:ident,$te:ident,$doc:literal,$first:ident $(,$other:ident)?) => {
@@ -234,7 +259,7 @@ macro_rules! concrete {
         /// Rejects nonfinite, mismatched or insufficient observations and fixed-point overflow.
         pub const fn $round($first:&[Self],$($other:&[Self],)?p:Population,mode:Rounding)->Rounded<Self>{
             match Self::centered($first,second!($first $(,$other)?),p) {
-                Ok(moment)=>Self::finish_reduction(moment.value(),mode),
+                Ok(moment)=>Self::finish_reduction(project!($name,moment),mode),
                 Err(e)=>Err(e),
             }
         }
@@ -419,6 +444,17 @@ impl Context {
     /// and inexact results in an unlimited context.
     pub fn variance(&mut self, xs: &[Decimal], p: Population) -> Result<Decimal, ConversionError> {
         self.covariance(xs, xs, p)
+    }
+
+    /// Standard deviation, retaining the division and square root remainders.
+    ///
+    /// # Errors
+    ///
+    /// Rejects nonfinite or insufficient observations, excessive expansion
+    /// and inexact results in an unlimited context.
+    pub fn std_dev(&mut self, xs: &[Decimal], p: Population) -> Result<Decimal, ConversionError> {
+        let (sum, count) = centered_decimal(xs, xs, p)?;
+        self.root_ratio(sum, count)
     }
 
     /// Covariance at the current precision, rounding once after centering.

@@ -45,3 +45,31 @@ theorem capacity :
     (2^64-1 : Nat)^2 < 2^128 := by decide +kernel
 
 end Decimal.Moments
+
+namespace Decimal.Moments
+
+-- A single u64 division loses at most two leading base-10^18 words.
+-- With two divisions, at least ten words remain for the existing norm root.
+theorem retained (n d : Nat) (hn : n < 2^64) (hd : d < 2^64) :
+    n < (10^18)^2 ∧ d < (10^18)^2 ∧
+    10^(18*9) * (n*d) ≤ 10^(18*13) := by
+  have h := Nat.mul_le_mul (Nat.le_of_lt hn) (Nat.le_of_lt hd)
+  omega
+
+-- Dividing before the integer square root preserves the adjacent-square
+-- inequalities and exactness if the division remainder is retained.
+theorem root_ratio (a d q : Nat) (hd : 0 < d)
+    (lo : q*q ≤ a/d) (hi : a/d < (q+1)*(q+1)) :
+    q*q*d ≤ a ∧ a < (q+1)*(q+1)*d ∧
+    (a = q*q*d ↔ a/d = q*q ∧ a%d = 0) := by
+  refine ⟨(Nat.le_div_iff_mul_le hd).mp lo, (Nat.div_lt_iff_lt_mul hd).mp hi, ?_⟩
+  constructor
+  · intro h
+    rw [h, Nat.mul_div_cancel _ hd, Nat.mul_mod_left]
+    exact ⟨rfl, rfl⟩
+  · rintro ⟨h, hz⟩
+    have eq := Nat.div_add_mod a d
+    rw [h, hz, Nat.add_zero, Nat.mul_comm] at eq
+    exact eq.symm
+
+end Decimal.Moments

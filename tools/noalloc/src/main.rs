@@ -185,6 +185,7 @@ pub extern "C" fn exercise_decimals() {
     let mut bytes = [0; 32];
     let mut offsets = [0; 4];
     let lanes = black_box([Fixed64::<3>::from_raw(1255); 3]);
+    let _ = black_box(Fixed64::std_dev(&lanes, decimal::Population::Sample));
     let _ = black_box(Fixed64::variance(&lanes, decimal::Population::Sample));
     let _ = black_box(Fixed64::covariance(
         &lanes,
