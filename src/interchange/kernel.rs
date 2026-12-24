@@ -213,6 +213,34 @@ const fn encode<T: Layout<N>, const N: usize>(x: Finite<N>, dpd: bool) -> [u64; 
     z
 }
 
+/// The exact rounded exponent exceeds the highest representable quantum.
+#[cold]
+const fn overflow<T: Layout<N>, const N: usize>(
+    neg: bool,
+    r: Rounding,
+    dpd: bool,
+) -> ([u64; N], Status) {
+    let z = if r.increment(neg, 9, Ordering::Greater) {
+        let mut z = [0u64; N];
+        place(&mut z, T::K - 6, 30 | ((neg as u64) << 5));
+        z
+    } else {
+        let coeff = sub(T::LIMIT, word(1), false).0;
+        encode::<T, N>(
+            Finite {
+                neg,
+                exp: T::TOP,
+                coeff,
+            },
+            dpd,
+        )
+    };
+    (
+        z,
+        Status(Status::OVERFLOW.0 | Status::INEXACT.0 | Status::ROUNDED.0),
+    )
+}
+
 /// Round an exact magnitude of at most 2 P + 2 digits and encode it.
 #[inline(always)]
 const fn round<T: Layout<N>, const N: usize>(
@@ -224,7 +252,7 @@ const fn round<T: Layout<N>, const N: usize>(
 ) -> Option<([u64; N], Status)> {
     if is_zero(&m.1) && sub(m.0, T::LIMIT, false).1 {
         // A short coefficient can be subnormal below exponent P - 1.
-        if exp > T::TOP || (exp < T::P as i64 - 1 && !is_zero(&m.0)) {
+        if exp > T::TOP || exp < 0 {
             return None;
         }
         let x = Finite {
@@ -232,13 +260,25 @@ const fn round<T: Layout<N>, const N: usize>(
             exp,
             coeff: m.0,
         };
-        return Some((encode::<T, N>(x, dpd), Status::EMPTY));
+        // The smallest normal coefficient at this quantum is 10^(P - 1 - exp).
+        let flags = if exp < T::P as i64 - 1
+            && !is_zero(&m.0)
+            && sub(m.0, T::TEN[T::P - 1 - exp as usize].0, false).1
+        {
+            Status::SUBNORMAL
+        } else {
+            Status::EMPTY
+        };
+        return Some((encode::<T, N>(x, dpd), flags));
     }
     // At most P + 2 digits are dropped. A full coefficient is normal at
-    // every exponent. Leave room for a carry at the top.
+    // every exponent. At TOP only a carry can still cause overflow.
     let cut = digits(m, T::TEN) - T::P;
     let mut exp = exp + cut as i64;
-    if exp >= T::TOP || exp < 0 {
+    if exp > T::TOP {
+        return Some(overflow::<T, N>(neg, r, dpd));
+    }
+    if exp < 0 {
         return None;
     }
     let t = &T::CUT[cut];
@@ -264,6 +304,9 @@ const fn round<T: Layout<N>, const N: usize>(
         if is_zero(&sub(q, T::LIMIT, false).0) {
             q = T::DECADE;
             exp += 1;
+            if exp > T::TOP {
+                return Some(overflow::<T, N>(neg, r, dpd));
+            }
         }
     }
     let x = Finite { neg, exp, coeff: q };
@@ -521,6 +564,63 @@ mod tests {
         densely_packed128 K128 Dpd128 Bid128 34 6144;
         decimal256 K256 Bid256 Dpd256 70 1_572_864;
         densely_packed256 K256 Dpd256 Bid256 70 1_572_864;
+    }
+
+    // Assert that these cases stay in the limb kernel. The general
+    // oracle independently selects infinity or maximum finite and flags.
+    #[test]
+    fn boundary_sums() {
+        macro_rules! check {
+            ($ty:ident, $layout:ident) => {{
+                let t = $ty::MIN_POSITIVE_SUBNORMAL;
+                let n = $ty::MIN_POSITIVE;
+                let top = $ty::MAX;
+                let ulp: $ty = format!("1e{}", $layout::TOP - $layout::BIAS)
+                    .parse()
+                    .unwrap();
+                let half: $ty = format!("5e{}", $layout::TOP - $layout::BIAS - 1)
+                    .parse()
+                    .unwrap();
+                for (a, b) in [
+                    (t, t),
+                    (n, -t),
+                    (n, t),
+                    (t, -t),
+                    (top, top),
+                    (top, ulp),
+                    (top, half),
+                    (top, -half),
+                ] {
+                    for r in [
+                        Rounding::HalfEven,
+                        Rounding::HalfUp,
+                        Rounding::HalfDown,
+                        Rounding::Floor,
+                        Rounding::Ceiling,
+                        Rounding::Up,
+                        Rounding::Down,
+                        Rounding::ZeroFiveUp,
+                    ] {
+                        for (x, y) in [(a, b), (-a, -b)] {
+                            let got = sum::<$layout, _>(x.tagged(), y.tagged(), false, r).unwrap();
+                            let (z, f) = $ty::native(got);
+                            let (w, g) = x.rare_sum(y.tag_bits(), false, r);
+                            assert_eq!((z.to_bits(), f), (w.to_bits(), g), "{x} + {y} {r:?}");
+                        }
+                    }
+                }
+            }};
+        }
+        check!(Bid32, K32);
+        check!(Dpd32, K32);
+        check!(Bid64, K64);
+        check!(Dpd64, K64);
+        check!(Bid96, K96);
+        check!(Dpd96, K96);
+        check!(Bid128, K128);
+        check!(Dpd128, K128);
+        check!(Bid256, K256);
+        check!(Dpd256, K256);
     }
 
     // Building 144 reciprocals of 512 bits exceeds the lint's step count.
