@@ -709,14 +709,7 @@ macro_rules! fixed {
                 c: &Self,
                 mode: Rounding,
             ) -> Result<Self, ConversionError> {
-                $(
-                    if $s >= 0
-                        && let Some(d) = 10i128.checked_pow($s as u32)
-                    {
-                        return self.scaled_fma(*b, *c, d, mode);
-                    }
-                )?
-                self.const_mul_add(*b, *c, mode)
+                self.checked_mul_add(*b, *c, mode)
             }
 
             fn try_sqrt_round(&self, mode: Rounding) -> Result<Self, ConversionError> {

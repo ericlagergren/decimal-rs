@@ -32,16 +32,12 @@ macro_rules! rounds {
         $x.rescale($s as i32,$r)
     }};
     (@quantize fixed,$x:ident,$s:ident,$r:ident) => {{
-        let Some(v)=$x.finite_value() else {return Err(ConversionError::NonFinite)};
-        let e=$s.saturating_neg();
-        if e<=v.e {return Ok(*$x);}
-        let z=coarsen(v,e,$r);
-        if z.exact_zero(){return Ok(Self::ZERO);}
-        if e>v.e+76{return Err(ConversionError::Range);}
-        Self::fit(z,None)
+        let places=(Self::SCALE as i64).saturating_sub($s);
+        if places<=0 {Ok(*$x)}else{$x.coarsened(places,$r)}
     }};
     (@quantize dotnet,$x:ident,$s:ident,$r:ident) => {{
         let v=$x.fields().wide();
+        if let Some(z)=$x.fitted_rescale($s,$r){return Ok(z);}
         let e=if $s>28 {-28} else {$s.saturating_neg()};
         if e==v.e {return Ok(*$x);}
         let z=if e<v.e {
@@ -51,6 +47,7 @@ macro_rules! rounds {
         Self::fit(z,None)
     }};
     (@scaleb ieee,$x:ident,$p:ident,$r:ident) => {Ok($x.scaleb_round($p,$r).0)};
+    (@scaleb fixed,$x:ident,$p:ident,$r:ident) => {$x.shifted(-($p as i64),Some($r))};
     (@scaleb $kind:ident,$x:ident,$p:ident,$r:ident) => {{
         let Some(mut v)=$x.finite_value() else {return Err(ConversionError::NonFinite)};
         v.e+=$p as i64;
