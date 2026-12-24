@@ -41,6 +41,12 @@ fn measure<X: Copy, Y: Debug>(name: &str, xs: &[X], cycles: usize, mut f: impl F
             .load(std::sync::atomic::Ordering::Relaxed)
             .saturating_sub(start.1),
     );
+    #[cfg(count)]
+    assert_eq!(
+        counter::LIVE.load(std::sync::atomic::Ordering::Relaxed),
+        start.1,
+        "{name} retained memory after the loop"
+    );
     #[cfg(not(count))]
     let (allocs, peak) = (0, 0);
     println!(
@@ -274,6 +280,46 @@ fn transforms(s: &mut u128) {
     }
 }
 
+/// Exercise both sparse and dense exponent bits. The quotient must fit
+/// the context and the shift must exceed 64 times the divisor precision.
+#[cfg(feature = "alloc")]
+fn scratch(s: &mut u128) {
+    use decimal::{Context, Decimal};
+    for n in [1, 4, 16, 48, 128, 384, 1024] {
+        let mut digits = || {
+            (0..19 * n)
+                .map(|_| char::from(b'1' + (next(s) % 9) as u8))
+                .collect::<String>()
+        };
+        let a = digits();
+        let x: Decimal = a.parse().unwrap();
+        let y: Decimal = digits().parse().unwrap();
+        let mut cx = Context::new(2_200_000).unwrap();
+        for (label, shift) in [("sparse", 2_097_153), ("dense", 2_097_151)] {
+            let shifted: Decimal = format!("{a}e{shift}").parse().unwrap();
+            measure(
+                &format!("residue-{label}-{n}"),
+                &[(&shifted, &y)],
+                (256 / n).max(2),
+                |(x, y)| {
+                    let r = cx.rem(x, y);
+                    assert!(r.is_finite());
+                    (r, cx.status())
+                },
+            );
+        }
+        let mut cx = Context::new(38 * n).unwrap();
+        let two = Decimal::from(2u32);
+        let reps = (100_000 / (n * n)).clamp(2, 2048);
+        measure(&format!("mul-control-{n}"), &[(&x, &y)], reps, |(a, b)| {
+            cx.mul(a, b)
+        });
+        measure(&format!("pow2-control-{n}"), &[&x], reps, |a| {
+            cx.pow(a, &two)
+        });
+    }
+}
+
 /// A resize replaces the old allocation exactly once. Check the counter
 /// in the single-threaded probe before recording any measurements.
 #[cfg(count)]
@@ -345,6 +391,8 @@ fn main() {
         "wide" => wide(),
         #[cfg(feature = "alloc")]
         "ntt" => transforms(&mut s),
+        #[cfg(feature = "alloc")]
+        "scratch" => scratch(&mut s),
         _ => panic!("unknown suite"),
     }
 }
