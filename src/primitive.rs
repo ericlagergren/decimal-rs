@@ -38,6 +38,9 @@ macro_rules! integer {
             }
         }
 
+        integer!(@out $ty$(<$($s),+>)? $(where $prec)?, $int, $sign);
+    };
+    (@out $ty:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $int:ty, $sign:ident) => {
         impl$(<$(const $s: i16),+>)? TryFrom<$ty$(<$($s),+>)?> for $int $(where (): crate::NumericPrecision<$prec>)? {
             type Error = ConversionError;
 
@@ -69,6 +72,22 @@ macro_rules! integer {
     }};
 }
 
+/// The 96-bit coefficient holds every machine word at scale zero.
+macro_rules! lossless {
+    ($($int:ty, $sign:ident);+) => {
+        $(
+            impl From<$int> for DotNetDecimal {
+                fn from(n: $int) -> Self {
+                    let x = integer!(@input $sign, n);
+                    Self::integer(x.neg, x.coeff as u64)
+                }
+            }
+
+            integer!(@out DotNetDecimal, $int, $sign);
+        )+
+    };
+}
+
 /// Instantiate the conversions at all Rust integer widths.
 macro_rules! primitives {
     ($ty:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $family:ident) => {
@@ -79,18 +98,7 @@ macro_rules! primitives {
             }
         }
 
-        integer!($ty$(<$($s),+>)? $(where $prec)?, i8, signed);
-        integer!($ty$(<$($s),+>)? $(where $prec)?, i16, signed);
-        integer!($ty$(<$($s),+>)? $(where $prec)?, i32, signed);
-        integer!($ty$(<$($s),+>)? $(where $prec)?, i64, signed);
-        integer!($ty$(<$($s),+>)? $(where $prec)?, i128, signed);
-        integer!($ty$(<$($s),+>)? $(where $prec)?, isize, signed);
-        integer!($ty$(<$($s),+>)? $(where $prec)?, u8, unsigned);
-        integer!($ty$(<$($s),+>)? $(where $prec)?, u16, unsigned);
-        integer!($ty$(<$($s),+>)? $(where $prec)?, u32, unsigned);
-        integer!($ty$(<$($s),+>)? $(where $prec)?, u64, unsigned);
-        integer!($ty$(<$($s),+>)? $(where $prec)?, u128, unsigned);
-        integer!($ty$(<$($s),+>)? $(where $prec)?, usize, unsigned);
+        primitives!(@integers $ty$(<$($s),+>)? $(where $prec)?);
 
         impl$(<$(const $s: i16),+>)? fmt::LowerExp for $ty$(<$($s),+>)? $(where (): crate::NumericPrecision<$prec>)? {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -103,6 +111,28 @@ macro_rules! primitives {
                 primitives!(@scientific $ty, self.fields(), f, 'E')
             }
         }
+    };
+    (@integers DotNetDecimal) => {
+        lossless!(
+            i8, signed; i16, signed; i32, signed; i64, signed; isize, signed;
+            u8, unsigned; u16, unsigned; u32, unsigned; u64, unsigned; usize, unsigned
+        );
+        integer!(DotNetDecimal, i128, signed);
+        integer!(DotNetDecimal, u128, unsigned);
+    };
+    (@integers $ty:ident $(<$($s:ident),+>)? $(where $prec:ident)?) => {
+        integer!($ty$(<$($s),+>)? $(where $prec)?, i8, signed);
+        integer!($ty$(<$($s),+>)? $(where $prec)?, i16, signed);
+        integer!($ty$(<$($s),+>)? $(where $prec)?, i32, signed);
+        integer!($ty$(<$($s),+>)? $(where $prec)?, i64, signed);
+        integer!($ty$(<$($s),+>)? $(where $prec)?, i128, signed);
+        integer!($ty$(<$($s),+>)? $(where $prec)?, isize, signed);
+        integer!($ty$(<$($s),+>)? $(where $prec)?, u8, unsigned);
+        integer!($ty$(<$($s),+>)? $(where $prec)?, u16, unsigned);
+        integer!($ty$(<$($s),+>)? $(where $prec)?, u32, unsigned);
+        integer!($ty$(<$($s),+>)? $(where $prec)?, u64, unsigned);
+        integer!($ty$(<$($s),+>)? $(where $prec)?, u128, unsigned);
+        integer!($ty$(<$($s),+>)? $(where $prec)?, usize, unsigned);
     };
     (@scientific Bid256, $v:expr, $f:ident, $e:literal) => { $v.display($f,Some($e)) };
     (@scientific Dpd256, $v:expr, $f:ident, $e:literal) => { $v.display($f,Some($e)) };
