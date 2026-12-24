@@ -84,9 +84,8 @@ pub(crate) const fn extend(n: u128) -> Wide {
     Wide::from_limbs([n as u64, (n >> 64) as u64, 0, 0, 0, 0, 0, 0])
 }
 
-/// Subtract the divisor starting at the most significant quotient bit.
-/// Before each step the residual is less than twice the shifted divisor.
-pub(crate) const fn divide(mut n: Wide, d: Wide) -> (Wide, Wide) {
+/// Quotient and remainder for a nonzero divisor.
+pub(crate) const fn divide(n: Wide, d: Wide) -> (Wide, Wide) {
     if greater(d, n) {
         return (Wide::ZERO, n);
     }
@@ -94,6 +93,30 @@ pub(crate) const fn divide(mut n: Wide, d: Wide) -> (Wide, Wide) {
         let (a, b) = (short(n), short(d));
         return (extend(a / b), extend(a % b));
     }
+    let [a, b, c, e, f, g, h, i] = n.into_limbs();
+    if let [w, x, y, z, 0, 0, 0, 0] = d.into_limbs() {
+        // Reduce the high half first, then divide by the same four limbs.
+        let (d, lo, hi) = ([w, x, y, z], [a, b, c, e], [f, g, h, i]);
+        let (high, hi) = if limbs::sub(hi, d, false).1 {
+            ([0; 4], hi)
+        } else {
+            let z = limbs::divide((hi, [0; 4]), d);
+            (z.quotient, limbs::unshift(z.rem, z.shift))
+        };
+        let z = limbs::divide((lo, hi), d);
+        let [a, b, c, e] = z.quotient;
+        let [f, g, h, i] = high;
+        let q = Wide::from_limbs([a, b, c, e, f, g, h, i]);
+        let [a, b, c, e] = limbs::unshift(z.rem, z.shift);
+        return (q, Wide::from_limbs([a, b, c, e, 0, 0, 0, 0]));
+    }
+    subtract(n, d)
+}
+
+/// Divide by more than four limbs, for a quotient below 2^256. Subtract the
+/// divisor starting at the most significant quotient bit. Before each step
+/// the residual is less than twice the shifted divisor.
+const fn subtract(mut n: Wide, d: Wide) -> (Wide, Wide) {
     let mut q = Wide::ZERO;
     let mut i = n.bit_len() - d.bit_len() + 1;
     while i > 0 {
@@ -690,7 +713,7 @@ impl Decimal {
 
 #[cfg(test)]
 mod tests {
-    use super::{Limbs, Rule, Tables, Term, Value, Wide, is_zero, split, split_limbs};
+    use super::{Limbs, Rule, Tables, Term, Value, Wide, divide, is_zero, split, split_limbs};
 
     /// Widen a term for the general code.
     fn value<const N: usize>((neg, m, e): Term<N>) -> Value {
@@ -787,6 +810,27 @@ mod tests {
         check::<1>();
         check::<2>();
         check::<4>();
+    }
+
+    #[test]
+    fn wide_division_matches_ruint() {
+        let mut state = 5;
+        for i in 0..60_000usize {
+            let [a, b, c, d] = coefficient::<4>(&mut state, i);
+            let [e, f, g, h] = coefficient::<4>(&mut state, i / 6);
+            let n = match i % 3 {
+                0 => Wide::from_limbs([a, b, c, d, 0, 0, 0, 0]),
+                _ => Wide::from_limbs([a, b, c, d, e, f, g, h]),
+            };
+            let [a, b, c, d] = coefficient::<4>(&mut state, i / 36);
+            let high = if i % 8 == 0 { [e, f, 0, 0] } else { [0; 4] };
+            let [e, f, g, h] = high;
+            let d = Wide::from_limbs([a, b, c, d, e, f, g, h]);
+            if d.is_zero() {
+                continue;
+            }
+            assert_eq!(divide(n, d), (n / d, n % d), "{n} / {d}");
+        }
     }
 
     /// Half of an odd multiple is a tie, which needs the parity.

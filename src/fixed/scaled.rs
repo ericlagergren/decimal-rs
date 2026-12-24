@@ -231,7 +231,28 @@ macro_rules! runtime {
             pub(super) const fn fitted_fma(self, b: Self, c: Self, mode: Rounding) -> Option<Self> {
                 let ((n, x, s), (m, y, t)) = (self.parts(), b.parts());
                 let p = (n != m, limbs::mul(x, y), s + t);
-                match fit::fused::<Self, $n>(p, c.parts(), Some(mode)) {
+                let (n, m, s) = c.parts();
+                match fit::fused::<Self, $n>(p, (n, (m, [0; $n]), s), Some(mode)) {
+                    Some((neg, m, scale)) => Self::fitted(neg, Some((m, scale))),
+                    None => None,
+                }
+            }
+
+            /// Add another product, or subtract it, before rounding once. None if the
+            /// general code has to decide the result.
+            pub(crate) const fn fitted_products(
+                self,
+                b: Self,
+                c: Self,
+                d: Self,
+                sub: bool,
+                mode: Rounding,
+            ) -> Option<Self> {
+                let ((n, x, s), (m, y, t)) = (self.parts(), b.parts());
+                let p = (n != m, limbs::mul(x, y), s + t);
+                let ((n, x, s), (m, y, t)) = (c.parts(), d.parts());
+                let q = ((n != m) != sub, limbs::mul(x, y), s + t);
+                match fit::fused::<Self, $n>(p, q, Some(mode)) {
                     Some((neg, m, scale)) => Self::fitted(neg, Some((m, scale))),
                     None => None,
                 }
@@ -253,6 +274,9 @@ macro_rules! runtime {
                         Self::MIN_SCALE,
                         Self::MAX_SCALE,
                     ));
+                }
+                if let Some(z) = Self::fitted(v.neg, fit::fit_value::<Self, $n>(&v, r)) {
+                    return Ok(z);
                 }
                 let s = match candidate(
                     -v.e,

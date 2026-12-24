@@ -39,7 +39,11 @@
 use core::{cmp::Ordering, fmt, str::FromStr};
 
 use crate::{
-    ConversionError, Rounding, bounded::Value, interchange::Decoded, limbs::Term, literal,
+    ConversionError, Rounding,
+    bounded::Value,
+    interchange::Decoded,
+    limbs::{self, Term},
+    literal,
 };
 #[cfg(feature = "alloc")]
 use crate::{Decimal, Small};
@@ -300,6 +304,18 @@ macro_rules! fixed {
                 v: Value,
                 r: Option<Rounding>,
             ) -> Result<Self, ConversionError> {
+                if let [a, b, 0, 0, 0, 0, 0, 0] = v.m.into_limbs()
+                    && !v.tail
+                {
+                    let places = (-(S as i64)).saturating_sub(v.e);
+                    return match kernel::rescaled(v.neg, [a, b], places, r) {
+                        Ok(m) => match signed(kernel::join(m), v.neg) {
+                            Ok(n) => Self::narrow(n),
+                            Err(e) => Err(e),
+                        },
+                        Err(e) => Err(e),
+                    };
+                }
                 let n = match v.scaled(S as i32, r) {
                     Ok(n) => n,
                     Err(e) => return Err(e),
@@ -349,6 +365,39 @@ macro_rules! fixed {
                 match (self.raw() as i128).checked_neg() {
                     Some(n) => Self::narrow(n),
                     None => Err(ConversionError::Range),
+                }
+            }
+
+            /// Sign and magnitude in two limbs, which hold any sum of products.
+            const fn wide_limbs(self) -> (bool, [u64; 2]) {
+                let a = self.raw() as i128;
+                (a < 0, kernel::limbs(a))
+            }
+
+            /// Add another product, or subtract it, before rounding once. None if the
+            /// general code has to decide the result.
+            pub(crate) const fn fitted_products(
+                self,
+                b: Self,
+                c: Self,
+                d: Self,
+                sub: bool,
+                mode: Rounding,
+            ) -> Option<Self> {
+                let shift = const { &Shift::<2>::new(S as i32) };
+                let ((n, a), (m, b)) = (self.wide_limbs(), b.wide_limbs());
+                let p = (n != m, limbs::mul(a, b));
+                let ((n, a), (m, b)) = (c.wide_limbs(), d.wide_limbs());
+                let q = ((n != m) != sub, limbs::mul(a, b));
+                match kernel::summed(p, q, shift, mode) {
+                    Some((neg, Ok(m))) => match signed(kernel::join(m), neg) {
+                        Ok(n) => match Self::narrow(n) {
+                            Ok(z) => Some(z),
+                            Err(_) => None,
+                        },
+                        Err(_) => None,
+                    },
+                    _ => None,
                 }
             }
 
