@@ -89,7 +89,7 @@ mod narrow;
 pub(crate) use narrow::split_group;
 mod reciprocal;
 mod reductions;
-pub use reductions::{Accumulate, ExactDot, ExactSum};
+pub use reductions::{Accumulate, BorrowedDot, BorrowedSum, ExactDot, ExactSum};
 mod rounding;
 mod terms;
 mod transcendental;

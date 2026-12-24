@@ -1,6 +1,9 @@
 //! Sparse fixed-capacity streaming states. Capacity tracks occupied
 //! decimal positions, including positions whose terms later cancel.
+mod sparse;
 use core::marker::PhantomData;
+
+pub use sparse::{SparseDot, SparseSum};
 
 use super::{Moment, Population, term};
 use crate::{

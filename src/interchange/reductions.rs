@@ -6,7 +6,11 @@ use core::fmt::Debug;
 
 use hybrid_array::Array;
 
-use self::sealed::{Bins, Layout};
+use self::sealed::{Bins, Layout, Owned};
+#[cfg(feature = "alloc")]
+use crate::{Bid256, Dpd256};
+mod borrowed;
+pub use borrowed::{BorrowedDot, BorrowedSum};
 #[cfg(feature = "alloc")]
 mod window;
 #[cfg(feature = "alloc")]
@@ -15,8 +19,8 @@ use self::window::Window as AdaptiveBins;
 /// Allocator-free builds retain full inline capacity.
 type AdaptiveBins<const N: usize> = [i64; N];
 use crate::{
-    Bid32, Bid64, Bid96, Bid128, Bid256, ConversionError, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256,
-    Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Rounding, Status,
+    Bid32, Bid64, Bid96, Bid128, ConversionError, Dpd32, Dpd64, Dpd96, Dpd128, Fixed32, Fixed64,
+    Fixed96, Fixed128, Fixed256, Numeric, Rounding, Status,
     bounded::{Value, Wide, ten},
 };
 
@@ -44,9 +48,7 @@ mod sealed {
 
     /// Logical indices refer to the complete format, even when only
     /// part of the exponent range is materialized.
-    pub trait Bins: AsRef<[i64]> + AsMut<[i64]> + Clone + Debug {
-        /// Construct without allocating, including in const contexts.
-        const EMPTY: Self;
+    pub trait Bins: AsRef<[i64]> + AsMut<[i64]> + Debug {
         /// Logical index of the first stored bin.
         fn first(&self) -> usize {
             0
@@ -65,22 +67,30 @@ mod sealed {
         }
     }
 
-    impl<const N: usize> Bins for [i64; N] {
+    /// Owned bins support creating an empty value and cloning independently.
+    pub trait Owned: Bins + Clone {
+        /// Construct without allocating, including in const contexts.
+        const EMPTY: Self;
+    }
+
+    impl<const N: usize> Bins for [i64; N] {}
+    impl<const N: usize> Owned for [i64; N] {
         const EMPTY: Self = [0; N];
     }
 
     /// Bins are sized by exponent range, precision and the count bound.
     pub trait Layout {
         /// Storage for sums.
-        type Sum: Bins;
+        type Sum: Owned;
         /// Storage for exact products.
-        type Dot: Bins;
+        type Dot: Owned;
         /// Smallest exponent of one input.
         const LOW: i64;
     }
 }
 
-impl<N: crate::fixed::BinCount> Bins for Array<i64, N> {
+impl<N: crate::fixed::BinCount> Bins for Array<i64, N> {}
+impl<N: crate::fixed::BinCount> Owned for Array<i64, N> {
     const EMPTY: Self = N::EMPTY;
 }
 
@@ -103,7 +113,7 @@ struct State<B> {
 }
 
 /// Copy straight into the destination, even in unoptimized builds.
-impl<B: Bins> Clone for State<B> {
+impl<B: Owned> Clone for State<B> {
     fn clone(&self) -> Self {
         let mut z = Self::EMPTY;
         z.clone_from(self);
@@ -125,7 +135,7 @@ impl<const N: usize> State<[i64; N]> {
     }
 }
 
-impl<B: Bins> State<B> {
+impl<B: Owned> State<B> {
     /// An empty state. The dense layout is entirely zero, so a constructor
     /// can clear its destination without building the bins elsewhere.
     const EMPTY: Self = Self {
@@ -134,7 +144,9 @@ impl<B: Bins> State<B> {
         quantum: 0,
         signs: 0,
     };
+}
 
+impl<B: Bins> State<B> {
     /// The first exponent has no predecessor to compare with.
     fn lower(&self, e: i64) -> i64 {
         if self.len == 0 {
@@ -190,7 +202,7 @@ impl<B: Bins> State<B> {
     }
 
     /// Combine equal layouts. A count overflow leaves both states intact.
-    fn merge(&mut self, other: &Self) -> Result<(), ConversionError> {
+    fn merge<C: Bins>(&mut self, other: &State<C>) -> Result<(), ConversionError> {
         let len = self
             .len
             .checked_add(other.len)
@@ -320,9 +332,8 @@ accumulator!(
     ///
     /// With `alloc`, decimal96 and decimal128 use the same storage policy
     /// as decimal256. It keeps nearby exponents inline and grows a
-    /// heap buffer for wider spans. Without `alloc`, it stores 174,768
-    /// signed 64-bit bins inline (1.33 MiB). Finishing borrows the bins, so
-    /// a `static` accumulator needs almost no stack.
+    /// heap buffer for wider spans. For decimal256 without `alloc`,
+    /// use [BorrowedSum] for full capacity or [crate::SparseSum] for bounded storage.
     ///
     /// ```
     /// use decimal::{Bid64, ExactSum, Rounding};
@@ -339,9 +350,8 @@ accumulator!(
     /// Exact sum of finite products. Neither products nor partial sums
     /// are rounded. With `alloc`, decimal96 and decimal128 use the same
     /// adaptive storage as decimal256, which grows from a small inline buffer
-    /// onto the heap as the exponent span increases. Without `alloc`, it uses
-    /// 349,535 inline bins (2.67 MiB). Finishing borrows the bins, so a
-    /// `static` accumulator needs almost no stack.
+    /// onto the heap as the exponent span increases. For decimal256 without `alloc`,
+    /// use [BorrowedDot] for full capacity or [crate::SparseDot] for bounded storage.
     /// Other formats always use inline storage.
     ExactDot, Dot
 );
@@ -436,9 +446,11 @@ ieee!(Bid64, 45, 89);
 ieee!(Dpd64, 45, 89);
 ieee!(Bid96, 175, 347, AdaptiveBins);
 ieee!(Bid128, 686, 1371, AdaptiveBins);
+#[cfg(feature = "alloc")]
 ieee!(Bid256, 174768, 349535, AdaptiveBins);
 ieee!(Dpd96, 175, 347, AdaptiveBins);
 ieee!(Dpd128, 686, 1371, AdaptiveBins);
+#[cfg(feature = "alloc")]
 ieee!(Dpd256, 174768, 349535, AdaptiveBins);
 
 /// Fixed-point products always share the exponent -2S.

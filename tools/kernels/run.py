@@ -24,6 +24,8 @@ def build(src, root, alloc):
            env=dict(os.environ, CARGO_TARGET_DIR=str(root / 'target')))
     paths = {f.parent for ext in ['*.rlib', '*.so'] for f in lib.rglob(ext)}
     flags = ['--cfg', 'feature="alloc"'] if alloc else []
+    if not alloc and (src/'src/interchange/reductions/borrowed.rs').exists():
+        flags += ['--cfg', 'bounded_storage']
     command = ['rustc', '--edition=2024', '-Dwarnings', '-O', *flags,
                *[f'-Ldependency={d}' for d in sorted(paths)],
                '--extern', f'decimal={lib}/libdecimal.rlib', HERE / 'probe.rs']
@@ -121,8 +123,7 @@ def main(base, head, *suites):
                       'stack_KiB', stack(binary), sections)
             os.sched_setaffinity(0, {min(cpus)})
             for suite in selected:
-                if suite != 'storage':
-                    compare(roots, suite, output)
+                compare(roots, suite, output)
             os.sched_setaffinity(0, cpus)
 
 

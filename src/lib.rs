@@ -171,6 +171,7 @@ pub use rational::{
 pub use reduction::{
     DecimalInterpolate, DecimalMean, DecimalMoments, DecimalNorm, DecimalQuadrature,
     DecimalWeightedMean, ExactCovariance, ExactVariance, LinearTable, Population, Quadrature,
+    SparseDot, SparseSum,
 };
 pub use roots::{DecimalPolynomialRoot, RootBracket, RootStop};
 #[cfg(feature = "alloc")]
@@ -181,7 +182,7 @@ pub use spacing::{DecimalSpacing, Ulps};
 pub use status::Status;
 
 #[doc(inline)]
-pub use crate::interchange::{Accumulate, ExactDot, ExactSum};
+pub use crate::interchange::{Accumulate, BorrowedDot, BorrowedSum, ExactDot, ExactSum};
 
 /// Commonly used decimal types and context settings.
 pub mod prelude {

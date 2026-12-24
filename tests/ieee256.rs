@@ -1,10 +1,13 @@
 //! Full-width, mixed-encoding and range boundaries for decimal256.
 use decimal::{
-    Bid256 as B, Bits256 as U, ConversionError, DecimalConvert, Dpd, Dpd256 as D, ExactDot,
-    ExactSum, Fixed256,
+    Bid256 as B, Bits256 as U, ConversionError, DecimalConvert, Dpd, Dpd256 as D, Fixed256,
     Rounding::{Ceiling, Floor, HalfEven},
     Status,
 };
+#[cfg(feature = "alloc")]
+use decimal::{ExactDot, ExactSum};
+#[cfg(not(feature = "alloc"))]
+use decimal::{SparseDot as ExactDot, SparseSum as ExactSum};
 
 #[test]
 fn raw_fields() {
@@ -173,12 +176,7 @@ fn elementary() {
 
 #[test]
 fn exact_accumulators() {
-    // With alloc the entire operation must fit on a small stack. The
-    // core-only layout has one copy of each accumulator, 4 MiB in all.
-    #[cfg(feature = "alloc")]
     let stack = 128 << 10;
-    #[cfg(not(feature = "alloc"))]
-    let stack = 5 << 20;
     std::thread::Builder::new()
         .stack_size(stack)
         .spawn(|| {
@@ -239,8 +237,7 @@ fn static_accumulators() {
         .unwrap();
 }
 
-/// One local accumulator fits on the default stack of a main thread and
-/// of a spawned thread, respectively, with only the bins themselves.
+/// Both adaptive and bounded inline storage fit a small thread stack.
 #[test]
 fn local_accumulators() {
     fn on(stack: usize, f: fn()) {
@@ -251,12 +248,12 @@ fn local_accumulators() {
             .join()
             .unwrap();
     }
-    on(3 << 20, || {
+    on(128 << 10, || {
         let mut dot = ExactDot::<B>::new();
         dot.add_product(B::ONE, B::ONE).unwrap();
         assert_eq!(dot.finish_round(HalfEven).0, B::ONE);
     });
-    on(2 << 20, || {
+    on(128 << 10, || {
         let mut sum = ExactSum::<B>::new();
         sum.push(B::ONE).unwrap();
         assert_eq!(sum.finish_round(HalfEven).0, B::ONE);

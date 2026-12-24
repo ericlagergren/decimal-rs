@@ -66,14 +66,16 @@ impl<const N: usize> AsMut<[i64]> for Window<N> {
     }
 }
 
-impl<const N: usize> Bins for Window<N> {
+impl<const N: usize> super::Owned for Window<N> {
     const EMPTY: Self = Self {
         start: N,
         used: N..N,
         local: [0; INLINE],
         heap: Vec::new(),
     };
+}
 
+impl<const N: usize> Bins for Window<N> {
     fn first(&self) -> usize {
         self.start
     }
