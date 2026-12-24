@@ -19,4 +19,9 @@ theorem positive (x y : Nat) (lx : 2^1920 ≤ x) (ly : 2^1920 ≤ y) :
 theorem top (x : Nat) (h : x < 2^2048) :
     x / 2^1984 < 2^64 ∧ x%2^1984 + 2^1984*(x/2^1984) = x := by omega
 
+-- When both cross pairs match, the positive products cancel to a unit.
+theorem reciprocal (a b : Nat) (ha : 2^960 ≤ a) (hb : 2^960 ≤ b) :
+    0 < a*b ∧ a*b = b*a := by
+  exact ⟨Nat.mul_pos (by omega) (by omega), Nat.mul_comm a b⟩
+
 end Decimal.RationalPairedBlock

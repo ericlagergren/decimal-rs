@@ -32,8 +32,10 @@ enum Repr {
     Native(bool, u128, u128),
     /// One or both components need three or four words.
     Double(bool, [u64; 4], [u64; 4]),
+    /// Full inputs to a 16-by-16 word product.
+    Input(bool, Box<Block<16>>),
     /// A full pair of 31- or 32-word magnitudes shares one allocation.
-    Block(bool, Box<Block>),
+    Block(bool, Box<Block<32>>),
     /// Other pairs with at least one component wider than four words.
     General(Components),
 }
@@ -41,11 +43,30 @@ enum Repr {
 /// Direct destination of the first Karatsuba split. No intermediate
 /// conversion through two separate BigUint buffers is necessary.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct Block {
+struct Block<const N: usize> {
     /// Numerator, zero-extended to the block width.
-    n: [u64; 32],
+    n: [u64; N],
     /// Denominator, zero-extended to the block width.
-    d: [u64; 32],
+    d: [u64; N],
+}
+
+impl<const N: usize> Block<N> {
+    /// Pack once when constructing a balanced fraction.
+    fn new(n: &BigUint, d: &BigUint) -> Box<Self> {
+        Box::new(Self {
+            n: super::karatsuba::words(n),
+            d: super::karatsuba::words(d),
+        })
+    }
+
+    /// Materialize general coefficients for non-block operations.
+    fn parts(&self, neg: bool) -> Components {
+        Components {
+            neg,
+            n: Coeff::Large(super::karatsuba::pack(&self.n)),
+            d: Coeff::Large(super::karatsuba::pack(&self.d)),
+        }
+    }
 }
 
 /// Borrow this pair for unbounded arithmetic or materialize it from inline storage.
@@ -177,7 +198,7 @@ impl Rational {
     /// Sign of a nonzero value.
     const fn negative(&self) -> bool {
         match &self.0 {
-            Repr::Native(s, ..) | Repr::Double(s, ..) | Repr::Block(s, _) => *s,
+            Repr::Native(s, ..) | Repr::Double(s, ..) | Repr::Input(s, _) | Repr::Block(s, _) => *s,
             Repr::General(p) => p.neg,
         }
     }
@@ -205,6 +226,7 @@ impl Rational {
         match &self.0 {
             Repr::Native(_, n, _) => (*n).into(),
             Repr::Double(_, n, _) => super::karatsuba::pack(n),
+            Repr::Input(_, x) => super::karatsuba::pack(&x.n),
             Repr::Block(_, x) => super::karatsuba::pack(&x.n),
             Repr::General(p) => p.n.big(),
         }
@@ -215,6 +237,7 @@ impl Rational {
         match &self.0 {
             Repr::Native(_, _, d) => (*d).into(),
             Repr::Double(_, _, d) => super::karatsuba::pack(d),
+            Repr::Input(_, x) => super::karatsuba::pack(&x.d),
             Repr::Block(_, x) => super::karatsuba::pack(&x.d),
             Repr::General(p) => p.d.big(),
         }
@@ -225,7 +248,7 @@ impl Rational {
         match &self.0 {
             Repr::Native(_, _, d) => *d == 1,
             Repr::Double(_, _, d) => matches!(d, [1, 0, 0, 0]),
-            Repr::Block(..) => false,
+            Repr::Input(..) | Repr::Block(..) => false,
             Repr::General(p) => matches!(p.d, Small(1)),
         }
     }
@@ -246,17 +269,12 @@ impl Rational {
             };
             return Self(Repr::Double(neg, words(&n), words(&d)));
         }
-        if let (Coeff::Large(a), Coeff::Large(b)) = (&n, &d)
-            && (1921..=2048).contains(&a.bits())
-            && (1921..=2048).contains(&b.bits())
-        {
-            return Self(Repr::Block(
-                neg,
-                Box::new(Block {
-                    n: super::karatsuba::words(a),
-                    d: super::karatsuba::words(b),
-                }),
-            ));
+        if let (Coeff::Large(a), Coeff::Large(b)) = (&n, &d) {
+            match (a.bits(), b.bits()) {
+                (961..=1024, 961..=1024) => return Self(Repr::Input(neg, Block::new(a, b))),
+                (1921..=2048, 1921..=2048) => return Self(Repr::Block(neg, Block::new(a, b))),
+                _ => {}
+            }
         }
         Self(Repr::General(Components { neg, n, d }))
     }
@@ -265,11 +283,8 @@ impl Rational {
     fn parts(&self) -> Cow<'_, Components> {
         match &self.0 {
             Repr::General(p) => Cow::Borrowed(p),
-            Repr::Block(s, x) => Cow::Owned(Components {
-                neg: *s,
-                n: Coeff::Large(super::karatsuba::pack(&x.n)),
-                d: Coeff::Large(super::karatsuba::pack(&x.d)),
-            }),
+            Repr::Input(s, x) => Cow::Owned(x.parts(*s)),
+            Repr::Block(s, x) => Cow::Owned(x.parts(*s)),
             Repr::Native(s, a, b) => Cow::Owned(Components {
                 neg: *s,
                 n: Small(*a),
@@ -402,6 +417,30 @@ impl Rational {
     /// Keep unbounded arithmetic out of the native caller.
     #[inline(never)]
     fn general_product(&self, rhs: &Self, div: bool) -> Self {
+        if let (Repr::Input(s, a), Repr::Input(t, b)) = (&self.0, &rhs.0) {
+            use super::karatsuba::{base, square16};
+            let (n, d) = if div { (&b.d, &b.n) } else { (&b.n, &b.d) };
+            let neg = s ^ t;
+            if a.d == *d {
+                // A full 16-word input is at least 2^960, so both
+                // products necessarily occupy 31 or 32 words.
+                let top = if a.n == *n {
+                    square16(&a.n)
+                } else {
+                    base(&a.n, n)
+                };
+                return Self(Repr::Block(
+                    neg,
+                    Box::new(Block {
+                        n: top,
+                        d: square16(&a.d),
+                    }),
+                ));
+            }
+            if a.d == *n && a.n == *d {
+                return Self(Repr::Native(neg, 1, 1));
+            }
+        }
         if let (Repr::General(a), Repr::General(b)) = (&self.0, &rhs.0) {
             let (n, d) = if div { (&b.d, &b.n) } else { (&b.n, &b.d) };
             return a.product_components(n, d, a.neg ^ b.neg);
@@ -418,31 +457,6 @@ impl Components {
         // A shared row component is already coprime to both opposite
         // components. This applies after reciprocal selection too.
         if self.d == *d {
-            // A full 16-word magnitude is at least 2^960. Both products
-            // therefore occupy 31 or 32 words, exactly the Block invariant.
-            if let (Coeff::Large(a), Coeff::Large(b), Coeff::Large(c)) = (&self.n, &self.d, n)
-                && (961..=1024).contains(&a.bits())
-                && (961..=1024).contains(&b.bits())
-                && (961..=1024).contains(&c.bits())
-                && a.trailing_zeros().unwrap_or(0) < 64
-                && b.trailing_zeros().unwrap_or(0) < 64
-                && c.trailing_zeros().unwrap_or(0) < 64
-            {
-                use super::karatsuba::{base, square16, words};
-                let x = words(a);
-                let top = if a == c {
-                    square16(&x)
-                } else {
-                    base(&x, &words(c))
-                };
-                return Rational(Repr::Block(
-                    neg,
-                    Box::new(Block {
-                        n: top,
-                        d: square16(&words(b)),
-                    }),
-                ));
-            }
             let top = if self.n == *n {
                 super::square::square(n)
             } else {
@@ -498,6 +512,7 @@ impl Rational {
         Ok(Self(match &self.0 {
             Repr::Native(s, a, b) => Repr::Native(*s, *b, *a),
             Repr::Double(s, a, b) => Repr::Double(*s, *b, *a),
+            Repr::Input(s, x) => Repr::Input(*s, Box::new(Block { n: x.d, d: x.n })),
             Repr::Block(s, x) => Repr::Block(*s, Box::new(Block { n: x.d, d: x.n })),
             Repr::General(p) => Repr::General(Components {
                 neg: p.neg,
@@ -528,7 +543,7 @@ impl Neg for Rational {
     fn neg(mut self) -> Self {
         match &mut self.0 {
             Repr::Native(s, a, _) => *s = !*s && *a != 0,
-            Repr::Double(s, ..) | Repr::Block(s, _) => *s = !*s,
+            Repr::Double(s, ..) | Repr::Input(s, _) | Repr::Block(s, _) => *s = !*s,
             Repr::General(p) => p.neg = !p.neg,
         }
         self
