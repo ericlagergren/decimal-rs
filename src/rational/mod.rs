@@ -30,6 +30,28 @@ const fn gcd(mut a: Wide, mut b: Wide) -> Wide {
         let r = div_small(a, v).1;
         return extend(cancel::gcd(v as u128, r as u128));
     }
+    // Inline arbitrary components can reuse the promoted Lehmer predictor
+    // with four stack words per residual. A rejected prediction leaves
+    // the pair unchanged for the binary fallback below.
+    #[cfg(feature = "alloc")]
+    if a.bit_len() <= 256 {
+        while a.bit_len() > 128 && b.bit_len() > 96 {
+            let shift = a.bit_len() - 128;
+            let (f, s) = lehmer::batch(short(a.wrapping_shr(shift)), short(b.wrapping_shr(shift)));
+            if f.1 == 0 {
+                break;
+            }
+            let (x, y) = (row(a, b, f), row(a, b, s));
+            if greater(y, x) {
+                (a, b) = (y, x);
+            } else {
+                (a, b) = (x, y);
+            }
+        }
+        if a.bit_len() <= 128 {
+            return extend(cancel::gcd(short(a), short(b)));
+        }
+    }
     let (x, y) = (a.trailing_zeros(), b.trailing_zeros());
     let shift = if x < y { x } else { y };
     a = a.wrapping_shr(x);
@@ -47,6 +69,25 @@ const fn gcd(mut a: Wide, mut b: Wide) -> Wide {
         }
         a = a.wrapping_shr(a.trailing_zeros());
     }
+}
+
+/// Exact residual of a guarded Lehmer row. The coefficients have
+/// opposite signs and magnitudes below 2^63. Each signed carry fits i64.
+#[cfg(feature = "alloc")]
+const fn row(a: Wide, b: Wide, f: lehmer::Row) -> Wide {
+    let (a, b, u, v) = if f.1 > 0 {
+        (b, a, f.1 as u64, (-f.0) as u64)
+    } else {
+        (a, b, f.0 as u64, (-f.1) as u64)
+    };
+    let [a0, a1, a2, a3, ..] = a.into_limbs();
+    let [b0, b1, b2, b3, ..] = b.into_limbs();
+    let x = lehmer::difference(a0, u, b0, v, 0);
+    let y = lehmer::difference(a1, u, b1, v, (x >> 64) as i64);
+    let z = lehmer::difference(a2, u, b2, v, (y >> 64) as i64);
+    let t = lehmer::difference(a3, u, b3, v, (z >> 64) as i64);
+    debug_assert!(t >> 64 == 0);
+    Wide::from_limbs([x as u64, y as u64, z as u64, t as u64, 0, 0, 0, 0])
 }
 
 /// Exact division by a positive common factor.
@@ -73,8 +114,7 @@ const fn split(a: Wide, b: Wide) -> (Wide, Wide, Wide) {
     (exact(a, g), exact(b, g), g)
 }
 
-/// Widened working components. Arithmetic inputs fit a signed numerator
-/// and an unsigned denominator of up to 256 bits each.
+/// Widened working components. Both input magnitudes fit 256 bits.
 #[derive(Clone, Copy)]
 struct Parts {
     /// Negative numerator, ignored at zero.
@@ -95,28 +135,46 @@ impl Parts {
     /// Henrici addition. Each product is at most 2^255*(2^256-1),
     /// so even the same-sign sum fits the unsigned 512-bit workspace.
     const fn sum(self, rhs: Self, sub: bool) -> Self {
+        self.carrying_sum(rhs, sub).0
+    }
+
+    /// Full unsigned numerators can carry into bit 512. In that case
+    /// the denominator gcd is one and no further reduction is possible.
+    const fn carrying_sum(self, rhs: Self, sub: bool) -> (Self, bool) {
         let (b, d, g) = split(self.d, rhs.d);
         let x = product_256(self.n, d);
         let y = product_256(rhs.n, b);
-        let (neg, t) = if self.neg == (rhs.neg ^ sub) {
-            (self.neg, x.wrapping_add(y))
+        let (neg, t, carry) = if self.neg == (rhs.neg ^ sub) {
+            let t = x.wrapping_add(y);
+            (self.neg, t, greater(x, t))
         } else if greater(y, x) {
-            (!self.neg, y.wrapping_sub(x))
+            (!self.neg, y.wrapping_sub(x), false)
         } else {
-            (self.neg, x.wrapping_sub(y))
+            (self.neg, x.wrapping_sub(y), false)
         };
+        debug_assert!(!carry || g.bit_len() == 1);
         // Only factors of the original denominator gcd can survive.
         let h = if g.bit_len() == 1 { g } else { gcd(t, g) };
-        Self {
-            neg,
-            n: exact(t, h),
-            d: product_256(b, exact(rhs.d, h)),
-        }
+        (
+            Self {
+                neg,
+                n: exact(t, h),
+                d: product_256(b, exact(rhs.d, h)),
+            },
+            carry,
+        )
     }
 
     /// Cross-cancel before multiplication. Division swaps the right components.
     const fn product(self, rhs: Self, div: bool) -> Self {
         let (n, d) = if div { (rhs.d, rhs.n) } else { (rhs.n, rhs.d) };
+        if self.d.wrapping_sub(d).bit_len() == 0 {
+            return Self {
+                neg: self.neg ^ rhs.neg,
+                n: product_256(self.n, n),
+                d: product_256(d, d),
+            };
+        }
         let (a, d, _) = split(self.n, d);
         let (c, b, _) = split(n, self.d);
         Self {

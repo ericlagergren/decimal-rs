@@ -1,5 +1,5 @@
 //! Lehmer reduction for promoted magnitudes. Only the two scratch vectors
-//! are updated during a batch. No fixed-width operation calls this module.
+//! are updated during a batch. The inline kernel shares the predictor.
 use alloc::vec::Vec;
 use core::mem::swap;
 
@@ -191,7 +191,7 @@ fn trim(words: &mut Vec<u64>) {
 /// difference plus the carry fits i128 because each multiplier is
 /// below 2^63 and each input limb is below 2^64.
 #[inline]
-const fn difference(x: u64, a: u64, y: u64, b: u64, carry: i64) -> i128 {
+pub(super) const fn difference(x: u64, a: u64, y: u64, b: u64, carry: i64) -> i128 {
     (x as u128 * a as u128) as i128 - (y as u128 * b as u128) as i128 + carry as i128
 }
 
