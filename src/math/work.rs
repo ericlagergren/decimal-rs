@@ -118,6 +118,11 @@ impl Work {
         Self { bits, ..self }
     }
 
+    /// Fractional bits of the scale.
+    pub(super) const fn bits(&self) -> usize {
+        self.bits
+    }
+
     /// Unit value one.
     pub(super) fn one(&self) -> BigInt {
         BigInt::one() << self.bits

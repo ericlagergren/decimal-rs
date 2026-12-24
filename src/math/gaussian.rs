@@ -4,6 +4,26 @@ use num_traits::{Signed, ToPrimitive};
 use super::Work;
 use crate::{BigInt, Context, Decimal, DecimalOperand};
 
+/// Levels of the tail fraction that leave a relative error below 2^-bits.
+///
+/// Level k contracts the relative width of an enclosure by k/(2z + k), since
+/// the denominators are at least x = sqrt(z). The product over n levels is
+/// 1 / binomial(2z + n, n). Its reciprocal is accumulated from below.
+fn tail_levels(z: u64, bits: usize) -> u64 {
+    // Fewer than 2^33 levels and terms leave room for one more factor. A
+    // smaller z only asks for more levels.
+    let twice = 2 * u128::from(z.min(1 << 32));
+    let (mut n, mut width, mut used) = (0u64, 1u128 << 64, 0);
+    while used <= bits {
+        n += 1;
+        width = width * (twice + u128::from(n)) / u128::from(n);
+        let shift = 63 - width.leading_zeros() as usize;
+        width >>= shift;
+        used += shift;
+    }
+    n
+}
+
 impl Work {
     /// Evaluate erf(x)/x directly. Factoring out x preserves tiny inputs.
     fn erf_factor(&self, z: &BigInt) -> BigInt {
@@ -21,12 +41,14 @@ impl Work {
     }
 
     /// Evaluate the positive tail without subtracting from one.
-    /// Here z=x² >= p+32. With m=p+32 and 8m levels the relative
-    /// width factor is at most 1/binomial(10m,2m) <= 5^(-2m).
-    fn positive_tail(&self, x: &BigInt, z: &BigInt) -> Decimal {
+    /// The caller passes z=x² and its integer part, which is at least the
+    /// number of places. That takes about 1.4 levels per place, and larger
+    /// arguments take fewer. The first enclosure starts at a relative width
+    /// of n/2z, which the 64 bits beyond the places absorb.
+    fn positive_tail(&self, x: &BigInt, z: &BigInt, square: u64) -> Decimal {
         let mut d = x.clone();
         let unit = self.one();
-        for k in (1..=8 * self.places).rev() {
+        for k in (1..=tail_levels(square, self.bits())).rev() {
             d = x + self.div(&(&unit * k), &(d * 2));
         }
         let exp = self.exp(&-z);
@@ -95,7 +117,7 @@ impl Context {
             return self.near(&limit, complement || !x.neg);
         }
         if square >= w.places as u64 {
-            let y = w.positive_tail(&a, &z);
+            let y = w.positive_tail(&a, &z, square);
             if direct_tail {
                 return self.approximate(y, false);
             }
@@ -120,6 +142,32 @@ impl Context {
             let k = w.decimal(&factor);
             let y = Decimal::raw(x.neg, x.coeff.mul(&k.coeff), x.exp + k.exp);
             self.approximate(y, false)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tail_levels;
+    use crate::BigUint;
+
+    /// Compare the bound with exact binomials.
+    #[test]
+    fn levels() {
+        for bits in [65, 180, 400, 1000] {
+            for z in [bits as u64 / 4, 300, 1600, 90_000, 1 << 32, u64::MAX] {
+                let n = tail_levels(z, bits);
+                let (mut binomial, mut before) = (BigUint::from(1u8), BigUint::ZERO);
+                for k in 1..=n {
+                    before = binomial.clone();
+                    binomial = binomial * (2 * u128::from(z) + u128::from(k)) / k;
+                }
+                assert!(binomial.bits() > bits as u64, "{z} {bits}");
+                // Truncation costs at most one level. A larger z is capped.
+                if z <= 1 << 32 {
+                    assert!(before.bits() <= bits as u64 + 1, "{z} {bits}");
+                }
+            }
         }
     }
 }
