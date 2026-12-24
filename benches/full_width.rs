@@ -3,8 +3,8 @@
 use std::{hint::black_box, time::Instant};
 
 use decimal::{
-    Compact64, ConversionError, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
-    Rounding, Scaled96, Scaled128, Scaled256,
+    Bid256, Compact64, ConversionError, DotNetDecimal, ExactVariance, Fixed32, Fixed64, Fixed96,
+    Fixed128, Fixed256, Population, Rounding, Scaled96, Scaled128, Scaled256,
 };
 
 const MODE: Rounding = Rounding::HalfEven;
@@ -94,6 +94,30 @@ fn main() -> Result<(), ConversionError> {
     measure("dotnet/mul", &net, DotNetDecimal::checked_mul)?;
     measure("dotnet/div", &net, DotNetDecimal::checked_div)?;
 
+    // Time repeated finalization of a sparse summary separately
+    // from constructing it. Counts are per query, not per row.
+    for (name, gap) in [("variance/dense", 0), ("variance/sparse", 300)] {
+        let mut state = ExactVariance::<Bid256, 64>::new();
+        for i in -2..=2 {
+            let value = format!(
+                "{}{}e{}",
+                if i < 0 { "-" } else { "" },
+                "1234567890".repeat(7),
+                i * gap
+            );
+            state.push(Bid256::parse_exact(&value)?)?;
+        }
+        let mut times = [0u128; 11];
+        for time in &mut times {
+            let start = Instant::now();
+            for _ in 0..64 {
+                let _ = black_box(black_box(&state).variance(Population::Sample)?);
+            }
+            *time = start.elapsed().as_nanos();
+        }
+        times.sort_unstable();
+        println!("{name} {:.3}", times[5] as f64 / 64.0);
+    }
     // Same-scale full × full exceeds the output at small scales. Time
     // full × fraction, full / full and full × full separately.
     macro_rules! fixed {
