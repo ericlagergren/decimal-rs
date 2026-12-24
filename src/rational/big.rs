@@ -1,7 +1,8 @@
 //! Allocation-backed rationals with independently promoted components.
+use alloc::borrow::Cow;
 use core::{
     cmp::Ordering,
-    ops::{Add, Mul, Neg, Sub},
+    ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign},
 };
 
 use num_bigint::Sign;
@@ -29,35 +30,64 @@ pub struct Rational {
     d: Coeff,
 }
 
-/// Divide by a known factor without promoting a compact pair.
-fn exact(x: &Coeff, g: &Coeff) -> Coeff {
+/// Common factor of magnitudes, at least one nonzero.
+fn common(a: &Coeff, b: &Coeff) -> Coeff {
+    if let (Small(x), Small(y)) = (a, b) {
+        return Small(cancel::gcd(*x, *y));
+    }
+    if *a == Small(1) || *b == Small(1) {
+        return Small(1);
+    }
+    super::lehmer::gcd(&a.as_big(), &b.as_big()).into()
+}
+
+/// Divide by a known non-unit factor. Keep the quotient compact.
+fn quotient(x: &Coeff, g: &Coeff) -> Coeff {
     match (x, g) {
-        (_, Small(1)) => x.clone(),
         (Small(n), Small(d)) => Small(cancel::exact(*n, *d)),
         _ => (x.as_big().as_ref() / g.as_big().as_ref()).into(),
     }
 }
 
-/// Reduce two magnitudes, at least one nonzero.
-fn split(a: &Coeff, b: &Coeff) -> (Coeff, Coeff, Coeff) {
-    if let (Small(x), Small(y)) = (a, b) {
-        let (p, q, g) = cancel::cancel(*x, *y);
-        return (Small(p), Small(q), Small(g));
+/// Reuse an owned coefficient when the inputs were already coprime.
+fn reduce(n: Coeff, d: Coeff) -> (Coeff, Coeff) {
+    let g = common(&n, &d);
+    if g == Small(1) {
+        (n, d)
+    } else {
+        (quotient(&n, &g), quotient(&d, &g))
     }
-    if *a == Small(1) || *b == Small(1) {
-        return (a.clone(), b.clone(), Small(1));
-    }
-    let g = super::lehmer::gcd(&a.as_big(), &b.as_big()).into();
-    (exact(a, &g), exact(b, &g), g)
 }
 
-/// Equal nonzero factors cancel without copying either magnitude.
-fn cross(a: &Coeff, b: &Coeff) -> (Coeff, Coeff) {
+/// Borrow uncancelled components so large inputs can feed the multiplier
+/// directly. Equal cross factors are known to be nonzero.
+fn cross<'a>(a: &'a Coeff, b: &'a Coeff) -> (Cow<'a, Coeff>, Cow<'a, Coeff>) {
     if a == b {
-        return (Small(1), Small(1));
+        return (Cow::Owned(Small(1)), Cow::Owned(Small(1)));
     }
-    let (x, y, _) = split(a, b);
-    (x, y)
+    let g = common(a, b);
+    if g == Small(1) {
+        (Cow::Borrowed(a), Cow::Borrowed(b))
+    } else {
+        (Cow::Owned(quotient(a, &g)), Cow::Owned(quotient(b, &g)))
+    }
+}
+
+/// Consume an available numerator buffer. Subtraction may demote the result.
+fn combine(x: Coeff, y: &Coeff, sub: bool) -> Coeff {
+    if let Coeff::Large(mut m) = x {
+        match (sub, y) {
+            (false, Small(n)) => m += *n,
+            (true, Small(n)) => m -= *n,
+            (false, Coeff::Large(n)) => m += n,
+            (true, Coeff::Large(n)) => m -= n,
+        }
+        m.into()
+    } else if sub {
+        x.sub(y)
+    } else {
+        x.add(y)
+    }
 }
 
 impl Rational {
@@ -102,7 +132,7 @@ impl Rational {
             return Err(ConversionError::DivisionByZero);
         }
         let (sign, n) = n.into_parts();
-        let (n, d, _) = split(&n.into(), &d.into());
+        let (n, d) = reduce(n.into(), d.into());
         Ok(Self {
             neg: sign == Sign::Minus,
             n,
@@ -137,23 +167,62 @@ impl Rational {
         }
     }
 
+    /// Assign a sum directly when no denominator scaling is necessary.
+    fn assign_sum(&mut self, rhs: &Self, sub: bool) {
+        if self.d != rhs.d {
+            *self = self.sum(rhs, sub);
+            return;
+        }
+        self.accumulate(rhs, sub);
+    }
+
+    /// Update a numerator in place with a shared denominator.
+    fn accumulate(&mut self, rhs: &Self, sub: bool) {
+        let x = core::mem::replace(&mut self.n, Small(0));
+        let opposite = self.neg != (rhs.neg ^ sub);
+        let t = if opposite && x < rhs.n {
+            self.neg = !self.neg;
+            rhs.n.sub(&x)
+        } else {
+            combine(x, &rhs.n, opposite)
+        };
+        let d = core::mem::replace(&mut self.d, Small(1));
+        (self.n, self.d) = reduce(t, d);
+        self.neg &= self.n != Small(0);
+    }
+
     /// Scale to the least common denominator. Only factors of g can cancel.
     fn sum(&self, rhs: &Self, sub: bool) -> Self {
-        let (b, d, g) = split(&self.d, &rhs.d);
-        let x = self.n.mul(&d);
-        let y = rhs.n.mul(&b);
-        let (neg, t) = if self.neg == (rhs.neg ^ sub) {
-            (self.neg, x.add(&y))
-        } else if x < y {
-            (!self.neg, y.sub(&x))
+        if self.d == rhs.d {
+            let mut out = self.clone();
+            out.accumulate(rhs, sub);
+            return out;
+        }
+        let g = common(&self.d, &rhs.d);
+        let scaled;
+        let (b, d) = if g == Small(1) {
+            (&self.d, &rhs.d)
         } else {
-            (self.neg, x.sub(&y))
+            scaled = (quotient(&self.d, &g), quotient(&rhs.d, &g));
+            (&scaled.0, &scaled.1)
+        };
+        let x = self.n.mul(d);
+        let y = rhs.n.mul(b);
+        let (neg, t) = if self.neg == (rhs.neg ^ sub) {
+            (self.neg, combine(x, &y, false))
+        } else if x < y {
+            (!self.neg, combine(y, &x, true))
+        } else {
+            (self.neg, combine(x, &y, true))
         };
         if g == Small(1) {
-            return Self::reduced(neg, t, b.mul(&d));
+            return Self::reduced(neg, t, b.mul(d));
         }
-        let (n, _, h) = split(&t, &g);
-        Self::reduced(neg, n, b.mul(&exact(&rhs.d, &h)))
+        let h = common(&t, &g);
+        if h == Small(1) {
+            return Self::reduced(neg, t, b.mul(&rhs.d));
+        }
+        Self::reduced(neg, quotient(&t, &h), b.mul(&quotient(&rhs.d, &h)))
     }
 
     /// Cancel both cross pairs before either product.
@@ -221,7 +290,7 @@ impl Neg for Rational {
 
 /// Forward owned and borrowed pairs to the same operation.
 macro_rules! op {
-    ($trait:ident,$method:ident,$kernel:ident,$flag:literal) => {
+    ($trait:ident,$method:ident,$kernel:ident,$flag:literal,$assign:ident) => {
         impl $trait for &Rational {
             type Output = Rational;
             fn $method(self, rhs: Self) -> Rational {
@@ -230,14 +299,16 @@ macro_rules! op {
         }
         impl $trait for Rational {
             type Output = Self;
-            fn $method(self, rhs: Self) -> Self {
-                self.$kernel(&rhs, $flag)
+            fn $method(mut self, rhs: Self) -> Self {
+                self.$assign(&rhs);
+                self
             }
         }
         impl $trait<&Rational> for Rational {
             type Output = Self;
-            fn $method(self, rhs: &Rational) -> Self {
-                self.$kernel(rhs, $flag)
+            fn $method(mut self, rhs: &Rational) -> Self {
+                self.$assign(rhs);
+                self
             }
         }
         impl $trait<Rational> for &Rational {
@@ -248,9 +319,41 @@ macro_rules! op {
         }
     };
 }
-op!(Add, add, sum, false);
-op!(Sub, sub, sum, true);
-op!(Mul, mul, product, false);
+op!(Add, add, sum, false, add_assign);
+op!(Sub, sub, sum, true, sub_assign);
+op!(Mul, mul, product, false, mul_assign);
+
+impl AddAssign<&Self> for Rational {
+    fn add_assign(&mut self, rhs: &Self) {
+        self.assign_sum(rhs, false);
+    }
+}
+impl SubAssign<&Self> for Rational {
+    fn sub_assign(&mut self, rhs: &Self) {
+        self.assign_sum(rhs, true);
+    }
+}
+impl MulAssign<&Self> for Rational {
+    fn mul_assign(&mut self, rhs: &Self) {
+        *self = self.product(rhs, false);
+    }
+}
+
+impl AddAssign for Rational {
+    fn add_assign(&mut self, rhs: Self) {
+        *self += &rhs;
+    }
+}
+impl SubAssign for Rational {
+    fn sub_assign(&mut self, rhs: Self) {
+        *self -= &rhs;
+    }
+}
+impl MulAssign for Rational {
+    fn mul_assign(&mut self, rhs: Self) {
+        *self *= &rhs;
+    }
+}
 
 impl crate::Decimal {
     /// Exact numerical value without a quantum or signed zero.
@@ -434,7 +537,7 @@ impl Rational {
         let mut y = Self::ONE;
         while e != 0 {
             if e & 1 != 0 {
-                y = y * &x;
+                y *= &x;
             }
             e >>= 1;
             if e != 0 {

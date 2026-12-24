@@ -480,3 +480,31 @@ fn native_products_match_wide() -> Result<(), ConversionError> {
     check!(Rational128, i128, u128);
     Ok(())
 }
+
+#[cfg(feature = "alloc")]
+#[test]
+fn promoted_assignment() -> Result<(), ConversionError> {
+    use decimal::{BigInt, BigUint, Rational};
+    let p = BigInt::from(1u8) << 512usize;
+    let d = BigUint::from(1u8) << 511usize;
+    let mut x = Rational::from_ratio(&p + 1u8, d.clone())?;
+    let y = Rational::from_ratio(&p - 1u8, d)?;
+    let start = x.clone();
+    x += &y;
+    assert_eq!(x, Rational::from_integer(4));
+    x -= y.clone();
+    assert_eq!(x, start);
+    x -= &start;
+    assert_eq!(x, Rational::ZERO);
+    x += y.clone();
+    x *= &y.checked_recip()?;
+    assert_eq!(x, Rational::ONE);
+    x *= start.clone();
+    assert_eq!(x, start);
+    let mut n = Rational::from_ratio(p.clone(), 1u8.into())?;
+    n -= Rational::from_ratio(&p + 1u8, 1u8.into())?;
+    assert_eq!(n, Rational::from_integer(-1));
+    n += Rational::from_ratio(&p + 1u8, 1u8.into())?;
+    assert_eq!(n.numerator(), p);
+    Ok(())
+}
