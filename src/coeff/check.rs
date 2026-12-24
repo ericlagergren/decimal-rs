@@ -105,3 +105,44 @@ const INSPECT: (usize, i64, Option<u8>, bool) = {
 fn const_inspection() {
     assert_eq!(INSPECT, (4, 1, Some(2), true));
 }
+
+#[test]
+fn transform_padding_and_toom_signs() {
+    let mut seed = 0x13760190u64;
+    for n in [
+        159usize, 160, 319, 320, 383, 384, 447, 448, 512, 513, 516, 517, 576, 704, 1025, 2049,
+    ] {
+        let h = n.div_ceil(3);
+        let mut a = vec![0; h];
+        a.resize(2 * h, BASE - 1);
+        a.resize(n - 1, 0);
+        a.push(1);
+        let a = Coeff::pack(a);
+        let mut b = vec![0; n];
+        for word in &mut b {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            *word = seed % BASE;
+        }
+        let b = Coeff::pack(b);
+        let c = Coeff::pack(vec![BASE - 1; n]);
+        for (x, y) in [(&a, &c), (&b, &a), (&c, &c)] {
+            assert_eq!(x.mul(y).big(), x.big() * y.big());
+        }
+    }
+}
+
+#[test]
+fn barrett_partial_then_full_windows() {
+    for (m, top) in [(2048, 1), (2049, BASE - 1)] {
+        let mut d = vec![BASE - 1; m - 1];
+        d.push(top);
+        let d = Coeff::pack(d);
+        let q = Coeff::pack(vec![BASE - 2; 4 * m + 127]);
+        let r = d.sub(&Small(1));
+        // Build the dividend independently, including the final correction.
+        let a = Coeff::from(q.big() * d.big() + r.big());
+        assert_eq!(a.div_rem(&d), (q, r));
+    }
+}
