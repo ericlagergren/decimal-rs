@@ -334,3 +334,48 @@ fn native_decimal_windows_and_residues() {
         assert_eq!(a.pow(n).big(), x.pow(n as u32));
     }
 }
+
+#[test]
+fn rejected_and_canceled_small_primes() {
+    for p in [3u8, 7, 11, 13, 17, 19, 23, 29, 31] {
+        for prime in [2u8, 5] {
+            let power = Coeff::pow_word(prime, 512);
+            let d = power.mul(&Small(p as u128));
+            assert_eq!(
+                Small(1).exact_ratio(&d),
+                Err(crate::ExactDivisionError::NonTerminating)
+            );
+            assert_eq!(
+                Small(p as u128).exact_ratio(&d),
+                Small(1).exact_ratio(&power)
+            );
+            assert_eq!(
+                Small(p as u128).exact_ratio(&d.mul(&Small(p as u128))),
+                Err(crate::ExactDivisionError::NonTerminating)
+            );
+        }
+    }
+}
+
+#[test]
+fn stack_root_boundaries() {
+    for x in [
+        BigUint::from(u128::MAX) + 1u8,
+        ten(57) - 1u8,
+        ten(57),
+        ten(76) - 1u8,
+    ] {
+        let s = x.sqrt();
+        let (q, r) = Coeff::from(x.clone()).sqrt_rem();
+        assert_eq!(q.big(), s);
+        assert_eq!(r.big(), x - &s * &s);
+    }
+    for d in [39usize, 40, 44, 56, 57, 58, 60, 73, 74, 75, 76] {
+        for leading in [1u8, 3, 4, 7, 9] {
+            let x = ten(d - 1) * leading + ten(d / 2) - 1u8;
+            let (q, r) = Coeff::from(x.clone()).sqrt_rem();
+            assert_eq!(q.big(), x.sqrt());
+            assert_eq!(r.big(), x - q.big().pow(2));
+        }
+    }
+}

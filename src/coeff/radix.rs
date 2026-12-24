@@ -505,7 +505,9 @@ const fn submul(u: &mut [u64], v: &[u64], digit: u64) -> u64 {
     if digit == 1 {
         return update::<true>(u, v) as u64;
     }
-    while i + 1 < v.len() {
+    // The paired schedule helps Neoverse. On x86-64 the scalar
+    // loop keeps register pressure down for long divisors.
+    while cfg!(target_arch = "aarch64") && i + 1 < v.len() {
         let (h0, l0) = split(mul(digit, v[i]) + (BASE - 1 - u[i]) as u128);
         let (h1, l1) = split(mul(digit, v[i + 1]) + (BASE - 1 - u[i + 1]) as u128);
         let (d0, c0) = (BASE - 1 - l0).overflowing_sub(carry);
@@ -515,11 +517,12 @@ const fn submul(u: &mut [u64], v: &[u64], digit: u64) -> u64 {
         carry = h1 + c1 as u64;
         i += 2;
     }
-    if i < v.len() {
+    while i < v.len() {
         let (hi, lo) = split(mul(digit, v[i]) + (BASE - 1 - u[i]) as u128);
         let (z, borrow) = (BASE - 1 - lo).overflowing_sub(carry);
         u[i] = if borrow { z.wrapping_add(BASE) } else { z };
         carry = hi + borrow as u64;
+        i += 1;
     }
     carry
 }
@@ -572,6 +575,38 @@ const fn long(u: &mut [u64], v: &[u64], q: &mut [u64]) {
         debug_assert!(x <= prefix);
     }
     (u[l + 1], u[l]) = split(x);
+}
+
+/// Three- or four-word root with no heap temporaries. A three-word
+/// input uses 18 extra decimal digits in the seed. For either length,
+/// prefix=floor(N/unit²), so (isqrt(prefix)+1)*unit is an upper bound.
+/// N exceeds u128::MAX and its floor root has exactly two decimal words.
+pub(super) const fn root_leaf(w: &[u64]) -> (u128, u128) {
+    let mut a = [0; 4];
+    a.split_at_mut(w.len()).0.copy_from_slice(w);
+    let (prefix, unit) = if w.len() == 3 {
+        (
+            a[2] as u128 * (B / 10) + (a[1] / 10) as u128,
+            B / 1_000_000_000,
+        )
+    } else {
+        (mul(a[3], BASE) + a[2] as u128, B)
+    };
+    let mut x = (prefix.isqrt() + 1) * unit;
+    if x >= B * B {
+        x = B * B - 1;
+    }
+    loop {
+        let (hi, lo) = split(x);
+        let mut u = a;
+        let mut q = [0; 3];
+        long(&mut u, &[lo, hi], &mut q);
+        let y = (q[2] as u128 * B + q[1] as u128) * B + q[0] as u128;
+        if y >= x {
+            return (x, (y - x) * x + mul(u[1], BASE) + u[0] as u128);
+        }
+        x = (x + y) / 2;
+    }
 }
 
 /// Multiply a final short divisor fragment by a longer quotient block.
