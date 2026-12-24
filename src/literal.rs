@@ -366,7 +366,7 @@ fn write_digits(
 }
 
 /// Scratch space for a signless significand and an optional exponent.
-struct Buffer {
+pub(crate) struct Buffer {
     /// ASCII digits and punctuation.
     bytes: [u8; 104],
     /// Initialized prefix.
@@ -384,7 +384,7 @@ impl Default for Buffer {
 
 impl Buffer {
     /// Borrow the initialized bytes as a string.
-    fn text(&self) -> Result<&str, fmt::Error> {
+    pub(crate) fn text(&self) -> Result<&str, fmt::Error> {
         core::str::from_utf8(self.bytes.get(..self.len).ok_or(fmt::Error)?).map_err(|_| fmt::Error)
     }
 }
