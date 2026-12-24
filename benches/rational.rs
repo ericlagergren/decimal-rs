@@ -31,6 +31,9 @@ fn main() -> Result<(), decimal::ConversionError> {
     measure("64/div", || black_box(a).checked_div(black_box(b)));
     let x = decimal::Rational128::new(i128::MAX, u128::MAX)?;
     measure("128/div", || black_box(x).checked_div(black_box(x)));
+    measure("cancel/terminal", || {
+        kernel::cancel(black_box(117), black_box(91))
+    });
     measure("cancel/word", || {
         kernel::cancel(black_box(123456789), black_box(987654321))
     });

@@ -63,3 +63,18 @@ fn full_words_and_carry() -> Result<(), ConversionError> {
     }
     Ok(())
 }
+
+#[test]
+fn paired_tails_and_equal_odd_parts() -> Result<(), ConversionError> {
+    for (a, b, c, d) in [
+        (1, 3, 5, 7),
+        (5, 17, 13, 15),
+        (127, 128, 255, 256),
+        (1 << 63, u64::MAX, 11, 9),
+        (65537, 65536, 3, 65537 * 2),
+        (u64::MAX - 4, u64::MAX, 9, 7),
+    ] {
+        pair(&Rational::new(a as i128, b.into())?, &Rational::new(c, d)?);
+    }
+    Ok(())
+}
