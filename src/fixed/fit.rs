@@ -130,38 +130,6 @@ const fn increment<F: Format<N>, const N: usize>(
     Some(q)
 }
 
-/// Remove trailing zeros, up to a limit.
-#[cfg_attr(not(debug_assertions), inline(always))]
-const fn strip<const N: usize>(mut q: [u64; N], most: i64) -> ([u64; N], i64)
-where
-    Limbs: Tables<N>,
-{
-    // Each decimal zero is also a binary one.
-    let mut left = most;
-    if q[0] != 0 && (q[0].trailing_zeros() as i64) < left {
-        left = q[0].trailing_zeros() as i64;
-    }
-    let (mut zeros, mut step) = (0, 16 * N as i64);
-    while step > 0 && left > 0 {
-        if step <= left {
-            let (z, exact) = if is_word(&q) && step <= 16 {
-                let d = limbs::TEN[step as usize];
-                (word(q[0] / d), q[0].is_multiple_of(d))
-            } else {
-                let (z, rem) = divide_power((q, [0; N]), &Limbs::DIVISORS[step as usize]);
-                (z, is_zero(&rem))
-            };
-            if exact {
-                q = z;
-                zeros += step;
-                left -= step;
-            }
-        }
-        step /= 2;
-    }
-    (q, zeros)
-}
-
 /// Append one zero unless it needs more than 2N limbs.
 #[cfg_attr(not(debug_assertions), inline(always))]
 const fn tenfold<const N: usize>(m: Pair<N>) -> Option<Pair<N>> {
@@ -232,7 +200,7 @@ where
             preferred
         };
         let zeros;
-        (q, zeros) = strip(q, scale - least);
+        (q, zeros) = limbs::strip(q, scale - least);
         scale -= zeros;
     }
     if scale < min {
@@ -539,6 +507,12 @@ mod tests {
             }
         }
         assert!(hits > 4_000, "{hits}");
+        // Rounded negative zero must shed all appended places, including
+        // when the retained scale is positive.
+        let tiny = DotNetDecimal::new(true, 1, 1).unwrap();
+        let huge = DotNetDecimal::new(false, 1 << 95, 0).unwrap();
+        let zero = tiny.checked_div(huge).unwrap();
+        assert_eq!(zero.to_bits(), [0, 0, 0, 0x8001_0000]);
         let z = d("2").checked_div(d("3")).unwrap().to_string();
         assert_eq!(z, "0.6666666666666666666666666667");
     }
