@@ -1435,15 +1435,9 @@ mod tests {
     fn unused_widths() {
         assert_eq!((K512::P, K512::W, K512::EMAX), (142, 38, 3 << 35i64));
         assert_eq!((K160::P, K192::P), (43, 52));
-        // Every kernel is inlined, so a debug build needs more stack here
-        // than a test thread has.
-        let checks = || {
-            unused_width::<K160, 3>();
-            unused_width::<K192, 3>();
-            unused_width::<K512, 8>();
-        };
-        let thread = std::thread::Builder::new().stack_size(16 << 20);
-        thread.spawn(checks).unwrap().join().unwrap();
+        unused_width::<K160, 3>();
+        unused_width::<K192, 3>();
+        unused_width::<K512, 8>();
     }
 }
 
