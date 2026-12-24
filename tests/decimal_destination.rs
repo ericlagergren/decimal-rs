@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, reason = "test literals and valid contexts")]
 
 use core::cmp::Ordering;
+
 use decimal::{Context, Decimal, DecimalBuffer, DecimalDestination, Rounding};
 
 fn check(out: &mut impl DecimalDestination, ctx: Context, x: &Decimal, y: &Decimal, z: &Decimal) {
