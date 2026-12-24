@@ -182,6 +182,15 @@ fn exercise<T: DecimalMath + Display + FromStr + fmt::LowerExp + fmt::UpperExp>(
 // SAFETY: This standalone wasm executable defines its only entry point here.
 #[cfg_attr(not(feature = "count"), unsafe(no_mangle))]
 pub extern "C" fn exercise_decimals() {
+    let lanes = black_box([Fixed64::<3>::from_raw(1255); 3]);
+    let mut cents = [Fixed64::<2>::ZERO; 3];
+    let _ = black_box(Fixed64::batch_mul_to(
+        &lanes,
+        &lanes,
+        &mut cents,
+        decimal::Rounding::HalfEven,
+    ));
+    black_box(cents);
     #[cfg(feature = "serde")]
     {
         use serde::{
