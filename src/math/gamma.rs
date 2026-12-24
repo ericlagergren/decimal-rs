@@ -18,6 +18,23 @@ fn factorial(lo: u32, hi: u32) -> BigUint {
 }
 
 impl Work {
+    /// Sum of a(i) a(n-1-i) over all n values. Each pair occurs twice. The
+    /// exact products are truncated once, together.
+    fn mirrored(&self, a: &[BigInt]) -> BigInt {
+        let (low, high) = a.split_at(a.len() / 2);
+        let mut sum = BigInt::ZERO;
+        for (u, v) in low.iter().zip(high.iter().rev()) {
+            sum += u * v;
+        }
+        sum <<= 1usize;
+        if high.len() > low.len()
+            && let Some(middle) = high.first()
+        {
+            sum += middle * middle;
+        }
+        self.rescale(sum)
+    }
+
     /// Stirling correction for z >= places. Normalize the absolute
     /// Bernoulli coefficients by (2π)^(2k)/(2k)!. The generating function
     /// F(t) = (t/2) cot(t/2) satisfies t F' = F - F² - t²/4.
@@ -37,12 +54,7 @@ impl Work {
             let a = if k == 1 {
                 &square / 3
             } else {
-                let s: BigInt = coefficients
-                    .iter()
-                    .zip(coefficients.iter().rev())
-                    .map(|(u, v)| self.mul(u, v))
-                    .sum();
-                s / (2 * k + 1)
+                self.mirrored(&coefficients) / (2 * k + 1)
             };
             let term = self.mul(&a, &weight);
             if k % 2 == 1 {
@@ -232,5 +244,25 @@ impl Context {
             (g - w.ln(x), false)
         };
         Some(w.exp(&log).with_sign(neg))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Work;
+    use crate::BigInt;
+
+    /// Folding must keep every pair and count the middle value once.
+    #[test]
+    fn mirrored_products() {
+        let w = Work::new(40);
+        let values: Vec<BigInt> = (0..9i64)
+            .map(|i| BigInt::from(i * i * i - 97 * i + 5) << (w.one().bits() - 3))
+            .collect();
+        for n in 0..=values.len() {
+            let a = values.split_at(n).0;
+            let exact: BigInt = a.iter().zip(a.iter().rev()).map(|(u, v)| u * v).sum();
+            assert_eq!(w.mirrored(a), w.rescale(exact), "{n}");
+        }
     }
 }
