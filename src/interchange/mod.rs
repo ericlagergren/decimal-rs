@@ -489,6 +489,9 @@ macro_rules! numeric {
             }
             /// Same-encoding `rem_round` with explicit rounding and flags.
             pub const fn const_rem_round(self, b: Self, mode: Rounding) -> (Self, Status) {
+                if let Some(z) = kernel::remainder::<layout!($storage), _>(self.tagged(), b.tagged()) {
+                    return Self::native(z);
+                }
                 Self::result(Self::FORMAT.const_remainder(self.fields(), b.fields(), $p, mode))
             }
 

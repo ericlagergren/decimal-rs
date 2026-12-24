@@ -109,6 +109,18 @@ fn scalar(s: &mut u128) {
                     16,
                     |(a, b)| a.const_rem(b).to_bits(),
                 );
+                measure(
+                    &format!("{}-{name}-rem-round", $kind),
+                    $data,
+                    16,
+                    |(a, b)| a.rem_round(b, HalfEven),
+                );
+                measure(
+                    &format!("{}-{name}-const-rem-round", $kind),
+                    $data,
+                    16,
+                    |(a, b)| a.const_rem_round(b, HalfEven),
+                );
                 measure(&format!("{}-{name}-div", $kind), $data, 16, |(a, b)| {
                     (a / b).to_bits()
                 });
