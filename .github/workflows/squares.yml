@@ -51,10 +51,12 @@ jobs:
           cpu=$(python3 -c 'import os;print(min(os.sched_getaffinity(0)))')
           taskset -c "$cpu" python3 after/tools/radix-native.py square \
             before/target/release/examples/square_native after/target/release/examples/square_native | tee medians.csv
+          taskset -c "$cpu" after/target/release/examples/square_native choose 123 > candidates.csv
       - uses: actions/upload-artifact@v4
         with:
           name: squares-${{ matrix.arch }}
           path: |
             *.txt
+            candidates.csv
             paired.csv
             medians.csv
