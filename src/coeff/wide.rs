@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 use num_bigint::BigUint;
 
 mod divide;
+mod inverse;
 pub(crate) use divide::quotient;
 mod ntt;
 mod toom;
