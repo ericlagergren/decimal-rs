@@ -134,7 +134,9 @@ impl Context {
             let negative = !x.coeff.discard(-x.exp, false).0.odd();
             return self.extreme(negative, false);
         }
-        if let Some(z) = self.gamma_near_integer(&x) {
+        if x.exp < 0
+            && let Some(z) = self.gamma_near_integer(&x)
+        {
             return z;
         }
         let Some(value) = self.gamma_value(&x, 16) else {
@@ -178,8 +180,9 @@ impl Context {
             let mut exact = Self::UNLIMITED;
             e = exact.sub(&e, &Decimal::from(k));
         }
-        let zeros = usize::try_from(-e.adjusted()).unwrap_or(0);
-        if zeros <= self.p {
+        // Decimal exponents can exceed usize on 32-bit targets.
+        let zeros = -e.adjusted();
+        if zeros <= self.p as i64 {
             return None;
         }
         e.exp += e.coeff.strip(e.precision()) as i64;
@@ -193,7 +196,7 @@ impl Context {
             // For a boundary b of p+1 digits, b k! e is one or differs from
             // it by at least a unit of the product of the coefficients.
             let digits = self.p + factor.digits() + e.precision() + 4;
-            if zeros <= digits {
+            if zeros <= digits as i64 {
                 return None;
             }
             let divisor = factor.mul(&e.coeff);
@@ -201,7 +204,7 @@ impl Context {
             let (q, _) = Small(1).scaled_div(&divisor, places);
             Decimal::raw(below ^ (k % 2 == 1), q, -(places as i64) - e.exp)
         } else {
-            if zeros <= self.p + factor.digits() + 4 {
+            if zeros <= (self.p + factor.digits() + 4) as i64 {
                 return None;
             }
             Decimal::raw(false, factor, 0)

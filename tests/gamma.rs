@@ -162,3 +162,17 @@ fn distances_beyond_the_workspace() -> Result {
     assert_eq!(cx.gamma(&long), "0.8862269254527580".parse::<Decimal>()?);
     Ok(())
 }
+
+#[cfg(feature = "alloc")]
+#[test]
+fn positive_exponent_integer() -> Result {
+    use decimal::{Context, Decimal};
+
+    // Both inputs exceed the exact factorial shortcut at this precision.
+    let mut cx = Context::DEFAULT;
+    let expected = cx.gamma(&Decimal::from(1000));
+    let flags = cx.clear_status();
+    assert_eq!(cx.gamma(&"1e3".parse::<Decimal>()?), expected);
+    assert_eq!(cx.status(), flags);
+    Ok(())
+}
