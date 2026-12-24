@@ -53,6 +53,18 @@ fn wide(seed: &mut u64) -> [u64; 4] {
     [next(seed), next(seed), hi as u64, (hi >> 64) as u64]
 }
 
+// A positive magnitude with exactly bits - 1 significant bits.
+fn fraction(seed: &mut u64, bits: u32) -> [u64; 4] {
+    let mut words = [0; 4];
+    for (i, w) in words.iter_mut().enumerate() {
+        let n = (bits - 1).saturating_sub(64 * i as u32).min(64);
+        if n > 0 {
+            *w = (next(seed) >> (64 - n)) | (1 << (n - 1));
+        }
+    }
+    words
+}
+
 fn main() -> Result<(), ConversionError> {
     let mut seed = 0xA8A67FA001;
     macro_rules! pairs {
@@ -87,6 +99,26 @@ fn main() -> Result<(), ConversionError> {
     both!("scaled96", Scaled96::new(signed(&mut seed, 96), 9)?);
     both!("scaled128", Scaled128::new(signed(&mut seed, 128), 19));
     both!("scaled256", Scaled256::new(wide(&mut seed), 18));
+    // Controls for the two regressions from the shared kernel.
+    let small = pairs!(
+        Fixed64::<2>::from_raw(signed(&mut seed, 22) as i64),
+        Fixed64::<2>::from_raw(signed(&mut seed, 22) as i64)
+    );
+    measure("fixed64s2/price", &small, |a, b| a.checked_mul(b, MODE))?;
+    let mid = pairs!(
+        Fixed64::<8>::from_raw(signed(&mut seed, 43) as i64),
+        Fixed64::<8>::from_raw(signed(&mut seed, 43) as i64)
+    );
+    measure("fixed64s8/medium", &mid, |a, b| {
+        a.checked_mul(b, Rounding::HalfUp)
+    })?;
+    let mid = pairs!(
+        Fixed96::<9>::from_raw(signed(&mut seed, 66))?,
+        Fixed96::<9>::from_raw(signed(&mut seed, 56))?
+    );
+    measure("fixed96s9/medium", &mid, |a, b| {
+        a.checked_mul(b, Rounding::HalfUp)
+    })?;
     let net = pairs!(
         DotNetDecimal::new(false, signed(&mut seed, 97).unsigned_abs(), 16)?,
         DotNetDecimal::new(true, signed(&mut seed, 97).unsigned_abs(), 16)?
@@ -126,6 +158,48 @@ fn main() -> Result<(), ConversionError> {
         Fixed256::<18>::from_raw(wide(&mut seed)),
         Fixed256::from_i128(signed(&mut seed, 61))
     );
+    macro_rules! narrow_cut {
+        ($k:literal, $bits:literal) => {{
+            let mixed = pairs!(
+                Fixed128::<$k>::from_raw(signed(&mut seed, 128)),
+                Fixed128::from_raw(signed(&mut seed, $bits))
+            );
+            measure(
+                concat!("fixed128s", stringify!($k), "/cut"),
+                &mixed,
+                |a, b| a.checked_mul(b, MODE),
+            )?;
+        }};
+    }
+    narrow_cut!(19, 64);
+    narrow_cut!(20, 67);
+    narrow_cut!(27, 90);
+    narrow_cut!(28, 94);
+    // Operand widths keep the rescaled result representable at every
+    // transition. The left input always fills the signed coefficient.
+    macro_rules! transition {
+        ($k:literal,$bits:literal) => {{
+            let mixed = pairs!(
+                Fixed256::<$k>::from_raw(wide(&mut seed)),
+                Fixed256::from_raw(fraction(&mut seed, $bits))
+            );
+            measure(
+                concat!("fixed256s", stringify!($k), "/cut"),
+                &mixed,
+                |a, b| a.checked_mul(b, MODE),
+            )?;
+        }};
+    }
+    transition!(19, 64);
+    transition!(20, 67);
+    transition!(27, 90);
+    transition!(28, 94);
+    transition!(38, 127);
+    transition!(39, 130);
+    transition!(55, 183);
+    transition!(56, 187);
+    transition!(57, 190);
+    transition!(58, 193);
     let full = pairs!(
         Fixed64::<19>::from_raw(signed(&mut seed, 64) as i64),
         Fixed64::<19>::from_raw(signed(&mut seed, 64) as i64)
@@ -141,5 +215,32 @@ fn main() -> Result<(), ConversionError> {
         Fixed256::<77>::from_raw(wide(&mut seed))
     );
     measure("fixed256s77/mul", &full, |a, b| a.checked_mul(b, MODE))?;
+    // Exact quotients 1, 1/2 and 1/8 with four-word denominators.
+    let denominators: Vec<_> = (0..COUNT).map(|_| wide(&mut seed)).collect();
+    for (name, places) in [
+        ("scaled256/equal", 0),
+        ("scaled256/half", 1),
+        ("scaled256/eighth", 3),
+    ] {
+        let exact: Vec<_> = denominators
+            .iter()
+            .map(|&mut_words| {
+                let mut m = mut_words;
+                m[0] &= !7;
+                let denominator = Scaled256::new(m, 18);
+                let numerator =
+                    denominator.checked_div_exact(Scaled256::from_i128(1 << places, 0))?;
+                Ok((numerator, denominator))
+            })
+            .collect::<Result<_, ConversionError>>()?;
+        measure(name, &exact, |a, b| a.checked_div(b, MODE))?;
+    }
+    let exact: Vec<_> = (0..COUNT)
+        .map(|_| {
+            let x = signed(&mut seed, 128) & !1;
+            (Scaled128::new(x / 2, 9), Scaled128::new(x, 9))
+        })
+        .collect();
+    measure("scaled128/half", &exact, |a, b| a.checked_div(b, MODE))?;
     Ok(())
 }
