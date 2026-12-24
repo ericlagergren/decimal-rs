@@ -1,16 +1,43 @@
 //! Exact unsigned reduction shared by decimal and rational arithmetic.
 
-/// Binary gcd on nonzero odd words. Subtract before selecting the
-/// smaller operand so counting low zeros can overlap the comparison.
-/// Negation modulo 2^64 preserves the trailing zeros of a nonzero word.
-const fn odd(mut a: u64, mut b: u64) -> u64 {
-    while a != b {
-        let shift = a.wrapping_sub(b).trailing_zeros();
-        let d = a.abs_diff(b);
-        b = if a < b { a } else { b };
-        a = d >> shift;
+/// The 64 possible odd residues below 128 in each dimension.
+/// Compute by Euclid so the lookup is independent of the binary kernel.
+#[expect(clippy::indexing_slicing, reason = "the loop bounds the index")]
+static SMALL: [u8; 4096] = {
+    let mut t = [0; 4096];
+    let mut i = 0;
+    while i < t.len() {
+        let mut a = (2 * (i / 64) + 1) as u8;
+        let mut b = (2 * (i % 64) + 1) as u8;
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        t[i] = a;
+        i += 1;
     }
-    a
+    t
+};
+
+/// One step on unequal odd words. The unsigned difference and its
+/// two's complement have identical numbers of trailing zeros.
+#[inline(always)]
+pub(crate) const fn step(a: u64, b: u64) -> (u64, u64) {
+    let z = a.wrapping_sub(b).trailing_zeros();
+    (a.abs_diff(b).wrapping_shr(z), if a < b { a } else { b })
+}
+
+/// Binary GCD of positive odd words. End the dependency chain early
+/// when both arguments fit in the 4 KiB terminal table.
+#[inline]
+#[expect(clippy::indexing_slicing, reason = "both odd arguments are below 128")]
+pub(crate) const fn odd(mut a: u64, mut b: u64) -> u64 {
+    while (a | b) >= 128 {
+        if a == b {
+            return a;
+        }
+        (a, b) = step(a, b);
+    }
+    SMALL[((a >> 1) * 64 + (b >> 1)) as usize] as u64
 }
 
 /// GCD of two single-word magnitudes, including zero.

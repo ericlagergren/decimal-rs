@@ -471,12 +471,36 @@ const fn reduce64(a: u64, b: u64) -> (u64, u64, u64) {
     if g == 1 { (a, b, 1) } else { (a / g, b / g, g) }
 }
 
+/// Interleave the independent binary GCD chains of a product. When one
+/// finishes, the scalar tail takes over the other. Inputs are nonzero.
+#[inline]
+const fn paired(mut a: u64, mut b: u64, mut c: u64, mut d: u64) -> (u64, u64) {
+    let x = (a | b).trailing_zeros();
+    let y = (c | d).trailing_zeros();
+    a >>= a.trailing_zeros();
+    b >>= b.trailing_zeros();
+    c >>= c.trailing_zeros();
+    d >>= d.trailing_zeros();
+    while ((a | b) >= 128) & ((c | d) >= 128) {
+        if (a == b) | (c == d) {
+            break;
+        }
+        (a, b) = cancel::step(a, b);
+        (c, d) = cancel::step(c, d);
+    }
+    (cancel::odd(a, b) << x, cancel::odd(c, d) << y)
+}
+
 /// Exact cross-cancelled product. The caller selects the reciprocal
 /// first for division. Both remaining denominators are positive.
 #[inline]
 const fn product64(a: u64, b: u64, c: u64, d: u64) -> (u128, u128) {
-    let (a, d, _) = reduce64(a, d);
-    let (c, b, _) = reduce64(c, b);
+    if a == 0 || c == 0 {
+        return (0, 1);
+    }
+    let (g, h) = paired(a, d, c, b);
+    let (a, d) = if g == 1 { (a, d) } else { (a / g, d / g) };
+    let (c, b) = if h == 1 { (c, b) } else { (c / h, b / h) };
     (a as u128 * c as u128, b as u128 * d as u128)
 }
 
