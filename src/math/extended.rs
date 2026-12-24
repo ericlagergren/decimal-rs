@@ -1,7 +1,13 @@
 //! Extra decimal functions. Compound expressions use an independent
 //! context so intermediate flags and exponent limits stay local.
 
-use crate::{Context, Decimal, DecimalOperand, Rounding, Small, Status};
+use crate::{
+    Context, Decimal, DecimalOperand, Rounding, Small, Status,
+    elementary::{
+        Trig,
+        approx::{Arg, Exp, Inverse, Log, Op},
+    },
+};
 
 impl Context {
     /// Square root with explicit directed rounding. The ordinary
@@ -66,23 +72,38 @@ impl Context {
         self.pow(&Decimal::from(2), x)
     }
 
-    /// Use extra precision for cancellation, and never leak internal
-    /// Inexact or Rounded conditions to the caller.
+    /// Try a word kernel first. Otherwise use extra precision for
+    /// cancellation, and never leak internal Inexact or Rounded conditions
+    /// to the caller.
     fn guarded(
         &mut self,
         x: &Decimal,
+        op: Option<Op>,
         extra: usize,
-        f: impl FnOnce(&mut Self) -> Decimal,
+        f: impl Fn(&mut Self) -> Decimal,
     ) -> Decimal {
         if !self.check_math(&[x]) {
             return Decimal::NAN;
+        }
+        if let Some(z) = self.quick(op, false) {
+            return z;
         }
         let p = self.p.saturating_add(extra).saturating_add(24);
         if self.exact || p > 99_900 {
             return self.limit();
         }
         let mut work = Self { p, ..Self::DEFAULT };
-        let z = f(&mut work);
+        let mut z = f(&mut work);
+        if !self.certain(&z) {
+            let mut wide = Self {
+                p: (self.p + self.retry(extra, &[x])).min(99_900).max(p),
+                ..Self::DEFAULT
+            };
+            let second = f(&mut wide);
+            if second.is_finite() {
+                z = self.settle(second);
+            }
+        }
         if work.flags.contains(Status::INSUFFICIENT_STORAGE) {
             return self.limit();
         }
@@ -114,10 +135,15 @@ impl Context {
                 return self.round(&Decimal::from(bits as i64 + x.exp));
             }
         }
-        self.guarded(&x, 0, |w| {
-            let a = w.ln(x.as_ref());
-            let b = w.ln(&Decimal::from(2));
-            w.div(&a, &b)
+        if !self.check_math(&[&x]) {
+            return Decimal::NAN;
+        }
+        let op = Arg::new(&x).map(|x| Op::Log(Log::Binary, x));
+        if let Some(z) = self.quick(op, false) {
+            return z;
+        }
+        self.refined(Self::near_one(&x), &[&x], false, |w| {
+            Some(w.decimal(&w.div(&w.ln(&x), &w.ln2())))
         })
     }
 
@@ -157,7 +183,8 @@ impl Context {
         if x.neg && x.abs() > Decimal::from((self.p + 8) * 3) {
             return self.near(&-Decimal::ONE, false);
         }
-        self.guarded(&x, Self::cancellation(&x, 2), |w| {
+        let op = Arg::new(&x).map(|x| Op::Exp(Exp::MinusOne, x));
+        self.guarded(&x, op, Self::cancellation(&x, 2), |w| {
             let a = w.exp(x.as_ref());
             w.sub(&a, &Decimal::ONE)
         })
@@ -182,7 +209,8 @@ impl Context {
         if self.negligible(&x, 2) {
             return self.near(&x, true);
         }
-        self.guarded(&x, Self::cancellation(&x, 2), |w| {
+        let op = Arg::new(&x).map(|x| Op::Log(Log::PlusOne, x));
+        self.guarded(&x, op, Self::cancellation(&x, 2), |w| {
             let a = w.add(&Decimal::ONE, x.as_ref());
             w.ln(&a)
         })
@@ -216,7 +244,9 @@ impl Context {
                 self.near(x, x.neg)
             };
         }
-        self.guarded(x, Self::cancellation(x, 3), |w| {
+        let op = if cosine { Exp::Cosh } else { Exp::Sinh };
+        let op = Arg::new(x).map(|x| Op::Exp(op, x));
+        self.guarded(x, op, Self::cancellation(x, 3), |w| {
             let p = w.exp(x);
             let q = w.exp(&-x);
             let a = if cosine { w.add(&p, &q) } else { w.sub(&p, &q) };
@@ -243,7 +273,8 @@ impl Context {
         if x.abs() > Decimal::from((self.p + 8) * 2) {
             return self.near(&Decimal::ONE.with_sign(x.neg), !x.neg);
         }
-        self.guarded(&x, Self::cancellation(&x, 3), |w| {
+        let op = Arg::new(&x).map(|x| Op::Exp(Exp::Tanh, x));
+        self.guarded(&x, op, Self::cancellation(&x, 3), |w| {
             let a = w.mul(&x.abs(), &Decimal::from(-2));
             let b = w.exp(&a);
             let p = w.sub(&Decimal::ONE, &b);
@@ -290,7 +321,13 @@ impl Context {
             || Self::cancellation(x, 3),
             |v| (-v.adjusted()).clamp(0, 100_000) as usize,
         );
-        self.guarded(x, loss, |w| {
+        let op = if cosine {
+            Inverse::Acosh
+        } else {
+            Inverse::Asinh
+        };
+        let op = Arg::new(x).map(|x| Op::Inverse(op, x));
+        self.guarded(x, op, loss, |w| {
             let z = if a.adjusted() > w.p as i64 {
                 let l = w.ln(&a);
                 let r = w.ln(&Decimal::from(2));
@@ -331,7 +368,8 @@ impl Context {
         if self.negligible(&x, 3) {
             return self.near(&x, x.neg);
         }
-        self.guarded(&x, Self::cancellation(&x, 3), |w| {
+        let op = Arg::new(&x).map(|x| Op::Inverse(Inverse::Atanh, x));
+        self.guarded(&x, op, Self::cancellation(&x, 3), |w| {
             let p = w.add(&Decimal::ONE, &a);
             let q = w.sub(&Decimal::ONE, &a);
             let r = w.div(&p, &q);
@@ -406,7 +444,9 @@ impl Context {
         } else {
             0
         };
-        self.guarded(x, extra, |work| {
+        let op = if cosine { Trig::Cos } else { Trig::Sin };
+        let op = Arg::new(x).map(|x| Op::HalfTurns(op, x));
+        self.guarded(x, op, extra, |work| {
             let pi = work.pi();
             let angle = work.mul(&pi, &f);
             let z = if direct_cos {
@@ -444,7 +484,10 @@ impl Context {
         if *b == Decimal::from(10) {
             return self.log10(x.as_ref());
         }
-        self.guarded(&x, 0, |w| {
+        let op = Arg::new(&x)
+            .zip(Arg::new(&b))
+            .map(|(x, b)| Op::LogBase(x, b));
+        self.guarded(&x, op, 0, |w| {
             let a = w.ln(x.as_ref());
             let d = w.ln(b.as_ref());
             w.div(&a, &d)

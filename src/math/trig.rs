@@ -1,130 +1,25 @@
 //! Trigonometric functions and argument reduction in radians.
 
 use num_integer::Integer;
-use num_traits::{Signed, ToPrimitive};
+use num_traits::Signed;
 
 use super::Work;
 use crate::{
-    BigInt, BigUint, Context, Decimal, DecimalOperand, Small, Status, elementary::Trig as Component,
+    BigInt, BigUint, Context, Decimal, DecimalOperand, Small, Status,
+    coeff::ten,
+    elementary::{
+        Trig as Component,
+        approx::{Arg, Inverse, Op},
+    },
 };
-
-impl Work {
-    /// atan(z) after reduction to |z| < 1. For pi use Machin's identity.
-    fn atan_series(&self, z: BigInt) -> BigInt {
-        let step = -self.mul(&z, &z);
-        let mut a = z.clone();
-        let mut sum = z;
-        for i in 1u64.. {
-            a = self.mul(&a, &step);
-            let delta = &a / (2 * i + 1);
-            if delta == BigInt::ZERO {
-                break;
-            }
-            sum += delta;
-        }
-        sum
-    }
-
-    /// Evaluate Machin's formula at the working scale.
-    pub(super) fn pi(&self) -> BigInt {
-        self.atan_series(&self.unit / 5) * 16 - self.atan_series(&self.unit / 239) * 4
-    }
-
-    /// Evaluate arctangent for a nonnegative fixed-point argument.
-    fn atan_pos(&self, mut z: BigInt, pi: &BigInt) -> BigInt {
-        let invert = z > self.unit;
-        if invert {
-            z = self.div(&self.unit, &z);
-        }
-
-        // tan(t/2) = tan(t)/(1+sqrt(1+tan(t)^2)).
-        let k = self.places.isqrt().min(32);
-        for _ in 0..k {
-            z = self.div(
-                &z,
-                &(&self.unit + self.sqrt(&(&self.unit + self.mul(&z, &z)))),
-            );
-        }
-        let v = self.atan_series(z) << k;
-        if invert { pi / 2 - v } else { v }
-    }
-
-    /// Compute both functions after a single quadrant reduction.
-    fn sin_cos(&self, x: &BigInt) -> (BigInt, BigInt) {
-        let pi = self.pi();
-        let half = &pi / 2u8;
-        // Choose the nearest multiple of pi/2. The residual
-        // lies in [-pi/4, pi/4], where both series converge
-        // rapidly. Keep the quotient as a BigInt until the
-        // quadrant is known, even for very large arguments.
-        let q = (x + &pi / 4u8).div_floor(&half);
-        let r = x - &q * &half;
-        self.series(r, q.mod_floor(&BigInt::from(4)).to_u8().unwrap_or(3))
-    }
-
-    /// Evaluate both functions at the reduced angle and restore the quadrant.
-    fn series(&self, r: BigInt, quadrant: u8) -> (BigInt, BigInt) {
-        let step = -self.mul(&r, &r);
-        let (mut s, mut c) = (r, self.unit.clone());
-        let (mut a, mut b) = (s.clone(), c.clone());
-        for n in 1u64.. {
-            let j = 2 * n;
-            b = self.mul(&b, &step) / ((j - 1) * j);
-            a = self.mul(&a, &step) / (j * (j + 1));
-            if a == BigInt::ZERO && b == BigInt::ZERO {
-                break;
-            }
-            s += &a;
-            c += &b;
-        }
-        match quadrant {
-            0 => (s, c),
-            1 => (c, -s),
-            2 => (-s, -c),
-            _ => (-c, s),
-        }
-    }
-}
-
-impl Work {
-    /// Evaluate an inverse function of a finite operand in its domain, or
-    /// the arctangent of an infinity.
-    pub(super) fn arc(&self, x: &Decimal, kind: Trig) -> BigInt {
-        let pi = self.pi();
-        let half = &pi / 2u8;
-        let mut angle = if kind == Trig::Atan {
-            if x.is_infinite() || x.adjusted() > self.places as i64 {
-                half.clone()
-            } else {
-                self.atan_pos(self.fixed(&x.abs()), &pi)
-            }
-        } else {
-            let t = self.fixed(&x.abs());
-            let b = self.sqrt(&(&self.unit - self.mul(&t, &t)));
-            if b == BigInt::ZERO {
-                half.clone()
-            } else {
-                self.atan_pos(self.div(&t, &b), &pi)
-            }
-        };
-        if x.neg {
-            angle = -angle;
-        }
-        if kind == Trig::Acos {
-            half - angle
-        } else {
-            angle
-        }
-    }
-}
 
 /// A large radian argument reduced once for all three functions.
 pub(crate) struct Reduced {
-    /// Fixed-point scale independent of the argument's exponent.
-    work: Work,
-    /// Signed sine in working units.
+    /// Fractional digits, independent of the argument's exponent.
+    places: usize,
+    /// Signed sine in units of 10^-places.
     sin: BigInt,
-    /// Signed cosine in working units.
+    /// Signed cosine in units of 10^-places.
     cos: BigInt,
 }
 
@@ -139,12 +34,13 @@ impl Reduced {
         let places = Self::places(precision)?;
         let (q, offset) = super::phase::reduce(coeff, exp, places)?;
         let work = Work::new(places);
-        let r = offset * work.pi() / (&work.unit * 2u8);
-        let (sin, cos) = work.series(r, q);
+        let r = work.mul(&work.rescaled(&offset, places), &(work.pi() >> 1usize));
+        let (sin, cos) = work.quadrant(&r, q);
+        let sin = work.integer(&sin, places);
         Some(Self {
-            work,
+            places,
             sin: if neg { -sin } else { sin },
-            cos,
+            cos: work.integer(&cos, places),
         })
     }
 
@@ -168,8 +64,9 @@ impl Reduced {
                 if s <= e.into() || c <= e.into() {
                     return None;
                 }
-                let lo = ((&s - e) * &self.work.unit).div_floor(&(&c + e));
-                let hi = ((s + e) * &self.work.unit).div_ceil(&(c - e));
+                let unit = BigInt::from(ten(self.places));
+                let lo = ((&s - e) * &unit).div_floor(&(&c + e));
+                let hi = ((s + e) * unit).div_ceil(&(c - e));
                 Some(if self.sin.sign() == self.cos.sign() {
                     (lo, hi)
                 } else {
@@ -188,7 +85,43 @@ impl Reduced {
     /// As `round`, leaving the context untouched on any uncertainty.
     pub(super) fn decide(&self, ctx: &mut Context, op: Component) -> Option<Decimal> {
         let (lo, hi) = self.bounds(op)?;
-        ctx.enclosed(self.work.decimal(lo), self.work.decimal(hi), false)
+        let decimal = |v: BigInt| {
+            let mut z = Decimal::from(v);
+            z.exp = -(self.places as i64);
+            z
+        };
+        ctx.enclosed(decimal(lo), decimal(hi), false)
+    }
+}
+
+impl Work {
+    /// Evaluate an inverse function of a finite operand in its domain, or
+    /// the arctangent of an infinity.
+    pub(super) fn arc(&self, x: &Decimal, kind: Trig) -> BigInt {
+        let half = || self.pi() >> 1usize;
+        let mut angle = if kind == Trig::Atan {
+            if x.is_infinite() || x.adjusted() > self.places as i64 {
+                half()
+            } else {
+                self.atan_pos(&self.fixed(&x.abs()))
+            }
+        } else {
+            let t = self.fixed(&x.abs());
+            let b = self.sqrt(&(self.one() - self.mul(&t, &t)));
+            if b == BigInt::ZERO {
+                half()
+            } else {
+                self.atan_pos(&self.div(&t, &b))
+            }
+        };
+        if x.neg {
+            angle = -angle;
+        }
+        if kind == Trig::Acos {
+            half() - angle
+        } else {
+            angle
+        }
     }
 }
 
@@ -212,10 +145,10 @@ pub(super) enum Trig {
 impl Context {
     /// The circle constant at the configured precision.
     pub fn pi(&mut self) -> Decimal {
-        let Some(w) = self.math_work(0) else {
-            return Decimal::NAN;
-        };
-        self.approximate(w.decimal(w.pi()), false)
+        if let Some(z) = self.quick(Some(Op::Pi), false) {
+            return z;
+        }
+        self.refined(0, &[], false, |w| Some(w.decimal(&w.pi())))
     }
 
     /// Sine of an angle in radians.
@@ -332,10 +265,27 @@ impl Context {
             );
             return self.add(&base, &eps);
         }
+        let op = Arg::new(x).map(|x| match kind {
+            Trig::Sin => Op::Radians(Component::Sin, x),
+            Trig::Cos => Op::Radians(Component::Cos, x),
+            Trig::Tan => Op::Radians(Component::Tan, x),
+            Trig::Asin => Op::Inverse(Inverse::Asin, x),
+            Trig::Acos => Op::Inverse(Inverse::Acos, x),
+            Trig::Atan => Op::Inverse(Inverse::Atan, x),
+        });
+        if x.is_finite()
+            && x.abs() != Decimal::ONE
+            && let Some(z) = self.quick(op, false)
+        {
+            return z;
+        }
         if let Some(z) = self.long_trig(x, kind) {
             return z;
         }
-        let extra = match kind {
+        // A small argument loses its leading zeros, and its correction lies
+        // twice as many digits further down.
+        let zeros = 3 * (-adj).max(0) as u64;
+        let full = match kind {
             Trig::Sin | Trig::Cos | Trig::Tan => {
                 adj.unsigned_abs().saturating_add(x.precision() as u64)
             }
@@ -351,9 +301,53 @@ impl Context {
                     }
             }
         };
-        let Some(w) = self.math_work(extra.min(100001) as usize) else {
+        let extra = match kind {
+            Trig::Sin | Trig::Cos | Trig::Tan => adj.max(0) as u64 + zeros,
+            Trig::Asin | Trig::Acos => zeros + Self::near_one(x) as u64,
+            Trig::Atan => zeros,
+        }
+        .min(full);
+        let Some(v) = self.trig_value(x, kind, extra) else {
             return Decimal::NAN;
         };
+        // Near a multiple of pi/2 the result loses more digits, or for the
+        // tangent its reciprocal does. Estimate how many from the first
+        // evaluation and repeat it once.
+        let order = if kind == Trig::Tan {
+            v.adjusted().abs()
+        } else {
+            -v.adjusted()
+        };
+        let lost = order + adj.min(0);
+        let v = if DIRECT && (v.is_zero() || lost > 8) && extra < full {
+            let more = if v.is_zero() {
+                full
+            } else {
+                (extra + lost as u64).min(full)
+            };
+            match self.trig_value(x, kind, more) {
+                Some(v) => v,
+                None => return Decimal::NAN,
+            }
+        } else {
+            v
+        };
+        if kind == Trig::Tan && v.is_zero() {
+            return self.limit();
+        }
+        if self.certain(&v) {
+            return self.approximate(v, false);
+        }
+        let more = self.retry(extra as usize, &[x]) as u64;
+        let v = self.trig_value(x, kind, more).unwrap_or(v);
+        let v = self.settle(v);
+        self.approximate(v, false)
+    }
+
+    /// Evaluate with a number of extra places before rounding. Zero means that
+    /// the workspace is too short to separate the result from zero or a pole.
+    fn trig_value(&mut self, x: &Decimal, kind: Trig, extra: u64) -> Option<Decimal> {
+        let w = self.math_work(extra.min(100_001) as usize)?;
         let v = match kind {
             Trig::Sin | Trig::Cos | Trig::Tan => {
                 let (s, c) = w.sin_cos(&w.fixed(x));
@@ -362,14 +356,15 @@ impl Context {
                 } else if kind == Trig::Sin {
                     s
                 } else if c == BigInt::ZERO {
-                    return self.limit();
+                    // Too close to a pole for this workspace.
+                    return Some(Decimal::ZERO);
                 } else {
                     w.div(&s, &c)
                 }
             }
             Trig::Asin | Trig::Acos | Trig::Atan => w.arc(x, kind),
         };
-        self.approximate(w.decimal(v), false)
+        Some(w.decimal(&v))
     }
 
     /// Returns the angle of the point `(x, y)` in radians.
@@ -389,6 +384,12 @@ impl Context {
         if (y.is_zero() || x.is_infinite() && !y.is_infinite()) && !x.neg {
             return Decimal::ZERO.with_sign(y.neg);
         }
+        if y.is_finite() && x.is_finite() && !x.is_zero() && !y.is_zero() {
+            let args = Arg::new(y).zip(Arg::new(x));
+            if let Some(z) = self.quick(args.map(|(y, x)| Op::Polar(y, x)), false) {
+                return z;
+            }
+        }
         // A small ratio in the first quadrant needs its leading zeros on
         // top of the working precision. Smaller ones take the quotient path.
         let gap = if x.neg || !x.is_finite() || !y.is_finite() || x.is_zero() || y.is_zero() {
@@ -401,36 +402,49 @@ impl Context {
         } else {
             gap as usize
         };
-        let Some(w) = self.math_work(extra) else {
-            return Decimal::NAN;
-        };
-        let pi = w.pi();
-        let a = if y.is_zero() || x.is_infinite() && !y.is_infinite() {
-            pi
-        } else if x.is_zero() || y.is_infinite() && !x.is_infinite() {
-            pi / 2
-        } else {
-            let t = if x.is_infinite() && y.is_infinite() {
-                &pi / 4
-            } else {
-                let mut c = Self {
-                    p: w.places,
-                    ..Self::DEFAULT
-                };
-                let ratio = c.div(&y.abs(), &x.abs());
-                if ratio.adjusted() > w.places as i64 || ratio.is_infinite() {
-                    &pi / 2
-                } else if ratio.adjusted() < -(w.places as i64) && !x.neg {
-                    if c.status().contains(Status::INEXACT) {
-                        return self.div(y, x);
-                    }
-                    return self.atan(&ratio.with_sign(y.neg));
-                } else {
-                    w.atan_pos(w.fixed(&ratio), &pi)
-                }
+        let mut extra = extra;
+        let mut first = true;
+        loop {
+            let Some(w) = self.math_work(extra) else {
+                return Decimal::NAN;
             };
-            if x.neg { pi - t } else { t }
-        };
-        self.approximate(w.decimal(a).with_sign(y.neg), false)
+            let pi = w.pi();
+            let a = if y.is_zero() || x.is_infinite() && !y.is_infinite() {
+                pi
+            } else if x.is_zero() || y.is_infinite() && !x.is_infinite() {
+                pi / 2
+            } else {
+                let t = if x.is_infinite() && y.is_infinite() {
+                    &pi / 4
+                } else {
+                    let mut c = Self {
+                        p: w.places,
+                        ..Self::DEFAULT
+                    };
+                    let ratio = c.div(&y.abs(), &x.abs());
+                    if ratio.adjusted() > w.places as i64 || ratio.is_infinite() {
+                        &pi / 2
+                    } else if ratio.adjusted() < -(w.places as i64) && !x.neg {
+                        if c.status().contains(Status::INEXACT) {
+                            return self.div(y, x);
+                        }
+                        return self.atan(&ratio.with_sign(y.neg));
+                    } else {
+                        w.atan_pos(&w.fixed(&ratio))
+                    }
+                };
+                if x.neg { pi - t } else { t }
+            };
+            let v = w.decimal(&a).with_sign(y.neg);
+            if !first {
+                let v = self.settle(v);
+                return self.approximate(v, false);
+            }
+            if self.certain(&v) {
+                return self.approximate(v, false);
+            }
+            first = false;
+            extra = self.retry(extra, &[y, x]);
+        }
     }
 }

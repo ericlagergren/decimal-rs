@@ -1,10 +1,10 @@
 //! Square roots, transcendental functions and Euclidean norms.
 
-use num_integer::Integer;
-use num_traits::{Signed, ToPrimitive};
-
+use self::work::Work;
 use crate::{
-    BigInt, Context, Decimal, DecimalOperand, MAX_EXPONENT, Rounding, Small, Status, coeff::ten,
+    BigUint, Coeff, Context, Decimal, DecimalOperand, MAX_EXPONENT, Rounding, Small, Status,
+    coeff::ten,
+    elementary::approx::{Arg, Exp, Log, Op},
 };
 
 mod extended;
@@ -14,6 +14,7 @@ mod long;
 mod phase;
 mod trig;
 pub(crate) mod window;
+mod work;
 pub(crate) use trig::Reduced;
 
 impl Context {
@@ -98,129 +99,6 @@ impl Context {
 /// Largest workspace, in decimal places including guard digits.
 const MATH_PLACES: usize = 100_000;
 
-/// Integer fixed-point workspace. One unit is 10^-places. Only the final
-/// conversion back to Decimal uses the caller's exponent limits or flags.
-#[derive(Debug)]
-struct Work {
-    /// Integer representing the real number one.
-    unit: BigInt,
-    /// Fractional digits carried by every scaled integer.
-    places: usize,
-}
-
-impl Work {
-    /// Choose a common scale once for all intermediate results.
-    fn new(places: usize) -> Self {
-        Self {
-            unit: ten(places).into(),
-            places,
-        }
-    }
-
-    /// Convert to the working scale, truncating excess fractional digits.
-    fn fixed(&self, x: &Decimal) -> BigInt {
-        let shift = x.exp + self.places as i64;
-        let m = if shift < 0 {
-            x.coeff.discard(-shift, false).0
-        } else {
-            x.coeff.scale(shift as usize)
-        };
-        let z = BigInt::from(m.big());
-        if x.neg { -z } else { z }
-    }
-
-    /// Remove the working scale exactly, before rounding in the destination
-    /// context.
-    fn decimal(&self, v: BigInt) -> Decimal {
-        let mut z = Decimal::from(v);
-        z.exp = -(self.places as i64);
-        z
-    }
-
-    /// Multiply two scaled integers and restore the original scale.
-    fn mul(&self, a: &BigInt, b: &BigInt) -> BigInt {
-        a * b / &self.unit
-    }
-
-    /// Divide by a nonzero scaled integer, truncating toward zero.
-    fn div(&self, a: &BigInt, b: &BigInt) -> BigInt {
-        a * &self.unit / b
-    }
-
-    /// Compute the nonnegative root of a nonnegative scaled integer.
-    fn sqrt(&self, a: &BigInt) -> BigInt {
-        crate::Coeff::from((a * &self.unit).into_parts().1)
-            .sqrt()
-            .0
-            .big()
-            .into()
-    }
-
-    /// ln(m) = 2^(k+1) atanh((m^(1/2^k)-1)/(m^(1/2^k)+1)).
-    fn ln_mantissa(&self, mut m: BigInt) -> BigInt {
-        let k = (self.places.isqrt() + 1).min(64);
-        for _ in 0..k {
-            m = self.sqrt(&m);
-        }
-        let z = self.div(&(&m - &self.unit), &(&m + &self.unit));
-        let z2 = self.mul(&z, &z);
-        let mut a = z.clone();
-        let mut sum = z;
-        for i in 1u64.. {
-            a = self.mul(&a, &z2);
-            let delta = &a / (2 * i + 1);
-            if delta == BigInt::ZERO {
-                break;
-            }
-            sum += delta;
-        }
-        sum << (k + 1)
-    }
-
-    /// Evaluate the natural logarithm of ten at the working scale.
-    fn ln10(&self) -> BigInt {
-        self.ln_mantissa(&self.unit * 10)
-    }
-
-    /// Combine a normalized logarithm and its base-ten exponent contribution.
-    fn ln(&self, x: &Decimal, ln10: &BigInt) -> BigInt {
-        let mut m = x.abs();
-        let e = m.adjusted();
-        m.exp -= e;
-        self.ln_mantissa(self.fixed(&m)) + ln10 * e
-    }
-
-    /// Reduce by ln(10), evaluate the exponential series and restore the
-    /// exponent.
-    fn exp(&self, x: &BigInt, ln10: &BigInt) -> Decimal {
-        // Write x = power × ln(10) + r, with 0 <= r < ln(10).
-        // Evaluate exp(r / 2^k) near zero, square k times,
-        // then restore 10^power by adjusting the exponent.
-        let (power, r) = x.div_mod_floor(ln10);
-        let power = power
-            .to_i64()
-            .unwrap_or(if x.is_negative() { i64::MIN } else { i64::MAX })
-            .clamp(-2 * MAX_EXPONENT, 2 * MAX_EXPONENT);
-        let k = (self.places.isqrt() + 1).min(64);
-        let r = r >> k;
-        let mut sum = self.unit.clone();
-        let mut term = sum.clone();
-        for n in 1u64.. {
-            term = self.mul(&term, &r) / n;
-            if term == BigInt::ZERO {
-                break;
-            }
-            sum += &term;
-        }
-        for _ in 0..k {
-            sum = self.mul(&sum, &sum);
-        }
-        let mut z = self.decimal(sum);
-        z.exp += power;
-        z
-    }
-}
-
 impl Context {
     /// Validate restricted context and operand bounds before allocating a
     /// workspace.
@@ -257,58 +135,150 @@ impl Context {
         }
     }
 
-    /// Round a transcendental result to nearest. An approximation that lands
-    /// within its estimated error of a midpoint is repeated with more places.
-    /// The exact value is irrational, so more places eventually separate the
-    /// two. At the workspace limit the last approximation is used, which is
-    /// within one unit in the last place. `magnitude` is the adjusted exponent
-    /// of the factor that multiplies the error of ln(10).
-    fn nearest(
-        &mut self,
-        mut extra: usize,
-        magnitude: i64,
-        f: impl Fn(&Work) -> Decimal,
-    ) -> Decimal {
-        let Some(mut w) = self.math_work(extra) else {
-            return Decimal::NAN;
-        };
-        loop {
-            let z = f(&w);
-            // Each repeated square root or squaring can double the error.
-            // Allow a million units for the series and the final division.
-            let halvings = (w.places.isqrt() + 1).min(64);
-            let slack = halvings / 3 + 7 + usize::try_from(magnitude).unwrap_or(0);
-            extra = extra.saturating_mul(2).saturating_add(self.p + 32);
-            let places = self.p.saturating_add(extra).saturating_add(32);
-            if places > MATH_PLACES || !self.near_midpoint(&z, slack) {
-                return self.approximate(z, true);
-            }
-            w = Work::new(places);
+    /// Evaluate with a word kernel for up to 70 digits. None means that the
+    /// operands, the range or the rounding need the general path. `nearest`
+    /// selects ties to even instead of the context rounding.
+    fn quick(&mut self, op: Option<Op>, nearest: bool) -> Option<Decimal> {
+        if self.exact {
+            return None;
         }
+        let mode = if nearest {
+            Rounding::HalfEven
+        } else {
+            self.rounding
+        };
+        let op = op?;
+        let (neg, c, exp) = match self.p {
+            ..=16 => op.eval::<2>()?.round(self.p, mode)?,
+            17..=34 => op.eval::<3>()?.round(self.p, mode)?,
+            35..=70 => op.eval::<5>()?.round(self.p, mode)?,
+            _ => return None,
+        };
+        // Tininess is decided before rounding, and a value below the least
+        // normal number can round up to it.
+        let adjusted = exp + self.p as i64 - 1;
+        if adjusted <= self.emin || adjusted > self.emax || exp > self.etop() {
+            return None;
+        }
+        let [a, b, x, y] = c;
+        let coeff = if x | y == 0 {
+            Small(u128::from(b) << 64 | u128::from(a))
+        } else {
+            let mut n = BigUint::from(u128::from(y) << 64 | u128::from(x));
+            n <<= 128;
+            Coeff::from(n + (u128::from(b) << 64 | u128::from(a)))
+        };
+        self.flags |= Status::INEXACT | Status::ROUNDED;
+        Some(Decimal::raw(neg, coeff, exp))
     }
 
-    /// Whether an error of 10^slack in the coefficient could change the
-    /// nearest result at this precision.
-    fn near_midpoint(&self, z: &Decimal, slack: usize) -> bool {
-        let digits = z.precision();
-        let cut = (digits as i64 - self.p as i64).max(self.etiny() - z.exp);
-        let Ok(cut) = usize::try_from(cut) else {
-            return true;
-        };
-        if cut <= slack {
+    /// Digits lost when a function vanishes at one. The first nonlinear
+    /// term is another factor of the difference below the leading one.
+    /// Never request more than the full input precision.
+    fn near_one(x: &Decimal) -> usize {
+        if !(-1..=0).contains(&x.adjusted()) {
+            return 0;
+        }
+        let mut exact = Self::UNLIMITED;
+        let gap = exact.sub(&x.abs(), &Decimal::ONE);
+        if !gap.is_finite() || gap.is_zero() {
+            return x.precision();
+        }
+        let lost = usize::try_from(-gap.adjusted()).unwrap_or(0);
+        (2 * lost).min(x.precision())
+    }
+
+    /// Whether the guard digits decide the rounding of an approximation.
+    ///
+    /// Working errors stay far below 10^12 units of the last place. Digits
+    /// within that distance of a representable value or a midpoint leave
+    /// the direction open.
+    fn certain(&self, v: &Decimal) -> bool {
+        self.decided(v, false)
+    }
+
+    /// The same test. A result rounded to nearest depends only on its
+    /// distance from a midpoint.
+    fn decided(&self, v: &Decimal, nearest: bool) -> bool {
+        if !v.is_finite() || v.is_zero() {
             return true;
         }
-        if cut > digits + 1 {
-            return false;
+        let digits = v.precision() as i64;
+        let cut = (digits - self.p as i64).max(self.etiny() - v.exp);
+        if !(14..=digits).contains(&cut) {
+            return true;
         }
-        let half = ten(cut - 1) * 5u8;
-        let tail = z.coefficient() % ten(cut);
-        let distance = if tail > half {
-            tail - half
-        } else {
-            half - tail
+        let unit = ten(cut as usize);
+        let r = v.coefficient() % &unit;
+        let error = BigUint::from(1_000_000_000_000u64);
+        let half = &unit >> 1usize;
+        let gap = if r < half { &half - &r } else { &r - &half };
+        gap > error && (nearest || (r > error && unit - r > error))
+    }
+
+    /// Take a second, much longer approximation as exact if it still lies on
+    /// a representable value or a midpoint, as for 4^1.5 or log 3 to base 9.
+    /// Otherwise its truncation error would select the direction.
+    fn settle(&self, v: Decimal) -> Decimal {
+        if self.certain(&v) {
+            return v;
+        }
+        // The error bound in `certain` covers at most 13 digits.
+        let mut nearest = Self {
+            p: v.precision().saturating_sub(13).max(1),
+            ..Self::DEFAULT
         };
-        distance <= ten(slack)
+        nearest.round(&v)
+    }
+
+    /// Evaluate with `extra` places. If the rounding is not certain, repeat
+    /// with enough places for the digits of the operands.
+    ///
+    /// The functions rounded to nearest are irrational after their exact
+    /// cases, so more places eventually separate them from a midpoint. At
+    /// the workspace limit the last approximation is used, which is within
+    /// one unit in the last place. Other functions can be exact here.
+    fn refined(
+        &mut self,
+        extra: usize,
+        args: &[&Decimal],
+        nearest: bool,
+        f: impl Fn(&Work) -> Option<Decimal>,
+    ) -> Decimal {
+        let Some(w) = self.math_work(extra) else {
+            return Decimal::NAN;
+        };
+        let Some(mut v) = f(&w) else {
+            return self.limit();
+        };
+        let mut more = extra;
+        while !self.decided(&v, nearest) {
+            let next = self.retry(more, args);
+            if next == more {
+                break;
+            }
+            more = next;
+            v = f(&Work::new(self.p + more + 32)).unwrap_or(v);
+            if !nearest {
+                v = self.settle(v);
+                break;
+            }
+        }
+        self.approximate(v, nearest)
+    }
+
+    /// Extra places for a second evaluation within the workspace limit.
+    fn retry(&self, extra: usize, args: &[&Decimal]) -> usize {
+        let mut more = 2 * (extra + self.p) + 64;
+        for x in args {
+            if x.is_finite() {
+                let zeros = usize::try_from(-x.adjusted()).unwrap_or(0);
+                more = more
+                    .saturating_add(x.precision())
+                    .saturating_add(zeros.saturating_mul(3));
+            }
+        }
+        more.min(MATH_PLACES.saturating_sub(self.p + 32)).max(extra)
     }
 
     /// Round an inexact approximation, restoring the caller's rounding mode.
@@ -365,7 +335,10 @@ impl Context {
             self.rounding = r;
             return z;
         }
-        self.nearest(0, x.adjusted(), |w| w.exp(&w.fixed(x), &w.ln10()))
+        if let Some(z) = self.quick(Arg::new(x).map(|x| Op::Exp(Exp::Natural, x)), true) {
+            return z;
+        }
+        self.refined(0, &[x], true, |w| Some(w.exp(&w.fixed(x))))
     }
 
     /// Euler's number.
@@ -421,21 +394,22 @@ impl Context {
             }
         }
 
+        let op = if base10 { Log::Decimal } else { Log::Natural };
+        if let Some(z) = self.quick(Arg::new(x).map(|x| Op::Log(op, x)), true) {
+            return z;
+        }
+
         if let Some(z) = self.long_logarithm(x, base10) {
             return z;
         }
 
         // Extra places retain cancellation in ln(1 + epsilon).
-        let extra = if (-1..=0).contains(&x.adjusted()) {
-            x.precision()
-        } else {
-            0
-        };
-        let magnitude = Decimal::from(x.adjusted()).adjusted();
-        self.nearest(extra, magnitude, |w| {
-            let ten = w.ln10();
-            let v = w.ln(x, &ten);
-            w.decimal(if base10 { w.div(&v, &ten) } else { v })
+        self.refined(Self::near_one(x), &[x], true, |w| {
+            let mut v = w.ln(x);
+            if base10 {
+                v = w.div(&v, &w.ln10());
+            }
+            Some(w.decimal(&v))
         })
     }
 
@@ -575,6 +549,10 @@ impl Context {
             }
             return z;
         }
+        let args = Arg::new(&mag).zip(Arg::new(y));
+        if let Some(z) = self.quick(args.map(|(x, y)| Op::Pow(neg, x, y)), false) {
+            return z;
+        }
         let extra = if (-1..=0).contains(&x.adjusted()) {
             x.precision()
         } else {
@@ -586,19 +564,27 @@ impl Context {
         if let Some(z) = self.long_power(&mag, y, neg) {
             return z;
         }
+        // The exponent multiplies the absolute error of the logarithm.
+        let order = usize::try_from(y.adjusted()).unwrap_or(0);
+        let room = MATH_PLACES.saturating_sub(self.p + 32);
+        let extra = (Self::near_one(&mag) + order).min(room);
         let Some(w) = self.math_work(extra) else {
             return Decimal::NAN;
         };
-        let ten = w.ln10();
-        let t = w.mul(&w.ln(&mag, &ten), &w.fixed(y));
-        if t == BigInt::ZERO {
-            // The deviation from one is below the working quantum. Its
+        let t = w.mul(&w.ln(&mag), &w.fixed(y));
+        if w.below(&t, self.p + 4) {
+            // The deviation from one is below every retained digit. Its
             // direction still distinguishes predecessor, one and successor.
-            let delta = Decimal::raw((mag < Decimal::ONE) ^ y.neg, Small(1), -(self.p as i64) - 3);
-            return self.add(&Decimal::ONE, &delta);
+            let inward = (mag < Decimal::ONE) ^ y.neg;
+            let delta = Decimal::raw(neg ^ inward, Small(1), -(self.p as i64) - 3);
+            return self.add(&Decimal::ONE.with_sign(neg), &delta);
         }
-        let z = w.exp(&t, &ten).with_sign(neg);
-        self.approximate(z, false)
+        let mut z = w.exp(&t);
+        if !self.certain(&z) {
+            let w = Work::new(self.p + self.retry(extra, &[&mag, y]) + 32);
+            z = self.settle(w.exp(&w.mul(&w.ln(&mag), &w.fixed(y))));
+        }
+        self.approximate(z.with_sign(neg), false)
     }
 }
 
