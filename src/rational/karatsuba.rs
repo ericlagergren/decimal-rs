@@ -98,7 +98,7 @@ const fn leaf(x: &[u64; 8], y: &[u64; 8]) -> [u64; 16] {
 
 /// Save 64 word products at the 16-word level.
 #[inline(never)]
-fn base(x: &[u64; 16], y: &[u64; 16]) -> [u64; 32] {
+pub(super) fn base(x: &[u64; 16], y: &[u64; 16]) -> [u64; 32] {
     split::<false, 8, 16, 32>(x, y, leaf)
 }
 
@@ -266,7 +266,7 @@ const fn square8(x: &[u64; 8]) -> [u64; 16] {
 
 /// Three 36-product squares replace one 136-product triangle.
 #[inline(never)]
-fn square16(x: &[u64; 16]) -> [u64; 32] {
+pub(super) fn square16(x: &[u64; 16]) -> [u64; 32] {
     split::<true, 8, 16, 32>(x, x, |z, _| square8(z))
 }
 

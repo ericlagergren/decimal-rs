@@ -1,5 +1,5 @@
 //! Allocation-backed rationals with inline pairs through 256 bits.
-use alloc::borrow::Cow;
+use alloc::{borrow::Cow, boxed::Box};
 use core::{
     cmp::Ordering,
     ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign},
@@ -32,8 +32,20 @@ enum Repr {
     Native(bool, u128, u128),
     /// One or both components need three or four words.
     Double(bool, [u64; 4], [u64; 4]),
-    /// At least one component needs more than four words.
+    /// A full pair of 31- or 32-word magnitudes shares one allocation.
+    Block(bool, Box<Block>),
+    /// Other pairs with at least one component wider than four words.
     General(Components),
+}
+
+/// Direct destination of the first Karatsuba split. No intermediate
+/// conversion through two separate BigUint buffers is necessary.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Block {
+    /// Numerator, zero-extended to the block width.
+    n: [u64; 32],
+    /// Denominator, zero-extended to the block width.
+    d: [u64; 32],
 }
 
 /// Borrow this pair for unbounded arithmetic or materialize it from inline storage.
@@ -165,7 +177,7 @@ impl Rational {
     /// Sign of a nonzero value.
     const fn negative(&self) -> bool {
         match &self.0 {
-            Repr::Native(s, ..) | Repr::Double(s, ..) => *s,
+            Repr::Native(s, ..) | Repr::Double(s, ..) | Repr::Block(s, _) => *s,
             Repr::General(p) => p.neg,
         }
     }
@@ -193,6 +205,7 @@ impl Rational {
         match &self.0 {
             Repr::Native(_, n, _) => (*n).into(),
             Repr::Double(_, n, _) => super::karatsuba::pack(n),
+            Repr::Block(_, x) => super::karatsuba::pack(&x.n),
             Repr::General(p) => p.n.big(),
         }
     }
@@ -202,6 +215,7 @@ impl Rational {
         match &self.0 {
             Repr::Native(_, _, d) => (*d).into(),
             Repr::Double(_, _, d) => super::karatsuba::pack(d),
+            Repr::Block(_, x) => super::karatsuba::pack(&x.d),
             Repr::General(p) => p.d.big(),
         }
     }
@@ -211,6 +225,7 @@ impl Rational {
         match &self.0 {
             Repr::Native(_, _, d) => *d == 1,
             Repr::Double(_, _, d) => matches!(d, [1, 0, 0, 0]),
+            Repr::Block(..) => false,
             Repr::General(p) => matches!(p.d, Small(1)),
         }
     }
@@ -231,6 +246,18 @@ impl Rational {
             };
             return Self(Repr::Double(neg, words(&n), words(&d)));
         }
+        if let (Coeff::Large(a), Coeff::Large(b)) = (&n, &d)
+            && (1921..=2048).contains(&a.bits())
+            && (1921..=2048).contains(&b.bits())
+        {
+            return Self(Repr::Block(
+                neg,
+                Box::new(Block {
+                    n: super::karatsuba::words(a),
+                    d: super::karatsuba::words(b),
+                }),
+            ));
+        }
         Self(Repr::General(Components { neg, n, d }))
     }
 
@@ -238,6 +265,11 @@ impl Rational {
     fn parts(&self) -> Cow<'_, Components> {
         match &self.0 {
             Repr::General(p) => Cow::Borrowed(p),
+            Repr::Block(s, x) => Cow::Owned(Components {
+                neg: *s,
+                n: Coeff::Large(super::karatsuba::pack(&x.n)),
+                d: Coeff::Large(super::karatsuba::pack(&x.d)),
+            }),
             Repr::Native(s, a, b) => Cow::Owned(Components {
                 neg: *s,
                 n: Small(*a),
@@ -386,6 +418,31 @@ impl Components {
         // A shared row component is already coprime to both opposite
         // components. This applies after reciprocal selection too.
         if self.d == *d {
+            // A full 16-word magnitude is at least 2^960. Both products
+            // therefore occupy 31 or 32 words, exactly the Block invariant.
+            if let (Coeff::Large(a), Coeff::Large(b), Coeff::Large(c)) = (&self.n, &self.d, n)
+                && (961..=1024).contains(&a.bits())
+                && (961..=1024).contains(&b.bits())
+                && (961..=1024).contains(&c.bits())
+                && a.trailing_zeros().unwrap_or(0) < 64
+                && b.trailing_zeros().unwrap_or(0) < 64
+                && c.trailing_zeros().unwrap_or(0) < 64
+            {
+                use super::karatsuba::{base, square16, words};
+                let x = words(a);
+                let top = if a == c {
+                    square16(&x)
+                } else {
+                    base(&x, &words(c))
+                };
+                return Rational(Repr::Block(
+                    neg,
+                    Box::new(Block {
+                        n: top,
+                        d: square16(&words(b)),
+                    }),
+                ));
+            }
             let top = if self.n == *n {
                 super::square::square(n)
             } else {
@@ -441,6 +498,7 @@ impl Rational {
         Ok(Self(match &self.0 {
             Repr::Native(s, a, b) => Repr::Native(*s, *b, *a),
             Repr::Double(s, a, b) => Repr::Double(*s, *b, *a),
+            Repr::Block(s, x) => Repr::Block(*s, Box::new(Block { n: x.d, d: x.n })),
             Repr::General(p) => Repr::General(Components {
                 neg: p.neg,
                 n: p.d.clone(),
@@ -470,7 +528,7 @@ impl Neg for Rational {
     fn neg(mut self) -> Self {
         match &mut self.0 {
             Repr::Native(s, a, _) => *s = !*s && *a != 0,
-            Repr::Double(s, ..) => *s = !*s,
+            Repr::Double(s, ..) | Repr::Block(s, _) => *s = !*s,
             Repr::General(p) => p.neg = !p.neg,
         }
         self
@@ -482,6 +540,7 @@ macro_rules! op {
     ($trait:ident,$method:ident,$kernel:ident,$flag:literal,$assign:ident) => {
         impl $trait for &Rational {
             type Output = Rational;
+            #[inline]
             fn $method(self, rhs: Self) -> Rational {
                 self.$kernel(rhs, $flag)
             }
