@@ -10,6 +10,7 @@ use crate::{BigUint, Decimal};
 use crate::{
     ConversionError, Rounding,
     bounded::{Value, Wide, digits, greater, last_digit, scale_256},
+    limbs::{self, Term},
     literal,
 };
 
@@ -160,6 +161,13 @@ impl<const S: i16> Fixed256<S> {
 
     /// Round to the destination quantum with no addend.
     pub(crate) const fn fit(v: Value, mode: Option<Rounding>) -> Result<Self, ConversionError> {
+        if let [a, b, c, d, 0, 0, 0, 0] = v.m.into_limbs()
+            && !v.tail
+        {
+            let places = (-(S as i64)).saturating_sub(v.e);
+            let m = kernel::rescaled(v.neg, [a, b, c, d], places, mode);
+            return Self::close(m, v.neg);
+        }
         Self::finish(v, Self::ZERO, mode)
     }
 
@@ -220,6 +228,50 @@ impl<const S: i16> Fixed256<S> {
             Ok(z)
         } else {
             Err(ConversionError::Range)
+        }
+    }
+
+    /// Sign and magnitude.
+    const fn wide_limbs(self) -> (bool, [u64; 4]) {
+        (self.is_sign_negative(), self.magnitude().into_limbs())
+    }
+
+    /// Add another product, or subtract it, before rounding once. None if the
+    /// general code has to decide the result.
+    pub(crate) const fn fitted_products(
+        self,
+        b: Self,
+        c: Self,
+        d: Self,
+        sub: bool,
+        mode: Rounding,
+    ) -> Option<Self> {
+        let shift = const { &Shift::<4>::new(S as i32) };
+        let ((n, a), (m, b)) = (self.wide_limbs(), b.wide_limbs());
+        let p = (n != m, limbs::mul(a, b));
+        let ((n, a), (m, b)) = (c.wide_limbs(), d.wide_limbs());
+        let q = ((n != m) != sub, limbs::mul(a, b));
+        match kernel::summed(p, q, shift, mode) {
+            Some((neg, m)) => match Self::close(m, neg) {
+                Ok(z) => Some(z),
+                Err(_) => None,
+            },
+            None => None,
+        }
+    }
+
+    /// Sign, magnitude and exponent.
+    pub(crate) const fn limb_term(self) -> Term<4> {
+        let m = self.magnitude().into_limbs();
+        (self.is_sign_negative(), m, -(S as i64))
+    }
+
+    /// Store an exact number, unless it does not fit.
+    pub(crate) const fn from_limb_term((neg, m, e): Term<4>) -> Option<Self> {
+        let m = kernel::rescaled(neg, m, -(S as i64) - e, None);
+        match Self::close(m, neg) {
+            Ok(z) => Some(z),
+            Err(_) => None,
         }
     }
 

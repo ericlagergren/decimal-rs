@@ -9,7 +9,8 @@ use self::encoding::Format;
 #[cfg(feature = "alloc")]
 use crate::{Context, Decimal};
 use crate::{
-    ConversionError, DecimalEncoding, DecimalOperand, Kind, ParseError, Rounding, Status, literal,
+    ConversionError, DecimalEncoding, DecimalOperand, Kind, ParseError, Rounding, Status,
+    limbs::Term, literal,
 };
 
 mod wide;
@@ -547,12 +548,20 @@ macro_rules! numeric {
                 v: crate::bounded::Value,
                 mode: Rounding,
             ) -> (Self, Status) {
+                if let [a, b, 0, 0, 0, 0, 0, 0] = v.m.into_limbs()
+                    && !v.tail
+                {
+                    let m = crate::limbs::pair([a, b]);
+                    if m < 10u128.pow(38) {
+                        return Self::result(Self::FORMAT.scanned(v.neg, m, v.e, mode));
+                    }
+                }
                 Self::result(Self::FORMAT.round(v, mode))
             }
 
             /// Round a bounded result to nearest with ties to even.
             pub(crate) const fn rounded(v: crate::bounded::Value) -> Self {
-                Self::result(Self::FORMAT.round(v, Rounding::HalfEven)).0
+                Self::reduction_round(v, Rounding::HalfEven).0
             }
 
             /// Convert a bounded operand with IEEE status in a constant expression.
@@ -594,10 +603,7 @@ macro_rules! numeric {
             pub(crate) const fn exact_finite(
                 v: crate::bounded::Value,
             ) -> Result<Self, ConversionError> {
-                Self::exact_result(
-                    Self::result(Self::FORMAT.round(v, Rounding::HalfEven)),
-                    false,
-                )
+                Self::exact_result(Self::reduction_round(v, Rounding::HalfEven), false)
             }
 
             /// An exact subnormal is valid. Discarding only zeros affects
@@ -1124,6 +1130,20 @@ macro_rules! interchange {
             const fn encode(x: Fields) -> Self {
                 Self(x.encode($dpd))
             }
+            /// Sign, magnitude and exponent of a finite number.
+            pub(crate) const fn limb_term(self) -> Term<4> {
+                let x = self.fields();
+                (x.neg, x.coeff.into_limbs(), x.exp)
+            }
+            /// Store an exact number at a supported exponent, unless it has
+            /// too many digits.
+            pub(crate) const fn from_limb_term((neg, m, e): Term<4>) -> Option<Self> {
+                const LIMIT: [u64; 4] = Fields::MAX.into_limbs();
+                if crate::limbs::sub(LIMIT, m, false).1 {
+                    return None;
+                }
+                Some(Self::encode(Fields::new(neg, Bits256::from_limbs(m), e)))
+            }
             /// Unpack the native word.
             pub(crate) const fn fields(self) -> Fields {
                 Fields::decode(self.0, $dpd)
@@ -1334,6 +1354,20 @@ macro_rules! interchange {
             #[inline]
             pub(crate) const fn encode(x: Decoded) -> Self {
                 Self::from_word(Self::FORMAT.encode(x, $dpd))
+            }
+            /// Sign, magnitude and exponent of a finite number.
+            pub(crate) const fn limb_term(self) -> Term<2> {
+                let x = self.fields();
+                (x.neg, crate::limbs::unpair(x.coeff), x.exp)
+            }
+            /// Store an exact number at a supported exponent, unless it has
+            /// too many digits.
+            pub(crate) const fn from_limb_term((neg, m, e): Term<2>) -> Option<Self> {
+                let m = crate::limbs::pair(m);
+                if m >= 10u128.pow($p) {
+                    return None;
+                }
+                Some(Self::encode(Decoded::finite(neg, m, e)))
             }
 
             #[cfg(feature = "alloc")]

@@ -121,6 +121,27 @@ where
     Some((q, scale - k))
 }
 
+/// The same for a nonzero number without a tail, if its magnitude is in
+/// range.
+pub(super) const fn fit_value<F: Format<N>, const N: usize>(
+    v: &Value,
+    mode: Option<Rounding>,
+) -> Option<Fitted<N>>
+where
+    Limbs: Tables<N>,
+{
+    let m = v.m.into_limbs();
+    if v.tail || v.m.bit_len() > 64 * N + F::BITS as usize {
+        return None;
+    }
+    let (mut lo, mut hi, mut i) = ([0; N], [0; N], 0);
+    while i < N {
+        (lo[i], hi[i]) = (m[i], m[N + i]);
+        i += 1;
+    }
+    fit::<F, N>(v.neg, (lo, hi), -v.e, mode)
+}
+
 /// Round a quotient that is below 2^BITS. None if it leaves that range or is
 /// inexact without a rounding mode.
 #[cfg_attr(not(debug_assertions), inline(always))]
@@ -345,12 +366,12 @@ where
     })
 }
 
-/// Add an exact product and a coefficient at the finer scale, then round
+/// Add an exact product and another number at the finer scale, then round
 /// once. A zero sum is left to the general code, which determines its sign.
 #[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn fused<F: Format<N>, const N: usize>(
     (neg, m, scale): (bool, Pair<N>, i64),
-    (minus, c, s): (bool, [u64; N], i64),
+    (minus, c, s): (bool, Pair<N>, i64),
     mode: Option<Rounding>,
 ) -> Option<Fused<N>>
 where
@@ -363,11 +384,12 @@ where
     };
     // The sum has one more bit. Its part above 2^BITS must fit N limbs.
     let most = 64 * N as u32 + F::BITS - 1;
-    let (Some(x), Some(y)) = (raise(m, up, most), raise((c, [0; N]), down, most)) else {
+    let (Some(x), Some(y)) = (raise(m, up, most), raise(c, down, most)) else {
         return None;
     };
     let (lo, hi, negative) = accumulate(x, y, neg != minus);
-    if is_zero(&lo) && is_zero(&hi) {
+    // Two products of the most negative integer add up to 2^(64 N + BITS).
+    if is_zero(&lo) && is_zero(&hi) || bits(&hi) > F::BITS {
         return None;
     }
     let neg = neg != negative;
@@ -508,7 +530,8 @@ mod tests {
 
     use super::super::{products::product, scaled::remainder, scaled256::fused_sum};
     use crate::{
-        Compact64, DotNetDecimal, Rounding, Scaled96, Scaled128, Scaled256, bounded::Value,
+        Compact64, DotNetDecimal, Rounding, Scaled96, Scaled128, Scaled256,
+        bounded::{Value, Wide},
     };
 
     const MODES: [Rounding; 4] = [
@@ -661,6 +684,25 @@ mod tests {
             let ten = U1024::from(10).pow(U1024::from(super::places(n)));
             assert!(ten <= two && two < ten * U1024::from(10), "{n}");
         }
+    }
+
+    /// The largest sum of two products needs one more bit than one product.
+    #[test]
+    fn products_of_the_negative_limit() {
+        macro_rules! check {
+            ($min:expr, $t:ident, $bits:literal) => {
+                let min = $min;
+                let z = min.checked_mul_add_mul(min, min, min, Rounding::HalfEven);
+                let sum = Value::new(false, Wide::ONE << (2 * $bits + 1), -14);
+                assert_eq!(z, $t::fit(sum, Some(Rounding::HalfEven)));
+                let z = min.checked_mul_sub_mul(min, min, min, Rounding::HalfEven);
+                assert!(z.unwrap().is_zero());
+            };
+        }
+        check!(Compact64::new(-1i128 << 55, 7).unwrap(), Compact64, 55);
+        check!(Scaled96::new(-1i128 << 95, 7).unwrap(), Scaled96, 95);
+        check!(Scaled128::new(i128::MIN, 7), Scaled128, 127);
+        check!(Scaled256::new([0, 0, 0, 1 << 63], 7), Scaled256, 255);
     }
 
     /// Results at the limits of the coefficient and of the scale.

@@ -27,6 +27,9 @@ pub(crate) const TEN: [u64; 20] = {
     table
 };
 
+/// A number as its sign, coefficient and exponent.
+pub(crate) type Term<const N: usize> = (bool, [u64; N], i64);
+
 /// Low and high halves of a 2N-limb integer.
 pub(crate) type Pair<const N: usize> = ([u64; N], [u64; N]);
 

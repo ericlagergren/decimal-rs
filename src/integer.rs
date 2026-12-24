@@ -5,6 +5,7 @@ use crate::{
     Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96,
     Scaled128, Scaled256,
     bounded::{POWERS, Value, Wide, greater, product_256},
+    limbs::{self, Limbs, Tables, Term, is_zero, pair, unpair, word},
 };
 #[cfg(feature = "alloc")]
 use crate::{Context, Decimal, Status};
@@ -83,9 +84,8 @@ pub(crate) const fn extend(n: u128) -> Wide {
     Wide::from_limbs([n as u64, (n >> 64) as u64, 0, 0, 0, 0, 0, 0])
 }
 
-/// Subtract the divisor starting at the most significant quotient bit.
-/// Before each step the residual is less than twice the shifted divisor.
-pub(crate) const fn divide(mut n: Wide, d: Wide) -> (Wide, Wide) {
+/// Quotient and remainder for a nonzero divisor.
+pub(crate) const fn divide(n: Wide, d: Wide) -> (Wide, Wide) {
     if greater(d, n) {
         return (Wide::ZERO, n);
     }
@@ -93,6 +93,30 @@ pub(crate) const fn divide(mut n: Wide, d: Wide) -> (Wide, Wide) {
         let (a, b) = (short(n), short(d));
         return (extend(a / b), extend(a % b));
     }
+    let [a, b, c, e, f, g, h, i] = n.into_limbs();
+    if let [w, x, y, z, 0, 0, 0, 0] = d.into_limbs() {
+        // Reduce the high half first, then divide by the same four limbs.
+        let (d, lo, hi) = ([w, x, y, z], [a, b, c, e], [f, g, h, i]);
+        let (high, hi) = if limbs::sub(hi, d, false).1 {
+            ([0; 4], hi)
+        } else {
+            let z = limbs::divide((hi, [0; 4]), d);
+            (z.quotient, limbs::unshift(z.rem, z.shift))
+        };
+        let z = limbs::divide((lo, hi), d);
+        let [a, b, c, e] = z.quotient;
+        let [f, g, h, i] = high;
+        let q = Wide::from_limbs([a, b, c, e, f, g, h, i]);
+        let [a, b, c, e] = limbs::unshift(z.rem, z.shift);
+        return (q, Wide::from_limbs([a, b, c, e, 0, 0, 0, 0]));
+    }
+    subtract(n, d)
+}
+
+/// Divide by more than four limbs, for a quotient below 2^256. Subtract the
+/// divisor starting at the most significant quotient bit. Before each step
+/// the residual is less than twice the shifted divisor.
+const fn subtract(mut n: Wide, d: Wide) -> (Wide, Wide) {
     let mut q = Wide::ZERO;
     let mut i = n.bit_len() - d.bit_len() + 1;
     while i > 0 {
@@ -139,6 +163,77 @@ const fn expand(m: Wide, shift: i64) -> Wide {
     } else {
         product_256(product_256(m, POWERS[(shift - 77) as usize]), POWERS[77])
     }
+}
+
+/// Whether a number fits a native integer.
+const fn is_pair<const N: usize>(a: &[u64; N]) -> bool {
+    limbs::bits(a) <= 128
+}
+
+/// Quotient and remainder of N-limb terms, as in [`split`]. The quotient has
+/// exponent zero. None for a zero operand, or if the aligned divisor or the
+/// quotient exceeds N limbs.
+#[cfg_attr(not(debug_assertions), inline(always))]
+#[expect(clippy::indexing_slicing, reason = "the gap is within the table")]
+const fn split_limbs<const N: usize>(
+    a: Term<N>,
+    b: Term<N>,
+    rule: Rule,
+) -> Option<(Term<N>, Term<N>)>
+where
+    Limbs: Tables<N>,
+{
+    let gap = a.2 - b.2;
+    let k = gap.unsigned_abs();
+    if is_zero(&a.1) || is_zero(&b.1) || k >= Limbs::DIVISORS.len() as u64 {
+        return None;
+    }
+    let (mut n, mut d) = ((a.1, [0; N]), b.1);
+    if gap > 0 {
+        n = limbs::mul(n.0, Limbs::DIVISORS[k as usize].power);
+    } else if gap < 0 {
+        let (m, over) = limbs::mul(d, Limbs::DIVISORS[k as usize].power);
+        if !is_zero(&over) {
+            return None;
+        }
+        d = m;
+    }
+    // Machine division is faster for native integers.
+    let (q, r) = if N == 1 && is_zero(&n.1) {
+        let (n, d) = (n.0[0], d[0]);
+        (word(n / d), word(n % d))
+    } else if N > 1 && is_zero(&n.1) && is_pair(&n.0) && is_pair(&d) {
+        let (n, d) = (pair(n.0), pair(d));
+        let q = n / d;
+        (unpair(q), unpair(n - q * d))
+    } else {
+        if !limbs::sub(n.1, d, false).1 {
+            return None;
+        }
+        let z = limbs::divide(n, d);
+        (z.quotient, limbs::unshift(z.rem, z.shift))
+    };
+    let neg = a.0 ^ b.0;
+    let complement = limbs::sub(d, r, false).0;
+    let up = !is_zero(&r)
+        && match rule {
+            Rule::Trunc => false,
+            Rule::Euclid => a.0,
+            Rule::Floor => neg,
+            Rule::Ceil => !neg,
+            Rule::Near => {
+                let more = limbs::sub(complement, r, false).1;
+                let less = limbs::sub(r, complement, false).1;
+                more || (!less && q[0] & 1 != 0)
+            }
+        };
+    let (q, over) = limbs::add(q, [0; N], up);
+    if over {
+        return None;
+    }
+    let r = limbs::select(up, complement, r);
+    let e = if gap < 0 { a.2 } else { b.2 };
+    Some(((neg, q, 0), (a.0 ^ up, r, e)))
 }
 
 /// Divide one pair of nonzero finite magnitudes and adjust the sign of
@@ -306,7 +401,7 @@ macro_rules! api {
             ///
             /// Rejects nonfinite inputs, zero divisors and unrepresentable results.
             pub $($qual)? fn checked_div_int($($ref)? self, rhs: $($ref)? Self) -> Result<Self, ConversionError> {
-                self.integer_parts(rhs, Rule::Trunc).0
+                self.integer_quotient(rhs, Rule::Trunc)
             }
 
             /// Round the quotient toward negative infinity.
@@ -315,7 +410,7 @@ macro_rules! api {
             ///
             /// Rejects nonfinite inputs, zero divisors and unrepresentable results.
             pub $($qual)? fn checked_div_floor($($ref)? self, rhs: $($ref)? Self) -> Result<Self, ConversionError> {
-                self.integer_parts(rhs, Rule::Floor).0
+                self.integer_quotient(rhs, Rule::Floor)
             }
 
             /// Round the quotient toward positive infinity.
@@ -324,7 +419,7 @@ macro_rules! api {
             ///
             /// Rejects nonfinite inputs, zero divisors and unrepresentable results.
             pub $($qual)? fn checked_div_ceil($($ref)? self, rhs: $($ref)? Self) -> Result<Self, ConversionError> {
-                self.integer_parts(rhs, Rule::Ceil).0
+                self.integer_quotient(rhs, Rule::Ceil)
             }
 
             /// Return the Euclidean quotient.
@@ -333,7 +428,7 @@ macro_rules! api {
             ///
             /// Rejects nonfinite inputs, zero divisors and unrepresentable results.
             pub $($qual)? fn checked_div_euclid($($ref)? self, rhs: $($ref)? Self) -> Result<Self, ConversionError> {
-                self.integer_parts(rhs, Rule::Euclid).0
+                self.integer_quotient(rhs, Rule::Euclid)
             }
 
             /// Return the nonnegative Euclidean remainder.
@@ -414,13 +509,44 @@ macro_rules! bounded {
                 bounded!(@fit $kind, v, quotient)
             }
 
-            /// The quotient is free once both operands are unpacked.
+            /// Divide on limbs. None for each output that does not fit or was
+            /// not requested.
+            #[cfg_attr(not(debug_assertions), inline(always))]
+            const fn integer_limbs<const Q: bool, const R: bool>(
+                self,
+                b: Self,
+                rule: Rule,
+            ) -> (Option<Self>, Option<Self>) {
+                bounded!(@limbs $kind, self, b, rule)
+            }
+
+            /// Return only the quotient.
+            const fn integer_quotient(self, b: Self, rule: Rule) -> Result<Self, ConversionError> {
+                match self.integer_limbs::<true, false>(b, rule).0 {
+                    Some(q) => Ok(q),
+                    None => self.integer_wide(b, rule).0,
+                }
+            }
+
+            /// Return only the remainder.
             const fn integer_remainder(self, b: Self, rule: Rule) -> Result<Self, ConversionError> {
-                self.integer_parts(b, rule).1
+                match self.integer_limbs::<false, true>(b, rule).1 {
+                    Some(r) => Ok(r),
+                    None => self.integer_wide(b, rule).1,
+                }
+            }
+
+            /// Return both.
+            const fn integer_parts(self, b: Self, rule: Rule) -> Pair<Self> {
+                match self.integer_limbs::<true, true>(b, rule) {
+                    (Some(q), Some(r)) => (Ok(q), Ok(r)),
+                    _ => self.integer_wide(b, rule),
+                }
             }
 
             /// The remainder can fit even when a quotient cannot be stored.
-            const fn integer_parts(self, b: Self, rule: Rule) -> Pair<Self> {
+            #[cold]
+            const fn integer_wide(self, b: Self, rule: Rule) -> Pair<Self> {
                 bounded!(@validate $kind, self, b);
                 let (q, r) = split(bounded!(@term $kind, self), bounded!(@term $kind, b), rule);
                 (Self::integer_output(q, true), Self::integer_output(r, false))
@@ -430,6 +556,7 @@ macro_rules! bounded {
     };
     (@term wide, $x:ident) => { $x.fields() };
     (@term runtime_wide, $x:ident) => { $x.fields() };
+    (@term numeric, $x:ident) => { $x.fields() };
     (@term $kind:ident, $x:ident) => { $x.fields().wide() };
     (@validate ieee, $x:ident, $y:ident) => {
         if !$x.is_finite() || !$y.is_finite() {
@@ -437,6 +564,33 @@ macro_rules! bounded {
         }
     };
     (@validate $kind:ident, $x:ident, $y:ident) => {};
+    (@limbs ieee, $x:ident, $y:ident, $rule:ident) => {{
+        if !$x.is_finite() || !$y.is_finite() {
+            return (None, None);
+        }
+        bounded!(@limbs fixed, $x, $y, $rule)
+    }};
+    (@limbs numeric, $x:ident, $y:ident, $rule:ident) => {{
+        if P <= 18 {
+            let (q, r) = $x.fixed64().integer_limbs::<Q, R>($y.fixed64(), $rule);
+            return (Self::from_narrow(q), Self::from_narrow(r));
+        }
+        if P <= 38 {
+            let (q, r) = $x.fixed128().integer_limbs::<Q, R>($y.fixed128(), $rule);
+            return (Self::from_native(q), Self::from_native(r));
+        }
+        let (q, r) = $x.into_fixed().integer_limbs::<Q, R>($y.into_fixed(), $rule);
+        (Self::from_wide(q), Self::from_wide(r))
+    }};
+    (@limbs $kind:ident, $x:ident, $y:ident, $rule:ident) => {
+        match split_limbs($x.limb_term(), $y.limb_term(), $rule) {
+            Some((q, r)) => (
+                if Q { Self::from_limb_term(q) } else { None },
+                if R { Self::from_limb_term(r) } else { None },
+            ),
+            None => (None, None),
+        }
+    };
     (@fit ieee, $v:ident, $q:ident) => {{
         if $q && $v.m.bit_len() != 0 && $v.adjusted() >= Self::DIGITS as i64 {
             Err(ConversionError::Range)
@@ -471,7 +625,7 @@ bounded!(Fixed64<S>, fixed);
 bounded!(Fixed96<S>, fixed);
 bounded!(Fixed128<S>, fixed);
 bounded!(Fixed256<S>, wide);
-bounded!(Numeric<P,S> where P, wide);
+bounded!(Numeric<P,S> where P, numeric);
 bounded!(Compact64, runtime);
 bounded!(Scaled96, runtime);
 bounded!(Scaled128, runtime);
@@ -486,6 +640,11 @@ impl Decimal {
     /// Ignore the sign of zero.
     const fn integral_zero(&self) -> bool {
         self.is_zero()
+    }
+
+    /// Return only the quotient.
+    fn integer_quotient(&self, b: &Self, rule: Rule) -> Result<Self, ConversionError> {
+        self.integer_parts(b, rule).0
     }
 
     /// Avoid a quotient with as many digits as the exponent gap.
@@ -549,5 +708,142 @@ impl Decimal {
             }
         }
         (check(q), check(r))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Limbs, Rule, Tables, Term, Value, Wide, divide, is_zero, split, split_limbs};
+
+    /// Widen a term for the general code.
+    fn value<const N: usize>((neg, m, e): Term<N>) -> Value {
+        let mut limbs = [0; 8];
+        for (to, from) in limbs.iter_mut().zip(m) {
+            *to = from;
+        }
+        Value::new(neg, Wide::from_limbs(limbs), e)
+    }
+
+    /// Coefficients of every length, limits, and powers of ten with neighbors.
+    fn coefficient<const N: usize>(state: &mut u64, i: usize) -> [u64; N]
+    where
+        Limbs: Tables<N>,
+    {
+        let mut next = || {
+            *state ^= *state << 13;
+            *state ^= *state >> 7;
+            *state ^= *state << 17;
+            *state
+        };
+        let mut m = [0; N];
+        let bits = next() % (64 * N as u64) + 1;
+        for (j, limb) in m.iter_mut().enumerate() {
+            let keep = bits.saturating_sub(64 * j as u64).min(64) as u32;
+            *limb = next() & u64::MAX.checked_shr(64 - keep).unwrap_or(0);
+        }
+        let k = next() as usize % Limbs::DIVISORS.len();
+        match i % 6 {
+            0 => [u64::MAX; N],
+            1 => Limbs::DIVISORS.get(k).unwrap().power,
+            2 => {
+                let mut z = Limbs::DIVISORS.get(k).unwrap().power;
+                z[0] ^= 1;
+                z
+            }
+            3 => {
+                let mut z = [0; N];
+                z[0] = next() % 12;
+                z
+            }
+            _ => m,
+        }
+    }
+
+    fn check<const N: usize>()
+    where
+        Limbs: Tables<N>,
+    {
+        let mut state = 11 * N as u64;
+        let rules = [
+            Rule::Trunc,
+            Rule::Euclid,
+            Rule::Floor,
+            Rule::Ceil,
+            Rule::Near,
+        ];
+        let last = Limbs::DIVISORS.len() as i64;
+        let mut covered = 0;
+        for i in 0..60_000usize {
+            let (a, b) = (
+                coefficient::<N>(&mut state, i),
+                coefficient::<N>(&mut state, i / 6),
+            );
+            let gap = match i % 4 {
+                0 => 0,
+                1 => state as i64 % 4,
+                _ => state as i64 % (last + 2),
+            };
+            let a = (state >> 60 & 1 == 0, a, gap);
+            let mut b = (state >> 61 & 1 == 0, b, 0);
+            if i % 5 == 0 && !is_zero(&a.1) {
+                // Ties of the nearest quotient need an even divisor.
+                b = (b.0, a.1, gap);
+                b.1[0] &= !1;
+            }
+            for rule in rules {
+                let Some((q, r)) = split_limbs(a, b, rule) else {
+                    continue;
+                };
+                covered += 1;
+                let (want_q, want_r) = split(value(a), value(b), rule);
+                for (z, want) in [(q, want_q), (r, want_r)] {
+                    let (z, want) = (value(z), want.unwrap());
+                    assert_eq!((z.neg, z.m, z.e), (want.neg, want.m, want.e), "{a:?} {b:?}");
+                }
+            }
+        }
+        assert!(covered > 60_000, "{covered}");
+    }
+
+    #[test]
+    fn limbs_match_general_division() {
+        check::<1>();
+        check::<2>();
+        check::<4>();
+    }
+
+    #[test]
+    fn wide_division_matches_ruint() {
+        let mut state = 5;
+        for i in 0..60_000usize {
+            let [a, b, c, d] = coefficient::<4>(&mut state, i);
+            let [e, f, g, h] = coefficient::<4>(&mut state, i / 6);
+            let n = match i % 3 {
+                0 => Wide::from_limbs([a, b, c, d, 0, 0, 0, 0]),
+                _ => Wide::from_limbs([a, b, c, d, e, f, g, h]),
+            };
+            let [a, b, c, d] = coefficient::<4>(&mut state, i / 36);
+            let high = if i % 8 == 0 { [e, f, 0, 0] } else { [0; 4] };
+            let [e, f, g, h] = high;
+            let d = Wide::from_limbs([a, b, c, d, e, f, g, h]);
+            if d.is_zero() {
+                continue;
+            }
+            assert_eq!(divide(n, d), (n / d, n % d), "{n} / {d}");
+        }
+    }
+
+    /// Half of an odd multiple is a tie, which needs the parity.
+    #[test]
+    fn nearest_ties() {
+        for (n, q) in [(1, 0), (3, 2), (5, 2), (7, 4)] {
+            for neg in [false, true] {
+                let (z, r) =
+                    split_limbs::<2>((neg, [n * 7, 0], 0), (false, [14, 0], 0), Rule::Near)
+                        .unwrap();
+                assert_eq!(z.1, [q, 0]);
+                assert_eq!((r.0, r.1), (neg ^ (n < 2 * q), [7, 0]));
+            }
+        }
     }
 }

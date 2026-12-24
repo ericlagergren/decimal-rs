@@ -9,7 +9,8 @@ use crate::{
     ConversionError, Rounding,
     bounded::{Value, compact::POW10},
     interchange::Decoded,
-    limbs, literal,
+    limbs::{self, Term},
+    literal,
 };
 #[cfg(feature = "alloc")]
 use crate::{Decimal, Small};
@@ -62,6 +63,21 @@ impl DotNetDecimal {
     const fn parts(self) -> (bool, [u64; 2], i64) {
         let m = limbs::unpair(self.coefficient());
         (self.is_sign_negative(), m, self.scale() as i64)
+    }
+
+    /// Sign, magnitude and exponent.
+    pub(crate) const fn limb_term(self) -> Term<2> {
+        let (neg, m, scale) = self.parts();
+        (neg, m, -scale)
+    }
+
+    /// Store an exact number at a scale from 0 through 28, unless the
+    /// coefficient does not fit.
+    pub(crate) const fn from_limb_term((neg, m, e): Term<2>) -> Option<Self> {
+        if limbs::pair(m) > Self::MAX_COEFFICIENT {
+            return None;
+        }
+        Self::fitted(neg, Some((m, -e)))
     }
 
     /// Pack a magnitude below 2^96 at a scale in range.
@@ -127,7 +143,28 @@ impl DotNetDecimal {
     pub(super) const fn fitted_fma(self, b: Self, c: Self, mode: Rounding) -> Option<Self> {
         let ((n, x, s), (m, y, t)) = (self.parts(), b.parts());
         let p = (n != m, limbs::mul(x, y), s + t);
-        match fit::fused::<Self, 2>(p, c.parts(), Some(mode)) {
+        let (n, m, s) = c.parts();
+        match fit::fused::<Self, 2>(p, (n, (m, [0; 2]), s), Some(mode)) {
+            Some((neg, m, scale)) => Self::fitted(neg, Some((m, scale))),
+            None => None,
+        }
+    }
+
+    /// Add another product, or subtract it, before rounding once. None if the
+    /// general code has to decide the result.
+    pub(crate) const fn fitted_products(
+        self,
+        b: Self,
+        c: Self,
+        d: Self,
+        sub: bool,
+        mode: Rounding,
+    ) -> Option<Self> {
+        let ((n, x, s), (m, y, t)) = (self.parts(), b.parts());
+        let p = (n != m, limbs::mul(x, y), s + t);
+        let ((n, x, s), (m, y, t)) = (c.parts(), d.parts());
+        let q = ((n != m) != sub, limbs::mul(x, y), s + t);
+        match fit::fused::<Self, 2>(p, q, Some(mode)) {
             Some((neg, m, scale)) => Self::fitted(neg, Some((m, scale))),
             None => None,
         }
@@ -213,6 +250,11 @@ impl DotNetDecimal {
     /// scales can fit a 29-digit coefficient near the 96-bit boundary.
     pub(crate) const fn fit(v: Value, r: Option<Rounding>) -> Result<Self, ConversionError> {
         if let Some(z) = Self::fitted(v.neg, fit::unchanged::<Self, 2>(v)) {
+            return Ok(z);
+        }
+        if !v.exact_zero()
+            && let Some(z) = Self::fitted(v.neg, fit::fit_value::<Self, 2>(&v, r))
+        {
             return Ok(z);
         }
         let mut s = if v.e >= 0 {
@@ -365,7 +407,7 @@ impl DotNetDecimal {
         let ((n, x, s), (m, y, t)) = (self.parts(), b.parts());
         let half = Some(Rounding::HalfEven);
         if let Some((neg, m, scale)) =
-            fit::fused::<Self, 2>((n, (x, [0; 2]), s), (m != sub, y, t), half)
+            fit::fused::<Self, 2>((n, (x, [0; 2]), s), (m != sub, (y, [0; 2]), t), half)
             && let Some(z) = Self::fitted(neg, Some((m, scale)))
         {
             return Ok(z);

@@ -18,7 +18,8 @@ use crate::{
     ConversionError, Rounding,
     bounded::{Value, Wide, ten},
     interchange::Decoded,
-    limbs, literal,
+    limbs::{self, Term},
+    literal,
 };
 
 /// A signed 96-bit coefficient and a signed 32-bit decimal scale.
@@ -197,6 +198,21 @@ macro_rules! runtime {
                 Self::fitted(false, fit::root::<Self, $n>(a, s, mode))
             }
 
+            /// Sign, magnitude and exponent.
+            pub(crate) const fn limb_term(self) -> Term<$n> {
+                let (neg, m, scale) = self.parts();
+                (neg, m, -scale)
+            }
+
+            /// Store an exact number at a supported scale, unless the
+            /// coefficient does not fit.
+            pub(crate) const fn from_limb_term((neg, m, e): Term<$n>) -> Option<Self> {
+                match Self::narrow_limbs(wide((m, [0; $n])), neg, -e as i32) {
+                    Ok(z) => Some(z),
+                    Err(_) => None,
+                }
+            }
+
             /// Move the coefficient to another scale.
             const fn shifted(
                 self,
@@ -215,7 +231,28 @@ macro_rules! runtime {
             pub(super) const fn fitted_fma(self, b: Self, c: Self, mode: Rounding) -> Option<Self> {
                 let ((n, x, s), (m, y, t)) = (self.parts(), b.parts());
                 let p = (n != m, limbs::mul(x, y), s + t);
-                match fit::fused::<Self, $n>(p, c.parts(), Some(mode)) {
+                let (n, m, s) = c.parts();
+                match fit::fused::<Self, $n>(p, (n, (m, [0; $n]), s), Some(mode)) {
+                    Some((neg, m, scale)) => Self::fitted(neg, Some((m, scale))),
+                    None => None,
+                }
+            }
+
+            /// Add another product, or subtract it, before rounding once. None if the
+            /// general code has to decide the result.
+            pub(crate) const fn fitted_products(
+                self,
+                b: Self,
+                c: Self,
+                d: Self,
+                sub: bool,
+                mode: Rounding,
+            ) -> Option<Self> {
+                let ((n, x, s), (m, y, t)) = (self.parts(), b.parts());
+                let p = (n != m, limbs::mul(x, y), s + t);
+                let ((n, x, s), (m, y, t)) = (c.parts(), d.parts());
+                let q = ((n != m) != sub, limbs::mul(x, y), s + t);
+                match fit::fused::<Self, $n>(p, q, Some(mode)) {
                     Some((neg, m, scale)) => Self::fitted(neg, Some((m, scale))),
                     None => None,
                 }
@@ -240,6 +277,9 @@ macro_rules! runtime {
                         Self::MIN_SCALE,
                         Self::MAX_SCALE,
                     ));
+                }
+                if let Some(z) = Self::fitted(v.neg, fit::fit_value::<Self, $n>(&v, r)) {
+                    return Ok(z);
                 }
                 let s = match candidate(
                     -v.e,

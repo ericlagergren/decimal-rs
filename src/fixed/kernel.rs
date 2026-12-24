@@ -270,7 +270,7 @@ pub(super) const fn quotient<const N: usize>(
 /// Round a × 10^-places for a runtime number of places, which can be
 /// negative. Without a rounding mode the result must be exact.
 #[cfg_attr(not(debug_assertions), inline(always))]
-pub(super) const fn rescaled<const N: usize>(
+pub(crate) const fn rescaled<const N: usize>(
     neg: bool,
     a: [u64; N],
     places: i64,
@@ -343,13 +343,23 @@ pub(super) const fn fused<const N: usize>(
     shift: &Shift<N>,
     mode: Rounding,
 ) -> Option<(bool, Result<[u64; N], ConversionError>)> {
-    const { assert!(N > 1) };
-    let m = mul(a, b);
     let c = match shift {
         Shift::None => (c, [0; N]),
         Shift::Drop(d) => mul(c, d.power),
         _ => return None,
     };
+    summed((neg, mul(a, b)), (minus, c), shift, mode)
+}
+
+/// Round (m + c) × 10^-S for two products, as in [`fused`].
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn summed<const N: usize>(
+    (neg, m): (bool, limbs::Pair<N>),
+    (minus, c): (bool, limbs::Pair<N>),
+    shift: &Shift<N>,
+    mode: Rounding,
+) -> Option<(bool, Result<[u64; N], ConversionError>)> {
+    const { assert!(N > 1) };
     let (lo, hi, negative) = limbs::accumulate(m, c, neg != minus);
     let neg = neg != negative;
     let z = match shift {
@@ -364,7 +374,8 @@ pub(super) const fn fused<const N: usize>(
             finish(neg, q, !is_zero(&rem), side(rem, &d.scaled), mode)
         }
         Shift::Drop(_) => Err(ConversionError::Range),
-        _ => whole((lo, hi)),
+        Shift::None => whole((lo, hi)),
+        _ => return None,
     };
     Some((neg, z))
 }

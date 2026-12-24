@@ -19,7 +19,8 @@ use crate::Decimal;
 use crate::{
     ConversionError, Rounding,
     bounded::{Value, Wide, power, ten},
-    limbs, literal,
+    limbs::{self, Term},
+    literal,
 };
 
 /// A signed 256-bit coefficient times ten raised to the negative scale.
