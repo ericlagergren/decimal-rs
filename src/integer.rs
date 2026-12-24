@@ -7,7 +7,7 @@ use crate::{
     bounded::{POWERS, Value, Wide, greater, product_256},
 };
 #[cfg(feature = "alloc")]
-use crate::{BigUint, Context, Decimal, Status};
+use crate::{Context, Decimal, Status};
 
 /// Truncating quotient and signed residual before destination checks.
 /// A too-large integral quotient need not invalidate the residual.
@@ -527,11 +527,10 @@ impl Decimal {
             let Ok(places) = usize::try_from(b.exp - e) else {
                 return fail(ConversionError::Range);
             };
-            let modulus = b.coeff.scale(places).big() << 1usize;
-            let shift = BigUint::from(self.exp.abs_diff(e));
-            let factor = BigUint::from(10u8).modpow(&shift, &modulus);
-            let m = (self.coefficient() % &modulus) * factor % modulus;
-            let reduced = Self::raw(self.neg, m.into(), e);
+            let m = self
+                .coeff
+                .shifted_residue(&b.coeff.scale(places), self.exp.abs_diff(e));
+            let reduced = Self::raw(self.neg, m, e);
             r = cx.quot_rem(&reduced, b, near, false).1;
         }
         let neg = self.is_sign_negative() ^ b.is_sign_negative();

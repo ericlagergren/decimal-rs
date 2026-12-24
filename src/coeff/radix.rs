@@ -59,6 +59,11 @@ pub(super) fn sum<const SUB: bool>(a: &[u64], b: &[u64]) -> Coeff {
 /// Shift by whole words, then multiply by a residual power below BASE.
 pub(super) fn scale(a: &[u64], places: usize) -> Coeff {
     let count = places / 19;
+    if places.is_multiple_of(19) {
+        let mut words = vec![0; count + a.len()];
+        words.split_at_mut(count).1.copy_from_slice(a);
+        return Coeff::pack(words);
+    }
     let factor = 10u64.pow((places % 19) as u32);
     let mut words = vec![0; count + a.len() + 1];
     let mut carry = 0;

@@ -72,3 +72,20 @@ Use [`Decimal::coefficient_limbs`] to read little-endian 19-digit words.
 [`Decimal::from_coefficient`] moves it back without converting the radix.
 Use [`Decimal::from_decimal_limbs`] for a borrowed input slice. The integer
 engine accepts leading zero words and rejects words at or above 10¹⁹.
+
+### Binary integer boundaries
+
+The decimal limb engine handles coefficient arithmetic, integer powers,
+integer square roots, exact denominator factors, shifts, rotation, splitting,
+rounding windows and large exponent-gap remainders. The remaining binary
+consumers have different representation requirements.
+
+- Binary integers and ratios in `convert`, diagnostics and byte serialization
+  convert explicitly. Fixed-format adapters may consume binary bytes.
+- The signed high-precision workspaces in `math/work`, `math/long` and
+  `math/phase` use binary scaling, shifts and masks. Other transcendental
+  routines and approximation adapters feed those workspaces.
+- Rational arithmetic and integer conversion APIs expose binary integers.
+  The `alloc` feature therefore still depends on `num-bigint`.
+
+The default core-only build does not include the arbitrary-precision engine.

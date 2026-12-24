@@ -2,7 +2,7 @@
 
 use core::cmp::Ordering;
 
-use crate::{Context, Decimal, Small, Status, coeff::ten};
+use crate::{Context, Decimal, Small, Status};
 impl Context {
     /// Compares operands, propagating NaNs.
     pub fn compare(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
@@ -118,7 +118,7 @@ impl Context {
         }
         let mut z = x.clone();
         if x.precision() > self.p {
-            z.coeff = (x.coefficient() % ten(self.p)).into();
+            z.coeff = x.coeff.low(self.p);
         }
         if !rotate && n < 0 {
             z.coeff = z.coeff.discard(-n, false).0;
@@ -129,11 +129,13 @@ impl Context {
                 n
             } as usize;
             if k > 0 {
-                let (hi, lo) = z.coeff.div_rem(&Small(1).scale(self.p - k));
-                z.coeff = lo.scale(k);
-                if rotate {
-                    z.coeff = z.coeff.add(&hi);
-                }
+                let cut = self.p - k;
+                let shifted = z.coeff.low(cut).scale(k);
+                z.coeff = if rotate {
+                    shifted.add(&z.coeff.discard(cut as i64, false).0)
+                } else {
+                    shifted
+                };
             }
         }
         z

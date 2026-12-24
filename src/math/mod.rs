@@ -3,7 +3,6 @@
 use self::work::Work;
 use crate::{
     BigUint, Coeff, Context, Decimal, DecimalOperand, MAX_EXPONENT, Rounding, Small, Status,
-    coeff::ten,
     elementary::approx::{Arg, Exp, Log, Op},
 };
 
@@ -208,12 +207,11 @@ impl Context {
         if !(14..=digits).contains(&cut) {
             return true;
         }
-        let unit = ten(cut as usize);
-        let r = v.coefficient() % &unit;
-        let error = BigUint::from(1_000_000_000_000u64);
-        let half = &unit >> 1usize;
-        let gap = if r < half { &half - &r } else { &r - &half };
-        gap > error && (nearest || (r > error && unit - r > error))
+        let r = v.coeff.low(cut as usize);
+        let error = Small(1_000_000_000_000);
+        let half = Small(5).scale(cut as usize - 1);
+        let gap = if r < half { half.sub(&r) } else { r.sub(&half) };
+        gap > error && (nearest || (r > error && Small(1).scale(cut as usize).sub(&r) > error))
     }
 
     /// Take a second, much longer approximation as exact if it still lies on
@@ -485,11 +483,7 @@ impl Context {
                     let exponent = (i128::from(x.exp) * i128::from(n.unsigned_abs()))
                         .clamp(-2 * i128::from(MAX_EXPONENT), 2 * i128::from(MAX_EXPONENT))
                         as i64;
-                    let v = Decimal::raw(
-                        neg,
-                        x.coefficient().pow(n.unsigned_abs() as u32).into(),
-                        exponent,
-                    );
+                    let v = Decimal::raw(neg, x.coeff.pow(n.unsigned_abs() as usize), exponent);
                     return if n < 0 {
                         self.div(&Decimal::ONE, &v)
                     } else {

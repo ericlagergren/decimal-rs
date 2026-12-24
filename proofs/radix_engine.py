@@ -95,3 +95,14 @@ prove("binary export Horner bound",
       [0<=w,w<W,0<=c,c<B],z.And(w*B+c<W*B,W*B<W*W))
 prove("conversion tree quotient and remainder",
       [r>0,u>=0,l>=0,l<r],z.And((u*r+l)/r==u,(u*r+l)%r==l))
+
+a,b,c,d,k,m=z.Reals("a b c d k m")
+prove("low decimal window", [m>0,k>=1,0<=b,b<=k-1,0<=c,c<m],
+      z.And((a*k+b)*m+c==a*(k*m)+(b*m+c),b*m+c>=0,b*m+c<k*m))
+prove("modular product step", [m>0],(a*m+b)*(c*m+d)==m*(a*c*m+a*d+b*c)+b*d)
+prove("twice-divisor reduction preserves parity", [m>0],
+      (2*a+b)*m+c==2*a*m+(b*m+c))
+# Inductive hypothesis: c = b^k,
+# d is the corresponding power of b². Extend the identity by one exponent.
+prove("power of a square induction", [d==c*c],d*(b*b)==(c*b)*(c*b))
+prove("odd power accumulator", [d==c*c],a*(b*c*c)==(a*b)*d)

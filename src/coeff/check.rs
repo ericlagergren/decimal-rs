@@ -295,3 +295,42 @@ fn public_limb_roundtrip() {
         }
     }
 }
+
+#[test]
+fn native_decimal_windows_and_residues() {
+    let x = ten(19 * 47) + ten(113) + 123u8;
+    let a = Coeff::from(x.clone());
+    for n in [
+        0,
+        1,
+        18,
+        19,
+        20,
+        38,
+        39,
+        113,
+        114,
+        19 * 47,
+        19 * 47 + 1,
+        1000,
+    ] {
+        assert_eq!(a.low(n).big(), &x % ten(n));
+        assert_eq!(a.scale(n).big(), &x * ten(n));
+    }
+    for d in [
+        BigUint::from(1u8),
+        BigUint::from(35u8),
+        ten(41) + 13u8,
+        ten(901) - 7u8,
+    ] {
+        let y = Coeff::from(d.clone());
+        let m = &d * 2u8;
+        for shift in [0u64, 1, 19, 512, 65537, 1_000_000_000_000_000_000] {
+            let scaled = &x * BigUint::from(10u8).modpow(&shift.into(), &m);
+            assert_eq!(a.shifted_residue(&y, shift).big(), scaled % &m);
+        }
+    }
+    for n in [0, 1, 2, 3, 7, 10] {
+        assert_eq!(a.pow(n).big(), x.pow(n as u32));
+    }
+}

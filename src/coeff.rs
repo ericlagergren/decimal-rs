@@ -340,16 +340,65 @@ impl Coeff {
     }
 
     /// Exponentiation by squaring using the same product dispatch as Decimal.
-    fn pow_word(p: u8, mut n: usize) -> Self {
+    fn pow_word(p: u8, n: usize) -> Self {
+        Small(p as u128).pow(n)
+    }
+
+    /// Exact integer power, including x^0 = 1.
+    pub(crate) fn pow(&self, mut n: usize) -> Self {
         let mut result = Small(1);
-        let mut power = Small(p as u128);
+        let mut power = self.clone();
         while n > 0 {
             if n & 1 == 1 {
-                result = result.mul(&power);
+                result = if result == Small(1) {
+                    power.clone()
+                } else {
+                    result.mul(&power)
+                };
             }
             n >>= 1;
             if n > 0 {
                 power = power.mul(&power);
+            }
+        }
+        result
+    }
+
+    /// Keep the low decimal places without constructing the divisor.
+    pub(crate) fn low(&self, places: usize) -> Self {
+        if places == 0 {
+            return Small(0);
+        }
+        if places >= self.digits() {
+            return self.clone();
+        }
+        if let Small(x) = self {
+            return Small(x % 10u128.pow(places as u32));
+        }
+        let mut buf = [0; 3];
+        let (whole, tail) = self.words(&mut buf).split_at(places / 19);
+        let mut digits = whole.to_vec();
+        if !places.is_multiple_of(19)
+            && let Some(&next) = tail.first()
+        {
+            digits.push(next % 10u64.pow((places % 19) as u32));
+        }
+        Self::pack(digits)
+    }
+
+    /// Compute self * 10^shift mod 2d, retaining quotient parity for ties.
+    /// No aligned value or explicit power at the scale of shift is built.
+    pub(crate) fn shifted_residue(&self, d: &Self, mut shift: u64) -> Self {
+        let modulus = d.add(d);
+        let mut result = self.div_rem(&modulus).1;
+        let mut factor = Small(10);
+        while shift > 0 && result != Small(0) {
+            if shift & 1 != 0 {
+                result = result.mul(&factor).div_rem(&modulus).1;
+            }
+            shift >>= 1;
+            if shift != 0 {
+                factor = factor.mul(&factor).div_rem(&modulus).1;
             }
         }
         result
