@@ -1,0 +1,45 @@
+name: div19 native calibration
+on:
+  push:
+    branches: [bench/div19-native-20261224]
+permissions:
+  contents: read
+jobs:
+  calibrate:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+    name: div19 ${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: lab/div19
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Identify hardware
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          lscpu | head -25
+          rustc -Vv
+      - name: Regression tests
+        run: cargo test --offline --locked --release
+      - name: Calibrate
+        run: |
+          cargo build --offline --locked --release --example calibrate
+          cpu=$(python3 -c 'import os;print(min(os.sched_getaffinity(0)))')
+          taskset -c "$cpu" target/release/examples/calibrate >native.log 2>medians.csv
+          grep -E '^(ARCH|PICK|TUNED|EVALUATED|CHECK|SCORE)' native.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: div19-${{ matrix.arch }}
+          path: |
+            lab/div19/native.log
+            lab/div19/medians.csv
