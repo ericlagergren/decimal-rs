@@ -95,7 +95,9 @@ macro_rules! unary {
                 && let Some(z)=Limit::$limit.near(v){
                 return Self::finish_math(z,mode);
             }
-            Self::finish_math(elementary::$kernel($(elementary::Trig::$op,)? self.fields().elementary()),mode)
+            let x=self.fields().elementary();
+            if let Some(z)=Self::quick(elementary::plan::$kernel($(elementary::Trig::$op,)? &x),mode){return Ok(z);}
+            Self::finish_math(elementary::$kernel($(elementary::Trig::$op,)? x),mode)
         }
     };
 }
@@ -116,7 +118,12 @@ macro_rules! directed {
                 && v.adjusted() < -45 {
                 (self.try_sin_round(mode),self.try_cos_round(mode))
             }else{
-                let (s,c)=elementary::$pair(self.fields().elementary());
+                let x=self.fields().elementary();
+                if let (Some(s),Some(c))=(
+                    Self::quick(elementary::plan::trig(elementary::Trig::Sin,&x),mode),
+                    Self::quick(elementary::plan::trig(elementary::Trig::Cos,&x),mode),
+                ){return Ok((s,c));}
+                let (s,c)=elementary::$pair(x);
                 (Self::finish_math(s,mode),Self::finish_math(c,mode))
             };
             match (s,c){(Ok(a),Ok(b))=>Ok((a,b)),(Err(e),_)|(_,Err(e))=>Err(e)}
@@ -150,7 +157,9 @@ macro_rules! methods {
         ///
         /// Rejects nonfinite or unrepresentable results.
         pub const fn try_atan2_round(&self,x:&Self,mode:Rounding)->Result<Self,ConversionError>{
-            Self::finish_math(elementary::atan2(self.fields().elementary(),x.fields().elementary()),mode)
+            let (y,x)=(self.fields().elementary(),x.fields().elementary());
+            if let Some(z)=Self::quick(elementary::plan::atan2(&y,&x),mode){return Ok(z);}
+            Self::finish_math(elementary::atan2(y,x),mode)
         }
     };
     ($t:ident $(<$($s:ident),+>)? $(where $prec:ident)?, $kind:ident) => {
@@ -163,7 +172,9 @@ macro_rules! methods {
             ///
             /// Rejects nonfinite or out-of-range fixed-point results.
             pub const fn try_pow_round(&self,y:&Self,mode:Rounding)->Result<Self,ConversionError>{
-                Self::finish_math(elementary::pow(self.fields().elementary(),y.fields().elementary()),mode)
+                let (x,y)=(self.fields().elementary(),y.fields().elementary());
+                if let Some(z)=Self::quick(elementary::plan::pow(&x,&y),mode){return Ok(z);}
+                Self::finish_math(elementary::pow(x,y),mode)
             }
             /// Round an integer power without narrowing the exponent.
             /// This is not a certified interval bound.
@@ -172,8 +183,10 @@ macro_rules! methods {
             ///
             /// Rejects nonfinite or out-of-range fixed-point results.
             pub const fn try_powi_round(&self,n:i32,mode:Rounding)->Result<Self,ConversionError>{
-                let y=Decoded::finite(n<0,n.unsigned_abs() as u128,0);
-                Self::finish_math(elementary::pow(self.fields().elementary(),y.elementary()),mode)
+                let x=self.fields().elementary();
+                let y=Decoded::finite(n<0,n.unsigned_abs() as u128,0).elementary();
+                if let Some(z)=Self::quick(elementary::plan::pow(&x,&y),mode){return Ok(z);}
+                Self::finish_math(elementary::pow(x,y),mode)
             }
             /// Round the computed logarithm in the supplied base.
             /// This is not a certified interval bound.
@@ -182,7 +195,9 @@ macro_rules! methods {
             ///
             /// Rejects nonfinite or out-of-range fixed-point results.
             pub const fn try_log_round(&self,base:&Self,mode:Rounding)->Result<Self,ConversionError>{
-                Self::finish_math(elementary::log_base(self.fields().elementary(),base.fields().elementary()),mode)
+                let (x,b)=(self.fields().elementary(),base.fields().elementary());
+                if let Some(z)=Self::quick(elementary::plan::log_base(&x,&b),mode){return Ok(z);}
+                Self::finish_math(elementary::log_base(x,b),mode)
             }
         }
     };

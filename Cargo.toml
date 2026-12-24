@@ -216,6 +216,11 @@ harness = false
 required-features = ["alloc"]
 
 [[bench]]
+name = "fast_elementary"
+harness = false
+required-features = ["alloc"]
+
+[[bench]]
 name = "fixed"
 harness = false
 

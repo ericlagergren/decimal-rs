@@ -12,8 +12,10 @@ use crate::{
     bounded::{Value, Wide},
     elementary::{
         self, Offset, Trig,
+        approx::{Approx, Arg, Exp, Inverse, Log, Op, Turns},
         arith::{div_rem, extend, isqrt, lt, narrow, power, product, quotient, word},
         constants::{LN2, LN10, ONE, PI},
+        kernel::some,
         small::{self, Even},
         ten,
     },
@@ -241,7 +243,99 @@ const fn fine_square(x: Word) -> Int {
 /// Exact one at the workspace scale.
 const UNIT: Bounds = Bounds::exact(ONE);
 
+impl Word {
+    /// Operand of the fast kernels, for a finite nonzero number.
+    #[inline(always)]
+    const fn arg(self) -> Arg {
+        let x = self;
+        Arg {
+            neg: x.neg,
+            c: x.coeff.into_limbs(),
+            exp: x.exp,
+        }
+    }
+}
+
+/// Equal representations of two numbers with the same sign.
+const fn same(a: Word, b: Word) -> bool {
+    a.kind as u8 == b.kind as u8 && a.coeff.const_eq(&b.coeff) && a.exp == b.exp
+}
+
+/// Finite and nonzero.
+#[inline(always)]
+const fn regular(x: Word) -> bool {
+    matches!(x.kind, Kind::Finite) && !x.coeff.const_is_zero()
+}
+
 impl Format {
+    /// Evaluate in the narrowest kernel for the precision and round once.
+    /// None selects the interval evaluation below, which also handles
+    /// exact results and the ends of the exponent range.
+    #[inline(never)]
+    pub(super) const fn attempt(self, op: Op, r: Rounding) -> Option<Answer> {
+        /// Round one approximation.
+        #[inline(always)]
+        const fn finish<const N: usize>(f: Format, z: Approx<N>, r: Rounding) -> Option<Answer> {
+            let v = some!(z.round(f.p, r));
+            if let Some(v) = f.accept(v) {
+                return Some(v);
+            }
+            f.outside(some!(z.interval()), r)
+        }
+        match self.p {
+            ..=16 => finish(self, some!(op.eval::<2>()), r),
+            17..=34 => finish(self, some!(op.eval::<3>()), r),
+            _ => finish(self, some!(op.eval::<5>()), r),
+        }
+    }
+
+    /// Round both ends of an interval that reaches beyond the normal range.
+    /// Truncation must agree as well, which excludes exact results.
+    #[cold]
+    const fn outside(self, (lo, hi): (Value, Value), r: Rounding) -> Option<Answer> {
+        let (a, _) = self.math_round(lo, Rounding::Down);
+        let (b, _) = self.math_round(hi, Rounding::Down);
+        if !same(a, b) {
+            return None;
+        }
+        let answer = self.agree(lo, hi, r);
+        if answer.1.contains(Status::INSUFFICIENT_STORAGE) {
+            return None;
+        }
+        Some(answer)
+    }
+
+    /// Sine and cosine from one reduction and one table lookup.
+    #[inline(never)]
+    const fn attempt_pair(self, x: Arg, r: Rounding) -> Option<(Answer, Answer)> {
+        /// Round both components of one reduced angle.
+        #[inline(always)]
+        const fn pair<const N: usize>(f: Format, x: Arg, r: Rounding) -> Option<(Answer, Answer)> {
+            let (s, c) = some!(Turns::<N>::radians(x)).pair();
+            Some((
+                some!(f.accept(some!(s.round(f.p, r)))),
+                some!(f.accept(some!(c.round(f.p, r)))),
+            ))
+        }
+        match self.p {
+            ..=16 => pair::<2>(self, x, r),
+            17..=34 => pair::<3>(self, x, r),
+            _ => pair::<5>(self, x, r),
+        }
+    }
+
+    /// Accept a full-precision result in the normal range. The interval
+    /// path raises the range conditions for everything else. That includes
+    /// the lowest normal decade, because a tiny value can round up into it.
+    #[inline(always)]
+    const fn accept(self, (neg, c, exp): (bool, [u64; 4], i64)) -> Option<Answer> {
+        if exp <= self.etiny() || exp > self.etop() {
+            return None;
+        }
+        let x = Word::new(neg, super::Bits256::from_limbs(c), exp);
+        Some((x, Status(Status::INEXACT.0 | Status::ROUNDED.0)))
+    }
+
     /// A compact endpoint is narrowed only by its own rounding kernel.
     const fn math_round(self, v: Value, r: Rounding) -> Answer {
         if self.p == 70 {
@@ -258,14 +352,19 @@ impl Format {
         if v.lo.const_is_zero() || v.hi.bit_len() > 512 {
             return UNCERTAIN;
         }
-        let (a, f) = self.math_round(Value::new(neg, narrow(v.lo), e - 128), r);
-        let (b, g) = self.math_round(Value::new(neg, narrow(v.hi), e - 128), r);
+        self.agree(
+            Value::new(neg, narrow(v.lo), e - 128),
+            Value::new(neg, narrow(v.hi), e - 128),
+            r,
+        )
+    }
+
+    /// Require one representation and one set of range conditions.
+    const fn agree(self, lo: Value, hi: Value, r: Rounding) -> Answer {
+        let (a, f) = self.math_round(lo, r);
+        let (b, g) = self.math_round(hi, r);
         let range = Status::OVERFLOW.0 | Status::SUBNORMAL.0 | Status::CLAMPED.0;
-        if a.kind as u8 != b.kind as u8
-            || !a.coeff.const_eq(&b.coeff)
-            || a.exp != b.exp
-            || f.0 & range != g.0 & range
-        {
+        if !same(a, b) || f.0 & range != g.0 & range {
             return UNCERTAIN;
         }
         let mut flags = Status(f.0 | Status::INEXACT.0 | Status::ROUNDED.0);
@@ -330,36 +429,6 @@ impl Format {
     }
 }
 
-/// Exponential functions sharing the same range reduction.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Exp {
-    /// Natural exponential.
-    Natural,
-    /// Base two exponential.
-    Binary,
-    /// Natural exponential minus one.
-    MinusOne,
-    /// Hyperbolic sine.
-    Sinh,
-    /// Hyperbolic cosine.
-    Cosh,
-    /// Hyperbolic tangent.
-    Tanh,
-}
-
-/// Logarithms sharing a common significand reduction.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Log {
-    /// Natural logarithm.
-    Natural,
-    /// Base two logarithm.
-    Binary,
-    /// Base ten logarithm.
-    Decimal,
-    /// Natural logarithm after adding one.
-    PlusOne,
-}
-
 /// Split an exact logarithm into a significand and a signed decade.
 const fn logarithm(m: Bounds, e: i64) -> (bool, Bounds) {
     let decades = word(e.unsigned_abs());
@@ -379,6 +448,12 @@ impl Format {
     /// Exact representable powers, poles and near-one arguments must
     /// be handled before the first interval division.
     const fn log(self, x: Word, op: Log, r: Rounding) -> Answer {
+        if regular(x)
+            && (!x.neg || matches!(op, Log::PlusOne))
+            && let Some(answer) = self.attempt(Op::Log(op, x.arg()), r)
+        {
+            return answer;
+        }
         if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
             return quiet(x);
         }
@@ -494,6 +569,20 @@ impl Format {
     /// Keep the decade separate even when the exponential would exceed
     /// the destination. Form differences before issuing any range flags.
     const fn exp(self, x: Word, op: Exp, r: Rounding) -> Answer {
+        // 1 - tanh(x) < 2 exp(-2x) < 10^-(p + 1) for x > 1.25 (p + 4).
+        if matches!(op, Exp::Tanh)
+            && regular(x)
+            && x.exp > -(self.p as i64)
+            && x.magnitude(Word::finite(false, 5 * (self.p as u128 + 4) / 4, 0))
+                .is_gt()
+        {
+            return self.beside(Word::finite(x.neg, 1, 0), false, r);
+        }
+        if regular(x)
+            && let Some(answer) = self.attempt(Op::Exp(op, x.arg()), r)
+        {
+            return answer;
+        }
         if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
             return quiet(x);
         }
@@ -584,23 +673,6 @@ impl Format {
     }
 }
 
-/// Inverse functions using a right triangle or a logarithm.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Inverse {
-    /// Inverse sine.
-    Asin,
-    /// Inverse cosine.
-    Acos,
-    /// Inverse tangent.
-    Atan,
-    /// Inverse hyperbolic sine.
-    Asinh,
-    /// Inverse hyperbolic cosine.
-    Acosh,
-    /// Inverse hyperbolic tangent.
-    Atanh,
-}
-
 /// Enclose atan(a/b) for a right triangle with a hypotenuse of
 /// at least one. One leg has magnitude >= 1/sqrt(2), so errors in
 /// the legs perturb the angle by at most twice their sum. Each of
@@ -648,6 +720,23 @@ impl Format {
             };
         }
         let e = order(x);
+        if !HALF_TURNS
+            && e >= -(self.p as i64 / 2 + 3)
+            && self.p <= 16
+            && matches!(r, Rounding::HalfEven)
+            && let Some(small) = x.compact()
+            && let Some(v) = elementary::try_trig(op, small, self.p)
+        {
+            return (v.math_word(), Status(Status::INEXACT.0 | Status::ROUNDED.0));
+        }
+        let fast = if HALF_TURNS {
+            Op::HalfTurns(op, x.arg())
+        } else {
+            Op::Radians(op, x.arg())
+        };
+        if let Some(answer) = self.attempt(fast, r) {
+            return answer;
+        }
         if e < -(self.p as i64 / 2 + 3) && (!HALF_TURNS || matches!(op, Trig::Cos) || e < -40) {
             if matches!(op, Trig::Cos) {
                 return self.beside(Word::finite(false, 1, 0), false, r);
@@ -705,13 +794,6 @@ impl Format {
             }
             (q, quotient(product(fraction, PI), ONE.wrapping_shl(1)))
         } else {
-            if self.p <= 16
-                && matches!(r, Rounding::HalfEven)
-                && let Some(small) = x.compact()
-                && let Some(v) = elementary::try_trig(op, small, self.p)
-            {
-                return (v.math_word(), Status(Status::INEXACT.0 | Status::ROUNDED.0));
-            }
             let Some(reduced) = elementary::radians(x.elementary(), large) else {
                 return UNCERTAIN;
             };
@@ -833,6 +915,9 @@ impl Format {
             let flags = Status(Status::INEXACT.0 | Status::ROUNDED.0);
             return ((s.math_word(), flags), (c.math_word(), flags));
         }
+        if let Some(pair) = self.attempt_pair(x.arg(), r) {
+            return pair;
+        }
         let Some((q, a)) = elementary::radians(x.elementary(), large) else {
             return (UNCERTAIN, UNCERTAIN);
         };
@@ -881,14 +966,18 @@ impl Format {
     /// Apply domain and endpoint rules before forming a square root
     /// or dividing by a quantity that can vanish.
     const fn inverse(self, x: Word, op: Inverse, r: Rounding) -> Answer {
+        /// Quarter turn, needed only by a few arguments.
+        const fn half_pi() -> Bounds {
+            Bounds::constant(PI).divide(word(2))
+        }
+
         if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
             return quiet(x);
         }
         let pi = Bounds::constant(PI);
-        let half_pi = pi.divide(word(2));
         if matches!(x.kind, Kind::Infinite) {
             return match op {
-                Inverse::Atan => self.decide(x.neg, half_pi, 0, r),
+                Inverse::Atan => self.decide(x.neg, half_pi(), 0, r),
                 Inverse::Asinh => (x, Status::EMPTY),
                 Inverse::Acosh if !x.neg => (x, Status::EMPTY),
                 _ => INVALID,
@@ -896,12 +985,16 @@ impl Format {
         }
         if x.coeff.const_is_zero() {
             return match op {
-                Inverse::Acos => self.decide(false, half_pi, 0, r),
+                Inverse::Acos => self.decide(false, half_pi(), 0, r),
                 Inverse::Acosh => INVALID,
                 _ => (x, Status::EMPTY),
             };
         }
-        let cmp = x.magnitude(Word::finite(false, 1, 0));
+        let cmp = if matches!(op, Inverse::Atan | Inverse::Asinh) {
+            core::cmp::Ordering::Less
+        } else {
+            x.magnitude(Word::finite(false, 1, 0))
+        };
         if matches!(op, Inverse::Acosh) && (x.neg || cmp.is_lt())
             || cmp.is_gt() && matches!(op, Inverse::Asin | Inverse::Acos | Inverse::Atanh)
         {
@@ -911,10 +1004,13 @@ impl Format {
             match op {
                 Inverse::Acos if x.neg => return self.decide(false, pi, 0, r),
                 Inverse::Acos | Inverse::Acosh => return integer(false, 0),
-                Inverse::Asin => return self.decide(x.neg, half_pi, 0, r),
+                Inverse::Asin => return self.decide(x.neg, half_pi(), 0, r),
                 Inverse::Atanh => return infinity(x.neg, Status::DIVISION_BY_ZERO),
                 _ => {}
             }
+        }
+        if let Some(answer) = self.attempt(Op::Inverse(op, x.arg()), r) {
+            return answer;
         }
         let e = order(x);
         if e < -(self.p as i64 / 2 + 3) && !matches!(op, Inverse::Acos) {
@@ -1007,6 +1103,12 @@ impl Format {
     /// Choose the quadrant before division. Tiny positive ratios need
     /// the sign of the cubic correction, even for exact halfway quotients.
     pub(super) const fn polar(self, y: Word, x: Word, r: Rounding) -> Answer {
+        if regular(x)
+            && regular(y)
+            && let Some(answer) = self.attempt(Op::Polar(y.arg(), x.arg()), r)
+        {
+            return answer;
+        }
         if matches!(y.kind, Kind::Quiet | Kind::Signaling)
             || matches!(x.kind, Kind::Quiet | Kind::Signaling)
         {
