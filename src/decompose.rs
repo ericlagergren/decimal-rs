@@ -225,6 +225,40 @@ macro_rules! bounded {
                 let Some(v) = self.finite_value() else { return Err(ConversionError::NonFinite) };
                 Self::from_value(Value { e:1-digits(v.m), ..v })
             }
+            /// Convert exactly, discarding the quantum and sign of zero.
+            ///
+            /// # Errors
+            ///
+            /// Uses the same finite expansion limits as to_ratio.
+            pub const fn to_rational(&self)->Result<crate::Rational256,ConversionError>{
+                match self.to_ratio(){
+                    Ok((n,d))=>crate::Rational256::new(n,d.raw()),
+                    Err(e)=>Err(e)
+                }
+            }
+
+            /// Divide once at the destination precision with explicit rounding.
+            ///
+            /// # Errors
+            ///
+            /// Rejects fixed-point overflow.
+            pub const fn from_rational_round(x:crate::Rational256,mode:crate::Rounding)->Result<(Self,crate::Status),ConversionError>{
+                Self::finish_reduction(x.quotient(),mode)
+            }
+
+            /// Require an exactly representable rational value.
+            ///
+            /// # Errors
+            ///
+            /// Rejects inexact conversion and overflow.
+            pub const fn from_rational_exact(x:crate::Rational256)->Result<Self,ConversionError>{
+                match Self::from_rational_round(x,crate::Rounding::HalfEven){
+                    Ok((_,s)) if s.contains(crate::Status::OVERFLOW)=>Err(ConversionError::Range),
+                    Ok((_,s)) if s.contains(crate::Status::INEXACT)=>Err(ConversionError::Inexact),
+                    Ok((y,_))=>Ok(y),
+                    Err(e)=>Err(e)
+                }
+            }
             /// Reduced numerator and positive denominator in signed 256-bit integers.
             ///
             /// # Errors

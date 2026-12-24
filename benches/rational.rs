@@ -52,5 +52,9 @@ fn main() -> Result<(), decimal::ConversionError> {
         let q = p.checked_recip()?;
         measure("arbitrary/1024-cancel", || black_box(&p) * black_box(&q));
     }
+    let third = decimal::Rational64::new(1, 3)?.widen();
+    measure("fixed/round-third", || {
+        decimal::Fixed64::<2>::from_rational_round(black_box(third), decimal::Rounding::HalfEven)
+    });
     Ok(())
 }

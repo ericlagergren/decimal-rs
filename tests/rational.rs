@@ -117,3 +117,58 @@ fn promotion() -> Result<(), ConversionError> {
     assert_eq!(-R::ZERO, R::ZERO);
     Ok(())
 }
+
+#[test]
+fn decimal_roundtrip() -> Result<(), ConversionError> {
+    use decimal::{Fixed64, Rounding, Status, d64};
+    type Cents = Fixed64<2>;
+    const X: Result<Rational256, ConversionError> = Cents::from_raw(-125).to_rational();
+    assert_eq!(Cents::from_rational_exact(X?)?.raw(), -125);
+    let third = Rational64::new(1, 3)?.widen();
+    assert_eq!(
+        Cents::from_rational_exact(third),
+        Err(ConversionError::Inexact)
+    );
+    let (v, status) = Cents::from_rational_round(third, Rounding::Ceiling)?;
+    assert_eq!(v.raw(), 34);
+    assert!(status.contains(Status::INEXACT));
+    assert_eq!(d64::from_rational_exact(X?)?.to_rational()?, X?);
+    assert_eq!(d64::NAN.to_rational(), Err(ConversionError::NonFinite));
+    let half = Rational32::new(1, 8)?.widen();
+    assert_eq!(
+        Cents::from_rational_round(half, Rounding::HalfEven)?
+            .0
+            .raw(),
+        12
+    );
+    assert_eq!(
+        Cents::from_rational_round(half, Rounding::HalfUp)?.0.raw(),
+        13
+    );
+    let tiny = Rational256::new(Fixed256::from_i128(1), [u64::MAX; 4])?;
+    assert_eq!(Cents::from_rational_round(tiny, Rounding::Up)?.0.raw(), 1);
+    Ok(())
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn repeating() -> Result<(), Box<dyn std::error::Error>> {
+    use decimal::{Context, Decimal, ExactDivisionError, Rational, Status};
+    let x: Decimal = "-1.250".parse()?;
+    let y = x.to_rational()?;
+    assert_eq!(y, Rational::new(-5, 4)?);
+    assert_eq!(y.to_decimal_exact()?, x);
+    let z = Rational::new(1, 3)?;
+    assert_eq!(
+        z.to_decimal_exact(),
+        Err(ExactDivisionError::NonTerminating)
+    );
+    let mut cx = Context::new(6)?;
+    assert_eq!(z.to_decimal(&mut cx).to_string(), "0.333333");
+    assert!(cx.status().contains(Status::INEXACT));
+    assert_eq!(
+        (&z * Rational::from_integer(3)).to_decimal_exact()?,
+        Decimal::ONE
+    );
+    Ok(())
+}
