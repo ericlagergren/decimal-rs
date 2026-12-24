@@ -908,6 +908,32 @@ pub(super) const fn integral<T: Layout<N>, const N: usize>(
     rescale::<T, N>(x, T::BIAS, r, a.1)
 }
 
+/// Remove trailing zeros, up to a limit.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn strip<T: Layout<N>, const N: usize>(mut q: [u64; N], most: i64) -> ([u64; N], i64) {
+    // Each decimal zero is also a binary one.
+    let mut left = if q[0] == 0 {
+        most
+    } else {
+        let twos = q[0].trailing_zeros() as i64;
+        if twos < most { twos } else { most }
+    };
+    let mut zeros = 0;
+    let mut step = T::P.next_power_of_two() as i64 / 2;
+    while step > 0 && left > 0 {
+        if step <= left {
+            let (z, rem) = split((q, [0; N]), &T::CUT[step as usize]);
+            if is_zero(&rem) {
+                q = z;
+                zeros += step;
+                left -= step;
+            }
+        }
+        step /= 2;
+    }
+    (q, zeros)
+}
+
 /// Divide, rounding once. The first operand selects the encoding.
 #[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn quotient<T: Layout<N>, const N: usize>(
@@ -948,7 +974,7 @@ pub(super) const fn quotient<T: Layout<N>, const N: usize>(
     let places = len + T::P as i64 - 1 + less as i64;
     let mut exp = exp - places;
     if is_zero(&rem) {
-        let (q, zeros) = limbs::strip(q, places);
+        let (q, zeros) = strip::<T, N>(q, places);
         return round::<T, N>(neg, (q, [0; N]), exp + zeros, r, dpd);
     }
     if exp < 0 || exp >= T::TOP {
@@ -1063,7 +1089,7 @@ pub(super) const fn sqrt<T: Layout<N>, const N: usize>(
     let rem = sub(m.0, limbs::mul_low(q, q), false).0;
     let mut flags = Status::EMPTY;
     if is_zero(&rem) {
-        let (z, zeros) = limbs::strip(q, ideal - x.exp);
+        let (z, zeros) = strip::<T, N>(q, ideal - x.exp);
         q = z;
         x.exp += zeros;
     } else {

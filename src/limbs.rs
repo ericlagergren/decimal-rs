@@ -95,7 +95,10 @@ const fn exact_odd<const N: usize>(a: [u64; N], d: u64, v: u64) -> Option<[u64; 
 /// Remove up to most trailing zeros, preserving a preferred exponent.
 /// A successful largest cut can repeat. Each failed cut halves the step.
 #[cfg_attr(not(debug_assertions), inline(always))]
-pub(crate) const fn strip<const N: usize>(mut q: [u64; N], most: i64) -> ([u64; N], i64) {
+pub(crate) const fn strip_by_inverse<const N: usize>(
+    mut q: [u64; N],
+    most: i64,
+) -> ([u64; N], i64) {
     if most <= 0 || q[0] & 1 != 0 {
         return (q, 0);
     }
@@ -1382,12 +1385,18 @@ mod tests {
                 for most in [0, 1, 15, 16, 17, 32, 64, 77, 100] {
                     let k = most.min(zeros);
                     let want = a / ten.pow(U256::from(k));
-                    assert_eq!(super::strip(a.into_limbs(), most), (want.into_limbs(), k));
+                    assert_eq!(
+                        super::strip_by_inverse(a.into_limbs(), most),
+                        (want.into_limbs(), k)
+                    );
                 }
             }
         }
-        assert_eq!(super::strip([0; 4], i64::MAX), ([0; 4], i64::MAX));
-        assert_eq!(super::strip([1 << 63], 64), ([1 << 63], 0));
+        assert_eq!(
+            super::strip_by_inverse([0; 4], i64::MAX),
+            ([0; 4], i64::MAX)
+        );
+        assert_eq!(super::strip_by_inverse([1 << 63], 64), ([1 << 63], 0));
     }
 
     /// The inverse of one word at the ends of every seed interval.

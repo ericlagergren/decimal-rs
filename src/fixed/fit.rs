@@ -130,6 +130,38 @@ const fn increment<F: Format<N>, const N: usize>(
     Some(q)
 }
 
+/// Remove trailing zeros, up to a limit.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn strip<const N: usize>(mut q: [u64; N], most: i64) -> ([u64; N], i64)
+where
+    Limbs: Tables<N>,
+{
+    // Each decimal zero is also a binary one.
+    let mut left = most;
+    if q[0] != 0 && (q[0].trailing_zeros() as i64) < left {
+        left = q[0].trailing_zeros() as i64;
+    }
+    let (mut zeros, mut step) = (0, 16 * N as i64);
+    while step > 0 && left > 0 {
+        if step <= left {
+            let (z, exact) = if is_word(&q) && step <= 16 {
+                let d = limbs::TEN[step as usize];
+                (word(q[0] / d), q[0].is_multiple_of(d))
+            } else {
+                let (z, rem) = divide_power((q, [0; N]), &Limbs::DIVISORS[step as usize]);
+                (z, is_zero(&rem))
+            };
+            if exact {
+                q = z;
+                zeros += step;
+                left -= step;
+            }
+        }
+        step /= 2;
+    }
+    (q, zeros)
+}
+
 /// Append one zero unless it needs more than 2N limbs.
 #[cfg_attr(not(debug_assertions), inline(always))]
 const fn tenfold<const N: usize>(m: Pair<N>) -> Option<Pair<N>> {
@@ -200,7 +232,14 @@ where
             preferred
         };
         let zeros;
-        (q, zeros) = limbs::strip(q, scale - least);
+        // Formats that strip even inexact results often have no
+        // removable digits. Test these by inverse multiplication.
+        // Keep the large prepared cuts for long runs of exact zeros.
+        (q, zeros) = if F::STRIPS && !is_zero(&z.rem) {
+            limbs::strip_by_inverse(q, scale - least)
+        } else {
+            strip(q, scale - least)
+        };
         scale -= zeros;
     }
     if scale < min {
