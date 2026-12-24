@@ -42,7 +42,31 @@ pub(super) const fn odd(a: Wide, b: Wide) -> Wide {
         let (u, v, w, z) = orient(f, s);
         (x, y) = (apply(x, y, u, v, n), apply(y, x, w, z, n));
     }
-    extend(cancel::gcd(x.0, y.0))
+    extend(finish(x.0, y.0))
+}
+
+/// Keep predicting shifts on the two-word tail. After a successful
+/// batch both rows are positive odd integers bounded by the old maximum.
+/// The same four-word update specializes away its high half here.
+#[inline]
+const fn finish(mut x: u128, mut y: u128) -> u128 {
+    while (x | y) >> 64 != 0 {
+        let k = (x | y).leading_zeros();
+        let (f, s, n) = steps(prefix(x, k), prefix(y, k));
+        if n == 0 {
+            return cancel::gcd(x, y);
+        }
+        let (u, v, w, z) = orient(f, s);
+        let a = (x, 0);
+        let b = (y, 0);
+        (x, y) = (apply(a, b, u, v, n).0, apply(b, a, w, z, n).0);
+    }
+    cancel::odd(x as u64, y as u64) as u128
+}
+
+/// Same common-scale high and exact low halves at two-word width.
+const fn prefix(x: u128, k: u32) -> u64 {
+    (((x << k) >> 64) as u64 & 0xffff_ffff_0000_0000) | x as u32 as u64
 }
 
 /// Rows encode signed coefficients (u,v) as u + 2^32 v modulo 2^64.
@@ -137,6 +161,33 @@ mod tests {
                 apply(x, y, 1, 1, n),
                 (1 | (u128::MAX << (128 - n)), u128::MAX >> n)
             );
+        }
+    }
+
+    #[test]
+    fn two_word_tail() {
+        const G: u128 = super::finish(u128::MAX, u128::MAX / 3);
+        assert_eq!(G, u128::MAX / 3);
+        for bit in 64..128 {
+            let x = (1u128 << bit) | 1;
+            for y in [
+                x,
+                x - 2,
+                x - 4,
+                1,
+                3,
+                257,
+                (1 << 63) + 1,
+                u64::MAX as u128,
+                u128::MAX,
+            ] {
+                let (mut a, mut b) = (x, y);
+                while b != 0 {
+                    (a, b) = (b, a % b);
+                }
+                assert_eq!(super::finish(x, y), a);
+                assert_eq!(super::finish(y, x), a);
+            }
         }
     }
 
