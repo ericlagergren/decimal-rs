@@ -261,8 +261,11 @@ pub(crate) const fn increments<const N: usize>(
     tie: bool,
     r: Rounding,
 ) -> bool {
-    if matches!(r, Rounding::HalfEven) {
-        return (!below & !tie) | (tie & (q[0] & 1 == 1));
+    match r {
+        Rounding::HalfEven => return (!below & !tie) | (tie & (q[0] & 1 == 1)),
+        Rounding::HalfUp => return !below,
+        Rounding::HalfDown => return !below & !tie,
+        _ => {}
     }
     let half = if below {
         Ordering::Less
@@ -854,6 +857,9 @@ pub(crate) const fn divide<const N: usize>(
             shift: 0,
         };
     }
+    if N > 2 && is_word(&divisor) {
+        return divide_by_word((lo, hi), divisor[0]);
+    }
     if N > 2 && bits(&divisor) <= 128 {
         return divide_pair((lo, hi), divisor);
     }
@@ -1057,6 +1063,35 @@ pub(crate) const fn root<const N: usize>((lo, hi): ([u64; N], [u64; N])) -> [u64
         k += 1;
     }
     shift_right(s, [0; N], shift / 2)
+}
+
+/// [`divide`] for a nonzero divisor of one limb.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(crate) const fn divide_by_word<const N: usize>(
+    (lo, hi): ([u64; N], [u64; N]),
+    d: u64,
+) -> Quotient<N> {
+    let shift = d.leading_zeros();
+    let d = d << shift;
+    let v = inverse(d);
+    let low = shift_left_bits(lo, 0, shift);
+    // The high half is below the divisor.
+    let mut rem = hi[0] << shift | (lo[N - 1] >> 1) >> (63 - shift);
+    let (mut quotient, mut j) = ([0; N], N);
+    while j > 0 {
+        j -= 1;
+        if N > 2 && rem == 0 && low[j] < d {
+            rem = low[j];
+        } else {
+            (quotient[j], rem) = two_by_one(rem, low[j], d, v);
+        }
+    }
+    Quotient {
+        quotient,
+        rem: word(rem),
+        divisor: word(d),
+        shift,
+    }
 }
 
 /// [`divide`] for a nonzero divisor of at most two limbs. Each digit then
