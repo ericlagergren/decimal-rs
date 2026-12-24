@@ -389,6 +389,34 @@ impl Coeff {
         }
     }
 
+    /// Certify an inexact floor quotient after applying a signed decimal shift.
+    /// Truncating the magnitudes to leading words gives x in [a,a+1)
+    /// and y in [b,b+1), in their respective units. For positive x,y,
+    /// a/(b+1) < x/y < (a+1)/b. A common integer part proves the
+    /// quotient and a nonzero remainder, without reading either low tail.
+    pub(crate) fn inexact_prefix(&self, divisor: &Self, shift: i64, digits: usize) -> Option<Self> {
+        let (Large(x), Large(y)) = (self, divisor) else {
+            return None;
+        };
+        let keep = digits.div_ceil(19) + 3;
+        if x.len().min(y.len()) / 2 < keep {
+            return None;
+        }
+        let a = Self::pack(x.split_at(x.len() - keep).1.to_vec());
+        let b = Self::pack(y.split_at(y.len() - keep).1.to_vec());
+        let adjusted = shift + 19 * (x.len() as i64 - y.len() as i64);
+        let floor = |v: Self, d: Self| {
+            if adjusted >= 0 {
+                v.scaled_div(&d, adjusted as usize).0
+            } else {
+                v.div_rem(&d.scale((-adjusted) as usize)).0
+            }
+        };
+        let lower = floor(a.clone(), b.add(&Small(1)));
+        let upper = floor(a.add(&Small(1)), b);
+        (lower == upper).then_some(lower)
+    }
+
     /// Generate the quotient in chunks when multiplying by 10^n would
     /// overflow u128. Each remainder is strictly smaller than the divisor.
     pub fn scaled_div(&self, b: &Self, n: usize) -> (Self, Self) {

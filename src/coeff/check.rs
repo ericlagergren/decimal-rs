@@ -177,3 +177,32 @@ fn machine_and_decimal_carry_boundaries() {
         }
     }
 }
+
+#[test]
+fn prefix_requires_strict_enclosure() {
+    let b = Coeff::from(ten(19 * 96 - 1) + 13u8);
+    let exact = b.mul(&Small(17));
+    assert_eq!(exact.inexact_prefix(&b, 0, 2), None);
+    assert_eq!(exact.sub(&Small(1)).inexact_prefix(&b, 0, 2), None);
+    let a = exact.add(&b.div_rem(&Small(3)).0);
+    for shift in [-1, 0, 1, 19, 37] {
+        let (q, r) = if shift >= 0 {
+            a.scaled_div(&b, shift as usize)
+        } else {
+            a.div_rem(&b.scale(1))
+        };
+        assert_ne!(r, Small(0));
+        assert_eq!(a.inexact_prefix(&b, shift, 42), Some(q));
+    }
+    let num = Decimal::from(a.big());
+    let den = Decimal::from(b.big());
+    let mut cx = Context::new(4).unwrap();
+    assert_eq!(cx.div_int(&num, &den), Decimal::from(17));
+    assert_eq!(cx.div(&num, &den).to_string(), "17.33");
+    assert_eq!(cx.status(), Status::ROUNDED | Status::INEXACT);
+    for k in [15, 16, 17, 39, 40, 41, 63, 64] {
+        let x = ten(19 * (96 + k)) - 17u8;
+        let (q, r) = Coeff::from(x.clone()).div_rem(&b);
+        assert_eq!((q.big(), r.big()), x.div_rem(&b.big()));
+    }
+}

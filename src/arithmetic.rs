@@ -412,6 +412,14 @@ impl Context {
         if y.coeff == Small(1) {
             return Ok((Decimal::raw(neg, x.coeff.clone(), exp), false));
         }
+        // Keep a guard digit. A successful bound also proves the sticky
+        // bit, so it is safe to bypass the exact-quotient probe.
+        let shift = self.p as i64 + 1 + y.precision() as i64 - x.precision() as i64;
+        if !self.exact
+            && let Some(q) = x.coeff.inexact_prefix(&y.coeff, shift, self.p + 2)
+        {
+            return Ok((Decimal::raw(neg, q, exp - shift), true));
+        }
         if let Small(d) = y.coeff {
             if let Some((q, places)) = x.coeff.terminating(d) {
                 return Ok((Decimal::raw(neg, q, exp - i64::from(places)), false));
@@ -448,9 +456,7 @@ impl Context {
             return Ok((Decimal::raw(neg, a.into(), exp - k as i64), false));
         }
 
-        // Scale for at least one guard digit. An exact division may shed
-        // only the zeros introduced by the scaling, preserving the preferred exponent.
-        let shift = self.p as i64 + 1 + y.precision() as i64 - x.precision() as i64;
+        // Exact division may shed only zeros introduced by scaling.
         let (mut q, r) = if shift >= 0 {
             x.coeff.scaled_div(&y.coeff, shift as usize)
         } else {
@@ -556,6 +562,18 @@ impl Context {
                 self.add(x, &Decimal::raw(x.neg, Small(0), e))
             };
             return (Decimal::ZERO.with_sign(neg), r);
+        }
+        if only_q
+            && !near
+            && let Some(q) = x
+                .coeff
+                .inexact_prefix(&y.coeff, x.exp - y.exp, delta as usize + 1)
+        {
+            if q.digits() > self.p {
+                self.flags |= Status::DIVISION_IMPOSSIBLE;
+                return both(self.invalid());
+            }
+            return (Decimal::raw(neg, q, 0), Decimal::ZERO);
         }
         // Only the operand with the larger exponent needs alignment.
         let scaled;

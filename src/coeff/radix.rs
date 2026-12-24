@@ -207,7 +207,7 @@ pub(super) fn quotient(a: &[u64], v: &[u64]) -> (Coeff, Coeff) {
         return (Coeff::pack(q), Coeff::Small(r as u128));
     }
     let mut u = a.to_vec();
-    if k < TRUNCATED || m < TRUNCATED {
+    if (k < TRUNCATED || m < TRUNCATED) && !skinny(k, m) {
         long(&mut u, v, &mut q);
     } else {
         let w = k.min(m.div_ceil(2));
@@ -669,6 +669,12 @@ const fn block(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64]) {
     debug_assert!(signed[m] == 0);
 }
 
+/// Long tails amortize the setup of a truncated block earlier. Four
+/// quotient widths leave at least two full product chunks after the guard.
+const fn skinny(k: usize, m: usize) -> bool {
+    k >= 16 && k <= m / 4
+}
+
 /// Divide a window of m+k limbs by m, k <= m. Split the quotient, including
 /// odd widths, with no rounding up to a multiple of the recursion depth.
 const fn fit(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64]) {
@@ -679,7 +685,7 @@ const fn fit(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64]) {
         return;
     }
     if k <= m / 2 {
-        if k >= TRUNCATED {
+        if k >= TRUNCATED || skinny(k, m) {
             block(u, v, q, s);
         } else {
             long(u, v, q);
