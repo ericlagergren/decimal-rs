@@ -393,13 +393,13 @@ const fn mul(x: u64, y: u64) -> u128 {
 
 /// Low word of floor((2^128 - 1)/d), for d >= 2^63.
 #[inline(always)]
-const fn inverse(d: u64) -> u64 {
+pub(super) const fn inverse(d: u64) -> u64 {
     ((u128::MAX - ((d as u128) << 64)) / d as u128) as u64
 }
 
 /// Möller and Granlund, Algorithm 4. x < 2^64 d.
 #[inline(always)]
-const fn divide(x: u128, d: u64, inv: u64) -> (u64, u64) {
+pub(super) const fn divide(x: u128, d: u64, inv: u64) -> (u64, u64) {
     let a = x.wrapping_add(mul((x >> 64) as u64, inv));
     let mut q = ((a >> 64) as u64).wrapping_add(1);
     let mut r = (x as u64).wrapping_sub(q.wrapping_mul(d));
