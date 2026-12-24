@@ -546,3 +546,21 @@ fn decimal_ratio_oracle() -> Result<(), ConversionError> {
     assert_eq!(Decimal::new(0, i32::MAX).to_rational()?, Rational::ZERO);
     Ok(())
 }
+
+#[cfg(feature = "alloc")]
+#[test]
+fn promoted_exact_cofactors() -> Result<(), ConversionError> {
+    use decimal::{BigInt, BigUint, Rational};
+    for bits in [255usize, 511, 512, 1024, 4096] {
+        let n = (BigUint::from(1u8) << bits) - 1u8;
+        let target = Rational::from_ratio(BigInt::from(-1), n.clone())?;
+        for factor in [3u128, 42, 1 << 47, 1 << 127, u64::MAX as u128] {
+            let x = Rational::from_ratio(BigInt::from(-1), &n * factor)?;
+            let y = Rational::from_ratio(BigInt::from(factor), 1u8.into())?;
+            assert_eq!(&x * &y, target);
+            assert_eq!(&y * &x, target);
+            assert_eq!(&x - &x, Rational::ZERO);
+        }
+    }
+    Ok(())
+}

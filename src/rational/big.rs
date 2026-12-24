@@ -38,6 +38,22 @@ fn common(a: &Coeff, b: &Coeff) -> Coeff {
     if *a == Small(1) || *b == Small(1) {
         return Small(1);
     }
+    if let (Coeff::Large(n), Small(k)) | (Small(k), Coeff::Large(n)) = (a, b) {
+        if *k == 0 {
+            return Coeff::Large(n.clone());
+        }
+        if k.is_power_of_two() {
+            let shift = n
+                .trailing_zeros()
+                .unwrap_or(0)
+                .min(u64::from(k.trailing_zeros()));
+            return Small(1u128 << shift);
+        }
+        if let Ok(word) = u32::try_from(*k) {
+            let r = (n % word).iter_u64_digits().next().unwrap_or(0);
+            return Small(cancel::gcd(*k, r as u128));
+        }
+    }
     super::lehmer::gcd(&a.as_big(), &b.as_big()).into()
 }
 
@@ -45,6 +61,10 @@ fn common(a: &Coeff, b: &Coeff) -> Coeff {
 fn quotient(x: &Coeff, g: &Coeff) -> Coeff {
     match (x, g) {
         (Small(n), Small(d)) => Small(cancel::exact(*n, *d)),
+        (Coeff::Large(n), Small(d)) if d.is_power_of_two() => (n >> d.trailing_zeros()).into(),
+        (Coeff::Large(n), Small(d)) if *d <= u64::MAX as u128 && n.bits() >= 512 => {
+            super::cofactor::word(n, *d as u64).into()
+        }
         _ => (x.as_big().as_ref() / g.as_big().as_ref()).into(),
     }
 }
