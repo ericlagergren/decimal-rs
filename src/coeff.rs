@@ -764,12 +764,11 @@ impl Coeff {
         }
         match self {
             Small(n) => {
-                let mut i = 0;
-                while i < limit && *n % 10 == 0 {
-                    *n /= 10;
-                    i += 1;
-                }
-                i
+                let most = i64::try_from(limit).unwrap_or(i64::MAX);
+                let (q, i) =
+                    crate::limbs::strip_by_inverse::<2>([*n as u64, (*n >> 64) as u64], most);
+                *n = u128::from(q[1]) << 64 | u128::from(q[0]);
+                i as usize
             }
             Large(n) => {
                 let count = radix::trailing(n, limit);
