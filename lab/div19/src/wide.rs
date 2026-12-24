@@ -12,9 +12,10 @@ pub struct Plan {
     pub ntt: usize,
     /// Minimum divisor width for automatic reciprocal division.
     pub newton: usize,
-    /// Full quotient windows required to amortize the inverse, at least one.
+    /// Minimum full quotient windows to amortize setup. One forces the inverse
+    /// for eligible widths even with transform padding.
     pub newton_blocks: usize,
-    /// Avoid doubling transform lengths for a small overhang. Disable for
+    /// Account for padding in multiplication and inverse selection. Disable for
     /// benchmarks that require an unconditional full transform.
     pub adjust_padding: bool,
 }
@@ -46,7 +47,21 @@ impl Plan {
         }
     }
     pub(crate) const fn use_inverse(self, k: usize, m: usize) -> bool {
-        m >= self.newton && k >= m && k / m >= self.newton_blocks
+        if m < 2 || m < self.newton || k < m || k / m < self.newton_blocks {
+            return false;
+        }
+        if !self.adjust_padding || self.newton_blocks <= 1 || m < self.ntt || m > crate::ntt::LIMIT
+        {
+            return true;
+        }
+        // The same transform handles up to four extra limbs. Immediately
+        // beyond that, BZ can still use the shorter transforms for both halves.
+        let base = 1usize << m.ilog2();
+        let extra = m - base;
+        if extra <= 4 || extra >= 3 * base / 4 {
+            return true;
+        }
+        extra > 8 && k / m >= 12
     }
     /// Workspace for the significant dividend and divisor lengths, in u64s.
     pub const fn div_space(self, n: usize, m: usize) -> usize {
@@ -76,7 +91,7 @@ pub const PLAN: Plan = Plan {
     },
     adjust_padding: true,
     newton: 2048,
-    newton_blocks: 12,
+    newton_blocks: 4,
 };
 
 /// Multiply n by n limbs into 2n limbs. Invalid lengths or digits return false

@@ -107,8 +107,13 @@ within 1.5% of the minimum geometric mean was selected. The
 [comparison](https://github.com/ericlagergren/decimal-rs/actions/runs/51543624917)
 added transform boundary cases and compared full division cost with and
 without inverse setup. The padding exceptions and inverse cutoffs are
-heuristics. The default prepares a reciprocal only for m ≥ 2048 and at least
-12 full quotient windows. At 2m/m, setup lost to recursive division across
+heuristics. The [first verification run](https://github.com/ericlagergren/decimal-rs/actions/runs/51544549040)
+found a benefit even at four full windows on larger power-of-two widths.
+The default now prepares a reciprocal for m ≥ 2048 with at least four
+full windows when the transform is at least 7/8 full or the prefix needs
+at most four extra rows. Other widths need 12 windows. At five to eight
+limbs over a power of two the half-width BZ products still avoid doubling,
+so the default keeps BZ. Use newton_blocks = 1 to bypass this heuristic. At 2m/m, setup lost to recursive division across
 the tested grid. Applications reusing a divisor can opt into Reciprocal
 independently of these cutoffs.
 

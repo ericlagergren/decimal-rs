@@ -200,7 +200,7 @@ fn auto_padding_and_short_scratch() {
 fn long_dividend_dispatch_and_workspace_fallback() {
     let mut seed = 139277;
     let m = 2048;
-    let n = 13 * m + 17;
+    let n = 5 * m + 17;
     let d = words(&mut seed, m);
     let a = words(&mut seed, n);
     let mut q = vec![BASE; n - m + 1];
@@ -212,8 +212,8 @@ fn long_dividend_dispatch_and_workspace_fallback() {
     let size = div19::PLAN.div_space(n, m);
     assert_eq!(size, reciprocal_scratch_len(m) + m + 2);
     assert_eq!(
-        div19::PLAN.div_space(13 * m - 1, m),
-        bz.div_space(13 * m - 1, m)
+        div19::PLAN.div_space(5 * m - 1, m),
+        bz.div_space(5 * m - 1, m)
     );
     let mut s = vec![BASE; size];
     let result = div_rem_with_plan(&mut r, &d, &mut q, &mut s, bz).unwrap();
@@ -226,5 +226,27 @@ fn long_dividend_dispatch_and_workspace_fallback() {
         );
         assert_eq!(u, r);
         assert_eq!(out, q);
+    }
+}
+
+#[test]
+fn inverse_padding_boundaries() {
+    let p = div19::PLAN;
+    for (m, blocks, expected) in [
+        (2047, 12, false),
+        (2048, 4, true),
+        (2052, 4, true),
+        (2053, 12, false),
+        (2056, 12, false),
+        (2057, 4, false),
+        (2057, 12, true),
+        (3583, 4, false),
+        (3584, 4, true),
+        (4096, 4, true),
+    ] {
+        assert_eq!(
+            p.div_space((blocks + 1) * m, m) == reciprocal_scratch_len(m) + m + 2,
+            expected
+        );
     }
 }

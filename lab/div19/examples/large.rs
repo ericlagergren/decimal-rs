@@ -265,7 +265,7 @@ fn divide_case(m: usize, blocks: usize, rng: &mut Rng, trials: usize, final_run:
 fn large(final_run: bool) {
     println!("EVALUATED {PLAN:?}");
     let mut rng = Rng(if final_run {
-        0x98c73597ad173
+        0xab92173f223d157
     } else {
         0x870b33f596d77
     });
@@ -302,7 +302,10 @@ fn large(final_run: bool) {
     ] {
         divide_case(n, 1, &mut rng, if n > 8192 { 7 } else { 13 }, final_run);
     }
-    for n in [512, 1024, 2048, 4096, 4097, 8192, 16384] {
+    for n in [
+        512, 1024, 2048, 2052, 2053, 2056, 2057, 2112, 2304, 2560, 3072, 3584, 3840, 4096, 4097,
+        4101, 4105, 4608, 6144, 7168, 8192, 8197, 16384,
+    ] {
         for blocks in [4, 12] {
             divide_case(n, blocks, &mut rng, if n > 4096 { 5 } else { 9 }, final_run);
         }
