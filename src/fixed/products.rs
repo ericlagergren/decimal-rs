@@ -3,9 +3,10 @@
 use super::{
     Compact64, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96,
     Scaled128, Scaled256,
+    kernel::{self, Shift},
 };
 use crate::{
-    ConversionError, DecimalFixed, Rounding,
+    ConversionError, Rounding,
     bounded::{Value, product_256},
 };
 
@@ -36,25 +37,17 @@ const fn short(
     Some(super::signed(m, sum < 0))
 }
 
-/// Compact formats share one guarded alignment. Keep the fast native
-/// multiply-add in the runtime path for statically scaled inputs.
+/// Compact formats try a native multiply-add at a static scale first.
 macro_rules! compact {
-    ($t:ident $(<$s:ident>)? $(, $qual:ident, $op:ident)?) => {
+    ($t:ident $(<$s:ident>)?, $op:ident) => {
         impl$(<const $s:i16>)? $t$(<$s>)? {
             /// Multiply and add, rounding once after cancellation.
             ///
             /// # Errors
             ///
             /// Rejects an unrepresentable result.
-            pub $($qual)? fn checked_mul_add(self, b: Self, c: Self, mode: Rounding) -> Result<Self, ConversionError> {
-                compact!(@call self, b, c, mode $(, $s)?)
-            }
-            /// Constant-evaluable multiply-add with one final rounding.
-            ///
-            /// # Errors
-            ///
-            /// Rejects overflow of the final result.
-            pub const fn const_mul_add(self, b: Self, c: Self, mode: Rounding) -> Result<Self, ConversionError> {
+            #[inline]
+            pub const fn checked_mul_add(self, b: Self, c: Self, mode: Rounding) -> Result<Self, ConversionError> {
                 $(
                     if $s >= 0 && let Some(d) = 10i128.checked_pow($s as u32)
                         && let Some(n) = short(self.raw() as i128,b.raw() as i128,c.raw() as i128,d,mode)
@@ -62,8 +55,23 @@ macro_rules! compact {
                         return match n {Ok(n)=>Self::narrow(n),Err(e)=>Err(e)};
                     }
                 )?
+                self.long_fma(b, c, mode)
+            }
+            /// Fuse on limbs, or in the general code if the result might not fit.
+            const fn long_fma(self, b: Self, c: Self, mode: Rounding) -> Result<Self, ConversionError> {
+                if let Some(z) = self.fitted_fma(b, c, mode) {
+                    return Ok(z);
+                }
                 let v = self.fields().product_plus(b.fields(), c.fields(), mode);
                 Self::fit(v, Some(mode))
+            }
+            /// Constant-evaluable multiply-add with one final rounding.
+            ///
+            /// # Errors
+            ///
+            /// Rejects overflow of the final result.
+            pub const fn const_mul_add(self, b: Self, c: Self, mode: Rounding) -> Result<Self, ConversionError> {
+                self.checked_mul_add(b, c, mode)
             }
             /// Multiply with explicit rounding in constant expressions.
             ///
@@ -71,25 +79,59 @@ macro_rules! compact {
             ///
             /// Rejects overflow.
             pub const fn const_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
-                compact!(@product self, b, mode $(, $op)?)
+                self.$op(b, mode)
             }
         }
     };
-    (@product $a:ident,$b:ident,$r:ident,$op:ident) => { $a.$op($b,$r) };
-    (@product $a:ident,$b:ident,$r:ident) => {
-        Self::fit(Value::product($a.fields(), $b.fields()), Some($r))
-    };
-    (@call $a:ident,$b:ident,$c:ident,$r:ident,$s:ident) => { $a.try_mul_add_round(&$b,&$c,$r) };
-    (@call $a:ident,$b:ident,$c:ident,$r:ident) => { $a.const_mul_add($b,$c,$r) };
 }
-compact!(Fixed32<S>);
-compact!(Fixed64<S>);
-compact!(Fixed96<S>);
-compact!(Fixed128<S>);
-compact!(Scaled96, const, checked_mul);
-compact!(Scaled128, const, checked_mul);
-compact!(Compact64, const, checked_mul);
-compact!(DotNetDecimal, const, checked_mul_round);
+compact!(Fixed32<S>, checked_mul);
+compact!(Fixed64<S>, checked_mul);
+compact!(Fixed96<S>, checked_mul);
+compact!(Fixed128<S>, checked_mul);
+compact!(Scaled96, checked_mul);
+compact!(Scaled128, checked_mul);
+compact!(Compact64, checked_mul);
+compact!(DotNetDecimal, checked_mul_round);
+
+/// One word is too narrow for the kernel, but nearly every sum fits i128.
+macro_rules! one_word {
+    ($t:ident) => {
+        impl<const S: i16> $t<S> {
+            /// Leave the rare wide sums to the general code.
+            const fn fitted_fma(self, _: Self, _: Self, _: Rounding) -> Option<Self> {
+                None
+            }
+        }
+    };
+}
+one_word!(Fixed32);
+one_word!(Fixed64);
+
+/// Fuse in four limbs once a product exceeds i128.
+macro_rules! two_words {
+    ($t:ident) => {
+        impl<const S: i16> $t<S> {
+            /// None if the scale is negative or the result is out of range.
+            const fn fitted_fma(self, b: Self, c: Self, mode: Rounding) -> Option<Self> {
+                let (a, b, c) = (self.raw(), b.raw(), c.raw());
+                let p = ((a < 0) != (b < 0), kernel::limbs(a), kernel::limbs(b));
+                let shift = const { &Shift::<2>::new(S as i32) };
+                match kernel::fused(p, (c < 0, kernel::limbs(c)), shift, mode) {
+                    Some((neg, Ok(m))) => match super::signed(kernel::join(m), neg) {
+                        Ok(n) => match Self::narrow(n) {
+                            Ok(z) => Some(z),
+                            Err(_) => None,
+                        },
+                        Err(_) => None,
+                    },
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+two_words!(Fixed96);
+two_words!(Fixed128);
 
 /// Share final rounding with the runtime paths while using four-limb
 /// multiplication in const contexts.
@@ -102,7 +144,7 @@ macro_rules! wide {
             ///
             /// Rejects overflow.
             pub const fn const_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
-                wide!(@product self,b,mode $(,$s)?)
+                self.checked_mul(b,mode)
             }
             /// Constant-evaluable multiply-add with one final rounding.
             ///
@@ -110,20 +152,9 @@ macro_rules! wide {
             ///
             /// Rejects overflow of the final result.
             pub const fn const_mul_add(self, b: Self, c: Self, mode: Rounding) -> Result<Self, ConversionError> {
-                let p=product(self.fields(),b.fields());
-                wide!(@finish p,c,mode $(,$s)?)
+                self.checked_mul_add(b,c,mode)
             }
         }
-    };
-    (@product $a:ident,$b:ident,$mode:ident,$s:ident) => {
-        Self::fit(product($a.fields(),$b.fields()),Some($mode))
-    };
-    (@product $a:ident,$b:ident,$mode:ident) => { $a.checked_mul($b,$mode) };
-    (@finish $p:ident,$c:ident,$mode:ident,$s:ident) => {
-        Self::finish_at($p,$c,Some($mode),$s as i32)
-    };
-    (@finish $p:ident,$c:ident,$mode:ident) => {
-        Self::fit(super::fused_sum($p,$c.fields(), false),Some($mode))
     };
 }
 wide!(Fixed256<S>);
@@ -139,7 +170,7 @@ where
     ///
     /// Rejects a rounded result outside the declared precision.
     pub const fn const_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
-        self.const_mul_add(b, Self::ZERO, mode)
+        self.checked_mul(b, mode)
     }
     /// Fuse before applying the declared precision constraint.
     ///
@@ -152,24 +183,6 @@ where
         c: Self,
         mode: Rounding,
     ) -> Result<Self, ConversionError> {
-        if Self::SMALL_FMA {
-            return self.small_fma(b, c, mode);
-        }
-        if P <= 38 {
-            return match self
-                .fixed128()
-                .const_mul_add(b.fixed128(), c.fixed128(), mode)
-            {
-                Ok(x) => Self::from_i128(x.raw()),
-                Err(e) => Err(e),
-            };
-        }
-        match self
-            .into_fixed()
-            .const_mul_add(b.into_fixed(), c.into_fixed(), mode)
-        {
-            Ok(x) => Self::from_raw(x.raw()),
-            Err(e) => Err(e),
-        }
+        self.checked_mul_add(b, c, mode)
     }
 }

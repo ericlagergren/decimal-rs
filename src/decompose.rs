@@ -95,30 +95,38 @@ const fn ratio(v: Value) -> Result<(Fixed256<0>, Fixed256<0>), ConversionError> 
         if v.e < -153 {
             return Err(ConversionError::Range);
         }
-        let mut factor = 2;
-        while factor <= 5 {
-            let mut left = -v.e;
-            while left > 0 {
-                let (q, r) = div_small(m, factor);
+        let scale = (-v.e) as u32;
+        if scale <= 38 && m.bit_len() <= 128 {
+            let (n, den) = crate::rational::decimal_ratio(crate::integer::short(m), scale);
+            m = crate::integer::extend(n);
+            d = crate::integer::extend(den);
+        } else {
+            let z = m.trailing_zeros();
+            let twos = if z < scale as usize {
+                z
+            } else {
+                scale as usize
+            };
+            m = m.wrapping_shr(twos);
+            d = d.wrapping_shl(scale as usize - twos);
+            let mut fives = scale;
+            while fives > 0 {
+                let (q, r) = div_small(m, 5);
                 if r != 0 {
                     break;
                 }
                 m = q;
-                left -= 1;
+                fives -= 1;
             }
-            while left > 0 {
-                let twice = d.wrapping_add(d);
-                d = if factor == 2 {
-                    twice
-                } else {
-                    twice.wrapping_add(twice).wrapping_add(d)
-                };
+            // 5^27 fits a limb. Each step starts with at most 255 bits.
+            while fives > 0 {
+                let step = if fives > 27 { 27 } else { fives };
+                d = crate::bounded::mul_digit(d, 5u64.pow(step));
                 if d.bit_len() > 255 {
                     return Err(ConversionError::Range);
                 }
-                left -= 1;
+                fives -= step;
             }
-            factor += 3;
         }
     }
     let n = match Fixed256::fit(Value::new(v.neg, m, 0), None) {
@@ -225,6 +233,40 @@ macro_rules! bounded {
                 let Some(v) = self.finite_value() else { return Err(ConversionError::NonFinite) };
                 Self::from_value(Value { e:1-digits(v.m), ..v })
             }
+            /// Convert exactly, discarding the quantum and sign of zero.
+            ///
+            /// # Errors
+            ///
+            /// Uses the same finite expansion limits as to_ratio.
+            pub const fn to_rational(&self)->Result<crate::Rational256,ConversionError>{
+                match self.to_ratio(){
+                    Ok((n,d))=>Ok(crate::Rational256::from_reduced_decimal(n,d)),
+                    Err(e)=>Err(e)
+                }
+            }
+
+            /// Divide once at the destination precision with explicit rounding.
+            ///
+            /// # Errors
+            ///
+            /// Rejects fixed-point overflow.
+            pub const fn from_rational_round(x:crate::Rational256,mode:crate::Rounding)->Result<(Self,crate::Status),ConversionError>{
+                Self::finish_reduction(x.quotient(bounded!(@places $kind $(, $($s),+)?),bounded!(@digits $kind,$t)),mode)
+            }
+
+            /// Require an exactly representable rational value.
+            ///
+            /// # Errors
+            ///
+            /// Rejects inexact conversion and overflow.
+            pub const fn from_rational_exact(x:crate::Rational256)->Result<Self,ConversionError>{
+                match Self::from_rational_round(x,crate::Rounding::HalfEven){
+                    Ok((_,s)) if s.contains(crate::Status::OVERFLOW)=>Err(ConversionError::Range),
+                    Ok((_,s)) if s.contains(crate::Status::INEXACT)=>Err(ConversionError::Inexact),
+                    Ok((y,_))=>Ok(y),
+                    Err(e)=>Err(e)
+                }
+            }
             /// Reduced numerator and positive denominator in signed 256-bit integers.
             ///
             /// # Errors
@@ -242,6 +284,16 @@ macro_rules! bounded {
     (@top scaled) => { -(Self::MIN_SCALE as i64) };
     (@top ieee) => { Self::EMAX - Self::DIGITS as i64 + 1 };
     (@top dotnet) => { 0 };
+    // Division stops one place past the scale, or one digit past the
+    // coefficient, whichever comes first.
+    (@places fixed,$p:ident,$s:ident) => { $s as i64 + 1 };
+    (@places fixed,$s:ident) => { $s as i64 + 1 };
+    (@places $kind:ident) => { i64::MAX };
+    (@digits ieee,$t:ident) => { Self::DIGITS as i64 + 1 };
+    (@digits $kind:ident,Fixed256) => { 78 };
+    (@digits $kind:ident,Scaled256) => { 78 };
+    (@digits $kind:ident,Numeric) => { 78 };
+    (@digits $kind:ident,$t:ident) => { 40 };
     (@out ieee, $v:ident) => { Self::exact_finite($v) };
     (@out $kind:ident, $v:ident) => { Self::fit($v,None) };
 }

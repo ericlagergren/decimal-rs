@@ -7,14 +7,18 @@ use core::{
     str::FromStr,
 };
 
-use super::{Fixed96, signed};
+use super::{
+    Fixed96, fit,
+    kernel::{join, limbs as magnitude, ratio_limbs, rescaled, wide},
+    signed,
+};
 #[cfg(feature = "alloc")]
 use crate::Decimal;
 use crate::{
     ConversionError, Rounding,
     bounded::{Value, Wide, ten},
     interchange::Decoded,
-    literal,
+    limbs, literal,
 };
 
 /// A signed 96-bit coefficient and a signed 32-bit decimal scale.
@@ -144,8 +148,79 @@ const fn quotient(a: Decoded, b: Decoded) -> Result<Value, ConversionError> {
 
 /// Scale selection, exact sums and parsing are identical for all widths.
 macro_rules! runtime {
-    ($name:ident, $digits:literal, $scale:ty $(, $mixed:ident)?) => {
+    ($name:ident, $digits:literal, $scale:ty, $n:literal, $bits:literal $(, $mixed:ident)?) => {
+        impl fit::Format<$n> for $name {
+            const BITS: u32 = $bits;
+            const SCALES: (i64, i64) = (<$scale>::MIN as i64, <$scale>::MAX as i64);
+        }
+
         impl $name {
+            /// Divide unless the general code has to decide the result.
+            pub(super) const fn fitted_quotient(self, b: Self, mode: Option<Rounding>) -> Option<Self> {
+                let ((n, x, s), (m, y, t)) = (self.parts(), b.parts());
+                if limbs::is_zero(&x) || limbs::is_zero(&y) {
+                    return None;
+                }
+                Self::fitted(n != m, fit::quotient::<Self, $n>(n != m, x, y, s - t, mode))
+            }
+
+            /// Take a remainder unless the scales are too far apart.
+            pub(super) const fn fitted_remainder(self, b: Self) -> Option<Self> {
+                let ((neg, x, s), (_, y, t)) = (self.parts(), b.parts());
+                if limbs::is_zero(&y) {
+                    return None;
+                }
+                Self::fitted(neg, fit::remainder((x, s), (y, t)))
+            }
+
+            /// Root at the finest scale that fits, unless exact.
+            pub(crate) const fn rounded_root(
+                self,
+                mode: Rounding,
+            ) -> Result<Self, ConversionError> {
+                let (neg, a, _) = self.parts();
+                if !limbs::is_zero(&a) {
+                    if neg {
+                        return Err(ConversionError::NonFinite);
+                    }
+                    if let Some(z) = self.fitted_root(mode) {
+                        return Ok(z);
+                    }
+                }
+                Self::fit(self.term().sqrt(77), Some(mode))
+            }
+
+            /// Take the root of a positive number unless the general code has
+            /// to decide the result.
+            pub(super) const fn fitted_root(self, mode: Rounding) -> Option<Self> {
+                let (_, a, s) = self.parts();
+                Self::fitted(false, fit::root::<Self, $n>(a, s, mode))
+            }
+
+            /// Move the coefficient to another scale.
+            const fn shifted(
+                self,
+                scale: i32,
+                mode: Option<Rounding>,
+            ) -> Result<Self, ConversionError> {
+                let (neg, a, s) = self.parts();
+                match rescaled(neg, a, s - scale as i64, mode) {
+                    Ok(m) => Self::narrow_limbs(wide((m, [0; $n])), neg, scale),
+                    Err(e) => Err(e),
+                }
+            }
+
+            /// Fuse multiplication and addition unless the general code has
+            /// to decide the result.
+            pub(super) const fn fitted_fma(self, b: Self, c: Self, mode: Rounding) -> Option<Self> {
+                let ((n, x, s), (m, y, t)) = (self.parts(), b.parts());
+                let p = (n != m, limbs::mul(x, y), s + t);
+                match fit::fused::<Self, $n>(p, c.parts(), Some(mode)) {
+                    Some((neg, m, scale)) => Self::fitted(neg, Some((m, scale))),
+                    None => None,
+                }
+            }
+
             /// Minimum supported decimal scale.
             pub const MIN_SCALE: i32 = <$scale>::MIN as i32;
             /// Maximum supported decimal scale.
@@ -185,6 +260,9 @@ macro_rules! runtime {
             ///
             /// Rejects a zero divisor or overflow.
             pub const fn const_div(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
+                if let Some(z) = self.fitted_quotient(b, Some(mode)) {
+                    return Ok(z);
+                }
                 match self.const_quotient(b) {
                     Ok(q) => Self::fit(q, Some(mode)),
                     Err(e) => Err(e),
@@ -197,6 +275,9 @@ macro_rules! runtime {
             ///
             /// Rejects a zero divisor, overflow or inexact division.
             pub const fn const_div_exact(self, b: Self) -> Result<Self, ConversionError> {
+                if let Some(z) = self.fitted_quotient(b, None) {
+                    return Ok(z);
+                }
                 match self.const_quotient(b) {
                     Ok(q) => Self::fit(q, None),
                     Err(e) => Err(e),
@@ -214,8 +295,19 @@ macro_rules! runtime {
                 scale: i32,
                 mode: Rounding,
             ) -> Result<Self, ConversionError> {
-                match self.const_quotient(b) {
-                    Ok(q) => Self::at(q, scale, Some(mode)),
+                let ((n, x, s), (m, y, t)) = (self.parts(), b.parts());
+                if limbs::is_zero(&y) {
+                    return Err(ConversionError::DivisionByZero);
+                }
+                if limbs::is_zero(&x) {
+                    return Self::zero_at(scale);
+                }
+                let neg = n != m;
+                // No more than 10^154 fits eight limbs.
+                let places = clamp_scale(scale as i64 - (s - t), -1000, 1000);
+                let (x, y) = (wide((x, [0; $n])), wide((y, [0; $n])));
+                match ratio_limbs(neg, x, y, places, Some(mode)) {
+                    Ok(q) => Self::narrow_limbs(q, neg, scale),
                     Err(e) => Err(e),
                 }
             }
@@ -226,6 +318,9 @@ macro_rules! runtime {
             ///
             /// Rejects a zero divisor.
             pub const fn const_rem(self, b: Self) -> Result<Self, ConversionError> {
+                if let Some(z) = self.fitted_remainder(b) {
+                    return Ok(z);
+                }
                 match $crate::integer::truncating(self.term(), b.term()).1 {
                     Ok(r) => Self::fit(r, None),
                     Err(e) => Err(e),
@@ -242,7 +337,7 @@ macro_rules! runtime {
                 scale: i32,
                 mode: Rounding,
             ) -> Result<Self, ConversionError> {
-                Self::at(self.term(), scale, Some(mode))
+                self.shifted(scale, Some(mode))
             }
 
             /// Change scale without rounding.
@@ -251,7 +346,7 @@ macro_rules! runtime {
             ///
             /// Rejects overflow or discarded nonzero digits.
             pub const fn rescale_exact(self, scale: i32) -> Result<Self, ConversionError> {
-                Self::at(self.term(), scale, None)
+                self.shifted(scale, None)
             }
 
             /// Keep the preferred quantum on a successful native operation.
@@ -367,8 +462,8 @@ pub(super) const fn compare_coefficients(x: i128, sx: i32, y: i128, sy: i32) -> 
 
 /// Arithmetic and conversions shared by the runtime coefficient widths.
 macro_rules! scaled {
-    ($name:ident, $digits:literal, $construct:ident, $scale:ty) => {
-        runtime!($name, $digits, $scale);
+    ($name:ident, $digits:literal, $construct:ident, $scale:ty, $n:literal, $bits:literal) => {
+        runtime!($name, $digits, $scale, $n, $bits);
         impl $name {
             /// Try a signed sum at the common scale without negating MIN.
             #[inline]
@@ -387,6 +482,40 @@ macro_rules! scaled {
                 match Self::$construct(n, scale) {
                     Ok(z) => Some(z),
                     Err(_) => None,
+                }
+            }
+
+            /// Sign, magnitude and scale.
+            const fn parts(self) -> (bool, [u64; $n], i64) {
+                let c = self.coefficient();
+                (c < 0, magnitude(c), self.scale() as i64)
+            }
+
+            /// Pack a magnitude below 2^BITS, or the most negative integer, at
+            /// a scale in range.
+            const fn fitted(neg: bool, z: Option<fit::Fitted<$n>>) -> Option<Self> {
+                let Some((m, scale)) = z else { return None };
+                let m = join(m) as i128;
+                let n = if neg { m.wrapping_neg() } else { m };
+                match Self::$construct(n, scale as i32) {
+                    Ok(z) => Some(z),
+                    Err(_) => None,
+                }
+            }
+
+            /// Check a rounded magnitude against the signed range.
+            const fn narrow_limbs(
+                m: [u64; 8],
+                neg: bool,
+                scale: i32,
+            ) -> Result<Self, ConversionError> {
+                let [a, b, c, d, e, f, g, h] = m;
+                if c | d | e | f | g | h != 0 {
+                    return Err(ConversionError::Range);
+                }
+                match signed(limbs::pair([a, b]), neg) {
+                    Ok(n) => Self::$construct(n, scale),
+                    Err(e) => Err(e),
                 }
             }
 
@@ -479,6 +608,12 @@ macro_rules! scaled {
                 {
                     return Ok(z);
                 }
+                let ((n, x, s), (m, y, t)) = (self.parts(), rhs.parts());
+                let p = limbs::mul(x, y);
+                if let Some(z) = Self::fitted(n != m, fit::fit::<Self, $n>(n != m, p, s + t, mode))
+                {
+                    return Ok(z);
+                }
                 Self::fit(Value::product(self.fields(), rhs.fields()), mode)
             }
 
@@ -546,6 +681,9 @@ macro_rules! scaled {
             ///
             /// Rejects a zero divisor.
             pub fn checked_rem(self, rhs: Self) -> Result<Self, ConversionError> {
+                if let Some(z) = self.fitted_remainder(rhs) {
+                    return Ok(z);
+                }
                 Self::fit(remainder(self.fields().wide(), rhs.fields().wide())?, None)
             }
 
@@ -644,7 +782,7 @@ macro_rules! scaled {
     };
 }
 
-scaled!(Scaled96, 29, new, i32);
+scaled!(Scaled96, 29, new, i32, 2, 95);
 
 /// A signed 128-bit coefficient and a signed 32-bit decimal scale.
 ///
@@ -703,7 +841,7 @@ impl Scaled128 {
     }
 }
 
-scaled!(Scaled128, 39, narrow, i32);
+scaled!(Scaled128, 39, narrow, i32, 2, 127);
 
 /// An eight-byte finite decimal with a signed 56-bit coefficient and
 /// a signed 8-bit scale. The value is `coefficient × 10^(-scale)`.
@@ -761,7 +899,7 @@ impl Compact64 {
     }
 }
 
-scaled!(Compact64, 17, new, i8);
+scaled!(Compact64, 17, new, i8, 1, 55);
 
 #[cfg(kani)]
 mod proofs;

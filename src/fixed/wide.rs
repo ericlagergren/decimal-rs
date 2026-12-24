@@ -4,6 +4,7 @@ use core::{cmp::Ordering, fmt, str::FromStr};
 
 use ruint::aliases::U256;
 
+use super::kernel::{self, Shift};
 #[cfg(feature = "alloc")]
 use crate::{BigUint, Decimal};
 use crate::{
@@ -80,7 +81,7 @@ impl<const S: i16> Fixed256<S> {
     }
 
     /// Accept the negative endpoint but reject its positive counterpart.
-    pub(super) const fn narrow(m: Wide, neg: bool) -> Result<Self, ConversionError> {
+    pub(crate) const fn narrow(m: Wide, neg: bool) -> Result<Self, ConversionError> {
         let [a, b, c, d, e, f, g, h] = m.into_limbs();
         if e | f | g | h != 0 || (d >= 1 << 63 && !(neg && d == 1 << 63 && a | b | c == 0)) {
             return Err(ConversionError::Range);
@@ -203,13 +204,98 @@ impl<const S: i16> Fixed256<S> {
         }
     }
 
+    /// Check a rounded magnitude against the signed range.
+    #[cfg_attr(not(debug_assertions), inline(always))]
+    const fn close(
+        m: Result<[u64; 4], ConversionError>,
+        neg: bool,
+    ) -> Result<Self, ConversionError> {
+        let m = match m {
+            Ok(m) => U256::from_limbs(m),
+            Err(e) => return Err(e),
+        };
+        let z = Self(if neg { m.wrapping_neg() } else { m });
+        // Only zero lacks the sign that its magnitude was given.
+        if z.is_sign_negative() == neg || m.bit_len() == 0 {
+            Ok(z)
+        } else {
+            Err(ConversionError::Range)
+        }
+    }
+
+    /// Round to a multiple of 10^places units, for a positive number of
+    /// places.
+    pub(crate) const fn coarsened(
+        self,
+        places: i64,
+        mode: Rounding,
+    ) -> Result<Self, ConversionError> {
+        let (neg, a) = (self.is_sign_negative(), self.magnitude().into_limbs());
+        Self::close(kernel::coarsened(neg, a, places, mode), neg)
+    }
+
+    /// Move to another scale at compile time.
+    pub(super) const fn moved<const OUT: i16>(
+        self,
+        mode: Option<Rounding>,
+    ) -> Result<Fixed256<OUT>, ConversionError> {
+        let (neg, a) = (self.is_sign_negative(), self.magnitude().into_limbs());
+        let places = S as i64 - OUT as i64;
+        Fixed256::close(kernel::rescaled(neg, a, places, mode), neg)
+    }
+
+    /// Drop places of the coefficient, or append them if negative.
+    pub(crate) const fn shifted(
+        self,
+        places: i64,
+        mode: Option<Rounding>,
+    ) -> Result<Self, ConversionError> {
+        let (neg, a) = (self.is_sign_negative(), self.magnitude().into_limbs());
+        Self::close(kernel::rescaled(neg, a, places, mode), neg)
+    }
+
+    /// At scale S the coefficient of the root is sqrt(raw × 10^S).
+    pub(crate) const fn rounded_root(self, mode: Rounding) -> Result<Self, ConversionError> {
+        if self.is_sign_negative() {
+            return Err(ConversionError::NonFinite);
+        }
+        let a = self.0.into_limbs();
+        if self.0.bit_len() == 0 {
+            return Ok(self);
+        }
+        let shift = const { &Shift::new(-(S as i32)) };
+        match kernel::root(a, shift, mode) {
+            Some(m) => Self::close(m, false),
+            None => Self::fit(self.fields().sqrt(77), Some(mode)),
+        }
+    }
+
     /// Multiply and round once.
     ///
     /// # Errors
     ///
     /// Rejects a rounded result outside the signed range.
-    pub fn checked_mul(self, rhs: Self, mode: Rounding) -> Result<Self, ConversionError> {
-        self.checked_mul_add(rhs, Self::default(), mode)
+    #[inline]
+    pub const fn checked_mul(self, rhs: Self, mode: Rounding) -> Result<Self, ConversionError> {
+        self.checked_mul_to(rhs, mode)
+    }
+
+    /// Multiply at full width, then round directly to the output scale.
+    ///
+    /// # Errors
+    ///
+    /// Rejects overflow of the final coefficient.
+    #[inline]
+    pub const fn checked_mul_to<const B: i16, const OUT: i16>(
+        self,
+        rhs: Fixed256<B>,
+        mode: Rounding,
+    ) -> Result<Fixed256<OUT>, ConversionError> {
+        let neg = self.is_sign_negative() ^ rhs.is_sign_negative();
+        let (a, b) = (self.magnitude().into_limbs(), rhs.magnitude().into_limbs());
+        let places = S as i32 + B as i32 - OUT as i32;
+        let shift = const { &Shift::new(S as i32 + B as i32 - OUT as i32) };
+        Fixed256::close(kernel::product(neg, a, b, places, shift, mode), neg)
     }
 
     /// Multiply and add without rounding the intermediate product.
@@ -217,19 +303,21 @@ impl<const S: i16> Fixed256<S> {
     /// # Errors
     ///
     /// Rejects a rounded result outside the signed range.
-    pub fn checked_mul_add(
+    pub const fn checked_mul_add(
         self,
         rhs: Self,
         add: Self,
         mode: Rounding,
     ) -> Result<Self, ConversionError> {
-        let a = self.fields();
-        let b = rhs.fields();
-        Self::finish(
-            Value::new(a.neg ^ b.neg, a.m * b.m, a.e + b.e),
-            add,
-            Some(mode),
-        )
+        let neg = self.is_sign_negative() ^ rhs.is_sign_negative();
+        let (a, b) = (self.magnitude().into_limbs(), rhs.magnitude().into_limbs());
+        let c = (add.is_sign_negative(), add.magnitude().into_limbs());
+        let shift = const { &Shift::new(S as i32) };
+        if let Some((neg, m)) = kernel::fused((neg, a, b), c, shift, mode) {
+            return Self::close(m, neg);
+        }
+        let p = super::products::product(self.fields(), rhs.fields());
+        Self::finish(p, add, Some(mode))
     }
 
     /// Divide and round once.
@@ -237,17 +325,27 @@ impl<const S: i16> Fixed256<S> {
     /// # Errors
     ///
     /// Rejects a zero divisor or overflow.
-    pub fn checked_div(self, rhs: Self, mode: Rounding) -> Result<Self, ConversionError> {
-        if rhs.0.is_zero() {
-            return Err(ConversionError::DivisionByZero);
-        }
-        if self.0.is_zero() {
-            return Ok(self);
-        }
-        Self::fit(
-            Value::long_quotient(self.fields(), rhs.fields(), 77),
-            Some(mode),
-        )
+    #[inline]
+    pub const fn checked_div(self, rhs: Self, mode: Rounding) -> Result<Self, ConversionError> {
+        self.checked_div_to(rhs, mode)
+    }
+
+    /// Divide and round once to the output scale.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a zero divisor and overflow of the final coefficient.
+    #[inline]
+    pub const fn checked_div_to<const B: i16, const OUT: i16>(
+        self,
+        rhs: Fixed256<B>,
+        mode: Rounding,
+    ) -> Result<Fixed256<OUT>, ConversionError> {
+        let neg = self.is_sign_negative() ^ rhs.is_sign_negative();
+        let (a, b) = (self.magnitude().into_limbs(), rhs.magnitude().into_limbs());
+        let places = S as i32 - B as i32 - OUT as i32;
+        let shift = const { &Shift::new(S as i32 - B as i32 - OUT as i32) };
+        Fixed256::close(kernel::quotient(neg, a, b, places, shift, mode), neg)
     }
 
     /// Remainder with the sign of the dividend.

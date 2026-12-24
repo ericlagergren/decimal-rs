@@ -16,7 +16,8 @@ pub(crate) const fn truncating(a: Value, b: Value) -> Pair<Value> {
 }
 
 impl Value {
-    /// Const counterpart of long_quotient for nonzero four-word inputs.
+    /// Quotient with at least p digits and a sticky tail, for nonzero
+    /// four-word inputs.
     /// Append at most 19 digits to the remainder at a time. Each numerator
     /// is below 2^255 * 10^19. The quotient has at most p+2 digits (p <= 77).
     pub(crate) const fn guarded_quotient(a: Self, b: Self, p: i64) -> Self {
@@ -72,7 +73,7 @@ enum Rule {
 type Pair<T> = (Result<T, ConversionError>, Result<T, ConversionError>);
 
 /// Short inputs can use the processor's native division instructions.
-const fn short(x: Wide) -> u128 {
+pub(crate) const fn short(x: Wide) -> u128 {
     let [a, b, ..] = x.into_limbs();
     a as u128 | ((b as u128) << 64)
 }

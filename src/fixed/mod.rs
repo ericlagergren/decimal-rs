@@ -38,12 +38,7 @@
 
 use core::{cmp::Ordering, fmt, str::FromStr};
 
-use crate::{
-    ConversionError, Rounding,
-    bounded::{Value, Wide, ten},
-    interchange::Decoded,
-    literal,
-};
+use crate::{ConversionError, Rounding, bounded::Value, interchange::Decoded, literal};
 #[cfg(feature = "alloc")]
 use crate::{Decimal, Small};
 
@@ -55,6 +50,8 @@ mod cbor;
 pub use cbor::{read_cbor_decimal, write_cbor_decimal};
 mod dotnet;
 mod dotnet_ops;
+mod fit;
+mod kernel;
 mod mixed;
 mod numeric;
 mod packed;
@@ -71,6 +68,7 @@ mod sign;
 mod wide;
 #[doc(inline)]
 pub use dotnet::DotNetDecimal;
+use kernel::Shift;
 pub use postgres::PostgresNumeric;
 pub use scaled::{Compact64, Scaled96, Scaled128};
 pub use scaled256::Scaled256;
@@ -88,15 +86,6 @@ pub(crate) const fn signed(n: u128, neg: bool) -> Result<i128, ConversionError> 
     }
     let v = n as i128;
     Ok(if neg { -v } else { v })
-}
-
-/// Divide compact magnitudes and report zero divisors or rounding overflow.
-#[inline]
-fn quick(a: u128, b: u128, neg: bool, mode: Rounding) -> Result<u128, ConversionError> {
-    if b == 0 {
-        return Err(ConversionError::DivisionByZero);
-    }
-    crate::midpoint::rounded_div(a, b, neg, mode).ok_or(ConversionError::Range)
 }
 
 #[cfg(feature = "alloc")]
@@ -129,29 +118,6 @@ fn rescale(x: &Decimal, scale: i32, r: Option<Rounding>) -> Result<u128, Convers
         .ok_or(ConversionError::Inexact)?
         .increment(x.neg, (q % 10) as u8, half);
     q.checked_add(u128::from(inc)).ok_or(ConversionError::Range)
-}
-
-/// Compute (a·b + c·d)/d with a single rounding when an intermediate
-/// overflows i128. Each product has magnitude at most 2^254, so even
-/// their sum fits in U256. Only narrow after allowing cancellation.
-fn wide_fma(a: i128, b: i128, c: i128, d: u128, mode: Rounding) -> Result<i128, ConversionError> {
-    use ruint::aliases::U256;
-
-    let product = U256::from(a.unsigned_abs()) * U256::from(b.unsigned_abs());
-    let add = U256::from(c.unsigned_abs()) * U256::from(d);
-    let neg = (a < 0) ^ (b < 0);
-    let (sum, neg) = if neg == (c < 0) {
-        (product + add, neg)
-    } else if product >= add {
-        (product - add, neg)
-    } else {
-        (add - product, !neg)
-    };
-    let (q, rem) = sum.div_rem(U256::from(d));
-    let q = u128::try_from(q).map_err(|_| ConversionError::Range)?;
-    let m = crate::midpoint::round_parts(q, rem.wrapping_to(), d, neg, mode)
-        .ok_or(ConversionError::Range)?;
-    signed(m, neg)
 }
 
 /// Signed 32-bit integer in units of 10^(-S).
@@ -310,7 +276,7 @@ impl<const S: i16> Fixed128<S> {
 
 /// Define the arithmetic common to signed fixed scales.
 macro_rules! fixed {
-    ($name:ident, $tiny:literal, $overflow:literal) => {
+    ($name:ident, $n:literal) => {
         impl<const S: i16> $name<S> {
             /// Signed decimal scale. Negative scales count places left of the point.
             pub const SCALE: i16 = S;
@@ -341,30 +307,23 @@ macro_rules! fixed {
                 }
             }
 
-            /// At scale S the raw answer is sqrt(raw * 10^S). Once
-            /// the radicand is integral there is no midpoint tie:
-            /// (q + 1/2)^2 = q^2 + q + 1/4. A rounded u128 root is
-            /// at most 2^64, so the cast to i128 is exact.
-            #[inline]
+            /// At scale S the coefficient of the root is sqrt(raw × 10^S).
             pub(crate) const fn rounded_root(
-                m: u128,
+                self,
                 mode: Rounding,
             ) -> Result<Self, ConversionError> {
-                let q = if m <= u32::MAX as u128 {
-                    (m as u32).isqrt() as u128
-                } else if m <= u64::MAX as u128 {
-                    (m as u64).isqrt() as u128
-                } else {
-                    m.isqrt()
-                };
-                let rem = m - q * q;
-                let side = if rem > q {
-                    Ordering::Greater
-                } else {
-                    Ordering::Less
-                };
-                let inc = rem != 0 && mode.increment(false, (q % 10) as u8, side);
-                Self::narrow(q as i128 + inc as i128)
+                let a = self.raw() as i128;
+                if a < 0 {
+                    return Err(ConversionError::NonFinite);
+                }
+                if a == 0 {
+                    return Ok(self);
+                }
+                let shift = const { &Shift::new(-(S as i32)) };
+                match kernel::root(kernel::limbs(a), shift, mode) {
+                    Some(m) => Self::close(m, false),
+                    None => Self::fit(self.fields().wide().sqrt(40), Some(mode)),
+                }
             }
 
             #[cfg(feature = "alloc")]
@@ -390,27 +349,38 @@ macro_rules! fixed {
                 }
             }
 
-            /// Align both terms at scale 2S and round the final sum once.
-            #[inline]
-            pub(crate) fn scaled_fma(
+            /// Round to a multiple of 10^places units, for a positive number
+            /// of places.
+            pub(crate) const fn coarsened(
                 self,
-                b: Self,
-                c: Self,
-                d: i128,
+                places: i64,
                 mode: Rounding,
             ) -> Result<Self, ConversionError> {
-                let a = i128::from(self.raw());
-                let b = i128::from(b.raw());
-                let c = i128::from(c.raw());
-                if let Some(sum) = a
-                    .checked_mul(b)
-                    .and_then(|p| p.checked_add(c.checked_mul(d)?))
-                {
-                    let neg = sum < 0;
-                    let m = quick(sum.unsigned_abs(), d as u128, neg, mode)?;
-                    return Self::narrow(signed(m, neg)?);
-                }
-                Self::narrow(wide_fma(a, b, c, d as u128, mode)?)
+                let a = self.raw() as i128;
+                let m = kernel::coarsened::<$n>(a < 0, kernel::limbs(a), places, mode);
+                Self::close(m, a < 0)
+            }
+
+            /// Move to another scale at compile time.
+            pub(super) const fn moved<const OUT: i16>(
+                self,
+                mode: Option<Rounding>,
+            ) -> Result<$name<OUT>, ConversionError> {
+                let a = self.raw() as i128;
+                let places = S as i64 - OUT as i64;
+                let m = kernel::rescaled::<$n>(a < 0, kernel::limbs(a), places, mode);
+                $name::<OUT>::close(m, a < 0)
+            }
+
+            /// Drop places of the coefficient, or append them if negative.
+            pub(crate) const fn shifted(
+                self,
+                places: i64,
+                mode: Option<Rounding>,
+            ) -> Result<Self, ConversionError> {
+                let a = self.raw() as i128;
+                let m = kernel::rescaled::<$n>(a < 0, kernel::limbs(a), places, mode);
+                Self::close(m, a < 0)
             }
 
             /// Exact checked addition.
@@ -439,6 +409,22 @@ macro_rules! fixed {
                 }
             }
 
+            /// Check a rounded magnitude against the signed range.
+            #[cfg_attr(not(debug_assertions), inline(always))]
+            const fn close(
+                m: Result<[u64; $n], ConversionError>,
+                neg: bool,
+            ) -> Result<Self, ConversionError> {
+                let m = match m {
+                    Ok(m) => kernel::join(m),
+                    Err(e) => return Err(e),
+                };
+                match signed(m, neg) {
+                    Ok(n) => Self::narrow(n),
+                    Err(e) => Err(e),
+                }
+            }
+
             /// Multiplies and rounds the product back to scale `S`.
             ///
             /// Wide products stay in fixed-size storage.
@@ -447,7 +433,12 @@ macro_rules! fixed {
             ///
             /// Returns [`ConversionError::Range`] if the rounded
             /// coefficient cannot be represented.
-            pub fn checked_mul(self, rhs: Self, r: Rounding) -> Result<Self, ConversionError> {
+            #[inline]
+            pub const fn checked_mul(
+                self,
+                rhs: Self,
+                r: Rounding,
+            ) -> Result<Self, ConversionError> {
                 self.checked_mul_to(rhs, r)
             }
 
@@ -457,53 +448,17 @@ macro_rules! fixed {
             ///
             /// Rejects overflow of the rounded output coefficient.
             #[inline]
-            pub fn checked_mul_to<const B: i16, const OUT: i16>(
+            pub const fn checked_mul_to<const B: i16, const OUT: i16>(
                 self,
                 rhs: $name<B>,
                 r: Rounding,
             ) -> Result<$name<OUT>, ConversionError> {
-                // The exact product has scale S + B. Widen before either
-                // operation since all three scales can independently be MIN.
-                let cut = i32::from(S) + i32::from(B) - i32::from(OUT);
-                let (a, b) = (i128::from(self.raw()), i128::from(rhs.raw()));
-                if cut == 0 {
-                    return $name::<OUT>::narrow(a.checked_mul(b).ok_or(ConversionError::Range)?);
-                }
+                let (a, b) = (self.raw() as i128, rhs.raw() as i128);
                 let neg = (a < 0) ^ (b < 0);
-                // For a signed w-bit coefficient, |a*b| <= 2^(2w-2).
-                // At this scale every nonzero product lies below half a unit.
-                if cut >= $tiny {
-                    let up = a != 0 && b != 0 && r.increment(neg, 0, Ordering::Less);
-                    return $name::<OUT>::narrow(if neg {
-                        -i128::from(up)
-                    } else {
-                        i128::from(up)
-                    });
-                }
-                if cut < 0 {
-                    // Restoring a negative scale only appends zeros. Every
-                    // nonzero intermediate must fit the signed result.
-                    if a == 0 || b == 0 {
-                        return $name::<OUT>::narrow(0);
-                    }
-                    // Even one unit expands past the magnitude of MIN.
-                    if cut <= -$overflow {
-                        return Err(ConversionError::Range);
-                    }
-                    let m = 10i128
-                        .checked_pow(cut.unsigned_abs())
-                        .and_then(|k| a.checked_mul(b)?.checked_mul(k))
-                        .ok_or(ConversionError::Range)?;
-                    return $name::<OUT>::narrow(m);
-                }
-                // Discard exactly cut places, retaining the full remainder.
-                if let (Some(m), Some(d)) = (
-                    a.unsigned_abs().checked_mul(b.unsigned_abs()),
-                    10u128.checked_pow(cut as u32),
-                ) {
-                    return $name::<OUT>::narrow(signed(quick(m, d, neg, r)?, neg)?);
-                }
-                $name::<OUT>::fit(Value::product(self.fields(), rhs.fields()), Some(r))
+                let (a, b) = (kernel::limbs(a), kernel::limbs(b));
+                let places = S as i32 + B as i32 - OUT as i32;
+                let shift = const { &Shift::new(S as i32 + B as i32 - OUT as i32) };
+                $name::<OUT>::close(kernel::product(neg, a, b, places, shift, r), neg)
             }
 
             /// Divides two values of the same scale and rounds once.
@@ -513,55 +468,32 @@ macro_rules! fixed {
             /// Returns [`ConversionError::DivisionByZero`] for a zero
             /// divisor or [`ConversionError::Range`] if the rounded
             /// coefficient cannot be represented.
-            pub fn checked_div(self, rhs: Self, r: Rounding) -> Result<Self, ConversionError> {
-                let (a, b) = (i128::from(self.raw()), i128::from(rhs.raw()));
+            #[inline]
+            pub const fn checked_div(
+                self,
+                rhs: Self,
+                r: Rounding,
+            ) -> Result<Self, ConversionError> {
+                self.checked_div_to(rhs, r)
+            }
+
+            /// Divide and round once to the output scale.
+            ///
+            /// # Errors
+            ///
+            /// Rejects a zero divisor and overflow of the final coefficient.
+            #[inline]
+            pub const fn checked_div_to<const B: i16, const OUT: i16>(
+                self,
+                rhs: $name<B>,
+                r: Rounding,
+            ) -> Result<$name<OUT>, ConversionError> {
+                let (a, b) = (self.raw() as i128, rhs.raw() as i128);
                 let neg = (a < 0) ^ (b < 0);
-                if S < 0 {
-                    if b == 0 {
-                        return Err(ConversionError::DivisionByZero);
-                    }
-                    if a == 0 {
-                        return Self::narrow(0);
-                    }
-                    // Scale the divisor instead of generating and then
-                    // discarding a full-precision fractional quotient.
-                    let d = 10u128
-                        .checked_pow(u32::from(S.unsigned_abs()))
-                        .and_then(|k| b.unsigned_abs().checked_mul(k));
-                    let m = match d {
-                        Some(d) => quick(a.unsigned_abs(), d, neg, r)?,
-                        // An overflowing divisor is strictly above 2^128
-                        // (it has a factor of five), while |a| <= 2^127.
-                        None => u128::from(r.increment(neg, 0, Ordering::Less)),
-                    };
-                    return Self::narrow(signed(m, neg)?);
-                }
-                // The input scales cancel. Shift the numerator
-                // before dividing so the quotient has scale S.
-                if let Some(m) = 10u128
-                    .checked_pow(S as u32)
-                    .and_then(|u| a.unsigned_abs().checked_mul(u))
-                {
-                    return Self::narrow(signed(quick(m, b.unsigned_abs(), neg, r)?, neg)?);
-                }
-                if b == 0 {
-                    return Err(ConversionError::DivisionByZero);
-                }
-                if a == 0 {
-                    return Self::narrow(0);
-                }
-                // Even 1 / 2^127 scaled by 10^77 exceeds i128::MAX.
-                // Below that bound, the entire numerator fits in 383 bits.
-                if S >= 77 {
-                    return Err(ConversionError::Range);
-                }
-                let d = b.unsigned_abs();
-                let m = Wide::from(a.unsigned_abs()) * ten(S as usize);
-                let (q, rem) = m.div_rem(Wide::from(d));
-                let q = u128::try_from(q).map_err(|_| ConversionError::Range)?;
-                let z = crate::midpoint::round_parts(q, rem.wrapping_to(), d, neg, r)
-                    .ok_or(ConversionError::Range)?;
-                Self::narrow(signed(z, neg)?)
+                let (a, b) = (kernel::limbs(a), kernel::limbs(b));
+                let places = S as i32 - B as i32 - OUT as i32;
+                let shift = const { &Shift::new(S as i32 - B as i32 - OUT as i32) };
+                $name::<OUT>::close(kernel::quotient(neg, a, b, places, shift, r), neg)
             }
 
             /// Exact remainder with the sign of the dividend.
@@ -625,8 +557,8 @@ macro_rules! fixed {
     };
 }
 
-// First scales with 10^tiny > 2^(2w-1) and 10^overflow > 2^(w-1).
-fixed!(Fixed32, 19, 10);
-fixed!(Fixed64, 39, 19);
-fixed!(Fixed96, 58, 29);
-fixed!(Fixed128, 77, 39);
+// The number of limbs in a magnitude.
+fixed!(Fixed32, 1);
+fixed!(Fixed64, 1);
+fixed!(Fixed96, 2);
+fixed!(Fixed128, 2);

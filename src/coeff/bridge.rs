@@ -20,7 +20,7 @@ fn powers(width: usize) -> Vec<BigUint> {
             let Some(last) = powers.last() else {
                 break;
             };
-            powers.push(last * last);
+            powers.push(super::wide::multiply(last, last));
         }
     }
     powers
@@ -60,7 +60,7 @@ fn join(words: &[u64], ladder: &[BigUint]) -> BigUint {
         return join(words, lower);
     }
     let (lo, hi) = words.split_at(mid);
-    join(hi, lower) * base + join(lo, lower)
+    super::wide::multiply(&join(hi, lower), base) + join(lo, lower)
 }
 
 /// Export a nonzero magnitude to BigUint.
@@ -70,7 +70,7 @@ pub(super) fn export(words: &[u64]) -> BigUint {
 
 /// Convert at most LEAF binary words by appending one binary word at
 /// a time. Each temporary is below B*2^64, the reciprocal divider bound.
-fn leaf(words: &[u64]) -> Coeff {
+pub(crate) fn leaf(words: &[u64]) -> Coeff {
     let mut out = Vec::with_capacity(words.len() + 1);
     for &digit in words.iter().rev() {
         let mut carry = digit;
@@ -107,7 +107,7 @@ fn combine(words: &[u64], ladder: &[Coeff]) -> Coeff {
 }
 
 /// Import via a balanced tree of decimal products.
-pub(super) fn import(n: &BigUint) -> Coeff {
+pub(crate) fn import(n: &BigUint) -> Coeff {
     let words = n.to_u64_digits();
     let mut ladder = vec![];
     if words.len() > LEAF {

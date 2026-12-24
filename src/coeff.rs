@@ -11,8 +11,10 @@ use num_integer::Integer;
 use num_traits::ToPrimitive;
 
 mod bridge;
+pub(crate) use bridge::{import, leaf};
 mod radix;
 pub(crate) mod uint;
+pub(crate) mod wide;
 use self::{
     Coeff::{Large, Small},
     radix::BASE,
@@ -36,6 +38,10 @@ const WHEEL: u64 = 3 * 7 * 11 * 13 * 17 * 19 * 23 * 29;
 pub(crate) fn ten(n: usize) -> BigUint {
     if let Some(&v) = POW10.get(n) {
         return v.into();
+    }
+
+    if let Some(v) = crate::quad::ten(n) {
+        return v;
     }
 
     // Avoid repeated general-purpose exponentiation by squaring for 2^n.
@@ -145,7 +151,7 @@ impl From<BigUint> for Coeff {
     fn from(n: BigUint) -> Self {
         match n.to_u128() {
             Some(v) => Small(v),
-            None => bridge::import(&n),
+            None => import(&n),
         }
     }
 }
@@ -307,6 +313,11 @@ impl Coeff {
             && let Some(z) = POW10.get(n).and_then(|k| x.checked_mul(*k))
         {
             return Small(z);
+        }
+        if matches!(self, Small(_))
+            && let Some(z) = self.scale_limbs(n)
+        {
+            return z;
         }
         radix::scale(self.words(&mut [0; 3]), n)
     }
@@ -533,8 +544,7 @@ impl Coeff {
             if !d.is_multiple_of(5) {
                 return None;
             }
-            let common = u128::gcd(n, &d);
-            let (numerator, denominator) = (*n / common, d / common);
+            let (numerator, denominator, _) = crate::cancel::cancel(*n, d);
             let twos = denominator.trailing_zeros();
             let mut odd = denominator >> twos;
             let mut fives = 0;
@@ -716,6 +726,9 @@ impl Coeff {
                 let r = x % d;
                 (Small(x / d), r != 0, r.cmp(&(d / 2)))
             }
+            (Small(_), None) if n <= 39 => self
+                .cut_limbs(n as usize, digits as usize)
+                .unwrap_or_else(|| radix::discard(self.words(&mut [0; 3]), n as usize)),
             _ => radix::discard(self.words(&mut [0; 3]), n as usize),
         };
         (q, nonzero || sticky, half.then(sticky.cmp(&false)))

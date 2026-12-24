@@ -63,6 +63,11 @@ pub(crate) const fn last_digit(m: Wide) -> u8 {
     limbs::divide(m.into_limbs(), 10).1 as u8
 }
 
+/// Reuse the compact decimal multiplier for native rational components.
+pub(crate) const fn product_128(a: u128, b: u128) -> Wide {
+    Wide::from_limbs(accumulate::product(a, b))
+}
+
 /// Exact 256-bit by 256-bit product using four base-2^64 digits.
 /// Each partial product uses the same limb multiply-add as compact inputs.
 pub(crate) const fn product_256(a: Wide, b: Wide) -> Wide {
@@ -199,21 +204,6 @@ impl Value {
             e,
             tail: false,
         }
-    }
-
-    /// Quotient for nonzero coefficients of up to 77 digits. A 1024-bit
-    /// numerator leaves room for the operand, guard and quotient digits.
-    pub(crate) fn long_quotient(a: Self, b: Self, precision: i64) -> Self {
-        use ruint::aliases::U1024;
-        let shift = (precision + 1 + digits(b.m) - digits(a.m)).max(0);
-        let m = U1024::from(a.m) * U1024::from(10).pow(U1024::from(shift));
-        let (q, r) = m.div_rem(U1024::from(b.m));
-        let mut z = Self::new(a.neg ^ b.neg, Wide::from(q), a.e - b.e - shift);
-        z.tail = !r.is_zero();
-        if !z.tail {
-            z.strip(shift);
-        }
-        z
     }
 
     /// Strip up to n low zeros without changing the value.
