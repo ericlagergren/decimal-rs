@@ -244,6 +244,10 @@ where
     if len + ((places * 3402) >> 10) + 1 > most as i64 {
         return None;
     }
+    if N > 1 && places <= 19 {
+        let (lo, c) = scale(m.0, limbs::TEN[places as usize], 0);
+        return Some((lo, scale(m.1, limbs::TEN[places as usize], c).0));
+    }
     // Either the number or the power fits N limbs.
     Some(if is_zero(&m.1) {
         mul_wide(m.0, power)
