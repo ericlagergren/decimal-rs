@@ -304,12 +304,37 @@ impl Rational {
     }
 
     /// Add using a borrowed right operand.
+    #[inline]
     fn sum(&self, rhs: &Self, sub: bool) -> Self {
+        if let (Repr::Native(s, a, b), Repr::Native(t, c, d)) = (&self.0, &rhs.0)
+            && (*a | *b | *c | *d) >> 64 == 0
+        {
+            let (n, d, flip, carry) =
+                super::sum64(*a as u64, *b as u64, *c as u64, *d as u64, s ^ t ^ sub);
+            if carry {
+                return Self(Repr::Double(
+                    *s,
+                    [n as u64, (n >> 64) as u64, 1, 0],
+                    [d as u64, (d >> 64) as u64, 0, 0],
+                ));
+            }
+            return Self(Repr::Native((*s ^ flip) && n != 0, n, d));
+        }
+        self.general_sum(rhs, sub)
+    }
+
+    /// Borrow both components for unbounded addition.
+    #[inline(never)]
+    fn general_sum(&self, rhs: &Self, sub: bool) -> Self {
         self.parts().sum(&rhs.parts(), sub)
     }
 
     /// Recover the owned left buffer for a common denominator.
     fn assign_sum(&mut self, rhs: &Self, sub: bool) {
+        if !matches!(self.0, Repr::General(_)) {
+            *self = self.sum(rhs, sub);
+            return;
+        }
         let r = rhs.parts();
         if let Repr::General(p) = &mut self.0
             && p.d == r.d
@@ -401,6 +426,10 @@ impl Rational {
             // The caller has already excluded a zero divisor.
             if *a == d && *b == c {
                 return Self(Repr::Native(s ^ t, 1, 1));
+            }
+            if *b != d && (*a | *b | c | d) >> 64 == 0 {
+                let (n, d) = super::product64(*a as u64, *b as u64, c as u64, d as u64);
+                return Self(Repr::Native((s ^ t) && n != 0, n, d));
             }
             if *b == d {
                 let neg = s ^ t;

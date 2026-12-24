@@ -56,6 +56,14 @@ fn main() -> Result<(), decimal::ConversionError> {
     #[cfg(feature = "alloc")]
     {
         use decimal::{BigInt, BigUint, Rational};
+        let small = Rational::new(65521, 65519)?;
+        let other = Rational::new(-65497, 65479)?;
+        measure("arbitrary/word-add", || {
+            black_box(&small) + black_box(&other)
+        });
+        measure("arbitrary/word-mul", || {
+            black_box(&small) * black_box(&other)
+        });
         for bits in [1856usize, 1857, 2048, 2049, 3712, 3713, 3840, 4096, 4097] {
             let num = BigUint::from(1u8) << bits;
             let a = Rational::from_ratio(BigInt::from(&num - &num / 7919u32), 1u8.into())?;
