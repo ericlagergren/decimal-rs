@@ -23,13 +23,10 @@ use super::{
 use crate::{
     Rounding, Status,
     limbs::{
-        self, Far, Reciprocal, accumulate, add, digits, far, is_zero, mul_wide, powers,
-        reciprocals, scale, split, split_far, sub, word,
+        self, Far, Limbs, Pair, Reciprocal, Tables, accumulate, add, digits, far, increments,
+        is_zero, mul_wide, reciprocals, scale, split, split_far, sub, word,
     },
 };
-
-/// Low and high halves of a 2N-limb integer.
-type Pair<const N: usize> = ([u64; N], [u64; N]);
 
 /// Parameters of one storage width, all derived from K.
 pub(super) trait Layout<const N: usize> {
@@ -47,7 +44,7 @@ pub(super) trait Layout<const N: usize> {
     const BIAS: i64 = Self::EMAX + Self::P as i64 - 2;
     /// Declets below the leading digit.
     const DECLETS: u32 = (Self::P as u32 - 1) / 3;
-    /// Powers of ten through 10^(2 P + 3).
+    /// Powers of ten, at least through 10^(2 P + 3).
     const TEN: &'static [Pair<N>];
     /// Reciprocals for cuts of at most P + 2 digits.
     const CUT: &'static [Reciprocal<N>];
@@ -66,13 +63,13 @@ pub(super) trait Layout<const N: usize> {
 macro_rules! layouts {
     ($n:literal, $first:literal, $p:literal: $($name:ident $k:literal),+) => {
         const _: () = {
-            const TEN: [Pair<$n>; 2 * $p + 4] = powers();
+            const TEN: &[Pair<$n>] = <Limbs as Tables<$n>>::TEN;
             const CUT: [Reciprocal<$n>; $p + 3] = reciprocals($p);
-            const FAR: [Far<$n>; 2 * $p - $first] = far($p, $first, &TEN);
+            const FAR: [Far<$n>; 2 * $p - $first] = far($p, $first, TEN);
             $(
                 impl Layout<$n> for $name {
                     const K: u32 = $k;
-                    const TEN: &'static [Pair<$n>] = &TEN;
+                    const TEN: &'static [Pair<$n>] = TEN;
                     const CUT: &'static [Reciprocal<$n>] = &CUT;
                     const FAR: &'static [Far<$n>] = &FAR;
                     const FIRST: usize = $first;
@@ -365,46 +362,6 @@ const fn round<T: Layout<N>, const N: usize>(
     Some((encode::<T, N>(x, dpd), flags))
 }
 
-/// Whether an inexact quotient rounds away from zero. The discarded part is
-/// below half a unit, half a unit or above it.
-#[cfg_attr(not(debug_assertions), inline(always))]
-const fn increments<const N: usize>(
-    neg: bool,
-    q: &[u64; N],
-    below: bool,
-    tie: bool,
-    r: Rounding,
-) -> bool {
-    if matches!(r, Rounding::HalfEven) {
-        return (!below & !tie) | (tie & (q[0] & 1 == 1));
-    }
-    let half = if below {
-        Ordering::Less
-    } else if tie {
-        Ordering::Equal
-    } else {
-        Ordering::Greater
-    };
-    r.increment(neg, last_digit(q), half)
-}
-
-/// Last decimal digit from its residues modulo two and five. The radix
-/// 2^64 is one modulo five.
-#[cfg_attr(not(debug_assertions), inline(always))]
-const fn last_digit<const N: usize>(a: &[u64; N]) -> u8 {
-    let (mut five, mut i) = (0, 0);
-    while i < N {
-        five += a[i] % 5;
-        i += 1;
-    }
-    let five = (five % 5) as u8;
-    if five % 2 == (a[0] % 2) as u8 {
-        five
-    } else {
-        five + 5
-    }
-}
-
 /// Align the operand with the smaller exponent to at most P + 1 places
 /// below the other. A nonzero tail moves the last digit off 0 and 5, so
 /// that it neither looks exact nor completes a tie. At least the last
@@ -419,7 +376,7 @@ const fn jam<T: Layout<N>, const N: usize>(x: Finite<N>, places: i64) -> Finite<
         return Finite { coeff, exp, ..x };
     }
     let (q, rem) = split((x.coeff, [0; N]), &T::CUT[places as usize]);
-    let sticky = !is_zero(&rem) && matches!(last_digit(&q), 0 | 5);
+    let sticky = !is_zero(&rem) && matches!(limbs::last_digit(&q), 0 | 5);
     let coeff = add(q, [0; N], sticky).0;
     Finite { coeff, exp, ..x }
 }
@@ -571,7 +528,7 @@ const fn crop<T: Layout<N>, const N: usize>(y: Exact<N>, places: i64) -> Exact<N
     // Both halves count for the last digit, since 2^64 is one modulo five.
     let mut sticky = false;
     if !exact {
-        let five = (last_digit(&m.0) % 5 + last_digit(&m.1) % 5) % 5;
+        let five = (limbs::last_digit(&m.0) % 5 + limbs::last_digit(&m.1) % 5) % 5;
         sticky = five == 0;
     }
     let (lo, c) = add(m.0, [0; N], sticky);
@@ -1195,9 +1152,9 @@ mod tests {
     use std::{format, string::String, vec::Vec};
 
     use super::{
-        Far, Finite, K32, K64, K96, K128, K256, Layout, Ordering, Pair, Reciprocal, Rounding,
-        Status, compare, compare_products, encode, far, fused, limbs, powers, product, products,
-        quantize, quotient, reciprocals, remainder, scaled, sqrt, sub, sum, total_order,
+        Far, Finite, K32, K64, K96, K128, K256, Layout, Limbs, Ordering, Pair, Reciprocal,
+        Rounding, Status, Tables, compare, compare_products, encode, far, fused, limbs, product,
+        products, quantize, quotient, reciprocals, remainder, scaled, sqrt, sub, sum, total_order,
     };
     use crate::{Bid32, Bid64, Bid96, Bid128, Bid256, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256};
 
@@ -1424,10 +1381,12 @@ mod tests {
     // Building 144 reciprocals of 512 bits exceeds the lint's step count.
     #[allow(long_running_const_eval)]
     mod wide {
-        use super::{Far, Layout, Pair, Reciprocal, far, powers, reciprocals};
+        use super::{Far, Layout, Limbs, Pair, Reciprocal, Tables, far, reciprocals};
+        crate::limbs::tables!(8, 309, 155);
         layouts!(8, 142, 142: K512 512);
     }
     use wide::K512;
+    crate::limbs::tables!(3, 116, 58);
     layouts!(3, 43, 52: K160 160, K192 192);
 
     /// Give an operation its own stack frame. Without optimization a frame
@@ -1594,8 +1553,10 @@ mod tests {
 #[allow(long_running_const_eval)]
 mod boundary_width {
     use super::{
-        Far, Finite, Layout, Pair, Reciprocal, decode, encode, far, limbs, powers, reciprocals,
+        Far, Finite, Layout, Limbs, Pair, Reciprocal, Tables, decode, encode, far, limbs,
+        reciprocals,
     };
+    crate::limbs::tables!(7, 270, 135);
     layouts!(7, 115, 115: K416 416);
     // Check raw fields independently of the round trip, including steering.
     #[test]

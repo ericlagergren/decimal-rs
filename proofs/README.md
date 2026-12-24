@@ -390,14 +390,11 @@ machine-checked equivalence between these files and the implementation.
   exactness and midpoint relation for an even divisor depend on the discarded
   fraction only through whether it is zero. It proves the power-of-ten cutoff,
   the fixed division overflow threshold, a guard digit and capacity bound for
-  scaled division through precision 84 (including the separate U1024
-  numerator and U512 quotient for up to 77-digit operands), and the
-  subtraction borrow rule given
-  the aligned operand bounds.
+  scaled division through precision 84, and the subtraction borrow rule
+  given the aligned operand bounds.
 * [FixedWidths.lean](FixedWidths.lean) bounds the runtime scale retry
   even with a rounding increment. For Fixed256 it proves that products
-  and sums of squares fit U512, that long division supplies a guard digit
-  and fits the expanded and narrowed workspaces, and that root scaling
+  and sums of squares fit U512, and that root scaling
   fits U1024 and yields enough digits given the integer root inequalities.
 * [Fused.lean](Fused.lean) lifts the representative fractions to any
   rational remainder. It also proves that shifting a nonzero coefficient

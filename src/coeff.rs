@@ -7,11 +7,14 @@ use num_bigint::BigUint;
 use num_integer::Integer;
 use num_traits::ToPrimitive;
 
+mod wide;
+pub(crate) use wide::quotient;
+
 use self::Coeff::{Large, Small};
 use crate::bounded::compact::{POW10, compact_digits};
 
 /// Keep the common case entirely on the stack. Large always exceeds u128::MAX.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub(crate) enum Coeff {
     /// An inline coefficient, including zero.
     Small(u128),
@@ -353,7 +356,7 @@ impl Coeff {
                     Large(n * *m)
                 }
             }
-            (Large(n), Large(m)) => Large(n * m),
+            (Large(n), Large(m)) => Large(wide::multiply(n, m)),
             _ => (self.big() * b.big()).into(),
         }
     }
@@ -374,8 +377,7 @@ impl Coeff {
             if !d.is_multiple_of(5) {
                 return None;
             }
-            let common = u128::gcd(n, &d);
-            let (numerator, denominator) = (*n / common, d / common);
+            let (numerator, denominator, _) = crate::cancel::cancel(*n, d);
             let twos = denominator.trailing_zeros();
             let mut odd = denominator >> twos;
             let mut fives = 0;
@@ -478,7 +480,7 @@ impl Coeff {
         if let (Small(x), Small(y)) = (self, b) {
             return (Small(x / y), Small(x % y));
         }
-        let (q, r) = self.as_big().div_rem(&b.as_big());
+        let (q, r) = quotient(&self.as_big(), &b.as_big());
         (q.into(), r.into())
     }
 
@@ -520,7 +522,7 @@ impl Coeff {
             };
             // The fraction is zero, below, equal to or above one half.
             let exact = bits >= n || *self == Small(0);
-            let (q, r) = m.div_rem(&d);
+            let (q, r) = quotient(&m, &d);
             let side = r.cmp(&(d >> 1usize)).then_with(|| {
                 if !top {
                     Ordering::Less

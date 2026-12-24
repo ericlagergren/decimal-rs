@@ -4,11 +4,11 @@ use core::{cmp::Ordering, fmt, str::FromStr};
 use hybrid_array::{Array, ArraySize, typenum::U};
 use ruint::aliases::U256;
 
-use super::{Fixed128, Fixed256};
+use super::{Fixed64, Fixed128, Fixed256};
 #[cfg(feature = "alloc")]
 use crate::Decimal;
 use crate::{
-    ConversionError, DecimalFixed, Rounding,
+    ConversionError, Rounding,
     bounded::{POWERS, Value, Wide},
 };
 
@@ -82,6 +82,54 @@ precisions!(
     51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74,
     75, 76,
 );
+
+/// Run an operation at the narrowest fixed width that holds every P-digit
+/// coefficient. An overflow of that width also exceeds the decimal bound.
+macro_rules! narrowest {
+    ($a:ident, $b:ident, $mode:ident, $op:ident, $out:ident) => {{
+        if P <= 18 {
+            return match $a.fixed64().$op::<B, $out>($b.fixed64(), $mode) {
+                Ok(x) => Numeric::from_i128(x.raw() as i128),
+                Err(e) => Err(e),
+            };
+        }
+        if P <= 38 {
+            return match $a.fixed128().$op::<B, $out>($b.fixed128(), $mode) {
+                Ok(x) => Numeric::from_i128(x.raw()),
+                Err(e) => Err(e),
+            };
+        }
+        match $a.into_fixed().$op::<B, $out>($b.into_fixed(), $mode) {
+            Ok(x) => Numeric::checked(x),
+            Err(e) => Err(e),
+        }
+    }};
+}
+
+/// The same for a single operand at its own scale.
+macro_rules! narrow {
+    ($a:ident, |$x:ident| $e:expr) => {{
+        if P <= 18 {
+            let $x = $a.fixed64();
+            return match $e {
+                Ok(x) => Numeric::from_i128(x.raw() as i128),
+                Err(e) => Err(e),
+            };
+        }
+        if P <= 38 {
+            let $x = $a.fixed128();
+            return match $e {
+                Ok(x) => Numeric::from_i128(x.raw()),
+                Err(e) => Err(e),
+            };
+        }
+        let $x = $a.into_fixed();
+        match $e {
+            Ok(x) => Numeric::checked(x),
+            Err(e) => Err(e),
+        }
+    }};
+}
 
 /// A signed coefficient with at most `P` decimal digits and scale `S`.
 ///
@@ -325,16 +373,59 @@ where
             Err(e) => Err(e),
         }
     }
+    /// Load a coefficient that fits one word.
+    const fn fixed64(self) -> Fixed64<S> {
+        Fixed64::from_raw(self.compact() as i64)
+    }
+    /// Round to a multiple of 10^places units, for a positive number of
+    /// places.
+    pub(crate) const fn coarsened(
+        self,
+        places: i64,
+        mode: Rounding,
+    ) -> Result<Self, ConversionError> {
+        narrow!(self, |x| x.coarsened(places, mode))
+    }
+    /// Move to another scale at compile time.
+    pub(super) const fn moved<const OUT: i16>(
+        self,
+        mode: Option<Rounding>,
+    ) -> Result<Numeric<P, OUT>, ConversionError> {
+        narrow!(self, |x| x.moved::<OUT>(mode))
+    }
+    /// Drop places of the coefficient, or append them if negative.
+    pub(crate) const fn shifted(
+        self,
+        places: i64,
+        mode: Option<Rounding>,
+    ) -> Result<Self, ConversionError> {
+        narrow!(self, |x| x.shifted(places, mode))
+    }
+    /// Take the root at the narrowest fixed width, as in [`Self::checked_mul`].
+    pub(crate) const fn rounded_root(self, mode: Rounding) -> Result<Self, ConversionError> {
+        narrow!(self, |x| x.rounded_root(mode))
+    }
     /// Round a product at scale S.
     ///
     /// # Errors
     ///
     /// Rejects overflow.
-    pub fn checked_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
-        if P <= 38 {
-            return Self::from_i128(self.fixed128().checked_mul(b.fixed128(), mode)?.raw());
-        }
-        Self::checked(self.into_fixed().checked_mul(b.into_fixed(), mode)?)
+    #[inline]
+    pub const fn checked_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
+        self.checked_mul_to(b, mode)
+    }
+    /// Multiply at full width, then round directly to the output scale.
+    ///
+    /// # Errors
+    ///
+    /// Rejects overflow of the final coefficient.
+    #[inline]
+    pub const fn checked_mul_to<const B: i16, const OUT: i16>(
+        self,
+        rhs: Numeric<P, B>,
+        mode: Rounding,
+    ) -> Result<Numeric<P, OUT>, ConversionError> {
+        narrowest!(self, rhs, mode, checked_mul_to, OUT)
     }
     /// The aligned numerator always fits in a signed native intermediate.
     pub(super) const SMALL_FMA: bool = P <= 19 && S >= 0 && S <= 18;
@@ -369,7 +460,8 @@ where
     /// # Errors
     ///
     /// Rejects overflow.
-    pub fn checked_mul_add(
+    #[inline]
+    pub const fn checked_mul_add(
         self,
         b: Self,
         c: Self,
@@ -379,28 +471,43 @@ where
             return self.small_fma(b, c, mode);
         }
         if P <= 38 {
-            let z = self
+            return match self
                 .fixed128()
-                .try_mul_add_round(&b.fixed128(), &c.fixed128(), mode)?;
-            return Self::from_i128(z.raw());
+                .checked_mul_add(b.fixed128(), c.fixed128(), mode)
+            {
+                Ok(z) => Self::from_i128(z.raw()),
+                Err(e) => Err(e),
+            };
         }
-        Self::checked(
-            self.into_fixed()
-                .checked_mul_add(b.into_fixed(), c.into_fixed(), mode)?,
-        )
+        match self
+            .into_fixed()
+            .checked_mul_add(b.into_fixed(), c.into_fixed(), mode)
+        {
+            Ok(z) => Self::checked(z),
+            Err(e) => Err(e),
+        }
     }
     /// Round the quotient at scale S.
     ///
     /// # Errors
     ///
     /// Rejects a zero divisor or overflow.
-    pub fn checked_div(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
-        if P <= 38 {
-            return Self::from_i128(self.fixed128().checked_div(b.fixed128(), mode)?.raw());
-        }
-        // Ask the mixed-scale kernel for exactly S places. It rounds
-        // using the remainder of a single 512-bit division.
+    #[inline]
+    pub const fn checked_div(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
         self.checked_div_to(b, mode)
+    }
+    /// Divide and round once to the output scale.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a zero divisor and overflow of the final coefficient.
+    #[inline]
+    pub const fn checked_div_to<const B: i16, const OUT: i16>(
+        self,
+        rhs: Numeric<P, B>,
+        mode: Rounding,
+    ) -> Result<Numeric<P, OUT>, ConversionError> {
+        narrowest!(self, rhs, mode, checked_div_to, OUT)
     }
     /// Signed remainder.
     ///
