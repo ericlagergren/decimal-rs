@@ -4,7 +4,9 @@ use alloc::vec::Vec;
 use num_traits::Signed;
 
 use super::Work;
-use crate::{BigInt, BigUint, Context, Decimal, DecimalOperand, MAX_PRECISION, Status};
+use crate::{
+    BigInt, BigUint, Coeff, Context, Decimal, DecimalOperand, MAX_PRECISION, Small, Status,
+};
 
 /// Balanced integer product of [lo, hi).
 fn factorial(lo: u32, hi: u32) -> BigUint {
@@ -132,17 +134,82 @@ impl Context {
             let negative = !x.coeff.discard(-x.exp, false).0.odd();
             return self.extreme(negative, false);
         }
+        if x.exp < 0
+            && let Some(z) = self.gamma_near_integer(&x)
+        {
+            return z;
+        }
         let Some(value) = self.gamma_value(&x, 16) else {
             return self.limit();
         };
-        // Next to an integer the result can lie just beside a factorial.
         if self.certain(&value) {
             return self.approximate(value, false);
         }
-        let more = self.retry(16, &[&x]);
+        // The time grows faster than the cube of the number of places. Stop
+        // well before the digits of a long operand and accept the last
+        // approximation, which can then round in the wrong direction.
+        let more = self.retry(16, &[&x]).min(2 * self.p + 608);
         let value = self.gamma_value(&x, more).unwrap_or(value);
         let value = self.settle(value);
         self.approximate(value, false)
+    }
+
+    /// Round the leading term of the series at the nearest integer if all
+    /// others lie below its last digit. The result can be so close to a
+    /// factorial or a reciprocal that no practical workspace separates them.
+    ///
+    /// With psi(k) the logarithmic derivative, the first two terms are
+    ///
+    /// - gamma(k + e) = (k-1)! (1 + psi(k) e) for k >= 1
+    /// - gamma(-k + e) = (-1)^k / (k! e) (1 + psi(k+1) e) for k >= 0
+    ///
+    /// psi(1) = -0.577 is negative and all later values are positive. They
+    /// stay below ten in the range used here.
+    fn gamma_near_integer(&mut self, x: &Decimal) -> Option<Decimal> {
+        let (whole, _, half) = x.coeff.discard(-x.exp, false);
+        let Small(k) = whole else {
+            return None;
+        };
+        let k = u32::try_from(k + u128::from(half.is_gt())).ok()?;
+        if k as usize > self.p + 128 {
+            return None;
+        }
+        // The distance from k is exact and has no more digits than x.
+        let mut e = x.abs();
+        if k != 0 {
+            let mut exact = Self::UNLIMITED;
+            e = exact.sub(&e, &Decimal::from(k));
+        }
+        // Decimal exponents can exceed usize on 32-bit targets.
+        let zeros = -e.adjusted();
+        if zeros <= self.p as i64 {
+            return None;
+        }
+        e.exp += e.coeff.strip(e.precision()) as i64;
+        let below = e.neg ^ x.neg;
+        // Does the second term move the result away from zero?
+        let outward = below == (k == 0 || (k == 1 && !x.neg));
+
+        let pole = x.neg || k == 0;
+        let factor = Coeff::from(factorial(1, k + u32::from(pole)));
+        let lead = if pole {
+            // For a boundary b of p+1 digits, b k! e is one or differs from
+            // it by at least a unit of the product of the coefficients.
+            let digits = self.p + factor.digits() + e.precision() + 4;
+            if zeros <= digits as i64 {
+                return None;
+            }
+            let divisor = factor.mul(&e.coeff);
+            let places = digits + divisor.digits();
+            let (q, _) = Small(1).scaled_div(&divisor, places);
+            Decimal::raw(below ^ (k % 2 == 1), q, -(places as i64) - e.exp)
+        } else {
+            if zeros <= (self.p + factor.digits() + 4) as i64 {
+                return None;
+            }
+            Decimal::raw(false, factor, 0)
+        };
+        Some(self.near(&lead, lead.neg == outward))
     }
 
     /// Evaluate a noninteger argument with a number of extra places.
