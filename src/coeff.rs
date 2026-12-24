@@ -9,6 +9,7 @@ use num_traits::ToPrimitive;
 
 mod bridge;
 mod radix;
+pub(crate) mod uint;
 use self::{
     Coeff::{Large, Small},
     radix::BASE,
@@ -138,7 +139,7 @@ impl From<BigUint> for Coeff {
     fn from(n: BigUint) -> Self {
         match n.to_u128() {
             Some(v) => Small(v),
-            None => Self::pack(bridge::import(&n)),
+            None => bridge::import(&n),
         }
     }
 }

@@ -122,6 +122,8 @@ pub use capabilities::{
 };
 #[cfg(feature = "alloc")]
 use coeff::Coeff::{self, Small};
+#[cfg(feature = "alloc")]
+pub use coeff::uint::{CoefficientLimbs, DecimalUint};
 pub use const_convert::ConstOperand;
 #[cfg(feature = "alloc")]
 pub use context::{Context, InvalidContext};
@@ -329,13 +331,12 @@ impl Decimal {
         coefficient: BigUint,
         exponent: i64,
     ) -> Result<Self, ConversionError> {
-        if exponent.unsigned_abs() > (MAX_EXPONENT + MAX_PRECISION as i64) as u64 {
-            return Err(ConversionError::Range);
-        }
+        Self::check_exponent(exponent)?;
         Ok(Self::raw(negative, coefficient.into(), exponent))
     }
 
-    /// Returns the unsigned coefficient, or NaN payload.
+    /// Convert the unsigned coefficient or NaN payload to a binary integer.
+    /// Use [`Self::coefficient_limbs`] for a view without conversion.
     pub fn coefficient(&self) -> BigUint {
         self.coeff.big()
     }

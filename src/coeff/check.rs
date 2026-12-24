@@ -254,3 +254,44 @@ fn native_factor_ladder() {
     assert_eq!(k, 49);
     assert_eq!(q.big() * d.big(), x.big() * ten(k));
 }
+
+#[test]
+fn public_limb_roundtrip() {
+    use crate::{ConversionError, DecimalUint};
+    static INLINE: Decimal = Decimal::new(10000000000000000000, 0);
+    const WORDS: crate::CoefficientLimbs<'static> = INLINE.coefficient_limbs();
+    assert_eq!(WORDS.as_slice(), &[0, 1]);
+    assert_eq!(DecimalUint::new(0).limbs().as_slice(), &[0]);
+    assert_eq!(
+        Decimal::from_decimal_limbs(false, &[BASE], 0),
+        Err(ConversionError::Invalid)
+    );
+    assert_eq!(
+        Decimal::from_decimal_limbs(false, &[], i64::MIN),
+        Err(ConversionError::Range)
+    );
+    let zero = Decimal::from_decimal_limbs(true, &[], 5).unwrap();
+    assert!(zero.is_sign_negative() && zero.is_zero());
+    for n in [3usize, 31, 32, 33, 63, 64, 65, 128, 129, 512, 2049] {
+        let words = vec![BASE - 1; n];
+        let original = words.as_ptr();
+        let x = DecimalUint::from_limbs_le(words).unwrap();
+        let d = Decimal::from_coefficient(true, x, -7).unwrap();
+        assert_eq!(d.coefficient_limbs().as_slice().as_ptr(), original);
+        let x = d.into_coefficient();
+        let binary = BigUint::from(x.clone());
+        assert_eq!(binary, ten(19 * n) - 1u8);
+        assert_eq!(DecimalUint::from(binary), x);
+        assert_eq!(x.mul(&x).sqrt_rem(), (x.clone(), DecimalUint::new(0)));
+        assert_eq!(x.div_rem(&DecimalUint::new(0)), None);
+        assert!(DecimalUint::new(1).checked_sub(&x).is_none());
+        let output = x.into_limbs_le();
+        assert_eq!(output.as_ptr(), original);
+    }
+    for n in [31usize, 32, 33, 63, 64, 65, 256, 1024] {
+        let high = BigUint::from(1u8) << (64 * n);
+        for value in [high.clone(), &high - 1u8, high + 1u8] {
+            assert_eq!(BigUint::from(DecimalUint::from(value.clone())), value);
+        }
+    }
+}

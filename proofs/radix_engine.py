@@ -85,3 +85,13 @@ prove("minimal terminating scale",
       z.And(k-a>=0,k-b>=0,z.Or(k-a==0,k-b==0),z.Or(k-1<a,k-1<b)))
 a,b,u,v=z.Reals("num den comp scale")
 prove("exact scaling identity",[a>0,b>0,u>0,b*u==v],a*u*b==a*v)
+
+w,c,r,u,l = z.Ints("word incoming radix upper lower")
+prove("binary import reciprocal precondition",
+      [0<=w,w<B,0<=c,c<W],w*W+c<B*W)
+prove("binary import two-word spill",
+      [B<=c,c<W],z.And(0<=c-B,c-B<B,c==(c-B)+B))
+prove("binary export Horner bound",
+      [0<=w,w<W,0<=c,c<B],z.And(w*B+c<W*B,W*B<W*W))
+prove("conversion tree quotient and remainder",
+      [r>0,u>=0,l>=0,l<r],z.And((u*r+l)/r==u,(u*r+l)%r==l))

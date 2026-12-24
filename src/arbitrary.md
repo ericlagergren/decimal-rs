@@ -64,3 +64,11 @@ The elementary arithmetic operations round once. Transcendental
 functions use guard digits. Results near a rounding boundary or
 a pole can require more precision than the working context has.
 See the [verification notes](https://github.com/ericlagergren/decimal-rs/blob/main/VERIFICATION.md).
+
+### Native coefficient access
+
+Use [`Decimal::coefficient_limbs`] to read little-endian 19-digit words.
+[`Decimal::into_coefficient`] moves the magnitude into a [`DecimalUint`].
+[`Decimal::from_coefficient`] moves it back without converting the radix.
+Use [`Decimal::from_decimal_limbs`] for a borrowed input slice. The integer
+engine accepts leading zero words and rejects words at or above 10¹⁹.

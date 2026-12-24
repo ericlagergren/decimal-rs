@@ -3,6 +3,20 @@ use std::{hint::black_box, time::Instant};
 
 use decimal::Decimal;
 
+// On the parent, obtain the low decimal word through its public binary API.
+// On the candidate the inherent coefficient_limbs method takes precedence.
+#[allow(dead_code)]
+trait BinaryLow {
+    fn coefficient_limbs(&self) -> [u64; 1];
+}
+impl BinaryLow for Decimal {
+    fn coefficient_limbs(&self) -> [u64; 1] {
+        [(self.coefficient() % 10_000_000_000_000_000_000u64)
+            .try_into()
+            .unwrap()]
+    }
+}
+
 fn text(n: usize, s: &mut u64) -> String {
     (0..19 * n)
         .map(|_| {
@@ -37,20 +51,22 @@ fn fingerprint(x: &Decimal) -> u64 {
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     let mut seed = args[2].parse().unwrap();
-    for n in [64usize, 256, 1024, 4096, 16384, 65536] {
-        let x: Decimal = text(1, &mut seed).parse().unwrap();
-        for p in [2u8, 5u8] {
-            let power = decimal::BigUint::from(p).pow(n as u32);
-            let y = Decimal::from(power);
-            let (v, t) = timed((65536 / n).clamp(1, 96), || {
-                black_box(&x).checked_div_exact(black_box(&y)).unwrap()
-            });
-            println!("power{p},{n},0,{t:.3},{:x}", fingerprint(&v));
-        }
-        let y = Decimal::from((decimal::BigUint::from(1u8) << n) * 7u8);
-        let (v, t) = timed((65536 / n).clamp(1, 96), || {
-            Decimal::ONE.checked_div_exact(black_box(&y)).unwrap_err()
+    for n in [2usize, 3, 16, 32, 33, 64, 128, 512, 2048, 8192] {
+        let x: Decimal = text(n, &mut seed).parse().unwrap();
+        let binary = x.coefficient();
+        let (v, t) = timed((20000 / n).clamp(8, 512), || {
+            black_box(&x).coefficient_limbs().as_slice()[0]
         });
-        println!("repeat,{n},0,{t:.3},{v:?}");
+        assert_eq!(v, BinaryLow::coefficient_limbs(&x)[0]);
+        println!("low_word,{n},0,{t:.3},{v}");
+        let reps = (12000 / n / n).clamp(1, 128);
+        let (v, t) = timed(reps, || {
+            Decimal::from_parts(false, black_box(&binary).clone(), 0).unwrap()
+        });
+        assert_eq!(x, v);
+        println!("from_parts,{n},0,{t:.3},{:x}", fingerprint(&v));
+        let (v, t) = timed(reps, || black_box(&x).coefficient());
+        assert_eq!(v, binary);
+        println!("coefficient,{n},0,{t:.3},{}", v.bits());
     }
 }
