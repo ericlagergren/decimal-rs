@@ -54,6 +54,7 @@ pub use arrow::{ArrowDecimal, ByteOrder};
 mod cbor;
 pub use cbor::{read_cbor_decimal, write_cbor_decimal};
 mod dotnet;
+mod dotnet_ops;
 mod mixed;
 mod numeric;
 mod packed;

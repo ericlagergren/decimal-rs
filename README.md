@@ -17,9 +17,9 @@ Most programs need only one or two of the types below.
 | Prices, balances, invoices or tax | `Fixed64<2>`, or `Fixed128<S>` for more digits | Every result has a known number of places, and rounding is always explicit |
 | A SQL `NUMERIC(P, S)` column | `Numeric<P, S>` | Enforces the precision and scale of the column |
 | Token amounts with 18 places | `Fixed256<18>` | Holds a signed 256-bit integer |
-| Rates, measurements or mixed magnitudes | `d128` | 34 digits and a floating exponent, with ordinary operators |
+| Rates, measurements or mixed magnitudes | `d128` | 34 digits and a floating exponent, with ordinary operators. Like `f64`, it has no `Eq` or `Ord` |
 | Any number of digits, or an unknown input | `Decimal` with `Context` | Precision is chosen at runtime. Needs `alloc` |
-| `System.Decimal` from .NET | `DotNetDecimal` | Same bits and scale limits |
+| Application code with prices of different scales, or a replacement for `rust_decimal` | `DotNetDecimal` | Operators, `Eq`, `Ord` and `Hash`, with up to 28 places. The same bits as `System.Decimal` in .NET |
 | Many small values with different scales | `Compact64` | Eight bytes with the scale included |
 
 If you are still unsure, use `Fixed64<2>` for money and `d128` for everything
@@ -439,7 +439,8 @@ workspace grows quadratically. Correct rounding is not guaranteed.
   `to_be_bytes()` or `to_le_bytes()` to specify byte order. Use
   `Bid64::from(x)` to convert a `Dpd64` value to BID and `Dpd64::from(y)`
   for the reverse conversion.
-- Fixed-scale types use checked methods returning `Result`. Parsing rejects
+- Fixed-point types use checked methods returning `Result`. Only
+  `DotNetDecimal` also has operators, which panic on overflow. Parsing rejects
   inexact conversions. Multiplication and division take a rounding direction.
   `DotNetDecimal` rounds to nearest even at the finest fitting scale when an
   arithmetic result needs rounding. Its layout follows
