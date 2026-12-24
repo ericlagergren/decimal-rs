@@ -542,7 +542,7 @@ impl Context {
             if x.is_zero() {
                 continue;
             }
-            let square = x.coeff.mul(&x.coeff);
+            let square = x.coeff.square();
             let shift = 2 * (x.exp - e);
             let term = if shift >= 0 {
                 square.scale(shift as usize)
