@@ -7,6 +7,8 @@
 //!
 //! None stands for a nonfinite operand or for a result next to the exponent
 //! limits. The callers then use the general kernels.
+//!
+//! Inlining is forced only with optimization, as in [`limbs`].
 #![expect(
     clippy::indexing_slicing,
     reason = "each table index is bounded by the precision, as documented at its use"
@@ -109,7 +111,7 @@ struct Finite<const N: usize> {
 }
 
 /// Read up to 64 bits at any offset.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn field<const N: usize>(a: &[u64; N], at: u32) -> u64 {
     let (i, s) = ((at / 64) as usize, at % 64);
     let high = if i + 1 < N { a[i + 1] } else { 0 };
@@ -117,7 +119,7 @@ const fn field<const N: usize>(a: &[u64; N], at: u32) -> u64 {
 }
 
 /// Merge bits into zeros at any offset.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn place<const N: usize>(a: &mut [u64; N], at: u32, x: u64) {
     let (i, s) = ((at / 64) as usize, at % 64);
     a[i] |= x << s;
@@ -273,7 +275,7 @@ const fn overflow<T: Layout<N>, const N: usize>(
 }
 
 /// Round an exact magnitude of at most 2 P + 2 digits and encode it.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn round<T: Layout<N>, const N: usize>(
     neg: bool,
     m: Pair<N>,
@@ -335,7 +337,7 @@ const fn round<T: Layout<N>, const N: usize>(
 
 /// Whether an inexact quotient rounds away from zero. The discarded part is
 /// below half a unit, half a unit or above it.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn increments<const N: usize>(
     neg: bool,
     q: &[u64; N],
@@ -358,7 +360,7 @@ const fn increments<const N: usize>(
 
 /// Last decimal digit from its residues modulo two and five. The radix
 /// 2^64 is one modulo five.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn last_digit<const N: usize>(a: &[u64; N]) -> u8 {
     let (mut five, mut i) = (0, 0);
     while i < N {
@@ -393,7 +395,7 @@ const fn jam<T: Layout<N>, const N: usize>(x: Finite<N>, places: i64) -> Finite<
 }
 
 /// Append at most P + 1 zeros. One word holds the usual power.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn shift<T: Layout<N>, const N: usize>(coeff: [u64; N], places: i64) -> Pair<N> {
     if N == 1 || places <= 19 {
         let (lo, c) = scale(coeff, limbs::TEN[places as usize], 0);
@@ -404,7 +406,7 @@ const fn shift<T: Layout<N>, const N: usize>(coeff: [u64; N], places: i64) -> Pa
 }
 
 /// Add or subtract, rounding once. The first operand selects the encoding.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn sum<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     b: Tagged<N>,
@@ -436,7 +438,7 @@ pub(super) const fn sum<T: Layout<N>, const N: usize>(
 }
 
 /// Add y to a magnitude with the same exponent and round once.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn combine<T: Layout<N>, const N: usize>(
     neg: bool,
     m: Pair<N>,
@@ -455,7 +457,7 @@ const fn combine<T: Layout<N>, const N: usize>(
 }
 
 /// Multiply, rounding once. The first operand selects the encoding.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn product<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     b: Tagged<N>,
@@ -485,7 +487,7 @@ struct Exact<const N: usize> {
 }
 
 /// Decode two operands and multiply them exactly.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn exact<T: Layout<N>, const N: usize>(a: Tagged<N>, b: Tagged<N>) -> Option<Exact<N>> {
     let (Some(a), Some(b)) = (decode::<T, N>(a), decode::<T, N>(b)) else {
         return None;
@@ -498,7 +500,7 @@ const fn exact<T: Layout<N>, const N: usize>(a: Tagged<N>, b: Tagged<N>) -> Opti
 }
 
 /// Append zeros to a result of at most 2 P + 1 digits.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn raise<T: Layout<N>, const N: usize>(m: Pair<N>, places: usize) -> Pair<N> {
     if N > 1 && places <= 19 {
         let (lo, c) = scale(m.0, limbs::TEN[places], 0);
@@ -554,7 +556,7 @@ const fn crop<T: Layout<N>, const N: usize>(y: Exact<N>, places: i64) -> Exact<N
 /// once aligned, it is at least ten times the other. The sum then has more
 /// than P digits after it is cut to P + 2 or more, and the tail of the
 /// smaller operand is below the last of them.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn total<T: Layout<N>, const N: usize>(
     a: Exact<N>,
     b: Exact<N>,
@@ -590,7 +592,7 @@ const fn total<T: Layout<N>, const N: usize>(
 
 /// Compute a × b + c, rounding once. The first operand selects the
 /// encoding.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn fused<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     b: Tagged<N>,
@@ -624,7 +626,7 @@ pub(super) const fn fused<T: Layout<N>, const N: usize>(
 /// remainder alone decides the rounding.
 ///
 /// None also stands for a sum in another decade.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn dominated<T: Layout<N>, const N: usize>(
     x: Exact<N>,
     c: Finite<N>,
@@ -691,7 +693,7 @@ const fn dominated<T: Layout<N>, const N: usize>(
 
 /// Compute a × b + c × d or a × b - c × d, rounding once. The first
 /// operand selects the encoding.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn products<T: Layout<N>, const N: usize>(
     [a, b, c, d]: [Tagged<N>; 4],
     subtract: bool,
@@ -705,7 +707,7 @@ pub(super) const fn products<T: Layout<N>, const N: usize>(
 }
 
 /// Numerical order of a × b and c × d.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn compare_products<T: Layout<N>, const N: usize>(
     [a, b, c, d]: [Tagged<N>; 4],
 ) -> Option<Ordering> {
@@ -728,7 +730,7 @@ pub(super) const fn compare_products<T: Layout<N>, const N: usize>(
 }
 
 /// Order from the magnitude and the sign of a difference.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn order<const N: usize>(m: &Pair<N>, positive: bool) -> Ordering {
     if is_zero(&m.0) && is_zero(&m.1) {
         Ordering::Equal
@@ -741,7 +743,7 @@ const fn order<const N: usize>(m: &Pair<N>, positive: bool) -> Ordering {
 
 /// Bound an alignment for comparison. Any nonzero multiple of 10^P
 /// exceeds every coefficient.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn places(gap: i64, most: i64) -> i64 {
     if gap < 0 {
         0
@@ -753,14 +755,14 @@ const fn places(gap: i64, most: i64) -> i64 {
 }
 
 /// Signed value of an aligned coefficient with a single limb.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn signed<const N: usize>((lo, hi): Pair<N>, neg: bool) -> i128 {
     let m = lo[0] as i128 | (hi[0] as i128) << 64;
     if neg { -m } else { m }
 }
 
 /// Numerical order. Zeros are equal whatever their sign and exponent.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn compare<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     b: Tagged<N>,
@@ -801,7 +803,7 @@ pub(super) const fn compare<T: Layout<N>, const N: usize>(
 
 /// Total order of the representations. Negative numbers precede positive
 /// ones, zeros included. Equal magnitudes are ordered by their exponents.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn total_order<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     b: Tagged<N>,
@@ -851,7 +853,7 @@ pub(super) const fn total_order<T: Layout<N>, const N: usize>(
 }
 
 /// Multiply by a power of ten without rounding.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn scaled<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     power: i64,
@@ -868,7 +870,7 @@ pub(super) const fn scaled<T: Layout<N>, const N: usize>(
 
 /// Set the exponent, rounding once if it increases. None also stands for a
 /// result with too many digits.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn rescale<T: Layout<N>, const N: usize>(
     x: Finite<N>,
     exp: i64,
@@ -922,7 +924,7 @@ const fn rescale<T: Layout<N>, const N: usize>(
 }
 
 /// Round to a number of fractional places.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn quantize<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     places: i64,
@@ -935,7 +937,7 @@ pub(super) const fn quantize<T: Layout<N>, const N: usize>(
 }
 
 /// Round to an integer unless the exponent already makes it one.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn integral<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     r: Rounding,
@@ -950,7 +952,7 @@ pub(super) const fn integral<T: Layout<N>, const N: usize>(
 }
 
 /// Remove trailing zeros, up to a limit.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn strip<T: Layout<N>, const N: usize>(mut q: [u64; N], most: i64) -> ([u64; N], i64) {
     // Each decimal zero is also a binary one.
     let mut left = if q[0] == 0 {
@@ -976,7 +978,7 @@ const fn strip<T: Layout<N>, const N: usize>(mut q: [u64; N], most: i64) -> ([u6
 }
 
 /// Divide, rounding once. The first operand selects the encoding.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn quotient<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     b: Tagged<N>,
@@ -1037,7 +1039,7 @@ pub(super) const fn quotient<T: Layout<N>, const N: usize>(
 /// Remainder of truncating division, which is exact. The first operand
 /// selects the encoding. None also stands for a quotient with more than P
 /// digits.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn remainder<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     b: Tagged<N>,
@@ -1087,7 +1089,7 @@ pub(super) const fn remainder<T: Layout<N>, const N: usize>(
 }
 
 /// Encode an exact result unless it can be subnormal.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn exact_result<T: Layout<N>, const N: usize>(
     x: Finite<N>,
     dpd: bool,

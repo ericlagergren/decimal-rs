@@ -3,6 +3,10 @@
 //! Every function is a `const fn` with loops of constant length, so that
 //! one source serves all widths and both evaluation modes. A product or an
 //! aligned sum has 2N limbs, passed as a low and a high half.
+//!
+//! Forced inlining pays off only with optimization. Without it, every
+//! temporary of an inlined function keeps a stack slot of its own, which
+//! would take tens of kilobytes for each operation.
 #![expect(
     clippy::indexing_slicing,
     reason = "loops visit exactly the limbs of each array, and table bounds are documented"
@@ -20,7 +24,7 @@ pub(crate) const TEN: [u64; 20] = {
 };
 
 /// Whether all limbs are zero.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn is_zero<const N: usize>(a: &[u64; N]) -> bool {
     let (mut any, mut i) = (0, 0);
     while i < N {
@@ -31,7 +35,7 @@ pub(crate) const fn is_zero<const N: usize>(a: &[u64; N]) -> bool {
 }
 
 /// Whether the value fits one word.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn is_word<const N: usize>(a: &[u64; N]) -> bool {
     let (mut any, mut i) = (0, 1);
     while i < N {
@@ -42,7 +46,7 @@ pub(crate) const fn is_word<const N: usize>(a: &[u64; N]) -> bool {
 }
 
 /// Widen one word.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn word<const N: usize>(x: u64) -> [u64; N] {
     let mut z = [0; N];
     z[0] = x;
@@ -50,7 +54,7 @@ pub(crate) const fn word<const N: usize>(x: u64) -> [u64; N] {
 }
 
 /// Sum and carry.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn add<const N: usize>(a: [u64; N], b: [u64; N], carry: bool) -> ([u64; N], bool) {
     let (mut z, mut c, mut i) = ([0; N], carry, 0);
     while i < N {
@@ -64,7 +68,7 @@ pub(crate) const fn add<const N: usize>(a: [u64; N], b: [u64; N], carry: bool) -
 }
 
 /// Difference and borrow. The borrow alone is the comparison a < b.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn sub<const N: usize>(
     a: [u64; N],
     b: [u64; N],
@@ -82,7 +86,7 @@ pub(crate) const fn sub<const N: usize>(
 }
 
 /// Complement every limb if the flag is set.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn flip<const N: usize>(a: [u64; N], flag: bool) -> [u64; N] {
     let (mask, mut z, mut i) = (0u64.wrapping_sub(flag as u64), a, 0);
     while i < N {
@@ -93,7 +97,7 @@ const fn flip<const N: usize>(a: [u64; N], flag: bool) -> [u64; N] {
 }
 
 /// Choose without a branch.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn select<const N: usize>(first: bool, a: [u64; N], b: [u64; N]) -> [u64; N] {
     let (mask, mut z, mut i) = (0u64.wrapping_sub(first as u64), [0; N], 0);
     while i < N {
@@ -104,7 +108,7 @@ pub(crate) const fn select<const N: usize>(first: bool, a: [u64; N], b: [u64; N]
 }
 
 /// Double, shifting in a low bit. Also return the bit shifted out.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn double<const N: usize>(a: [u64; N], low: bool) -> ([u64; N], bool) {
     let (mut z, mut c, mut i) = ([0; N], low as u64, 0);
     while i < N {
@@ -116,7 +120,7 @@ pub(crate) const fn double<const N: usize>(a: [u64; N], low: bool) -> ([u64; N],
 }
 
 /// Position of the highest set bit plus one.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn bits<const N: usize>(a: &[u64; N]) -> u32 {
     let mut i = N;
     while i > 0 {
@@ -129,7 +133,7 @@ pub(crate) const fn bits<const N: usize>(a: &[u64; N]) -> u32 {
 }
 
 /// Compute a × d + c, and the limb carried out.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn scale<const N: usize>(a: [u64; N], d: u64, c: u64) -> ([u64; N], u64) {
     let (mut z, mut c, mut i) = ([0; N], c, 0);
     while i < N {
@@ -142,7 +146,7 @@ pub(crate) const fn scale<const N: usize>(a: [u64; N], d: u64, c: u64) -> ([u64;
 }
 
 /// Exact product.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn mul<const N: usize>(a: [u64; N], b: [u64; N]) -> ([u64; N], [u64; N]) {
     let (mut lo, mut hi) = ([0; N], [0; N]);
     let mut i = 0;
@@ -167,7 +171,7 @@ pub(crate) const fn mul<const N: usize>(a: [u64; N], b: [u64; N]) -> ([u64; N], 
 }
 
 /// Product modulo 2^(64 N).
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn mul_low<const N: usize>(a: [u64; N], b: [u64; N]) -> [u64; N] {
     let (mut z, mut i) = ([0; N], 0);
     while i < N {
@@ -184,13 +188,13 @@ const fn mul_low<const N: usize>(a: [u64; N], b: [u64; N]) -> [u64; N] {
 }
 
 /// Shift right by less than 64 N bits.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn unshift<const N: usize>(a: [u64; N], shift: u32) -> [u64; N] {
     shift_right(a, [0; N], shift)
 }
 
 /// Low N limbs of a shifted 2N-limb value, for a shift below 64 N.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn shift_right<const N: usize>(lo: [u64; N], hi: [u64; N], shift: u32) -> [u64; N] {
     // With one limb every shift is below 64.
     let skip = if N == 1 { 0 } else { (shift / 64) as usize };
@@ -213,7 +217,7 @@ const fn shift_right<const N: usize>(lo: [u64; N], hi: [u64; N], shift: u32) -> 
 }
 
 /// Low 2N limbs of the product with a 2N-limb value.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn mul_wide<const N: usize>(
     a: [u64; N],
     b: &([u64; N], [u64; N]),
@@ -223,7 +227,7 @@ pub(crate) const fn mul_wide<const N: usize>(
 }
 
 /// Difference and borrow of 2N-limb values.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn sub_pair<const N: usize>(
     a: ([u64; N], [u64; N]),
     b: &([u64; N], [u64; N]),
@@ -236,7 +240,7 @@ pub(crate) const fn sub_pair<const N: usize>(
 /// Add b to or subtract it from a, as 2N-limb magnitudes. Return the
 /// magnitude of the result and whether it was negative. With one limb both
 /// operands must stay below 2^126.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn accumulate<const N: usize>(
     (lo, hi): ([u64; N], [u64; N]),
     b: ([u64; N], [u64; N]),
@@ -260,7 +264,7 @@ pub(crate) const fn accumulate<const N: usize>(
 }
 
 /// Compare two 2N-limb values.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn less<const N: usize>(
     a: ([u64; N], [u64; N]),
     b: &([u64; N], [u64; N]),
@@ -373,7 +377,7 @@ pub(crate) const fn far<const N: usize, const COUNT: usize>(
 }
 
 /// Quotient below 10^p and 2N-limb remainder.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn split_far<const N: usize>(
     m: ([u64; N], [u64; N]),
     t: &Far<N>,
@@ -443,7 +447,7 @@ pub(crate) const fn reciprocals<const N: usize, const COUNT: usize>(
 }
 
 /// Quotient and remainder. The quotient must be below 10^p.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn split<const N: usize>(
     (lo, hi): ([u64; N], [u64; N]),
     t: &Reciprocal<N>,
@@ -455,7 +459,7 @@ pub(crate) const fn split<const N: usize>(
 }
 
 /// Decimal digits of a nonzero 2N-limb value, given consecutive powers.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn digits<const N: usize>(
     a: ([u64; N], [u64; N]),
     powers: &[([u64; N], [u64; N])],
@@ -473,7 +477,7 @@ pub(crate) const fn digits<const N: usize>(
 
 /// Shift left by less than one word, dropping the bits shifted out. Also
 /// take the low bits from the word below.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn shift_left_bits<const N: usize>(a: [u64; N], below: u64, s: u32) -> [u64; N] {
     let (mut z, mut low, mut i) = ([0; N], below, 0);
     while i < N {
@@ -486,7 +490,7 @@ const fn shift_left_bits<const N: usize>(a: [u64; N], below: u64, s: u32) -> [u6
 }
 
 /// Shift left by less than 64 N bits.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn shift_left<const N: usize>(a: [u64; N], shift: u32) -> [u64; N] {
     // With one limb every shift is below 64.
     let skip = if N == 1 { 0 } else { (shift / 64) as usize };
@@ -512,7 +516,7 @@ const SEED: [u16; 256] = {
 /// Compute floor((2^128 - 1) / d) - 2^64 for a divisor with its top bit
 /// set. See Möller and Granlund, Improved division by invariant integers,
 /// algorithm 2.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn inverse(d: u64) -> u64 {
     let odd = d & 1;
     let v0 = SEED[(d >> 55) as usize - 256] as u64;
@@ -528,7 +532,7 @@ const fn inverse(d: u64) -> u64 {
 
 /// The inverse for dividing three words by two, floor((2^192 - 1) / d) -
 /// 2^64. See algorithm 6 in the same article.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn inverse_pair(d: u128) -> u64 {
     let (d1, d0) = ((d >> 64) as u64, d as u64);
     let mut v = inverse(d1);
@@ -554,7 +558,7 @@ const fn inverse_pair(d: u128) -> u64 {
 
 /// Quotient and remainder of (u, low) / d, for u < d and the inverse of d.
 /// Algorithm 4.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn two_by_one(u: u64, low: u64, d: u64, v: u64) -> (u64, u64) {
     let t = v as u128 * u as u128;
     let t = t.wrapping_add((u as u128) << 64 | low as u128);
@@ -573,7 +577,7 @@ const fn two_by_one(u: u64, low: u64, d: u64, v: u64) -> (u64, u64) {
 
 /// Quotient and remainder of (u, low) / d, for u < d and the inverse of d.
 /// Algorithm 5.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn three_by_two(u: u128, low: u64, d: u128, v: u64) -> (u64, u128) {
     let (d1, d0) = ((d >> 64) as u64, d as u64);
     let t = (v as u128 * (u >> 64)).wrapping_add(u);
@@ -607,7 +611,7 @@ pub(crate) struct Quotient<const N: usize> {
 }
 
 /// Long division of 2N limbs by a nonzero divisor above the high half.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn divide<const N: usize>(
     (lo, hi): ([u64; N], [u64; N]),
     divisor: [u64; N],
