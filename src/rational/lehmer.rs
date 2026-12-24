@@ -14,8 +14,7 @@ const TOP: Row = Row(1, 0);
 /// Second row of the identity.
 const BOTTOM: Row = Row(0, 1);
 
-/// A small Euclidean transform. The second row always has the largest
-/// absolute coefficient after the first step.
+/// A small Euclidean transform in row-major order.
 #[derive(Clone, Copy)]
 struct Block(i64, i64, i64, i64);
 
@@ -29,11 +28,27 @@ const fn block(mut x: u64, mut y: u64) -> Block {
     while y >= 1 << 33 {
         let q = (x / y) as i64;
         let r = x % y;
-        if r < 1 << 33 {
+        // Split y into r and y-r. When r > y/2 this also consumes
+        // the next quotient (one) without another division. Otherwise
+        // it removes one from the next quotient. Both rows stay guarded.
+        let t = y - r;
+        let smaller = if r < t { r } else { t };
+        let (u, v) = (a - q * c, b - q * d);
+        if smaller < 1 << 33 {
+            if r >= 1 << 33 {
+                return Block(c, d, u, v);
+            }
             break;
         }
-        (x, y) = (y, r);
-        (a, b, c, d) = (c, d, a - q * c, b - q * d);
+        let (w, z) = (c - u, d - v);
+        x = if r > t { r } else { t };
+        y = smaller;
+        (a, b, c, d) = (
+            if r > t { u } else { w },
+            if r > t { v } else { z },
+            if r > t { w } else { u },
+            if r > t { z } else { v },
+        );
     }
     Block(a, b, c, d)
 }
@@ -296,5 +311,23 @@ mod tests {
         apply(&mut x, &mut y, Row(1, -(k as i128)), Row(-1, k as i128 + 1));
         assert_eq!(pack(&x), BigUint::from(13u8));
         assert_eq!(pack(&y), &b - 13u8);
+    }
+
+    #[test]
+    fn split_around_half_and_guard() {
+        use super::{Block, block};
+        const CUT: u64 = 1 << 33;
+        for y in [CUT + 3, 2 * CUT, 5 * CUT, 1 << 61] {
+            for r in [1, CUT - 1, CUT, y / 2 - 1, y / 2, y / 2 + 1, y - 1] {
+                let x = 3 * y + r;
+                let Block(a, b, c, d) = block(x, y);
+                assert_eq!((a * d - b * c).abs(), 1);
+                let (x, y) = (x as i128, y as i128);
+                let f = x * a as i128 + y * b as i128;
+                let s = x * c as i128 + y * d as i128;
+                assert!(f >= s && s >= CUT as i128);
+                assert!(a * b <= 0 && c * d <= 0 && a * c <= 0 && b * d <= 0);
+            }
+        }
     }
 }
