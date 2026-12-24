@@ -126,7 +126,7 @@ pub(super) fn product(a: Value, b: Value) -> Value {
 
 impl<const S: i16> Fixed256<S> {
     /// Fixed256 already exposes a full-width operand.
-    const fn mixed_term(self) -> Value {
+    pub(super) const fn mixed_term(self) -> Value {
         self.fields()
     }
 }

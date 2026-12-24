@@ -48,6 +48,7 @@ mod errors;
 mod fraction;
 mod fused;
 mod gda;
+mod grouping;
 mod inherent;
 mod inspect;
 mod integer;
@@ -133,12 +134,14 @@ pub use errors::{ConversionError, ParseError};
 #[cfg(feature = "alloc")]
 pub use expression::Expression;
 pub use fixed::{
-    ArrowDecimal, ByteOrder, Compact64, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128,
-    Fixed256, Numeric, NumericPrecision, ParquetDecimal, ParquetStorage, PostgresNumeric, Scaled96,
-    Scaled128, Scaled256, read_cbor_decimal, write_cbor_decimal,
+    AllocationWeight, ArrowDecimal, ByteOrder, Compact64, DotNetDecimal, EvenShares, Fixed32,
+    Fixed64, Fixed96, Fixed128, Fixed256, Numeric, NumericPrecision, PackedDecimal, ParquetDecimal,
+    ParquetStorage, PostgresNumeric, Scaled96, Scaled128, Scaled256, read_cbor_decimal,
+    write_cbor_decimal,
 };
 pub use fraction::{ContinuedFraction, Convergents, DecimalFraction};
 pub use fused::DecimalFused;
+pub use grouping::{Grouped, Grouping};
 pub use inspect::{DecimalInspect, Digits};
 pub use integer::DecimalDivRem;
 pub use interchange::{Bits96, Bits256, DecimalExpRound, DecimalHyperbolicRound, DecimalTrigRound};

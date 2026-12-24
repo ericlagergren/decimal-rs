@@ -47,6 +47,8 @@ use crate::{
 #[cfg(feature = "alloc")]
 use crate::{Decimal, Small};
 
+mod allocate;
+pub use allocate::{AllocationWeight, EvenShares};
 mod arrow;
 pub use arrow::{ArrowDecimal, ByteOrder};
 mod cbor;
@@ -54,9 +56,11 @@ pub use cbor::{read_cbor_decimal, write_cbor_decimal};
 mod dotnet;
 mod mixed;
 mod numeric;
+mod packed;
 mod parquet;
 pub(crate) use numeric::BinCount;
 pub use numeric::{Numeric, NumericPrecision};
+pub use packed::PackedDecimal;
 pub use parquet::{ParquetDecimal, ParquetStorage};
 mod postgres;
 mod products;
