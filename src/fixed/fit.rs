@@ -148,22 +148,22 @@ const fn round<F: Format<N>, const N: usize>(
     divisor: &[u64; N],
     mode: Option<Rounding>,
 ) -> Option<[u64; N]> {
-    if is_zero(&rem) {
-        return Some(q);
-    }
-    let Some(mode) = mode else { return None };
     // Rounding to nearest compares the distance to the next integer with the
-    // remainder. A borrow also rounds up the tie.
+    // remainder. A borrow also rounds up the tie. No exact quotient rounds up.
     let tie = match mode {
-        Rounding::HalfEven => Some(q[0] & 1 == 1),
-        Rounding::HalfUp => Some(true),
-        Rounding::HalfDown => Some(false),
+        Some(Rounding::HalfEven) => Some(q[0] & 1 == 1),
+        Some(Rounding::HalfUp) => Some(true),
+        Some(Rounding::HalfDown) => Some(false),
         _ => None,
     };
     if let Some(tie) = tie {
         let rest = sub(*divisor, rem, false).0;
         return raised::<F, N>(q, sub(rest, rem, tie).1);
     }
+    if is_zero(&rem) {
+        return Some(q);
+    }
+    let Some(mode) = mode else { return None };
     let (twice, carry) = limbs::double(rem, false);
     let (gap, below) = sub(twice, *divisor, false);
     let (below, tie) = (below & !carry, is_zero(&gap) & !carry);
@@ -353,7 +353,7 @@ const fn raise<const N: usize>(m: Pair<N>, places: i64, most: u32) -> Option<Pai
 where
     Limbs: Tables<N>,
 {
-    if places == 0 {
+    if N == 1 && places == 0 {
         return Some(m);
     }
     let Some(power) = ten(places) else {
@@ -391,14 +391,17 @@ pub(super) const fn fused<F: Format<N>, const N: usize>(
 where
     Limbs: Tables<N>,
 {
-    let (up, down) = if scale < s {
-        (s - scale, 0)
-    } else {
-        (0, scale - s)
-    };
+    // Scale the coarser operand. Either one can be, unpredictably, so swap
+    // them without a branch.
+    let swap = s < scale;
+    let gap = if swap { scale - s } else { s - scale };
+    let finer = if swap { scale } else { s };
+    let x = (limbs::select(swap, c.0, m.0), limbs::select(swap, c.1, m.1));
+    let y = (limbs::select(swap, m.0, c.0), limbs::select(swap, m.1, c.1));
+    let first = (neg & !swap) | (minus & swap);
     // The sum has one more bit. Its part above 2^BITS must fit N limbs.
     let most = 64 * N as u32 + F::BITS - 1;
-    let (Some(x), Some(y)) = (raise(m, up, most), raise(c, down, most)) else {
+    let Some(x) = raise(x, gap, most) else {
         return None;
     };
     let (lo, hi, negative) = accumulate(x, y, neg != minus);
@@ -406,8 +409,7 @@ where
     if is_zero(&lo) && is_zero(&hi) || bits(&hi) > F::BITS {
         return None;
     }
-    let neg = neg != negative;
-    let finer = if scale < s { s } else { scale };
+    let neg = first != negative;
     match fit::<F, N>(neg, (lo, hi), finer, mode) {
         Some((m, scale)) => Some((neg, m, scale)),
         None => None,
