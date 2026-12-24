@@ -542,8 +542,10 @@ of `serde_json`.
 
 Reading accepts numbers and strings. Special values have no JSON number and
 return an error on output. Do not go through `serde_json::Value`, which
-stores numbers as `f64`. Fields under `#[serde(flatten)]` or in an untagged
-enum return an error.
+stores numbers as `f64`. Serde does the same to fields under
+`#[serde(flatten)]` or in an untagged enum. Strings and integers are exact
+there, but a number such as `0.05` is an error. If those numbers have at most
+15 digits, use `decimal::json_number::shortest` to accept them.
 
 ## Decimal literals
 
