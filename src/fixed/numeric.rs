@@ -352,6 +352,25 @@ where
     const fn fixed64(self) -> Fixed64<S> {
         Fixed64::from_raw(self.compact() as i64)
     }
+    /// Take the root at the narrowest fixed width, as in [`Self::checked_mul`].
+    pub(crate) const fn rounded_root(self, mode: Rounding) -> Result<Self, ConversionError> {
+        if P <= 18 {
+            return match self.fixed64().rounded_root(mode) {
+                Ok(x) => Self::from_i128(x.raw() as i128),
+                Err(e) => Err(e),
+            };
+        }
+        if P <= 38 {
+            return match self.fixed128().rounded_root(mode) {
+                Ok(x) => Self::from_i128(x.raw()),
+                Err(e) => Err(e),
+            };
+        }
+        match self.into_fixed().rounded_root(mode) {
+            Ok(x) => Self::checked(x),
+            Err(e) => Err(e),
+        }
+    }
     /// Round a product at scale S.
     ///
     /// # Errors

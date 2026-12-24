@@ -694,20 +694,7 @@ macro_rules! fixed {
             ///
             /// Rejects negative values and unrepresentable results.
             pub const fn try_sqrt_round(&self, mode: Rounding) -> Result<Self, ConversionError> {
-                let x = self.fields();
-                if x.neg && x.coeff != 0 {
-                    return Err(ConversionError::NonFinite);
-                }
-                // Only the const-scale types have a predetermined output quantum.
-                $(
-                    if $s >= 0
-                        && let Some(d) = 10u128.checked_pow($s as u32)
-                        && let Some(m) = x.coeff.checked_mul(d)
-                    {
-                        return Self::rounded_root(m, mode);
-                    }
-                )?
-                Self::fit(x.wide().sqrt(40), Some(mode))
+                self.rounded_root(mode)
             }
         }
 
@@ -924,10 +911,7 @@ macro_rules! wide_fixed {
             ///
             /// Rejects negative values and unrepresentable results.
             pub const fn try_sqrt_round(&self, mode: Rounding) -> Result<Self, ConversionError> {
-                if Self::is_sign_negative(*self) {
-                    return Err(ConversionError::NonFinite);
-                }
-                Self::fit(self.fields().sqrt(77), Some(mode))
+                self.rounded_root(mode)
             }
         }
 

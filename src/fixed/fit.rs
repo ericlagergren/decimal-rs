@@ -17,7 +17,7 @@ use crate::{
     Rounding,
     limbs::{
         self, Limbs, Pair, Tables, accumulate, add, bits, digits, divide, divide_power, increments,
-        is_word, is_zero, mul_wide, scale, shift_left, shift_right, sub, word,
+        is_word, is_zero, mul_low, mul_wide, scale, shift_left, shift_right, sub, word,
     },
 };
 
@@ -344,6 +344,73 @@ where
     Some((shift_right(z.rem, [0; N], z.shift), scale))
 }
 
+/// Square root of a nonzero magnitude.
+///
+/// An exact root keeps no zeros beyond half of the scale, rounded up. Any
+/// other has as many digits as fit. No root is halfway between two integers,
+/// because q² + q + 1/4 is not an integer.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn root<F: Format<N>, const N: usize>(
+    a: [u64; N],
+    s: i64,
+    mode: Rounding,
+) -> Option<Fitted<N>>
+where
+    Limbs: Tables<N>,
+{
+    let (min, max) = F::SCALES;
+    let preferred = (s + 1) >> 1;
+    // A short square needs no zeros. An odd scale lends one digit.
+    let (m, high) = scale(a, if s & 1 == 0 { 1 } else { 10 }, 0);
+    if high == 0
+        && is_word(&m)
+        && let Some(q) = limbs::square_root(m[0])
+        && preferred >= min
+        && preferred <= max
+    {
+        return Some((word(q), preferred));
+    }
+    // Find the largest even total scale whose radicand is below 2^(2 BITS).
+    let mut t = ((2 * F::BITS as i64 - bits(&a) as i64) * 1233) >> 12;
+    let capped = s + t >= 2 * max;
+    if capped {
+        t = 2 * max - s;
+    }
+    // The binary length can also leave one digit unused.
+    let odd = (s + t) & 1 != 0;
+    t -= odd as i64;
+    let Some(power) = ten(t) else { return None };
+    let mut m = mul_wide(a, power);
+    if odd {
+        let (lo, c) = scale(m.0, 100, 0);
+        let (hi, c) = scale(m.1, 100, c);
+        let high = shift_right(hi, [0; N], 2 * F::BITS - 64 * N as u32);
+        if c == 0 && is_zero(&high) {
+            m = (lo, hi);
+            t += 2;
+        }
+    }
+    let mut q = limbs::root(m);
+    let mut scale = (s + t) >> 1;
+    // The remainder is at most 2 q, which fits.
+    let rem = sub(m.0, mul_low(q, q), false).0;
+    if is_zero(&rem) {
+        let zeros;
+        (q, zeros) = strip(q, scale - preferred);
+        scale -= zeros;
+    } else {
+        let above = sub(q, rem, false).1;
+        q = match increment::<F, N>(false, q, !above, false, mode) {
+            Some(q) => q,
+            None => return None,
+        };
+    }
+    if scale < min {
+        return None;
+    }
+    Some((q, scale))
+}
+
 /// Compare the kernel with the general code, which rounds in 512 bits and
 /// tries the scales in turn.
 #[cfg(test)]
@@ -394,7 +461,7 @@ mod tests {
             fn $test() {
                 let new = |$c: i128, $s: i32| -> $t { $new };
                 let term = |$x: $t| -> Value { $term };
-                let (mut hits, mut i) = ([0; 3], 0usize);
+                let (mut hits, mut i) = ([0; 4], 0usize);
                 let all = coefficients($bits);
                 for &a in &all {
                     for &b in &all {
@@ -409,6 +476,15 @@ mod tests {
                                 let want = $t::fit(Value::guarded_quotient(u, v, 77), Some(mode));
                                 assert_eq!(bits(q), bits(want.unwrap()), "{x} / {y} {mode:?}");
                                 hits[0] += 1;
+                            }
+                            // A square of the scale has an exact root.
+                            let square = x.checked_mul(x, Rounding::Down).unwrap();
+                            for (hit, x) in [(3, x), (0, square)] {
+                                if !x.is_sign_negative() && let Some(q) = x.fitted_root(mode) {
+                                    let want = $t::fit(term(x).sqrt(77), Some(mode)).unwrap();
+                                    assert_eq!(bits(q), bits(want), "root of {x} {mode:?}");
+                                    hits[hit] += 1;
+                                }
                             }
                             if let Some(r) = x.fitted_remainder(y) {
                                 let want = $t::fit(remainder(u, v).unwrap(), None);
@@ -426,7 +502,8 @@ mod tests {
                         }
                     }
                 }
-                assert!(hits.iter().all(|n| *n > i / 2), "{hits:?} of {i}");
+                // Half of the operands are negative, and have no root.
+                assert!(hits.iter().all(|n| *n > i / 3), "{hits:?} of {i}");
             }
         )+};
     }
@@ -474,6 +551,10 @@ mod tests {
         let z = c(1, 120).checked_div(c(3, 0), even).map(bits);
         assert_eq!(z, Ok((3_333_333, 127)));
         assert!(c(max, -128).checked_mul(c(10, 0), even).is_err());
+        // One more digit of this radicand exceeds 256 bits.
+        let z = Scaled128::new(12, 8).try_sqrt_round(Rounding::Up).unwrap();
+        let q = 34_641_016_151_377_545_870_548_926_830_117_447_339;
+        assert_eq!((z.coefficient(), z.scale()), (q, 41));
         // Aligning the addend takes 34 places, which leaves a sum of 2^122.
         let z = c(-274_576, 26).checked_mul_add(c(1_336_275, 25), c(266, 17), even);
         assert_eq!(z.map(bits), Ok((26_600_000_000_000_000, 31)));
@@ -509,6 +590,9 @@ mod tests {
             }
         }
         assert!(hits > 4_000, "{hits}");
+        assert_eq!(d("1.44").try_sqrt().unwrap().to_string(), "1.2");
+        let z = d("2").try_sqrt().unwrap().to_string();
+        assert_eq!(z, "1.4142135623730950488016887242");
         let z = d("2").checked_div(d("3")).unwrap().to_string();
         assert_eq!(z, "0.6666666666666666666666666667");
     }
