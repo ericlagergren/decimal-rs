@@ -16,8 +16,8 @@ use crate::{
     ConversionError, Rounding,
     bounded::{Value, Wide, power},
     limbs::{
-        self, Divisor, Limbs, Tables, add, divide, divide_power, is_word, is_zero, mul, pair, sub,
-        unpair, word,
+        self, Divisor, Limbs, Tables, add, divide, divide_fixed_power, divide_power, is_word,
+        is_zero, mul, pair, sub, unpair, word,
     },
 };
 
@@ -121,6 +121,27 @@ const fn whole<const N: usize>(m: ([u64; N], [u64; N])) -> Result<[u64; N], Conv
     }
 }
 
+/// Use a native product if the destination and divisor prove that a
+/// wider product cannot fit. The caller checks the final signed range.
+/// For a destination with maximum magnitude L and divisor d, any
+/// representable result requires |a b| < (L + 1) d.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn compact_product(
+    a: i128,
+    b: i128,
+    d: u128,
+    mode: Rounding,
+) -> Result<i128, ConversionError> {
+    let neg = (a < 0) ^ (b < 0);
+    let Some(m) = a.unsigned_abs().checked_mul(b.unsigned_abs()) else {
+        return Err(ConversionError::Range);
+    };
+    match crate::midpoint::rounded_div(m, d, neg, mode) {
+        Some(q) => super::signed(q, neg),
+        None => Err(ConversionError::Range),
+    }
+}
+
 /// Round a × b × 10^-places, where the shift was made for the same places.
 #[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn product<const N: usize>(
@@ -145,7 +166,7 @@ pub(super) const fn product<const N: usize>(
                 let half = side([rem], &[d]);
                 return finish(neg, word(q), rem != 0, half, mode);
             }
-            let (q, rem) = divide_power(m, d);
+            let (q, rem) = divide_fixed_power(m, d);
             finish(neg, q, !is_zero(&rem), side(rem, &d.scaled), mode)
         }
         Shift::Raise(f) => match whole(m) {
@@ -407,12 +428,11 @@ const fn native<const N: usize>(
     mode: Rounding,
 ) -> Result<[u64; N], ConversionError> {
     if N == 1 {
-        let (n, d) = ((m.1[0] as u128) << 64 | m.0[0] as u128, d[0]);
+        let d = d[0];
         if m.1[0] >= d {
             return Err(ConversionError::Range);
         }
-        let q = (n / d as u128) as u64;
-        let rem = m.0[0].wrapping_sub(q.wrapping_mul(d));
+        let (q, rem) = limbs::divide_word(m.0[0], m.1[0], d);
         return finish(neg, word(q), rem != 0, side([rem], &[d]), mode);
     }
     if N == 2 && is_zero(&m.1) {

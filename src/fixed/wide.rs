@@ -81,7 +81,7 @@ impl<const S: i16> Fixed256<S> {
     }
 
     /// Accept the negative endpoint but reject its positive counterpart.
-    pub(super) const fn narrow(m: Wide, neg: bool) -> Result<Self, ConversionError> {
+    pub(crate) const fn narrow(m: Wide, neg: bool) -> Result<Self, ConversionError> {
         let [a, b, c, d, e, f, g, h] = m.into_limbs();
         if e | f | g | h != 0 || (d >= 1 << 63 && !(neg && d == 1 << 63 && a | b | c == 0)) {
             return Err(ConversionError::Range);

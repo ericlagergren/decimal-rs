@@ -171,3 +171,29 @@ fn two_count_divisions_keep_a_nonzero_remainder() {
     );
     assert_eq!(z.std_dev_round(Sample, Rounding::Down).unwrap().0.raw(), 1);
 }
+
+#[test]
+fn sparse_square_matches_the_full_covariance() -> Result<(), ConversionError> {
+    let mut variance = ExactVariance::<Bid256, 64>::new();
+    let mut covariance = ExactCovariance::<Bid256, 64>::new();
+    for i in [-2, 1, 2, -1, 0] {
+        let sign = if i < 0 { "-" } else { "" };
+        let text = format!("{sign}{}e{}", "9876543211".repeat(7), i * 300);
+        let x = Bid256::parse_exact(&text)?;
+        variance.push(x)?;
+        covariance.push(x, x)?;
+    }
+    // Repeated merges exercise the high bits of signed aggregate digits.
+    for _ in 0..61 {
+        variance.merge(&variance.clone())?;
+        covariance.merge(&covariance.clone())?;
+    }
+    for mode in MODES {
+        for p in [Entire, Sample] {
+            let (v, vs) = variance.variance_round(p, mode)?;
+            let (c, cs) = covariance.covariance_round(p, mode)?;
+            assert_eq!((v.to_bits(), vs), (c.to_bits(), cs));
+        }
+    }
+    Ok(())
+}

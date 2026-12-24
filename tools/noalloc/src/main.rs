@@ -254,6 +254,22 @@ pub extern "C" fn exercise_decimals() {
     let _ = black_box(x.rem_round(x, decimal::Rounding::Ceiling));
     let _ = black_box(u128::try_from(x));
     let _ = black_box(Dpd128::try_from(black_box(i128::MIN)));
+    macro_rules! rational {
+        ($t:ty) => {{
+            let r = black_box(<$t>::ONE);
+            let _ = black_box((
+                r.checked_add(r),
+                r.checked_sub(r),
+                r.checked_mul(r),
+                r.checked_div(r),
+            ));
+        }};
+    }
+    let _ = black_box(black_box(Fixed256::<62>::from_i128(125625)).to_rational());
+    rational!(decimal::Rational32);
+    rational!(decimal::Rational64);
+    rational!(decimal::Rational128);
+    rational!(decimal::Rational256);
     exercise::<d32>();
     exercise::<d64>();
     exercise::<d96>();
@@ -404,4 +420,23 @@ fn main() {
         0,
         "fixed-width operations allocated"
     );
+
+    let before = counter::calls();
+    let price = decimal::Decimal::new(-125625, 4);
+    let _ = black_box(black_box(&price).to_rational().unwrap());
+    assert_eq!(
+        counter::calls(),
+        before,
+        "compact decimal conversion allocated"
+    );
+
+    // A promoted integer already owns enough space for these updates.
+    let mut acc =
+        decimal::Rational::from_ratio(decimal::BigInt::from(1u8) << 1024usize, 1u8.into()).unwrap();
+    let one = decimal::Rational::ONE;
+    let before = counter::calls();
+    acc += black_box(&one);
+    acc -= black_box(&one);
+    black_box(&acc);
+    assert_eq!(counter::calls(), before, "integer accumulator reallocated");
 }

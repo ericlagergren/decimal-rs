@@ -292,3 +292,34 @@ fn minimum_at_equal_scales() -> Result<(), BatchError> {
     }
     Ok(())
 }
+
+#[test]
+fn full_width_32_minima_and_overflow_prefix() {
+    type F = Fixed32<10>;
+    let a = [F::MIN; 35];
+    let mut b = [F::MIN; 35];
+    b[1] = F::MAX;
+    b[17] = F::from_raw(1);
+    for mode in MODES {
+        let mut out = [F::ZERO; 35];
+        assert_eq!(F::batch_mul(&a, &b, &mut out, mode), Ok(()));
+        for ((x, y), got) in a.into_iter().zip(b).zip(out) {
+            assert_eq!(x.checked_mul(y, mode), Ok(got));
+        }
+    }
+    type G = Fixed32<0>;
+    let mut a = [G::from_raw(3); 35];
+    let mut b = [G::from_raw(-2); 35];
+    a[21] = G::MIN;
+    b[21] = G::MIN;
+    let mut out = [G::MAX; 35];
+    assert_eq!(
+        G::batch_mul(&a, &b, &mut out, Rounding::Down),
+        Err(BatchError::Row {
+            index: 21,
+            error: ConversionError::Range
+        })
+    );
+    assert_eq!(out[..21], [G::from_raw(-6); 21]);
+    assert_eq!(out[21..], [G::MAX; 14]);
+}
