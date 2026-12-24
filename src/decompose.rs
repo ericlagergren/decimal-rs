@@ -4,8 +4,9 @@ use crate::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64,
     Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96,
     Scaled128, Scaled256,
-    bounded::{Value, Wide, digits, div_small, scale_256},
+    bounded::{Value, Wide, compact::POW10, digits, div_small, scale_256},
     inspect::zeros,
+    integer::extend,
 };
 #[cfg(feature = "alloc")]
 use crate::{BigInt, BigUint, Decimal, Small};
@@ -76,9 +77,61 @@ const fn split(v: Value) -> (Value, Value) {
     )
 }
 
+/// Coprime numerator and denominator in native integers, for a coefficient
+/// and a power of ten that fit them. Only twos and fives can cancel.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "the scale is at most 38 and a step at most 32"
+)]
+pub(crate) const fn cancel(v: Value) -> Option<(u128, u128)> {
+    /// Powers of five with exponents 1, 2, 4, 8, 16 and 32.
+    const FIVES: [u128; 6] = {
+        let mut table = [5; 6];
+        let mut i = 1;
+        while i < 6 {
+            table[i] = table[i - 1] * table[i - 1];
+            i += 1;
+        }
+        table
+    };
+    let [a, b, rest @ ..] = v.m.into_limbs();
+    if !matches!(rest, [0, 0, 0, 0, 0, 0]) || v.e < -38 || v.e > 0 {
+        return None;
+    }
+    let mut n = a as u128 | (b as u128) << 64;
+    if n == 0 {
+        return Some((0, 1));
+    }
+    let scale = -v.e as u32;
+    let zeros = n.trailing_zeros();
+    let twos = if zeros < scale { zeros } else { scale };
+    n >>= twos;
+    let mut d = POW10[scale as usize] >> twos;
+    if n.is_multiple_of(5) {
+        // Each step can succeed only once.
+        let (mut left, mut i) = (scale, 6);
+        while i > 0 {
+            i -= 1;
+            if left >= 1 << i && n.is_multiple_of(FIVES[i]) {
+                n /= FIVES[i];
+                d /= FIVES[i];
+                left -= 1 << i;
+            }
+        }
+    }
+    Some((n, d))
+}
+
 /// Cancel twos and fives before forming the denominator. Each surviving
 /// factor multiplies a number of at most 255 bits, so the product fits.
-const fn ratio(v: Value) -> Result<(Fixed256<0>, Fixed256<0>), ConversionError> {
+pub(crate) const fn ratio(v: Value) -> Result<(Fixed256<0>, Fixed256<0>), ConversionError> {
+    if let Some((n, d)) = cancel(v) {
+        let n = Fixed256::fit(Value::new(v.neg, extend(n), 0), None);
+        return match (n, Fixed256::fit(Value::new(false, extend(d), 0), None)) {
+            (Ok(n), Ok(d)) => Ok((n, d)),
+            (Err(e), _) | (_, Err(e)) => Err(e),
+        };
+    }
     let mut m = v.m;
     let mut d = Wide::ONE;
     if v.exact_zero() {

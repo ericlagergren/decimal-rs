@@ -405,6 +405,33 @@ compared with the divisor. If necessary, the operation reports an error.
 | Euclidean pair | −2 | 2 |
 | Nearest remainder, ties to even | −2 | 2 |
 
+## Exact fractions
+
+`Ratio128` holds a signed 128-bit numerator and an unsigned 128-bit
+denominator in lowest terms. It needs no allocator and is not one of the
+decimal types, so the traits above do not apply to it.
+
+| Task | Methods |
+|---|---|
+| Construct | `new`, `from_i128`, `From` for integers up to 64 bits and `i128`, `ZERO`, `ONE` |
+| Convert exactly from any decimal | `try_from_exact`, `const_from_exact` |
+| Calculate exactly | `checked_add`, `checked_sub`, `checked_mul`, `checked_div`, `checked_neg`, `checked_recip` |
+| Compare and inspect | `Eq`, `Ord`, `Hash`, `const_cmp`, `numerator`, `denominator` |
+| Approximate | `limit_denominator` |
+| Round once to a bounded type | `from_ratio_round` on the destination |
+
+All methods except `try_from_exact` are const. An operation returns `Range`
+only if its result does not fit in lowest terms, whatever its intermediate
+products. Denominators can grow with every step, up to 38 digits. If all the
+denominators in a sum divide one number, such as 360 or a power of ten, the
+result's does too. `limit_denominator` trades exactness for room, and nothing
+calls it implicitly. It bounds the denominator only.
+
+`from_ratio_round` keeps the exponent of an exact IEEE quotient as close to
+zero as possible, like division. Overflow is an error for fixed-point types
+and cannot occur for IEEE types. For `Decimal`, pass the numerator and the
+denominator to `Context::from_ratio`.
+
 ## Finite slice reductions
 
 The concrete methods drop the `try_` prefix and are const on bounded

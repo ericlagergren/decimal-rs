@@ -48,7 +48,6 @@ mod elementary_round;
 mod errors;
 mod fraction;
 mod fused;
-#[cfg(feature = "alloc")]
 mod gcd;
 mod gda;
 mod grouping;
@@ -63,6 +62,7 @@ mod limbs;
 mod literal;
 mod polynomial;
 mod primitive;
+mod ratio;
 mod roots;
 
 #[cfg(feature = "alloc")]
@@ -159,6 +159,7 @@ pub use number::{
     DecimalRoots, DecimalSpecial, DecimalTrig,
 };
 pub use polynomial::DecimalPolynomial;
+pub use ratio::Ratio128;
 pub use reduction::{
     DecimalInterpolate, DecimalMean, DecimalMoments, DecimalNorm, DecimalQuadrature,
     DecimalWeightedMean, ExactCovariance, ExactVariance, LinearTable, Population, Quadrature,
@@ -186,8 +187,8 @@ pub mod prelude {
         DecimalSpacing, DecimalSpecial, DecimalTrig, DecimalTrigRound, DecimalWeightedMean, Digits,
         DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128,
         Fixed256, InterchangeContext, Interval, IntervalEndpoint, Numeric, NumericPrecision,
-        Population, Rounding, Scaled96, Scaled128, Scaled256, Status, Ulps, d32, d64, d96, d128,
-        d256, dec,
+        Population, Ratio128, Rounding, Scaled96, Scaled128, Scaled256, Status, Ulps, d32, d64,
+        d96, d128, d256, dec,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};

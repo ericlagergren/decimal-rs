@@ -1,7 +1,10 @@
 //! Small, dependency-free timings for reusable mathematical operations.
 use std::{hint::black_box, time::Instant};
 
-use decimal::{DecimalPolynomial, DecimalPolynomialRoot, LinearTable, Quadrature, d64};
+use decimal::{
+    DecimalPolynomial, DecimalPolynomialRoot, Fixed64, LinearTable, Quadrature, Ratio128, Rounding,
+    d64, d128,
+};
 
 fn run<T>(name: &str, mut f: impl FnMut() -> T) {
     let mut samples = [0u128; 9];
@@ -27,6 +30,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     run("d64 denominator <= 100", || {
         black_box(x).limit_denominator(black_box(100))
     });
+    let short = (Ratio128::new(9950, 91)?, Ratio128::new(-17, 360)?);
+    let long = (
+        Ratio128::new(1_052_019_384_756_201_934, 987_654_321_098_765_433)?,
+        Ratio128::new(-998_877_665_544_332_211, 1_123_456_789_012_345_677)?,
+    );
+    for (name, (a, b)) in [("short", short), ("60-bit", long)] {
+        run(&format!("{name} ratio add"), || {
+            black_box(a).checked_add(black_box(b))
+        });
+        run(&format!("{name} ratio mul"), || {
+            black_box(a).checked_mul(black_box(b))
+        });
+        run(&format!("{name} ratio cmp"), || {
+            black_box(a).cmp(&black_box(b))
+        });
+        run(&format!("{name} ratio to Fixed64<2>"), || {
+            Fixed64::<2>::from_ratio_round(black_box(a), Rounding::HalfEven)
+        });
+        run(&format!("{name} ratio to d128"), || {
+            d128::from_ratio_round(black_box(a), Rounding::HalfEven)
+        });
+    }
+    run("d64 to ratio", || Ratio128::try_from_exact(&black_box(x)));
     let coefficients = [d64::ONE; 9];
     run("d64 degree 8", || {
         black_box(x).try_polyval(black_box(&coefficients))

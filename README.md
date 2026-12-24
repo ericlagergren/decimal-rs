@@ -358,6 +358,26 @@ With `alloc`, `Decimal` uses `BigInt` terms and `(BigInt, BigUint)` ratios.
 For generalized continued fractions supplied as a sequence of terms, use
 `Context::wallis` or `Context::lentz` with an iteration limit.
 
+## Exact fractions
+
+No decimal holds 1/3. When a formula divides before its last step, keep the
+intermediate values in `Ratio128` and round once at the end.
+
+```rust
+use decimal::{Fixed64, Ratio128, Rounding};
+
+type Cents = Fixed64<2>;
+let third = Ratio128::new(1, 3)?;
+let total = Ratio128::try_from_exact(&"100.00".parse::<Cents>()?)?;
+let share = total.checked_mul(third)?;
+assert_eq!(share.to_string(), "100/3");
+assert_eq!(Cents::from_ratio_round(share, Rounding::HalfEven)?.raw(), 3333);
+assert_eq!(share.checked_mul(Ratio128::from(3))?, total);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+[SUPPORT.md](SUPPORT.md#exact-fractions) describes its limits.
+
 ## Polynomial evaluation
 
 Pass coefficients in descending order. For example, the calibration

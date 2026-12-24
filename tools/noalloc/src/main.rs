@@ -15,8 +15,8 @@ use core::{
 use decimal::DecimalArithmetic;
 use decimal::{
     Compact64, DecimalConvert, DecimalMath, DotNetDecimal, Dpd, Dpd32, Dpd64, Dpd96, Dpd128,
-    Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96, Scaled128, Scaled256, d32,
-    d64, d96, d128,
+    Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Ratio128, Scaled96, Scaled128,
+    Scaled256, d32, d64, d96, d128,
 };
 
 #[cfg(not(feature = "count"))]
@@ -324,6 +324,19 @@ pub extern "C" fn exercise_decimals() {
     exercise::<Scaled128>();
     exercise::<Compact64>();
     exercise::<Scaled256>();
+    if let Ok(x) = Ratio128::new(black_box(-355), black_box(113))
+        && let Ok(y) = Ratio128::try_from_exact(&black_box(d128::ONE))
+    {
+        let _ = black_box(x.checked_add(y));
+        let _ = black_box(x.checked_sub(y));
+        let _ = black_box(x.checked_mul(y));
+        let _ = black_box(x.checked_div(y));
+        let _ = black_box(x.cmp(&y));
+        let _ = black_box(x.limit_denominator(7));
+        let _ = black_box(Fixed64::<2>::from_ratio_round(x, decimal::Rounding::Floor));
+        let _ = black_box(decimal::d256::from_ratio_round(x, decimal::Rounding::Floor));
+        let _ = write!(Sink, "{x}");
+    }
     let mut sum = decimal::ExactSum::<d64>::new();
     let _ = black_box(sum.push(black_box(d64::ONE)));
     let _ = black_box(sum.finish_round(decimal::Rounding::HalfEven));

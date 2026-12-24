@@ -537,6 +537,17 @@ both the minimum and the magnitude, and the sum of the operands decreases.
 Unit tests compare the Rust loop with Euclid's algorithm for every pair of
 operand lengths.
 
+### Exact fractions
+
+[Ratio.lean](Ratio.lean) covers [`Ratio128`](../src/ratio.rs). After dividing
+by the common factor of the denominators, only that factor can cancel from a
+sum or a difference. Canceling across the operands leaves a product in
+lowest terms. Lowest terms are unique, so a result that does not fit has no
+other representation. It also bounds the 256-bit sum and gives the identity,
+divisor bound and digit count of the long division that precedes rounding.
+There is no Kani or Verus proof of the Rust code. Tests compare it with
+1024-bit integers and, for rounding, with `Context`.
+
 ### Centered statistics
 
 [Moments.lean](Moments.lean) checks translation invariance, expansion of
