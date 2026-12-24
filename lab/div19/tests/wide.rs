@@ -63,3 +63,106 @@ fn crt_and_transform_boundaries() {
         check(&a, &b, NTT);
     }
 }
+
+use div19::{Error, Reciprocal, div_rem, div_rem_with_plan, reciprocal_scratch_len};
+const NEWTON: Plan = Plan {
+    newton: 2,
+    ntt: 64,
+    ..TOOM
+};
+const CONST_ARITH: bool = {
+    let mut a = [BASE - 1; 52];
+    let mut s = [0; 1200];
+    let mut q = [0; 27];
+    let mut z = [0; 52];
+    let b = [BASE - 1; 26];
+    let mut buf = [0; 28];
+    let ok = mul_with_plan(&b, &b, &mut z, &mut s, NTT)
+        && z[26] == BASE - 2
+        && mul_with_plan(&b, &b, &mut z, &mut s, TOOM)
+        && z[26] == BASE - 2;
+    match Reciprocal::new(&b, &mut buf, &mut s, NEWTON) {
+        Ok(inv) => {
+            ok && inv.div_rem(&mut a, &mut q, &mut s).is_ok()
+                && q[26] == 1
+                && q[0] == 1
+                && a[0] == 0
+        }
+        Err(_) => false,
+    }
+};
+#[test]
+fn const_and_storage_contract() {
+    assert!(std::hint::black_box(CONST_ARITH));
+    let mut s = [7; 200];
+    let mut storage = [9; 4];
+    assert!(matches!(
+        Reciprocal::new(&[1, 2], &mut storage[..3], &mut s, NEWTON),
+        Err(Error::ShortScratch)
+    ));
+    assert!(matches!(
+        Reciprocal::new(&[1, 2], &mut storage, &mut [], NEWTON),
+        Err(Error::ShortScratch)
+    ));
+    assert!(matches!(
+        Reciprocal::new(&[0], &mut storage, &mut s, NEWTON),
+        Err(Error::ZeroDivisor)
+    ));
+    assert!(matches!(
+        Reciprocal::new(&[BASE], &mut storage, &mut s, NEWTON),
+        Err(Error::InvalidDigit)
+    ));
+    assert_eq!(s, [7; 200]);
+    assert_eq!(storage, [9; 4]);
+    assert_eq!(reciprocal_scratch_len(usize::MAX), usize::MAX);
+}
+#[test]
+fn exact_inverse_and_barrett() {
+    let mut seed = 681561;
+    for n in [
+        1, 2, 3, 8, 12, 23, 24, 25, 26, 31, 32, 47, 49, 63, 64, 65, 97, 129, 255, 256, 257, 513,
+        1024,
+    ] {
+        let mut d = words(&mut seed, n);
+        for style in 0..4 {
+            match style {
+                1 => d[n - 1] = 1,
+                2 => {
+                    d.fill(0);
+                    d[n - 1] = 1;
+                }
+                3 => d.fill(BASE - 1),
+                _ => {}
+            }
+            let mut buf = vec![BASE; n + 2];
+            let mut s = vec![BASE; reciprocal_scratch_len(n)];
+            let inv = Reciprocal::new(&d, &mut buf, &mut s, NEWTON).unwrap();
+            let mut pow = vec![0; 2 * n + 1];
+            pow[2 * n] = 1;
+            let mut expected = vec![0; n + 2];
+            div_rem(&mut pow, &d, &mut expected).unwrap();
+            assert_eq!(inv.digits(), expected, "n={n},style={style}");
+            for len in [n + 1, 2 * n, 3 * n + 1, 5 * n] {
+                let mut a = words(&mut seed, len);
+                if len == 2 * n && style > 1 {
+                    a.fill(BASE - 1);
+                }
+                let mut r = a.clone();
+                let mut q = vec![0; len - n + 1];
+                let expected = div_rem(&mut r, &d, &mut q);
+                let mut b = a.clone();
+                let mut out = vec![BASE; q.len()];
+                assert_eq!(inv.div_rem(&mut b, &mut out, &mut s), expected);
+                assert_eq!(b, r);
+                assert_eq!(out, q);
+                let mut w = vec![BASE; NEWTON.div_space(len, n)];
+                assert_eq!(
+                    div_rem_with_plan(&mut a, &d, &mut out, &mut w, NEWTON),
+                    expected
+                );
+                assert_eq!(a, r);
+                assert_eq!(out, q);
+            }
+        }
+    }
+}

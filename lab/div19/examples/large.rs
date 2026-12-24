@@ -151,6 +151,148 @@ fn tune() -> Plan {
 }
 fn main() {
     println!("ARCH {}", std::env::consts::ARCH);
+    if let Ok(phase) = std::env::var("PHASE") {
+        large(phase == "verify");
+        return;
+    }
     let p = tune();
     println!("TUNED {p:?}");
+}
+
+use div19::{PLAN, Reciprocal, div_rem_with_plan, reciprocal_scratch_len};
+fn divide_case(m: usize, blocks: usize, rng: &mut Rng, trials: usize, final_run: bool) {
+    let n = (blocks + 1) * m;
+    let mut original = vec![0; n];
+    let mut quotient = vec![0; n - m + 1];
+    let mut expected = vec![0; n];
+    let mut eq = vec![0; n - m + 1];
+    let mut storage = vec![0; m + 2];
+    let mut s = vec![0; reciprocal_scratch_len(m) + m + 2];
+    let mut costs = vec![vec![]; 5];
+    let newton = Plan { newton: 2, ..PLAN };
+    let bz = Plan {
+        newton: usize::MAX,
+        ..PLAN
+    };
+    let mut order = if final_run {
+        vec![0, 1, 2, 3]
+    } else {
+        vec![0, 1, 2]
+    };
+    if final_run && m <= 8192 && blocks == 1 {
+        order.push(4);
+    }
+    for i in 0..=trials {
+        let a = rng.digits(n);
+        let b = rng.digits(m);
+        assert!(b[m - 1] != 0 && a[n - 1] != 0);
+        let start = Instant::now();
+        let inv = Reciprocal::new(black_box(&b), &mut storage, &mut s, PLAN).unwrap();
+        let setup = start.elapsed().as_nanos();
+        if i != 0 {
+            println!("RAW,setup,{m},{blocks},0,{i},{setup}");
+        }
+        for j in (1..order.len()).rev() {
+            order.swap(j, rng.word() as usize % (j + 1));
+        }
+        for (pos, &id) in order.iter().enumerate() {
+            let start = Instant::now();
+            original.copy_from_slice(black_box(&a));
+            let result = match id {
+                2 => inv.div_rem(&mut original, &mut quotient, &mut s),
+                _ => div_rem_with_plan(
+                    &mut original,
+                    black_box(&b),
+                    &mut quotient,
+                    &mut s,
+                    black_box(match id {
+                        0 => bz,
+                        1 => newton,
+                        3 => PLAN,
+                        _ => OLD,
+                    }),
+                ),
+            };
+            black_box(result.unwrap());
+            black_box((&quotient, &original));
+            let ns = start.elapsed().as_nanos();
+            if pos == 0 {
+                expected.copy_from_slice(&original);
+                eq.copy_from_slice(&quotient);
+            } else {
+                assert!(
+                    expected == original && eq == quotient,
+                    "division {m} {blocks} {id}"
+                );
+            }
+            if i != 0 {
+                costs[id].push(ns as f64);
+                println!("RAW,div,{m},{blocks},{id},{i},{ns}");
+            }
+        }
+    }
+    let mut speed = [0.; 5];
+    for (id, t) in costs.iter().enumerate() {
+        if t.is_empty() {
+            continue;
+        }
+        speed[id] = median(
+            &costs[0]
+                .iter()
+                .zip(t)
+                .map(|(x, y)| x / y)
+                .collect::<Vec<_>>(),
+        );
+        eprintln!("div,{m},{blocks},{id},{:.2},{:.6}", median(t), speed[id]);
+    }
+    println!(
+        "DIV {n}/{m} BZ={:.1}us Newton={:.3} prepared={:.3} auto={:.3} old={:.3}",
+        median(&costs[0]) / 1000.,
+        speed[1],
+        speed[2],
+        speed[3],
+        speed[4]
+    );
+}
+fn large(final_run: bool) {
+    println!("EVALUATED {PLAN:?}");
+    let mut rng = Rng(if final_run {
+        0x98c73597ad173
+    } else {
+        0x870b33f596d77
+    });
+    let toom = Plan {
+        ntt: usize::MAX,
+        ..PLAN
+    };
+    let ntt = Plan { ntt: 2, ..PLAN };
+    for n in [
+        128, 160, 192, 256, 257, 320, 384, 448, 500, 512, 513, 576, 640, 704, 768, 1000, 1024,
+        1025, 1152, 1536, 2000, 2048, 2049, 4096, 4097, 8192, 16384,
+    ] {
+        let s = mul_case(
+            n,
+            &mut rng,
+            &[OLD, toom, ntt, PLAN],
+            if n > 4096 { 7 } else { 15 },
+            "mul",
+        );
+        println!(
+            "MUL {n} toom={:.3} ntt={:.3} auto={:.3}",
+            1. / s[1],
+            1. / s[2],
+            1. / s[3]
+        );
+    }
+    for n in [
+        256, 500, 512, 513, 768, 1024, 1025, 1536, 2000, 2048, 2049, 3072, 4096, 4097, 6144, 8192,
+        8193, 16384, 16385, 32768,
+    ] {
+        divide_case(n, 1, &mut rng, if n > 8192 { 7 } else { 13 }, final_run);
+    }
+    for n in [512, 1024, 2048, 4096, 4097, 8192, 16384] {
+        for blocks in [4, 12] {
+            divide_case(n, blocks, &mut rng, if n > 4096 { 5 } else { 9 }, final_run);
+        }
+    }
 }

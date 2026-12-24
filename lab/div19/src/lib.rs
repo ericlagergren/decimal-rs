@@ -8,6 +8,8 @@
 
 mod fast;
 mod ntt;
+mod reciprocal;
+pub use reciprocal::{Reciprocal, reciprocal_scratch_len};
 mod toom;
 mod wide;
 pub use fast::{
@@ -29,6 +31,8 @@ pub enum Error {
     ZeroDivisor,
     /// The quotient buffer did not meet the worst-case length for these input lengths.
     ShortQuotient,
+    /// Insufficient storage to prepare an explicit reciprocal.
+    ShortScratch,
 }
 
 const fn len(a: &[u64]) -> usize {
@@ -91,7 +95,7 @@ pub const fn div_word(u: &[u64], d: u64, q: &mut [u64]) -> Result<u64, Error> {
 /// assert_eq!(u, [2, 0, 0]);
 /// ```
 pub const fn div_rem(u: &mut [u64], v: &[u64], q: &mut [u64]) -> Result<(usize, usize), Error> {
-    dispatch(u, v, q, &mut [], PLAN)
+    dispatch(u, v, q, &mut [], PLAN, None)
 }
 
 const fn dispatch(
@@ -100,6 +104,7 @@ const fn dispatch(
     q: &mut [u64],
     scratch: &mut [u64],
     cfg: Plan,
+    inverse: Option<&[u64]>,
 ) -> Result<(usize, usize), Error> {
     let n = len(u);
     let m = len(v);
@@ -126,7 +131,14 @@ const fn dispatch(
         let r = short(u.split_at(n).0, v[0], q);
         u[0] = r;
     } else {
-        fast::divide(u.split_at_mut(n).0, v.split_at(m).0, q, scratch, cfg);
+        fast::divide(
+            u.split_at_mut(n).0,
+            v.split_at(m).0,
+            q,
+            scratch,
+            cfg,
+            inverse,
+        );
     }
     i = m;
     while i < n {

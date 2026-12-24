@@ -38,14 +38,22 @@ impl Plan {
             return 0;
         }
         let w = if n - m < m { n - m } else { m };
-        fast::workspace(w, m, self)
+        if m >= self.newton && n - m >= m {
+            crate::reciprocal_scratch_len(m).saturating_add(m + 2)
+        } else {
+            fast::workspace(w, m, self)
+        }
     }
 }
 /// Target-specific plan used by the workspace APIs.
 pub const PLAN: Plan = Plan {
     small: DEFAULT,
-    toom: 192,
-    ntt: usize::MAX,
+    toom: if cfg!(target_arch = "aarch64") {
+        160
+    } else {
+        320
+    },
+    ntt: 512,
     newton: usize::MAX,
 };
 
@@ -69,7 +77,7 @@ pub const fn div_rem_with_plan(
     s: &mut [u64],
     plan: Plan,
 ) -> Result<(usize, usize), Error> {
-    crate::dispatch(u, v, q, s, plan)
+    crate::dispatch(u, v, q, s, plan, None)
 }
 pub(crate) const fn product(z: &mut [u64], a: &[u64], b: &[u64], s: &mut [u64], p: Plan) {
     let n = a.len();

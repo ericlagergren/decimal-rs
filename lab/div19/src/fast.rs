@@ -69,7 +69,7 @@ pub const fn div_rem_with_scratch(
     q: &mut [u64],
     scratch: &mut [u64],
 ) -> Result<(usize, usize), Error> {
-    super::dispatch(u, v, q, scratch, PLAN)
+    super::dispatch(u, v, q, scratch, PLAN, None)
 }
 
 /// Divide with explicit algorithm thresholds. See [div_rem_with_scratch].
@@ -83,7 +83,7 @@ pub const fn div_rem_tuned(
     scratch: &mut [u64],
     cfg: Tuning,
 ) -> Result<(usize, usize), Error> {
-    super::dispatch(u, v, q, scratch, Plan::base(cfg))
+    super::dispatch(u, v, q, scratch, Plan::base(cfg), None)
 }
 
 /// Multiply equal-width arrays, writing their entire double-width product.
@@ -321,7 +321,14 @@ const fn fit(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64], cfg: Plan) 
     }
 }
 
-pub(super) const fn divide(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64], cfg: Plan) {
+pub(super) const fn divide(
+    u: &mut [u64],
+    v: &[u64],
+    q: &mut [u64],
+    s: &mut [u64],
+    cfg: Plan,
+    prepared: Option<&[u64]>,
+) {
     let m = v.len();
     let mut k = q.len() - 1;
     let w = if k < m { k } else { m };
@@ -330,7 +337,22 @@ pub(super) const fn divide(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64
     } else {
         cfg.small.recursive
     };
-    if w < 8 || w < threshold || s.len() < workspace(w, m, cfg) {
+    let (inverse, s) = if k >= m && s.len() >= crate::reciprocal_scratch_len(m) {
+        if let Some(mu) = prepared {
+            (Some(mu), s)
+        } else if m >= cfg.newton
+            && s.len() >= crate::reciprocal_scratch_len(m).saturating_add(m + 2)
+        {
+            let (mu, work) = s.split_at_mut(m + 2);
+            crate::reciprocal::invert(v, mu, work, cfg);
+            (Some(&*mu), work)
+        } else {
+            (None, s)
+        }
+    } else {
+        (None, s)
+    };
+    if inverse.is_none() && (w < 8 || w < threshold || s.len() < workspace(w, m, cfg)) {
         long(u, v, q);
         return;
     }
@@ -347,7 +369,13 @@ pub(super) const fn divide(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64
         let i = k - width;
         let window = u.split_at_mut(i).1.split_at_mut(m + width).0;
         let out = q.split_at_mut(i).1.split_at_mut(width).0;
-        fit(window, v, out, s, cfg);
+        if let Some(mu) = inverse
+            && width == m
+        {
+            crate::reciprocal::barrett(window, v, out, mu, s, cfg);
+        } else {
+            fit(window, v, out, s, cfg);
+        }
         k = i;
     }
 }
