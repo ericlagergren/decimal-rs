@@ -7,7 +7,7 @@ use crate::{BigUint, cancel};
 
 /// Coefficients of a linear combination of the two original magnitudes.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Row(i128, i128);
+pub(super) struct Row(pub(super) i128, pub(super) i128);
 
 /// First row of the identity.
 const TOP: Row = Row(1, 0);
@@ -68,7 +68,7 @@ const fn residual(a: i64, b: i64, x: u128, y: u128) -> u128 {
 /// window each omitted suffix (including the original low limbs) has
 /// magnitude below two units. A row amplifies that by less than 2^32,
 /// leaving both final residuals positive under the 2^33 guard.
-const fn batch(x: u128, y: u128) -> (Row, Row) {
+pub(super) const fn batch(x: u128, y: u128) -> (Row, Row) {
     let Block(a, b, c, d) = block((x >> 64) as u64, (y >> 64) as u64);
     if b == 0 {
         return (TOP, BOTTOM);
@@ -89,7 +89,7 @@ const fn batch(x: u128, y: u128) -> (Row, Row) {
 
 /// Read two aligned leading words, padding the high end of a shorter
 /// operand. The third word supplies bits exposed by normalization.
-fn prefix(v: &[u64], len: usize, shift: u32) -> u128 {
+pub(super) fn prefix(v: &[u64], len: usize, shift: u32) -> u128 {
     let mut words = v.iter().rev().copied();
     let pad = len - v.len();
     let a = if pad == 0 {
@@ -144,7 +144,7 @@ const fn difference(x: u64, a: u64, y: u64, b: u64, carry: i64) -> i128 {
 /// Consecutive rows have opposite sign patterns. Normalize their
 /// orientation once, then store each output over its positive input.
 /// Restore the logical row order with a vector swap.
-fn apply(a: &mut Vec<u64>, b: &mut Vec<u64>, f: Row, s: Row) {
+pub(super) fn apply(a: &mut Vec<u64>, b: &mut Vec<u64>, f: Row, s: Row) {
     let reverse = f.1 > 0;
     let (f, s) = if reverse { (s, f) } else { (f, s) };
     debug_assert!(f.0 >= 0 && f.1 <= 0 && s.0 <= 0 && s.1 >= 0);

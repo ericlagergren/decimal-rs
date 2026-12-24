@@ -26,7 +26,11 @@ The gcd rows use positive random integers of the indicated width. They
 compare the production Lehmer source with a recursive half-GCD prototype,
 Malachite Natural, FLINT fmpz and GMP mpz. All results are checked
 against Python math.gcd. The prototype uses signed matrices of arbitrary
-precision and switches to Lehmer at 2,048 bits. This cutoff is experimental.
+precision. Inside a recursive call, prefixes up to 8,192 bits accumulate
+the transformation using the production Lehmer blocks and two unsigned
+columns. The outer loop finishes directly with Lehmer at 2,048 bits.
+Both cutoffs are experimental. The native workflow times each revision's
+own half.rs with the same inputs and timing harness.
 Run `cargo test --release --locked` here for the matrix and GCD tests.
 
 Malachite-roundtrip measures a possible GCD backend with the current public
