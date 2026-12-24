@@ -1,18 +1,40 @@
 //! Exact unsigned reduction shared by decimal and rational arithmetic.
 
-/// Euclidean reduction. Once both arguments fit a word, avoid wide remainders.
+/// Binary gcd on nonzero odd words. Subtract before selecting the
+/// smaller operand so counting low zeros can overlap the comparison.
+/// Negation modulo 2^64 preserves the trailing zeros of a nonzero word.
+const fn odd(mut a: u64, mut b: u64) -> u64 {
+    while a != b {
+        let shift = a.wrapping_sub(b).trailing_zeros();
+        let d = a.abs_diff(b);
+        b = if a < b { a } else { b };
+        a = d >> shift;
+    }
+    a
+}
+
+/// Strip the common power of two once. A wide pair switches to single
+/// words as soon as both odd parts fit.
 pub(crate) const fn gcd(mut a: u128, mut b: u128) -> u128 {
-    while b != 0 && (a | b) > u64::MAX as u128 {
-        (a, b) = (b, a % b);
+    if a == 0 || b == 0 {
+        return a | b;
     }
-    if b == 0 {
-        return a;
+    let shift = (a | b).trailing_zeros();
+    a >>= a.trailing_zeros();
+    b >>= b.trailing_zeros();
+    if a == 1 || b == 1 {
+        return 1 << shift;
     }
-    let (mut x, mut y) = (a as u64, b as u64);
-    while y != 0 {
-        (x, y) = (y, x % y);
+    while (a | b) > u64::MAX as u128 {
+        if a == b {
+            return a << shift;
+        }
+        let zeros = a.wrapping_sub(b).trailing_zeros();
+        let d = a.abs_diff(b);
+        b = if a < b { a } else { b };
+        a = d >> zeros;
     }
-    x as u128
+    (odd(a as u64, b as u64) as u128) << shift
 }
 
 /// Divide out a known common factor. The caller supplies a nonzero divisor.
@@ -21,6 +43,12 @@ pub(crate) const fn exact(n: u128, factor: u128) -> u128 {
         return n;
     }
     debug_assert!(n.is_multiple_of(factor));
+    if factor.is_power_of_two() {
+        return n >> factor.trailing_zeros();
+    }
+    if n <= u64::MAX as u128 && factor <= u64::MAX as u128 {
+        return (n as u64 / factor as u64) as u128;
+    }
     n / factor
 }
 

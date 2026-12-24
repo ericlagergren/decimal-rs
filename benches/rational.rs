@@ -35,6 +35,12 @@ fn main() -> Result<(), decimal::ConversionError> {
     measure("cancel/full", || {
         kernel::cancel(black_box(u128::MAX), black_box((1 << 123) - 1))
     });
+    measure("exact/power", || {
+        kernel::exact(black_box(27 << 112), black_box(1 << 112))
+    });
+    measure("exact/word", || {
+        kernel::exact(black_box(37 * 1000000007), black_box(37))
+    });
     let c = decimal::Rational32::new(12345, 6789)?;
     measure("32/mul", || black_box(c).checked_mul(black_box(c)));
     let w = decimal::Rational256::new(decimal::Fixed256::MAX, [u64::MAX; 4])?;
