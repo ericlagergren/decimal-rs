@@ -84,10 +84,13 @@ pub(crate) fn rem_assign(x: &mut Decimal, y: &Decimal) {
         && delta < ctx.p as i64
         && let Large(a) = &mut x.coeff
     {
-        if gap <= 0 && delta < 0 {
-            return;
-        }
-        let q = Coeff::remainder_owned(core::mem::take(a), &y.coeff, gap);
+        // Even an unchanged remainder must pass the context's exponent limits.
+        let words = core::mem::take(a);
+        let q = if gap <= 0 && delta < 0 {
+            Large(words)
+        } else {
+            Coeff::remainder_owned(words, &y.coeff, gap)
+        };
         *x = ctx.finish(Decimal::raw(x.neg, q, x.exp.min(y.exp)), false);
     } else {
         *x = ctx.remainder(x, y, false);

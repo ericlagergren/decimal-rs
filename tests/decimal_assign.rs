@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, reason = "generated inputs are decimal literals")]
 
 use core::cmp::Ordering;
+
 use decimal::Decimal;
 
 fn compare(x: &Decimal, y: &Decimal) {
@@ -76,5 +77,19 @@ fn word_boundaries_and_reversed_borrows() {
                 compare(&operand(n, gap), &operand(m, 0));
             }
         }
+    }
+}
+
+#[test]
+fn remainder_assignment_observes_exponent_limits() {
+    use decimal::{BigUint, MAX_EXPONENT, MAX_PRECISION};
+
+    for exp in [MAX_EXPONENT, -MAX_EXPONENT - MAX_PRECISION as i64] {
+        let x = Decimal::from_parts(false, BigUint::from(10u8).pow(39), exp).unwrap();
+        let y = Decimal::from_parts(false, BigUint::from(10u8).pow(40), exp).unwrap();
+        let expected = &x % &y;
+        let mut result = x;
+        result %= &y;
+        assert_eq!(result.total_cmp(&expected), Ordering::Equal, "{exp}");
     }
 }
