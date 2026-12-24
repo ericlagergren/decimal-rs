@@ -92,3 +92,28 @@ fn all_words() -> Result<(), ConversionError> {
     );
     Ok(())
 }
+
+#[cfg(feature = "alloc")]
+#[test]
+fn promotion() -> Result<(), ConversionError> {
+    use decimal::{BigInt, BigUint, Rational as R};
+    let n = BigInt::from(1u8) << 1024usize;
+    let d = BigUint::from(1u8) << 1024usize;
+    let a = R::from_ratio(&n + 1u8, d.clone())?;
+    let b = R::from_ratio(n.clone(), &d + 1u8)?;
+    assert_eq!(&a * &b, R::ONE);
+    assert_eq!(&a - &a, R::ZERO);
+    assert_eq!((-a.clone()).checked_div(&a)?, -R::ONE);
+    assert_eq!(
+        a.checked_div(&R::ZERO),
+        Err(ConversionError::DivisionByZero)
+    );
+    assert_eq!(&a - R::ONE, R::from_ratio(1.into(), d)?);
+    let x = R::from_integer(i128::MIN);
+    let z = &x * &x;
+    assert_eq!(z.numerator(), BigInt::from(1u8) << 254usize);
+    assert_eq!(z.checked_div(&x)?, x);
+    assert_eq!(R::new(1, 3)? + R::new(1, 6)?, R::new(1, 2)?);
+    assert_eq!(-R::ZERO, R::ZERO);
+    Ok(())
+}

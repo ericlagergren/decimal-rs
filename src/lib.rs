@@ -159,6 +159,8 @@ pub use number::{
     DecimalRoots, DecimalSpecial, DecimalTrig,
 };
 pub use polynomial::DecimalPolynomial;
+#[cfg(feature = "alloc")]
+pub use rational::Rational;
 pub use rational::{Rational32, Rational64, Rational128, Rational256};
 pub use reduction::{
     DecimalInterpolate, DecimalMean, DecimalMoments, DecimalNorm, DecimalQuadrature,

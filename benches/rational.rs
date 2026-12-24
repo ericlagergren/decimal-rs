@@ -39,5 +39,18 @@ fn main() -> Result<(), decimal::ConversionError> {
     measure("32/mul", || black_box(c).checked_mul(black_box(c)));
     let w = decimal::Rational256::new(decimal::Fixed256::MAX, [u64::MAX; 4])?;
     measure("256/div", || black_box(w).checked_div(black_box(w)));
+    #[cfg(feature = "alloc")]
+    {
+        use decimal::{BigInt, BigUint, Rational};
+        let a = Rational::new(71, 84)?;
+        let b = Rational::new(35, 132)?;
+        measure("arbitrary/inline-add", || black_box(&a) + black_box(&b));
+        let p = Rational::from_ratio(
+            (BigInt::from(1u8) << 1024usize) + 1u8,
+            BigUint::from(1u8) << 1024usize,
+        )?;
+        let q = p.checked_recip()?;
+        measure("arbitrary/1024-cancel", || black_box(&p) * black_box(&q));
+    }
     Ok(())
 }
