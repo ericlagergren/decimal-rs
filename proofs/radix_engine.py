@@ -130,3 +130,17 @@ prove("three-word leading prefix",
       [x>=0,0<=y,y<B,0<=u,u<B,0<=v,v<=9,y==10*d+v],
       z.And(x*B*B+y*B+u>=(x*(B//10)+d)*(10*B),
             x*B*B+y*B+u<(x*(B//10)+d+1)*(10*B)))
+
+# Cyclic NTT repair. Full product length (including the carry slot) L+h=2n.
+L,h,n,i,j = z.Ints("length overhang width left right")
+cyc=[L>=16,h>0,4*h<=L,2*n==L+h]
+pair=cyc+[0<=i,i<n,0<=j,j<n]
+prove("only one wrap per term",pair,z.And(i+j<2*L,i+j<=L+h-2))
+prove("wrapped terms use suffixes",pair+[i+j>=L],
+      z.And(i>=n-h,j>=n-h,(i-(n-h))+(j-(n-h))==h+(i+j-L)))
+prove("each suffix term lifts exactly once",cyc+[0<=i,i<h,0<=j,j<h,i+j>=h],
+      z.And(i+n-h<n,j+n-h<n,i+j+2*(n-h)==L+(i+j-h),i+j<2*h))
+p,l,r=z.Ints("prime low_residue high_residue")
+v=z.If(l+r>=p,l+r-p,l+r)-r
+prove("subtract wrapped coefficient before reconstruction",
+      [p>0,0<=l,l<p,0<=r,r<p],z.If(v<0,v+p,v)==l)

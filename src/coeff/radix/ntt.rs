@@ -100,18 +100,18 @@ const fn transform<const M: u64, const BACK: bool>(a: &mut [u64], w: &[u64]) {
     }
 }
 
-/// Convolution modulo M with generator G.
-const fn convolution<const M: u64, const G: u64>(
+/// Compute a slice of the cyclic product, starting at coefficient `first`.
+/// The prefix of a larger root table is the table for the shorter length.
+const fn window<const M: u64>(
     out: &mut [u64],
+    first: usize,
     a: &[u64],
     b: &[u64],
-    s: &mut [u64],
-    n: usize,
+    x: &mut [u64],
+    y: &mut [u64],
+    w: &[u64],
 ) {
-    let (x, s) = s.split_at_mut(n);
-    let (y, s) = s.split_at_mut(n);
-    let w = s.split_at_mut(n).0;
-    table::<M, G>(w);
+    let n = x.len();
     let mut i = 0;
     // Every decimal digit is below 3P.
     while i < a.len() {
@@ -137,7 +137,46 @@ const fn convolution<const M: u64, const G: u64>(
     let factor = ((1u128 << (128 - n.trailing_zeros())) % M as u128) as u64;
     i = 0;
     while i < out.len() {
-        out[i] = mont::<M>(x[i.wrapping_neg() & (n - 1)], factor);
+        out[i] = mont::<M>(x[(first + i).wrapping_neg() & (n - 1)], factor);
+        i += 1;
+    }
+}
+
+/// For a product with n+h output words, the first h cyclic coefficients
+/// contain one extra term C[n+i]. Only the top h words of each factor
+/// can contribute there. Recover that high window before CRT and carries.
+const fn convolution<const M: u64, const G: u64>(
+    out: &mut [u64],
+    a: &[u64],
+    b: &[u64],
+    s: &mut [u64],
+    n: usize,
+) {
+    let (x, s) = s.split_at_mut(n);
+    let (y, s) = s.split_at_mut(n);
+    let w = s.split_at_mut(n).0;
+    table::<M, G>(w);
+    if out.len() <= n {
+        window::<M>(out, 0, a, b, x, y, w);
+        return;
+    }
+    let (low, high) = out.split_at_mut(n);
+    window::<M>(low, 0, a, b, x, y, w);
+    let h = high.len();
+    let t = (2 * h).next_power_of_two();
+    debug_assert!(t <= n / 2);
+    window::<M>(
+        high,
+        h,
+        a.split_at(a.len() - h).1,
+        b.split_at(b.len() - h).1,
+        x.split_at_mut(t).0,
+        y.split_at_mut(t).0,
+        w,
+    );
+    let mut i = 0;
+    while i < h {
+        low[i] = sub::<M>(low[i], high[i]);
         i += 1;
     }
 }

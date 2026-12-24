@@ -37,34 +37,15 @@ fn fingerprint(x: &Decimal) -> u64 {
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     let mut seed = args[2].parse().unwrap();
-    for n in [1usize, 2, 3, 4, 5, 8, 16, 64, 128, 256, 512] {
+    for n in [
+        511usize, 512, 513, 516, 517, 520, 544, 576, 577, 640, 641, 768, 1024, 1039, 1152, 1280,
+        1281, 2048, 2077, 4095, 4096, 4097, 4101, 4154, 4352, 4608, 5120, 5121, 6144, 8192, 8307,
+        9216, 10240, 10241, 16614,
+    ] {
         let x: Decimal = text(n, &mut seed).parse().unwrap();
-        let mut c = Context::new((19 * n).div_ceil(2)).unwrap();
-        let (v, t) = timed((16384 / n / n).clamp(2, 256), || c.sqrt(black_box(&x)));
-        println!("sqrt,{n},0,{t:.3},{:x}-{:?}", fingerprint(&v), c.status());
-        let (v, t) = timed((16384 / n).clamp(2, 512), || black_box(&x).to_string());
-        println!("format,{n},0,{t:.3},{}", v.len());
-        let a: Decimal = text(n + 8, &mut seed).parse().unwrap();
-        let mut c = Context::new(200 * n).unwrap();
-        let ((q, r), t) = timed((5000 / n).clamp(2, 256), || {
-            c.div_rem(black_box(&a), black_box(&x))
-        });
-        println!(
-            "submul,{},{n},{t:.3},{:x}-{:x}-{:?}",
-            n + 8,
-            fingerprint(&q),
-            fingerprint(&r),
-            c.status()
-        );
-    }
-    for n in [64usize, 1024, 16384, 65536] {
-        for p in [1u8, 7, 13, 31] {
-            let y = Decimal::from((decimal::BigUint::from(1u8) << n) * p);
-            let (v, t) = timed((65536 / n).clamp(2, 128), || {
-                Decimal::ONE.checked_div_exact(black_box(&y))
-            });
-            let hash = v.as_ref().map(fingerprint);
-            println!("factor,{n},{p},{t:.3},{hash:?}");
-        }
+        let y: Decimal = text(n, &mut seed).parse().unwrap();
+        let mut c = Context::new(40 * n).unwrap();
+        let (v, t) = timed((4096 / n).max(1), || c.mul(black_box(&x), black_box(&y)));
+        println!("mul,{n},{n},{t:.3},{:x}-{:?}", fingerprint(&v), c.status());
     }
 }
