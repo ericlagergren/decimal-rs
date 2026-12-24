@@ -334,6 +334,42 @@ assert_eq!(LN2?.raw(), 6_932);
 # Ok::<(), ConversionError>(())
 ```
 
+## Exact rational arithmetic
+
+Use `Rational32`, `Rational64`, `Rational128` or `Rational256` to retain
+fractions such as 1/3 across multiple operations. The suffix counts bits
+per component. The numerator is signed and the denominator is unsigned.
+These types use only core. With `alloc`, `Rational` promotes either component
+independently when it exceeds 128 magnitude bits.
+
+For example, divide a charge into thirds and compute the price of two
+shares before rounding to cents.
+
+```rust
+use decimal::{Fixed64, Rational64, Rounding, Status};
+
+type Cents = Fixed64<2>;
+let charge = Cents::from_raw(100).to_rational()?;
+let ratio = Rational64::new(2, 3)?.widen();
+let amount = charge.checked_mul(ratio)?;
+let (due, flags) = Cents::from_rational_round(amount, Rounding::HalfEven)?;
+assert_eq!(due.raw(), 67);
+assert!(flags.contains(Status::INEXACT));
+# Ok::<(), decimal::ConversionError>(())
+```
+
+Exact operations never approximate on overflow. Fixed-width arithmetic
+checks the reduced result. Use `RationalContext` for explicit approximation
+with separate bit budgets for numerator magnitude and denominator.
+`limit_denominator` minimizes absolute error under a denominator cap.
+`simplest_between` minimizes the denominator inside a closed interval.
+
+The canonical zero is 0/1. Conversion preserves numerical value and drops
+decimal scale and the sign of zero. Bounded decimal inputs have the same
+expansion limits as `to_ratio`. The signed continued fraction iterator can
+reject a `Rational256` denominator above the signed maximum. The unsigned
+approximation methods support the full range.
+
 ## Rational approximations
 
 Recover a short ratio from a measured decimal, for example when choosing

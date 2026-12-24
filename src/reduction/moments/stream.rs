@@ -199,12 +199,17 @@ impl<const N: usize, const K: usize> State<N, K> {
             }
             let mut i = 0;
             while i < x.used {
-                let mut j = 0;
+                // For variance, x and y alias the same column. Each
+                // off-diagonal pair has the same sign and radix weight
+                // as its transpose. Double one factor before multiplying:
+                // its magnitude stays below 2^125.
+                let mut j = if K == 2 { i } else { 0 };
                 while j < y.used {
+                    let weight = if K == 2 && i != j { 2 } else { 1 };
                     term(
                         &mut out,
                         x.digits[i],
-                        y.digits[j],
+                        y.digits[j] * weight,
                         18 * (x.positions[i] + y.positions[j]),
                         true,
                     );

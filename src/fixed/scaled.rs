@@ -9,7 +9,7 @@ use core::{
 
 use super::{
     Fixed96, fit,
-    kernel::{join, limbs as magnitude, ratio_limbs, wide},
+    kernel::{join, limbs as magnitude, ratio_limbs, rescaled, wide},
     signed,
 };
 #[cfg(feature = "alloc")]
@@ -173,6 +173,43 @@ macro_rules! runtime {
                 Self::fitted(neg, fit::remainder((x, s), (y, t)))
             }
 
+            /// Root at the finest scale that fits, unless exact.
+            pub(crate) const fn rounded_root(
+                self,
+                mode: Rounding,
+            ) -> Result<Self, ConversionError> {
+                let (neg, a, _) = self.parts();
+                if !limbs::is_zero(&a) {
+                    if neg {
+                        return Err(ConversionError::NonFinite);
+                    }
+                    if let Some(z) = self.fitted_root(mode) {
+                        return Ok(z);
+                    }
+                }
+                Self::fit(self.term().sqrt(77), Some(mode))
+            }
+
+            /// Take the root of a positive number unless the general code has
+            /// to decide the result.
+            pub(super) const fn fitted_root(self, mode: Rounding) -> Option<Self> {
+                let (_, a, s) = self.parts();
+                Self::fitted(false, fit::root::<Self, $n>(a, s, mode))
+            }
+
+            /// Move the coefficient to another scale.
+            const fn shifted(
+                self,
+                scale: i32,
+                mode: Option<Rounding>,
+            ) -> Result<Self, ConversionError> {
+                let (neg, a, s) = self.parts();
+                match rescaled(neg, a, s - scale as i64, mode) {
+                    Ok(m) => Self::narrow_limbs(wide((m, [0; $n])), neg, scale),
+                    Err(e) => Err(e),
+                }
+            }
+
             /// Fuse multiplication and addition unless the general code has
             /// to decide the result.
             pub(super) const fn fitted_fma(self, b: Self, c: Self, mode: Rounding) -> Option<Self> {
@@ -300,7 +337,7 @@ macro_rules! runtime {
                 scale: i32,
                 mode: Rounding,
             ) -> Result<Self, ConversionError> {
-                Self::at(self.term(), scale, Some(mode))
+                self.shifted(scale, Some(mode))
             }
 
             /// Change scale without rounding.
@@ -309,7 +346,7 @@ macro_rules! runtime {
             ///
             /// Rejects overflow or discarded nonzero digits.
             pub const fn rescale_exact(self, scale: i32) -> Result<Self, ConversionError> {
-                Self::at(self.term(), scale, None)
+                self.shifted(scale, None)
             }
 
             /// Keep the preferred quantum on a successful native operation.

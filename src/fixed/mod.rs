@@ -88,15 +88,6 @@ pub(crate) const fn signed(n: u128, neg: bool) -> Result<i128, ConversionError> 
     Ok(if neg { -v } else { v })
 }
 
-/// Divide compact magnitudes and report zero divisors or rounding overflow.
-#[inline]
-fn quick(a: u128, b: u128, neg: bool, mode: Rounding) -> Result<u128, ConversionError> {
-    if b == 0 {
-        return Err(ConversionError::DivisionByZero);
-    }
-    crate::midpoint::rounded_div(a, b, neg, mode).ok_or(ConversionError::Range)
-}
-
 #[cfg(feature = "alloc")]
 /// Convert the magnitude to a scaled integer, optionally allowing rounding.
 fn rescale(x: &Decimal, scale: i32, r: Option<Rounding>) -> Result<u128, ConversionError> {
@@ -127,29 +118,6 @@ fn rescale(x: &Decimal, scale: i32, r: Option<Rounding>) -> Result<u128, Convers
         .ok_or(ConversionError::Inexact)?
         .increment(x.neg, (q % 10) as u8, half);
     q.checked_add(u128::from(inc)).ok_or(ConversionError::Range)
-}
-
-/// Compute (a·b + c·d)/d with a single rounding when an intermediate
-/// overflows i128. Each product has magnitude at most 2^254, so even
-/// their sum fits in U256. Only narrow after allowing cancellation.
-fn wide_fma(a: i128, b: i128, c: i128, d: u128, mode: Rounding) -> Result<i128, ConversionError> {
-    use ruint::aliases::U256;
-
-    let product = U256::from(a.unsigned_abs()) * U256::from(b.unsigned_abs());
-    let add = U256::from(c.unsigned_abs()) * U256::from(d);
-    let neg = (a < 0) ^ (b < 0);
-    let (sum, neg) = if neg == (c < 0) {
-        (product + add, neg)
-    } else if product >= add {
-        (product - add, neg)
-    } else {
-        (add - product, !neg)
-    };
-    let (q, rem) = sum.div_rem(U256::from(d));
-    let q = u128::try_from(q).map_err(|_| ConversionError::Range)?;
-    let m = crate::midpoint::round_parts(q, rem.wrapping_to(), d, neg, mode)
-        .ok_or(ConversionError::Range)?;
-    signed(m, neg)
 }
 
 /// Signed 32-bit integer in units of 10^(-S).
@@ -339,30 +307,23 @@ macro_rules! fixed {
                 }
             }
 
-            /// At scale S the raw answer is sqrt(raw * 10^S). Once
-            /// the radicand is integral there is no midpoint tie:
-            /// (q + 1/2)^2 = q^2 + q + 1/4. A rounded u128 root is
-            /// at most 2^64, so the cast to i128 is exact.
-            #[inline]
+            /// At scale S the coefficient of the root is sqrt(raw × 10^S).
             pub(crate) const fn rounded_root(
-                m: u128,
+                self,
                 mode: Rounding,
             ) -> Result<Self, ConversionError> {
-                let q = if m <= u32::MAX as u128 {
-                    (m as u32).isqrt() as u128
-                } else if m <= u64::MAX as u128 {
-                    (m as u64).isqrt() as u128
-                } else {
-                    m.isqrt()
-                };
-                let rem = m - q * q;
-                let side = if rem > q {
-                    Ordering::Greater
-                } else {
-                    Ordering::Less
-                };
-                let inc = rem != 0 && mode.increment(false, (q % 10) as u8, side);
-                Self::narrow(q as i128 + inc as i128)
+                let a = self.raw() as i128;
+                if a < 0 {
+                    return Err(ConversionError::NonFinite);
+                }
+                if a == 0 {
+                    return Ok(self);
+                }
+                let shift = const { &Shift::new(-(S as i32)) };
+                match kernel::root(kernel::limbs(a), shift, mode) {
+                    Some(m) => Self::close(m, false),
+                    None => Self::fit(self.fields().wide().sqrt(40), Some(mode)),
+                }
             }
 
             #[cfg(feature = "alloc")]
@@ -388,27 +349,38 @@ macro_rules! fixed {
                 }
             }
 
-            /// Align both terms at scale 2S and round the final sum once.
-            #[inline]
-            pub(crate) fn scaled_fma(
+            /// Round to a multiple of 10^places units, for a positive number
+            /// of places.
+            pub(crate) const fn coarsened(
                 self,
-                b: Self,
-                c: Self,
-                d: i128,
+                places: i64,
                 mode: Rounding,
             ) -> Result<Self, ConversionError> {
-                let a = i128::from(self.raw());
-                let b = i128::from(b.raw());
-                let c = i128::from(c.raw());
-                if let Some(sum) = a
-                    .checked_mul(b)
-                    .and_then(|p| p.checked_add(c.checked_mul(d)?))
-                {
-                    let neg = sum < 0;
-                    let m = quick(sum.unsigned_abs(), d as u128, neg, mode)?;
-                    return Self::narrow(signed(m, neg)?);
-                }
-                Self::narrow(wide_fma(a, b, c, d as u128, mode)?)
+                let a = self.raw() as i128;
+                let m = kernel::coarsened::<$n>(a < 0, kernel::limbs(a), places, mode);
+                Self::close(m, a < 0)
+            }
+
+            /// Move to another scale at compile time.
+            pub(super) const fn moved<const OUT: i16>(
+                self,
+                mode: Option<Rounding>,
+            ) -> Result<$name<OUT>, ConversionError> {
+                let a = self.raw() as i128;
+                let places = S as i64 - OUT as i64;
+                let m = kernel::rescaled::<$n>(a < 0, kernel::limbs(a), places, mode);
+                $name::<OUT>::close(m, a < 0)
+            }
+
+            /// Drop places of the coefficient, or append them if negative.
+            pub(crate) const fn shifted(
+                self,
+                places: i64,
+                mode: Option<Rounding>,
+            ) -> Result<Self, ConversionError> {
+                let a = self.raw() as i128;
+                let m = kernel::rescaled::<$n>(a < 0, kernel::limbs(a), places, mode);
+                Self::close(m, a < 0)
             }
 
             /// Exact checked addition.
@@ -482,11 +454,22 @@ macro_rules! fixed {
                 r: Rounding,
             ) -> Result<$name<OUT>, ConversionError> {
                 let (a, b) = (self.raw() as i128, rhs.raw() as i128);
+                // The cut and destination bound are compile-time constants.
+                // Keep the word-only and unscaled paths for small products.
+                let cut = S as i32 + B as i32 - OUT as i32;
+                if $n == 2 && cut > 0 && cut <= 19 {
+                    let d = 10u128.pow(cut as u32);
+                    if (Self::MAX.raw() as u128 + 2).checked_mul(d).is_some() {
+                        return match kernel::compact_product(a, b, d, r) {
+                            Ok(v) => $name::<OUT>::narrow(v),
+                            Err(e) => Err(e),
+                        };
+                    }
+                }
                 let neg = (a < 0) ^ (b < 0);
                 let (a, b) = (kernel::limbs(a), kernel::limbs(b));
-                let places = S as i32 + B as i32 - OUT as i32;
                 let shift = const { &Shift::new(S as i32 + B as i32 - OUT as i32) };
-                $name::<OUT>::close(kernel::product(neg, a, b, places, shift, r), neg)
+                $name::<OUT>::close(kernel::product(neg, a, b, cut, shift, r), neg)
             }
 
             /// Divides two values of the same scale and rounds once.

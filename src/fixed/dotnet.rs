@@ -2,9 +2,9 @@
 
 use core::{cmp::Ordering, fmt, ops, str::FromStr};
 
-use super::fit;
 #[cfg(feature = "alloc")]
 use super::rescale;
+use super::{fit, kernel::rescaled};
 use crate::{
     ConversionError, Rounding,
     bounded::{Value, compact::POW10},
@@ -86,6 +86,40 @@ impl DotNetDecimal {
             n != m,
             fit::fit::<Self, 2>(n != m, limbs::mul(x, y), s + t, mode),
         )
+    }
+
+    /// Root at the finest scale that fits, unless exact.
+    pub(crate) const fn rounded_root(self, mode: Rounding) -> Result<Self, ConversionError> {
+        let (neg, a, _) = self.parts();
+        if !limbs::is_zero(&a) {
+            if neg {
+                return Err(ConversionError::NonFinite);
+            }
+            if let Some(z) = self.fitted_root(mode) {
+                return Ok(z);
+            }
+        }
+        Self::fit(self.fields().wide().sqrt(40), Some(mode))
+    }
+
+    /// Take the root of a positive number unless the general code has
+    /// to decide the result.
+    pub(super) const fn fitted_root(self, mode: Rounding) -> Option<Self> {
+        let (_, a, s) = self.parts();
+        Self::fitted(false, fit::root::<Self, 2>(a, s, mode))
+    }
+
+    /// Move to a scale from 0 through 28, unless appending zeros overflows.
+    pub(crate) const fn fitted_rescale(self, scale: i64, mode: Rounding) -> Option<Self> {
+        let (neg, a, s) = self.parts();
+        if scale < 0 {
+            return None;
+        }
+        let scale = if scale > 28 { 28 } else { scale };
+        match rescaled(neg, a, s - scale, Some(mode)) {
+            Ok(m) if limbs::pair(m) <= Self::MAX_COEFFICIENT => Self::fitted(neg, Some((m, scale))),
+            _ => None,
+        }
     }
 
     /// Fuse multiplication and addition unless the general code has to

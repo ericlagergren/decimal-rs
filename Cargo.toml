@@ -350,3 +350,11 @@ harness = false
 [[bench]]
 name = "moments"
 harness = false
+
+[[bench]]
+name = "full_width"
+harness = false
+
+[[bench]]
+name = "rational"
+harness = false
