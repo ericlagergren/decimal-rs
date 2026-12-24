@@ -38,10 +38,53 @@ macro_rules! narrow {
     };
 }
 
+/// Layout and limb conversions of each storage word.
+macro_rules! layout {
+    (u32) => { kernel::K32 };
+    (u64) => { kernel::K64 };
+    (Bits96) => { kernel::K96 };
+    (u128) => { kernel::K128 };
+    (Bits256) => { kernel::K256 };
+    // Decimal128 has a faster division specialized for two limbs, which is
+    // also proved correct.
+    (divide u128, $t:ident, $a:expr, $b:expr, $r:expr) => {
+        $t::result($t::FORMAT.divide($a.fields(), $t::operand($b), $r))
+    };
+    (divide $storage:ident, $t:ident, $a:expr, $b:expr, $r:expr) => {{
+        if let Some(z) = kernel::quotient::<layout!($storage), _>($a.tagged(), $t::tag($b), $r) {
+            return $t::native(z);
+        }
+        $a.rare_quotient($t::raw($b), $r)
+    }};
+    (count u32) => { 1 };
+    (count u64) => { 1 };
+    (count Bits96) => { 2 };
+    (count u128) => { 2 };
+    (count Bits256) => { 4 };
+    (split Bits256, $x:expr) => { $x.into_limbs() };
+    (split $storage:ident, $x:expr) => { layout!(low count $storage, widen!($storage, $x)) };
+    (low count u32, $x:expr) => { [$x as u64] };
+    (low count u64, $x:expr) => { [$x as u64] };
+    (low count $storage:ident, $x:expr) => {{
+        let n = $x;
+        [n as u64, (n >> 64) as u64]
+    }};
+    (join u32, $x:expr) => {{ let [a] = $x; a as u32 }};
+    (join u64, $x:expr) => {{ let [a] = $x; a }};
+    (join Bits256, $x:expr) => { Bits256::from_limbs($x) };
+    (join $storage:ident, $x:expr) => {{
+        let [a, b] = $x;
+        narrow!($storage, a as u128 | (b as u128) << 64)
+    }};
+}
+
 mod coefficient;
 mod divide;
 mod encoding;
 mod fast;
+mod kernel;
+mod narrow;
+pub(crate) use narrow::split_group;
 mod reciprocal;
 mod reductions;
 pub use reductions::{Accumulate, ExactDot, ExactSum};
@@ -92,7 +135,10 @@ macro_rules! numeric {
         impl $name {
             /// Compares representations using the decimal total order.
             pub const fn total_cmp(&self, b: &Self) -> Ordering {
-                self.fields().total_cmp(b.fields())
+                if let Some(z) = kernel::total_order::<layout!($storage), _>(self.tagged(), b.tagged()) {
+                    return z;
+                }
+                self.rare_total_order(*b)
             }
 
             /// Order representations ignoring their signs.
@@ -216,13 +262,164 @@ macro_rules! numeric {
                 }
             }
 
+            /// Native bits and whether they are DPD.
+            #[inline(always)]
+            const fn tag_bits(self) -> ($storage, bool) {
+                (self.to_bits(), <Self as Sealed>::DPD)
+            }
+            /// Sums that the shared kernel leaves to the general one. Keep
+            /// this code and its stack frame out of the common path.
+            #[cold]
+            #[inline(never)]
+            const fn rare_sum(
+                self,
+                b: ($storage, bool),
+                sub: bool,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                let b = Self::unpack_word(b.0, b.1);
+                Self::result(Self::FORMAT.const_sum(self.fields(), b, sub, mode))
+            }
+            /// Products that the shared kernel leaves to the general one.
+            #[cold]
+            #[inline(never)]
+            const fn rare_product(self, b: ($storage, bool), mode: Rounding) -> (Self, Status) {
+                let b = Self::unpack_word(b.0, b.1);
+                Self::result(Self::FORMAT.const_product(self.fields(), b, None, mode))
+            }
+            /// Fused results that the shared kernel leaves to the general one.
+            #[cold]
+            #[inline(never)]
+            const fn rare_fused(
+                self,
+                b: ($storage, bool),
+                c: ($storage, bool),
+                mode: Rounding,
+            ) -> (Self, Status) {
+                let (b, c) = (Self::unpack_word(b.0, b.1), Self::unpack_word(c.0, c.1));
+                Self::result(Self::FORMAT.const_product(self.fields(), b, Some(c), mode))
+            }
+            /// Sums of two products that the shared kernel leaves to the
+            /// general one.
+            #[cold]
+            #[inline(never)]
+            const fn rare_products(
+                self,
+                [b, c, d]: [($storage, bool); 3],
+                sub: bool,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.products(
+                    [
+                        self.fields(),
+                        Self::unpack_word(b.0, b.1),
+                        Self::unpack_word(c.0, c.1),
+                        Self::unpack_word(d.0, d.1),
+                    ],
+                    sub,
+                    mode,
+                ))
+            }
+            /// Quotients that the shared kernel leaves to the general one.
+            #[cold]
+            #[inline(never)]
+            const fn rare_quotient(self, b: ($storage, bool), mode: Rounding) -> (Self, Status) {
+                let b = Self::unpack_word(b.0, b.1);
+                Self::result(Self::FORMAT.const_divide(self.fields(), b, mode))
+            }
+            /// Remainders that the shared kernel leaves to the general one,
+            /// invalid results included.
+            #[cold]
+            #[inline(never)]
+            fn rare_remainder(self, b: ($storage, bool), mode: Rounding) -> (Self, Status) {
+                let b = Self::unpack_word(b.0, b.1);
+                Self::result(Self::FORMAT.remainder(self.fields(), b, mode))
+            }
+            /// Total order with an infinity or a NaN.
+            #[cold]
+            #[inline(never)]
+            const fn rare_total_order(self, b: Self) -> Ordering {
+                self.fields().total_cmp(b.fields())
+            }
+            /// Scaled numbers that the shared kernel leaves to the general one.
+            #[cold]
+            #[inline(never)]
+            const fn rare_scaleb(self, power: i32, mode: Rounding) -> (Self, Status) {
+                let x = self.fields();
+                if !matches!(x.kind, Kind::Finite) {
+                    return self.round_to_int(mode);
+                }
+                let mut v = x.wide();
+                v.e += power as i64;
+                Self::result(Self::FORMAT.round(v, mode))
+            }
+            /// Quantized numbers that the shared kernel leaves to the general
+            /// one, invalid results included.
+            #[cold]
+            #[inline(never)]
+            const fn rare_quantize(self, scale: i64, mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.quantize(self.fields(), scale, mode))
+            }
+            /// Comparisons of products with an infinity or a NaN.
+            #[cold]
+            #[inline(never)]
+            const fn rare_compare_products(
+                self,
+                [b, c, d]: [($storage, bool); 3],
+            ) -> Option<Ordering> {
+                Self::FORMAT.compare_products([
+                    self.fields(),
+                    Self::unpack_word(b.0, b.1),
+                    Self::unpack_word(c.0, c.1),
+                    Self::unpack_word(d.0, d.1),
+                ])
+            }
+            /// Comparisons with an infinity or a NaN.
+            #[cold]
+            #[inline(never)]
+            fn rare_compare(self, b: Self) -> Option<Ordering> {
+                self.fields().compare(b.fields())
+            }
+            /// This word as an operand of the shared kernel.
+            #[inline(always)]
+            const fn tagged(self) -> kernel::Tagged<{ layout!(count $storage) }> {
+                Self::limbs(self.to_bits(), <Self as Sealed>::DPD)
+            }
+            /// An operand in either encoding of the same width.
+            #[inline(always)]
+            fn tag<B: DecimalEncoding<Bits = $storage>>(
+                b: B,
+            ) -> kernel::Tagged<{ layout!(count $storage) }> {
+                Self::limbs(b.to_bits(), B::DPD)
+            }
+            /// Bits of an operand in either encoding of the same width.
+            #[inline(always)]
+            fn raw<B: DecimalEncoding<Bits = $storage>>(b: B) -> ($storage, bool) {
+                (b.to_bits(), B::DPD)
+            }
+            /// Native bits with their encoding, for the shared kernel.
+            #[inline(always)]
+            const fn limbs(x: $storage, dpd: bool) -> kernel::Tagged<{ layout!(count $storage) }> {
+                (layout!(split $storage, x), dpd)
+            }
+            /// Wrap a result of the shared kernel.
+            #[inline(always)]
+            const fn native(
+                (z, flags): ([u64; layout!(count $storage)], Status),
+            ) -> (Self, Status) {
+                (Self::from_bits(layout!(join $storage, z)), flags)
+            }
+
             /// Same-encoding `add_round` with ties to even in constant expressions.
             pub const fn const_add(self, b: Self) -> Self {
                 self.const_add_round(b, Rounding::HalfEven).0
             }
             /// Same-encoding `add_round` with explicit rounding and flags.
             pub const fn const_add_round(self, b: Self, mode: Rounding) -> (Self, Status) {
-                Self::result(Self::FORMAT.const_sum(self.fields(), b.fields(), false, mode))
+                if let Some(z) = kernel::sum::<layout!($storage), _>(self.tagged(), b.tagged(), false, mode) {
+                    return Self::native(z);
+                }
+                self.rare_sum(b.tag_bits(), false, mode)
             }
 
             /// Same-encoding `sub_round` with ties to even in constant expressions.
@@ -231,7 +428,10 @@ macro_rules! numeric {
             }
             /// Same-encoding `sub_round` with explicit rounding and flags.
             pub const fn const_sub_round(self, b: Self, mode: Rounding) -> (Self, Status) {
-                Self::result(Self::FORMAT.const_sum(self.fields(), b.fields(), true, mode))
+                if let Some(z) = kernel::sum::<layout!($storage), _>(self.tagged(), b.tagged(), true, mode) {
+                    return Self::native(z);
+                }
+                self.rare_sum(b.tag_bits(), true, mode)
             }
 
             /// Same-encoding `mul_round` with ties to even in constant expressions.
@@ -240,7 +440,10 @@ macro_rules! numeric {
             }
             /// Same-encoding `mul_round` with explicit rounding and flags.
             pub const fn const_mul_round(self, b: Self, mode: Rounding) -> (Self, Status) {
-                Self::result(Self::FORMAT.const_product(self.fields(), b.fields(), None, mode))
+                if let Some(z) = kernel::product::<layout!($storage), _>(self.tagged(), b.tagged(), mode) {
+                    return Self::native(z);
+                }
+                self.rare_product(b.tag_bits(), mode)
             }
 
             /// Same-encoding `mul_add_round` with ties to even in constant expressions.
@@ -254,12 +457,10 @@ macro_rules! numeric {
                 c: Self,
                 mode: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.const_product(
-                    self.fields(),
-                    b.fields(),
-                    Some(c.fields()),
-                    mode,
-                ))
+                if let Some(z) = kernel::fused::<layout!($storage), _>(self.tagged(), b.tagged(), c.tagged(), mode) {
+                    return Self::native(z);
+                }
+                self.rare_fused(b.tag_bits(), c.tag_bits(), mode)
             }
 
             /// Same-encoding `div_round` with ties to even in constant expressions.
@@ -268,7 +469,10 @@ macro_rules! numeric {
             }
             /// Same-encoding `div_round` with explicit rounding and flags.
             pub const fn const_div_round(self, b: Self, mode: Rounding) -> (Self, Status) {
-                Self::result(Self::FORMAT.const_divide(self.fields(), b.fields(), mode))
+                if let Some(z) = kernel::quotient::<layout!($storage), _>(self.tagged(), b.tagged(), mode) {
+                    return Self::native(z);
+                }
+                self.rare_quotient(b.tag_bits(), mode)
             }
 
             /// Same-encoding `rem_round` with ties to even in constant expressions.
@@ -281,30 +485,39 @@ macro_rules! numeric {
             }
 
             /// Adds with explicit rounding and flags.
-            pub fn add_round(
+            pub fn add_round<B: DecimalEncoding<Bits = $storage>>(
                 self,
-                b: impl DecimalEncoding<Bits = $storage>,
+                b: B,
                 r: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.add(self.fields(), Self::operand(b), false, r))
+                if let Some(z) = kernel::sum::<layout!($storage), _>(self.tagged(), Self::tag(b), false, r) {
+                    return Self::native(z);
+                }
+                self.rare_sum((b.to_bits(), B::DPD), false, r)
             }
 
             /// Subtracts with explicit rounding and flags.
-            pub fn sub_round(
+            pub fn sub_round<B: DecimalEncoding<Bits = $storage>>(
                 self,
-                b: impl DecimalEncoding<Bits = $storage>,
+                b: B,
                 r: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.add(self.fields(), Self::operand(b), true, r))
+                if let Some(z) = kernel::sum::<layout!($storage), _>(self.tagged(), Self::tag(b), true, r) {
+                    return Self::native(z);
+                }
+                self.rare_sum((b.to_bits(), B::DPD), true, r)
             }
 
             /// Multiplies with explicit rounding and flags.
-            pub fn mul_round(
+            pub fn mul_round<B: DecimalEncoding<Bits = $storage>>(
                 self,
-                b: impl DecimalEncoding<Bits = $storage>,
+                b: B,
                 r: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.product(self.fields(), Self::operand(b), None, r))
+                if let Some(z) = kernel::product::<layout!($storage), _>(self.tagged(), Self::tag(b), r) {
+                    return Self::native(z);
+                }
+                self.rare_product((b.to_bits(), B::DPD), r)
             }
 
             /// Divides with explicit rounding and flags.
@@ -313,7 +526,7 @@ macro_rules! numeric {
                 b: impl DecimalEncoding<Bits = $storage>,
                 r: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.divide(self.fields(), Self::operand(b), r))
+                layout!(divide $storage, Self, self, b, r)
             }
 
             /// Encode fields which have already been rounded once.
@@ -409,16 +622,20 @@ macro_rules! numeric {
                 s: &str,
                 mode: Rounding,
             ) -> Result<(Self, Status), ParseError> {
-                Self::read(literal::scan(s), mode)
+                Self::read(s, false, mode)
             }
 
-            /// Round scanned text. The exact parsers supply a scan that rejects
+            /// Round text once. The exact parsers are strict and reject
             /// exponents outside every format.
             const fn read(
-                text: Result<(Kind, crate::bounded::Value), ParseError>,
+                s: &str,
+                strict: bool,
                 mode: Rounding,
             ) -> Result<(Self, Status), ParseError> {
-                let Ok((kind, v)) = text else {
+                if let Some((neg, m, e)) = literal::short(s) {
+                    return Ok(Self::result(Self::FORMAT.scanned(neg, m, e, mode)));
+                }
+                let Ok((kind, v)) = literal::scan(s, strict) else {
                     return Err(ParseError);
                 };
                 if matches!(kind, Kind::Finite) {
@@ -444,7 +661,7 @@ macro_rules! numeric {
             ///
             /// Rejects invalid input, overflow and any numerical rounding.
             pub const fn parse_exact(s: &str) -> Result<Self, ConversionError> {
-                let Ok(result) = Self::read(literal::parse(s), Rounding::HalfEven) else {
+                let Ok(result) = Self::read(s, true, Rounding::HalfEven) else {
                     return Err(ConversionError::Invalid);
                 };
                 Self::exact_result(result, false)
@@ -457,7 +674,7 @@ macro_rules! numeric {
             ///
             /// Also rejects exact clamping and discarded trailing zeros.
             pub const fn parse_quantum(s: &str) -> Result<Self, ConversionError> {
-                let Ok(result) = Self::read(literal::parse(s), Rounding::HalfEven) else {
+                let Ok(result) = Self::read(s, true, Rounding::HalfEven) else {
                     return Err(ConversionError::Invalid);
                 };
                 Self::exact_result(result, true)
@@ -470,17 +687,19 @@ macro_rules! numeric {
                 d: impl DecimalEncoding<Bits = $storage>,
                 r: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.product(
-                    self.fields(),
-                    Self::operand(b),
-                    Some(Self::operand(d)),
-                    r,
-                ))
+                if let Some(z) = kernel::fused::<layout!($storage), _>(self.tagged(), Self::tag(b), Self::tag(d), r) {
+                    return Self::native(z);
+                }
+                self.rare_fused(Self::raw(b), Self::raw(d), r)
             }
 
             /// Same-encoding comparison of two unrounded products in a constant expression.
             pub const fn const_cmp_products(self, b: Self, c: Self, d: Self) -> Option<Ordering> {
-                Self::FORMAT.compare_products([self.fields(), b.fields(), c.fields(), d.fields()])
+                let z = kernel::compare_products::<layout!($storage), _>([self.tagged(), b.tagged(), c.tagged(), d.tagged()]);
+                if z.is_some() {
+                    return z;
+                }
+                self.rare_compare_products([b.tag_bits(), c.tag_bits(), d.tag_bits()])
             }
 
             /// Compute `self * b + c * d` in a constant expression, ties to even.
@@ -496,11 +715,10 @@ macro_rules! numeric {
                 d: Self,
                 mode: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.products(
-                    [self.fields(), b.fields(), c.fields(), d.fields()],
-                    false,
-                    mode,
-                ))
+                if let Some(z) = kernel::products::<layout!($storage), _>([self.tagged(), b.tagged(), c.tagged(), d.tagged()], false, mode) {
+                    return Self::native(z);
+                }
+                self.rare_products([b.tag_bits(), c.tag_bits(), d.tag_bits()], false, mode)
             }
 
             /// Compute `self * b - c * d` in a constant expression, ties to even.
@@ -516,11 +734,10 @@ macro_rules! numeric {
                 d: Self,
                 mode: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.products(
-                    [self.fields(), b.fields(), c.fields(), d.fields()],
-                    true,
-                    mode,
-                ))
+                if let Some(z) = kernel::products::<layout!($storage), _>([self.tagged(), b.tagged(), c.tagged(), d.tagged()], true, mode) {
+                    return Self::native(z);
+                }
+                self.rare_products([b.tag_bits(), c.tag_bits(), d.tag_bits()], true, mode)
             }
 
             /// Compare two exact products. NaNs and zero times infinity are unordered.
@@ -530,12 +747,11 @@ macro_rules! numeric {
                 c: &impl DecimalEncoding<Bits = $storage>,
                 d: &impl DecimalEncoding<Bits = $storage>,
             ) -> Option<Ordering> {
-                Self::FORMAT.compare_products([
-                    self.fields(),
-                    Self::operand(*b),
-                    Self::operand(*c),
-                    Self::operand(*d),
-                ])
+                let z = kernel::compare_products::<layout!($storage), _>([self.tagged(), Self::tag(*b), Self::tag(*c), Self::tag(*d)]);
+                if z.is_some() {
+                    return z;
+                }
+                self.rare_compare_products([Self::raw(*b), Self::raw(*c), Self::raw(*d)])
             }
 
             /// Compute `self * b + c * d`, rounding once to nearest, ties to even.
@@ -556,16 +772,10 @@ macro_rules! numeric {
                 d: impl DecimalEncoding<Bits = $storage>,
                 mode: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.products(
-                    [
-                        self.fields(),
-                        Self::operand(b),
-                        Self::operand(c),
-                        Self::operand(d),
-                    ],
-                    false,
-                    mode,
-                ))
+                if let Some(z) = kernel::products::<layout!($storage), _>([self.tagged(), Self::tag(b), Self::tag(c), Self::tag(d)], false, mode) {
+                    return Self::native(z);
+                }
+                self.rare_products([Self::raw(b), Self::raw(c), Self::raw(d)], false, mode)
             }
 
             /// Compute `self * b - c * d`, rounding once to nearest, ties to even.
@@ -586,16 +796,10 @@ macro_rules! numeric {
                 d: impl DecimalEncoding<Bits = $storage>,
                 mode: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.products(
-                    [
-                        self.fields(),
-                        Self::operand(b),
-                        Self::operand(c),
-                        Self::operand(d),
-                    ],
-                    true,
-                    mode,
-                ))
+                if let Some(z) = kernel::products::<layout!($storage), _>([self.tagged(), Self::tag(b), Self::tag(c), Self::tag(d)], true, mode) {
+                    return Self::native(z);
+                }
+                self.rare_products([Self::raw(b), Self::raw(c), Self::raw(d)], true, mode)
             }
 
             /// Square root rounded to nearest, ties to even.
@@ -626,34 +830,38 @@ macro_rules! numeric {
                 b: impl DecimalEncoding<Bits = $storage>,
                 mode: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.remainder(self.fields(), Self::operand(b), mode))
+                if let Some(z) = kernel::remainder::<layout!($storage), _>(self.tagged(), Self::tag(b)) {
+                    return Self::native(z);
+                }
+                self.rare_remainder(Self::raw(b), mode)
             }
 
             /// Multiply by a power of ten and round once to the word format.
             pub const fn scaleb_round(self, power: i32, mode: Rounding) -> (Self, Status) {
-                let x = self.fields();
-                if !matches!(x.kind, Kind::Finite) {
-                    return self.round_to_int(mode);
+                if let Some(z) = kernel::scaled::<layout!($storage), _>(self.tagged(), power as i64) {
+                    return Self::native(z);
                 }
-                let mut v = x.wide();
-                v.e += power as i64;
-                Self::result(Self::FORMAT.round(v, mode))
+                self.rare_scaleb(power, mode)
             }
 
             /// Round to the requested number of fractional places.
             pub const fn quantize_round(self, scale: i64, mode: Rounding) -> (Self, Status) {
-                Self::result(Self::FORMAT.quantize(self.fields(), scale, mode))
+                if let Some(z) = kernel::quantize::<layout!($storage), _>(self.tagged(), scale, mode) {
+                    return Self::native(z);
+                }
+                self.rare_quantize(scale, mode)
             }
 
             /// Round to an integer, preserving positive exponents and infinities.
             pub const fn round_to_int(self, mode: Rounding) -> (Self, Status) {
+                if let Some(z) = kernel::integral::<layout!($storage), _>(self.tagged(), mode) {
+                    return Self::native(z);
+                }
                 let x = self.fields();
-                if matches!(x.kind, Kind::Infinite)
-                    || (matches!(x.kind, Kind::Finite) && x.exp >= 0)
-                {
+                if matches!(x.kind, Kind::Infinite) {
                     return (Self::encode(x), Status::EMPTY);
                 }
-                Self::result(Self::FORMAT.quantize(x, 0, mode))
+                self.rare_quantize(0, mode)
             }
 
             /// Round a fast approximation without conditions.
@@ -752,13 +960,14 @@ macro_rules! numeric {
 
         impl PartialEq for $name {
             fn eq(&self, b: &Self) -> bool {
-                self.fields().compare(b.fields()) == Some(Ordering::Equal)
+                self.partial_cmp(b) == Some(Ordering::Equal)
             }
         }
 
         impl PartialOrd for $name {
             fn partial_cmp(&self, b: &Self) -> Option<Ordering> {
-                self.fields().compare(b.fields())
+                kernel::compare::<layout!($storage), _>(self.tagged(), b.tagged())
+                    .or_else(|| self.rare_compare(*b))
             }
         }
 
@@ -911,7 +1120,11 @@ macro_rules! interchange {
             }
             /// Decode a same-width operand directly.
             fn operand<B: DecimalEncoding<Bits = Bits256>>(b: B) -> Fields {
-                Fields::decode(b.to_bits(), B::DPD)
+                Self::unpack_word(b.to_bits(), B::DPD)
+            }
+            /// Decode native bits of either encoding.
+            const fn unpack_word(bits: Bits256, dpd: bool) -> Fields {
+                Fields::decode(bits, dpd)
             }
             /// Pack a certified elementary result.
             const fn math_result(z: (Fields, Status)) -> (Self, Status) {
@@ -969,7 +1182,11 @@ macro_rules! interchange {
             const MATH: Format = Self::FORMAT;
             /// Decode either encoding directly.
             fn operand<B: DecimalEncoding<Bits = $storage>>(b: B) -> Decoded {
-                Self::FORMAT.decode(widen!($storage, b.to_bits()), B::DPD)
+                Self::unpack_word(b.to_bits(), B::DPD)
+            }
+            /// Decode native bits of either encoding.
+            const fn unpack_word(bits: $storage, dpd: bool) -> Decoded {
+                Self::FORMAT.decode(widen!($storage, bits), dpd)
             }
             /// The endpoint decision has already checked the destination width.
             const fn math_result((x, f): (Fields, Status)) -> (Self, Status) {
