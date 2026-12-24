@@ -588,23 +588,6 @@ fn shared_components_after_reciprocal() -> Result<(), ConversionError> {
 
 #[cfg(feature = "alloc")]
 #[test]
-fn promoted_product_edges() -> Result<(), ConversionError> {
-    use decimal::{BigInt, BigUint, Rational};
-    for k in [1856usize, 1857, 2048, 2049, 3712, 3713, 3840, 4096, 4097] {
-        let p = BigUint::from(1u8) << k;
-        let a = &p - &p / 7919u32;
-        let x = Rational::from_ratio(-BigInt::from(a.clone()), 1u8.into())?;
-        for b in [&p - 1u8, &p - &p / 7907u32, &p >> 1usize, &p >> 65usize] {
-            let y = Rational::from_ratio(BigInt::from(b.clone()), 1u8.into())?;
-            assert_eq!((&x * &y).numerator(), -BigInt::from(&a * &b));
-            assert_eq!((&x * &y).checked_div(&y)?, x);
-        }
-    }
-    Ok(())
-}
-
-#[cfg(feature = "alloc")]
-#[test]
 fn promoted_common_denominator_products() -> Result<(), ConversionError> {
     use decimal::{BigInt, BigUint, Rational};
     for bits in [960usize, 961, 1024, 1025, 1985, 2048, 3841, 4096, 4097] {
@@ -618,6 +601,23 @@ fn promoted_common_denominator_products() -> Result<(), ConversionError> {
         assert_eq!(z.denominator(), &d * &d);
         assert_eq!(z, &y * &x);
         assert_eq!(z, x.checked_div(&y.checked_recip()?)?);
+    }
+    Ok(())
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn promoted_product_edges() -> Result<(), ConversionError> {
+    use decimal::{BigInt, BigUint, Rational};
+    for k in [1856usize, 1857, 2048, 2049, 3712, 3713, 3840, 4096, 4097] {
+        let p = BigUint::from(1u8) << k;
+        let a = &p - &p / 7919u32;
+        let x = Rational::from_ratio(-BigInt::from(a.clone()), 1u8.into())?;
+        for b in [&p - 1u8, &p - &p / 7907u32, &p >> 1usize, &p >> 65usize] {
+            let y = Rational::from_ratio(BigInt::from(b.clone()), 1u8.into())?;
+            assert_eq!((&x * &y).numerator(), -BigInt::from(&a * &b));
+            assert_eq!((&x * &y).checked_div(&y)?, x);
+        }
     }
     Ok(())
 }
