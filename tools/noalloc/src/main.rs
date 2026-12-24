@@ -265,6 +265,7 @@ pub extern "C" fn exercise_decimals() {
             ));
         }};
     }
+    let _ = black_box(black_box(Fixed256::<62>::from_i128(125625)).to_rational());
     rational!(decimal::Rational32);
     rational!(decimal::Rational64);
     rational!(decimal::Rational128);
@@ -418,6 +419,15 @@ fn main() {
         counter::calls() - before,
         0,
         "fixed-width operations allocated"
+    );
+
+    let before = counter::calls();
+    let price = decimal::Decimal::new(-125625, 4);
+    let _ = black_box(black_box(&price).to_rational().unwrap());
+    assert_eq!(
+        counter::calls(),
+        before,
+        "compact decimal conversion allocated"
     );
 
     // A promoted integer already owns enough space for these updates.

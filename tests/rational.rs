@@ -508,3 +508,41 @@ fn promoted_assignment() -> Result<(), ConversionError> {
     assert_eq!(n.numerator(), p);
     Ok(())
 }
+
+#[test]
+fn decimal_denominators() -> Result<(), ConversionError> {
+    use decimal::Fixed128;
+    const EXACT: Result<Rational256, ConversionError> =
+        Fixed128::<38>::from_raw(-125).to_rational();
+    assert_eq!(EXACT?, Rational128::new(-1, 10u128.pow(38) / 125)?.widen());
+    for n in [i128::MIN, -125, -1, 0, 1, 125, 1 << 126, i128::MAX] {
+        let x = Fixed128::<38>::from_raw(n);
+        assert_eq!(
+            x.to_rational()?,
+            Rational128::new(n, 10u128.pow(38))?.widen()
+        );
+        let wide = Fixed256::<62>::from_raw(Fixed256::<0>::from_i128(n).raw());
+        let (a, b) = wide.to_ratio()?;
+        assert_eq!(wide.to_rational()?, Rational256::new(a, b.raw())?);
+    }
+    Ok(())
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn decimal_ratio_oracle() -> Result<(), ConversionError> {
+    use decimal::{Decimal, Rational};
+    for n in [i128::MIN, -5, 0, 1, 25, 1 << 117, i128::MAX] {
+        for scale in [-39, -1, 0, 1, 18, 37, 38, 39, 62, 183] {
+            let x = Decimal::new(n, scale);
+            let (a, b) = x.to_ratio()?;
+            assert_eq!(x.to_rational()?, Rational::from_ratio(a, b)?);
+        }
+    }
+    assert_eq!(
+        Decimal::new(1, i32::MIN).to_rational(),
+        Err(ConversionError::Range)
+    );
+    assert_eq!(Decimal::new(0, i32::MAX).to_rational()?, Rational::ZERO);
+    Ok(())
+}

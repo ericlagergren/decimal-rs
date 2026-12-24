@@ -589,6 +589,11 @@ impl Rational256 {
     pub const fn from_integer(n: Fixed256<0>) -> Self {
         Self { n, d: [1, 0, 0, 0] }
     }
+    /// Decimal decomposition has already removed all common factors
+    /// and validated the positive denominator.
+    pub(crate) const fn from_reduced_decimal(n: Fixed256<0>, d: Fixed256<0>) -> Self {
+        Self { n, d: d.raw() }
+    }
     /// Reduce a signed numerator and unsigned little-endian denominator.
     ///
     /// # Errors
@@ -748,4 +753,19 @@ impl Width for u128 {
 }
 impl Width for [u64; 4] {
     const BITS: u32 = 256;
+}
+
+/// Reduce n / 10^scale for a scale up to 38. Only twos and fives can
+/// cancel. Each remaining denominator divides 10^38 and fits u128.
+pub(crate) const fn decimal_ratio(mut n: u128, scale: u32) -> (u128, u128) {
+    debug_assert!(scale <= 38);
+    let zeros = n.trailing_zeros();
+    let twos = if zeros < scale { zeros } else { scale };
+    n >>= twos;
+    let mut fives = scale;
+    while fives > 0 && n.is_multiple_of(5) {
+        n /= 5;
+        fives -= 1;
+    }
+    (n, 5u128.pow(fives) << (scale - twos))
 }
