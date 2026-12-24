@@ -60,3 +60,24 @@ void check_c(int i,int op,const char *expected){
   if(strcmp(expected,g)||strcmp(expected,f)){fprintf(stderr,"bad C arithmetic\n");abort();}
   free(g);flint_free(f);
 }
+
+// Reuse the numerators of the initialized rational arrays for integer inputs.
+void run_gcd(int which, int rounds) {
+  for (int j=0; j<rounds; ++j) {
+    for (int i=0; i<LEN; ++i) {
+      if (which == 0)
+        mpz_gcd(mpq_numref(gz),mpq_numref(ga[i]),mpq_numref(gb[i]));
+      else
+        fmpz_gcd(fmpq_numref(fz),fmpq_numref(fa[i]),fmpq_numref(fb[i]));
+    }
+  }
+}
+void check_gcd(int i, const char *expected) {
+  mpz_gcd(mpq_numref(gz),mpq_numref(ga[i]),mpq_numref(gb[i]));
+  fmpz_gcd(fmpq_numref(fz),fmpq_numref(fa[i]),fmpq_numref(fb[i]));
+  char *g=mpz_get_str(NULL,10,mpq_numref(gz));
+  char *f=fmpz_get_str(NULL,10,fmpq_numref(fz));
+  if (strcmp(expected,g) || strcmp(expected,f)) abort();
+  free(g);
+  flint_free(f);
+}

@@ -1,9 +1,23 @@
+extern crate alloc;
+use decimal::BigUint;
+use malachite_base::num::arithmetic::traits::Gcd;
+use malachite_nz::natural::Natural;
+
+#[allow(dead_code)]
+#[path = "../../../src/cancel.rs"]
+mod cancel;
+mod half;
+#[path = "../../../src/rational/lehmer.rs"]
+mod lehmer;
+
 use std::{ffi::CString, hint::black_box, time::Instant};
 
 use decimal::{Rational as R, Rational32, Rational64, Rational128, Rational256};
 use malachite_q::Rational as M;
 
 unsafe extern "C" {
+    fn run_gcd(which: i32, rounds: i32);
+    fn check_gcd(i: i32, expected: *const std::ffi::c_char);
     // SAFETY: the single benchmark thread initializes the C arrays once.
     fn setup();
     // SAFETY: all tasks have finished and each C object is cleared once.
@@ -110,18 +124,40 @@ fn main() {
     println!("family,bits,op,library,batch,operations,elapsed_ns,ns_per_op");
     for ((kind, k), rs) in groups {
         assert_eq!(rs.len(), LEN);
-        let d = parse::<R>(&rs, true);
-        let m = parse::<M>(&rs, true);
-        let small = parse::<Rational32>(&rs, k <= 14);
-        let mid = parse::<Rational64>(&rs, k <= 30);
-        let large = parse::<Rational128>(&rs, k <= 60);
-        let wide = parse::<Rational256>(&rs, k <= 120);
         for (i, r) in rs.iter().enumerate() {
             let a = CString::new(r[2]).unwrap();
             let b = CString::new(r[3]).unwrap();
             // SAFETY: i < LEN and both strings live until the inputs have been copied.
             unsafe { set_input(i as i32, a.as_ptr(), b.as_ptr()) }
         }
+        if kind == "gcd" {
+            let x = parse::<BigUint>(&rs, true);
+            let y = parse::<Natural>(&rs, true);
+            let want: Vec<_> = rs.iter().map(|r| r[4]).collect();
+            for (i, expected) in want.iter().enumerate() {
+                let s = CString::new(*expected).unwrap();
+                // SAFETY: the current group has LEN initialized inputs, s lives through the call.
+                unsafe { check_gcd(i as i32, s.as_ptr()) }
+            }
+            let mut tasks = vec![];
+            for (name, which) in [("GMP", 0), ("FLINT", 1)] {
+                // SAFETY: single-threaded access to the initialized C arrays.
+                add(&mut tasks, name, move |n| unsafe {
+                    run_gcd(which, n as i32)
+                });
+            }
+            rust(&mut tasks, "Malachite", &y, &want, |a, b| a.gcd(b));
+            rust(&mut tasks, "Lehmer", &x, &want, lehmer::gcd);
+            rust(&mut tasks, "Half", &x, &want, half::gcd);
+            measure(kind, k, "gcd", tasks);
+            continue;
+        }
+        let d = parse::<R>(&rs, true);
+        let m = parse::<M>(&rs, true);
+        let small = parse::<Rational32>(&rs, k <= 14);
+        let mid = parse::<Rational64>(&rs, k <= 30);
+        let large = parse::<Rational128>(&rs, k <= 60);
+        let wide = parse::<Rational256>(&rs, k <= 120);
         let ops: &[usize] = match kind {
             "independent" => &[0, 1, 2, 3],
             "common" => &[0],
