@@ -460,12 +460,11 @@ macro_rules! classify {
             }
 
             fn total_cmp(&self, b: &Self) -> Ordering {
-                self.fields().total_cmp(b.fields())
+                Self::total_cmp(self, b)
             }
 
             fn total_cmp_abs(&self, b: &Self) -> Ordering {
-                let abs = |x:&Self|{let mut v=x.fields();v.neg=false;v};
-                abs(self).total_cmp(abs(b))
+                Self::total_cmp_abs(self, b)
             }
         }
     };
