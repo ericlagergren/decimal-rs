@@ -527,3 +527,11 @@ slice loop, scalar results and per-row IEEE flags.
 It checks prefix replacement, preservation of a short destination, offset
 bounds and recovery of any field using consecutive offsets. Rendering
 itself remains the scalar Rust formatter.
+
+### Centered statistics
+
+[Moments.lean](Moments.lean) checks translation invariance, expansion of
+the centered numerator over blocks, the paired integer divisions and
+their exactness test, and the digit capacity bounds. The model assumes
+exact input coefficients. Rust tests compare against an independent sum
+of pairwise differences and exercise both compact and windowed paths.

@@ -311,3 +311,7 @@ harness = false
 [[bench]]
 name = "batch_format"
 harness = false
+
+[[bench]]
+name = "moments"
+harness = false

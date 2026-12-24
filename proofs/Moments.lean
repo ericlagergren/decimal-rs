@@ -1,0 +1,47 @@
+import Std
+
+/- Integer model after selecting common powers of ten on each axis.
+   The existing means proof covers quotient digits with an unseen tail. -/
+namespace Decimal.Moments
+
+def centered (n sx sy dot : Int) := n * dot - sx * sy
+
+-- Translate both axes before taking products. This is the same numerator
+-- even if the first observation is extremely far from zero.
+theorem translation (n sx sy dot a b : Int) :
+    centered n (sx - n*a) (sy - n*b) (dot - a*sy - b*sx + n*a*b) =
+    centered n sx sy dot := by
+  simp only [centered, Int.mul_sub, Int.sub_mul, Int.mul_add,
+    Int.mul_assoc, Int.mul_comm, Int.mul_left_comm]
+  omega
+
+-- Dot products and both sums distribute over digit blocks.
+theorem split (n x y u v d e : Int) :
+    centered n (x+u) (y+v) (d+e) =
+    n*d + n*e - x*y - x*v - u*y - u*v := by
+  simp only [centered, Int.mul_add, Int.add_mul]
+  omega
+
+-- Dividing by n and then by the population/sample divisor yields
+-- the same integer quotient as dividing by their full product.
+theorem quotient (x n d : Nat) : (x/n)/d = x/(n*d) := Nat.div_div_eq_div_mul x n d
+
+-- A tail from either division precludes exactness.
+theorem residual (x n d : Nat) (hn : 0 < n) :
+    x % (n*d) = 0 ↔ x % n = 0 ∧ (x/n) % d = 0 := by
+  rw [← Nat.dvd_iff_mod_eq_zero, ← Nat.dvd_iff_mod_eq_zero, ← Nat.dvd_iff_mod_eq_zero]
+  constructor
+  · rintro ⟨k, rfl⟩
+    rw [Nat.mul_assoc, Nat.mul_div_cancel_left _ hn]
+    exact ⟨⟨d*k, rfl⟩, ⟨k, rfl⟩⟩
+  · rintro ⟨h, k, hk⟩
+    exact ⟨k, by rw [Nat.mul_assoc, ← hk, Nat.mul_div_cancel' h]⟩
+
+-- Limits for raw inputs, products and the diagonal of the convolution.
+theorem capacity :
+    (2^64-1) * (10^18-1) < (2^127 : Nat) ∧
+    (2^127 : Nat) * 2^127 < 2^256 ∧
+    5*(2^29+1)*10^18 < (2^127 : Nat) ∧
+    (2^64-1 : Nat)^2 < 2^128 := by decide +kernel
+
+end Decimal.Moments

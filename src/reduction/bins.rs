@@ -167,39 +167,29 @@ impl Side {
     }
 }
 
-/// An inline scratch window plus the signed prefixes from lower windows.
-pub(super) struct Bins {
+/// Unnormalized signed digits from one pass over the inputs. Each term
+/// contributes less than BASE per bin, even after decimal alignment.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Block<const N: usize> {
     /// Raw aligned digits. Even three contributions per slice element,
     /// each below BASE, fit i128 for all supported address widths.
-    bins: [i128; WINDOW],
+    pub(super) bins: [i128; N],
     /// Exclusive upper bound on live slots.
-    used: usize,
+    pub(super) used: usize,
     /// Lowest bin in this pass.
-    low: i64,
+    pub(super) low: i64,
     /// Next occupied bin beyond this pass.
-    next: i64,
-    /// Prefix assuming the exact sum is nonnegative.
-    positive: Side,
-    /// Prefix assuming the exact sum is negative.
-    negative: Side,
+    pub(super) next: i64,
 }
 
-impl Bins {
-    /// Start at the least exponent of any term.
-    pub(super) const fn new(e: i64) -> Self {
+impl<const N: usize> Block<N> {
+    /// Start at a power of BASE.
+    pub(super) const fn new(low: i64) -> Self {
         Self {
-            bins: [0; WINDOW],
+            bins: [0; N],
             used: 0,
-            low: e.div_euclid(18),
+            low,
             next: i64::MAX,
-            positive: Side {
-                head: Head::EMPTY,
-                carry: 0,
-            },
-            negative: Side {
-                head: Head::EMPTY,
-                carry: 0,
-            },
         }
     }
 
@@ -217,7 +207,7 @@ impl Bins {
         let scale = 10u128.pow(x.e.rem_euclid(18) as u32);
         let mut carry = 0;
         while m.bit_len() != 0 || carry != 0 {
-            if k >= self.low + WINDOW as i64 {
+            if k >= self.low + N as i64 {
                 if k < self.next {
                     self.next = k;
                 }
@@ -238,26 +228,58 @@ impl Bins {
             m = q;
         }
     }
+}
+
+/// An inline scratch window plus the signed prefixes from lower windows.
+pub(super) struct Bins {
+    /// Raw digits for the current pass.
+    block: Block<WINDOW>,
+    /// Prefix assuming the exact sum is nonnegative.
+    positive: Side,
+    /// Prefix assuming the exact sum is negative.
+    negative: Side,
+}
+
+impl Bins {
+    /// Start at the least exponent of any term.
+    pub(super) const fn new(e: i64) -> Self {
+        Self {
+            block: Block::new(e.div_euclid(18)),
+            positive: Side {
+                head: Head::EMPTY,
+                carry: 0,
+            },
+            negative: Side {
+                head: Head::EMPTY,
+                carry: 0,
+            },
+        }
+    }
+
+    /// Add an exact term to the current window.
+    pub(super) const fn add(&mut self, x: Value) {
+        self.block.add(x);
+    }
 
     /// Finish a pass. Replay the inputs only when a higher window is occupied.
     #[expect(clippy::indexing_slicing, reason = "loop bounded by WINDOW")]
     pub(super) const fn advance(&mut self) -> bool {
         let mut i = 0;
-        while i < self.used {
-            let n = self.bins[i];
-            self.positive.push(n, self.low + i as i64);
-            self.negative.push(-n, self.low + i as i64);
-            self.bins[i] = 0;
+        while i < self.block.used {
+            let n = self.block.bins[i];
+            self.positive.push(n, self.block.low + i as i64);
+            self.negative.push(-n, self.block.low + i as i64);
+            self.block.bins[i] = 0;
             i += 1;
         }
-        let k = self.low + self.used as i64;
-        self.used = 0;
-        let more = self.next != i64::MAX;
-        let end = if more { self.next } else { k + 2 };
+        let k = self.block.low + self.block.used as i64;
+        self.block.used = 0;
+        let more = self.block.next != i64::MAX;
+        let end = if more { self.block.next } else { k + 2 };
         self.positive.gap(k, end);
         self.negative.gap(k, end);
-        self.low = end;
-        self.next = i64::MAX;
+        self.block.low = end;
+        self.block.next = i64::MAX;
         more
     }
 
