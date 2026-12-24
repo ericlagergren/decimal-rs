@@ -254,13 +254,33 @@ macro_rules! runtime {
                 Self::at(self.term(), scale, None)
             }
 
+            /// Keep the preferred quantum on a successful native operation.
+            /// Overflow may still be exact after removing trailing zeros.
+            #[inline]
+            const fn sum(self, rhs: Self, subtract: bool) -> Result<Self, ConversionError> {
+                if self.scale() == rhs.scale()
+                    && let Some(z) = self.direct_sum(rhs, subtract)
+                {
+                    return Ok(z);
+                }
+                self.wide_sum(rhs, subtract)
+            }
+
+            /// Align once, then fit the exact signed result.
+            #[inline(never)]
+            const fn wide_sum(self, rhs: Self, subtract: bool) -> Result<Self, ConversionError> {
+                let mut b = rhs.term();
+                b.neg ^= subtract;
+                Self::fit(self.term().sum(b, false), None)
+            }
+
             /// Add at the finer scale, removing only redundant zeros if necessary.
             ///
             /// # Errors
             ///
             /// Rejects an unrepresentable exact sum.
             pub const fn checked_add(self, rhs: Self) -> Result<Self, ConversionError> {
-                Self::fit(self.term().sum(rhs.term(), false), None)
+                self.sum(rhs, false)
             }
 
             /// Subtract exactly, including a minimum coefficient on the right.
@@ -269,9 +289,7 @@ macro_rules! runtime {
             ///
             /// Rejects an unrepresentable exact difference.
             pub const fn checked_sub(self, rhs: Self) -> Result<Self, ConversionError> {
-                let mut b = rhs.term();
-                b.neg = !b.neg;
-                Self::fit(self.term().sum(b, false), None)
+                self.sum(rhs, true)
             }
         }
 
@@ -290,6 +308,22 @@ macro_rules! scaled {
     ($name:ident, $digits:literal, $construct:ident, $scale:ty) => {
         runtime!($name, $digits, $scale);
         impl $name {
+            /// Try a signed sum at the common scale without negating MIN.
+            #[inline]
+            const fn direct_sum(self, b: Self, subtract: bool) -> Option<Self> {
+                let (x, y) = (self.coefficient(), b.coefficient());
+                let n = if subtract {
+                    x.checked_sub(y)
+                } else {
+                    x.checked_add(y)
+                };
+                let Some(n) = n else { return None };
+                match Self::$construct(n, self.scale()) {
+                    Ok(z) => Some(z),
+                    Err(_) => None,
+                }
+            }
+
             /// Exact input for scale changes and sums.
             const fn term(self) -> Value {
                 self.fields().wide()

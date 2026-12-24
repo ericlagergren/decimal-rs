@@ -251,6 +251,7 @@ fn division128() {
 }
 
 fn main() {
+    runtime_arithmetic();
     const_products();
     numeric();
     scaled256();
@@ -585,4 +586,53 @@ fn const_products() {
     bench!(19, 2, "compact");
     bench!(38, 38, "dense");
     bench!(76, 76, "dense");
+}
+
+/// Build both inputs outside the timed loop and check the stored scale
+/// as well as the coefficient. All timed operations here are exact.
+fn runtime_arithmetic() {
+    macro_rules! cases {
+        ($t:ident,$bits:literal) => {{
+            for (case, scale) in [("same", 2), ("mixed", 3)] {
+                let mut rng = Stream(0x516a);
+                let (mut left, mut right) = (Vec::with_capacity(N), Vec::with_capacity(N));
+                for _ in 0..N {
+                    let x = format!("{}e-2", (rng.next() % 2000001) as i64 - 1000000);
+                    let y = format!("{}e-{scale}", (rng.next() % 20001) as i64 - 10000);
+                    left.push((
+                        x.parse::<base::$t>().unwrap(),
+                        y.parse::<base::$t>().unwrap(),
+                    ));
+                    right.push((
+                        x.parse::<trial::$t>().unwrap(),
+                        y.parse::<trial::$t>().unwrap(),
+                    ));
+                }
+                let label = format!("{},{case},{}", $bits, stringify!($t));
+                macro_rules! sums {
+                    ($op:ident) => {{
+                        fixed_pair(
+                            &format!("{label},{}", stringify!($op)),
+                            &left,
+                            &right,
+                            |&(x, y)| {
+                                let z = x.$op(y).unwrap();
+                                (z.raw(), z.scale())
+                            },
+                            |&(x, y)| {
+                                let z = x.$op(y).unwrap();
+                                (z.raw(), z.scale())
+                            },
+                        );
+                    }};
+                }
+                sums!(checked_add);
+                sums!(checked_sub);
+            }
+        }};
+    }
+    cases!(Compact64, 64);
+    cases!(Scaled96, 96);
+    cases!(Scaled128, 128);
+    cases!(Scaled256, 256);
 }
