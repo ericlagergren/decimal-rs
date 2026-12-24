@@ -21,3 +21,10 @@ implementation to at least 1.5 ms per batch. Starting order and direction vary.
 Base and candidate execute sequentially. Use repeated runs for small differences.
 Independent pairs, shared denominators, reciprocals and identical values measure
 different paths and should be analyzed separately.
+
+The gcd rows use positive random integers of the indicated width. They
+compare the production Lehmer source with a recursive half-GCD prototype,
+Malachite Natural, FLINT fmpz and GMP mpz. All five results are checked
+against Python math.gcd. The prototype uses signed matrices of arbitrary
+precision and switches to Lehmer at 2,048 bits. This cutoff is experimental.
+Run `cargo test --release --locked` here for the matrix and GCD tests.

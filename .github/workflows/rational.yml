@@ -53,6 +53,7 @@ jobs:
           fi
           echo "Candidate comparison"
           cd comparison/rational
+          cargo test --release --locked
           cargo run --locked --release > raw.csv
           python3 summarize.py < raw.csv
       - uses: actions/upload-artifact@v4

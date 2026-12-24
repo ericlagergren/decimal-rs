@@ -159,7 +159,10 @@ name = "rational-comparison"
 version = "0.1.0"
 dependencies = [
  "decimal",
+ "malachite-base",
+ "malachite-nz",
  "malachite-q",
+ "num-integer",
 ]
 
 [[package]]
