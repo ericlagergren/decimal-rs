@@ -22,6 +22,17 @@ pub(super) fn multiply(a: &Coeff, b: &Coeff) -> Coeff {
     a.mul(b)
 }
 
+/// Multiply inline magnitudes with the shared fixed-width kernel.
+/// Only the final result can require an allocation.
+pub(super) fn promote(x: u128, y: u128) -> Coeff {
+    let [a, b, c, d, _, _, _, _] = super::product_128(x, y).into_limbs();
+    if c | d == 0 {
+        Coeff::Small(super::join([a, b]))
+    } else {
+        Coeff::Large(pack(&[a, b, c, d]))
+    }
+}
+
 /// Feed the portable constructor a bounded array of digit pairs.
 /// Avoid allocating a temporary `Vec<u32>` for each product on 64-bit
 /// systems, where BigUint copies pairs into a new native buffer.

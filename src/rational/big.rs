@@ -246,13 +246,36 @@ impl Rational {
         Self::reduced(neg, quotient(&t, &h), multiply(b, &quotient(&rhs.d, &h)))
     }
 
-    /// Cancel both cross pairs before either product.
+    /// A shared denominator makes both cross-cancellations trivial.
+    /// Inline the common word-sized case without pulling the general
+    /// cancellation path into each caller.
+    #[inline]
     fn product(&self, rhs: &Self, div: bool) -> Self {
         let (n, d) = if div {
             (&rhs.d, &rhs.n)
         } else {
             (&rhs.n, &rhs.d)
         };
+        let neg = self.neg ^ rhs.neg;
+        if let (Small(a), Small(b), Small(c), Small(e)) = (&self.n, &self.d, n, d)
+            && b == e
+        {
+            if (*a | *b | *c) >> 64 == 0 {
+                let top = (*a as u64 as u128) * (*c as u64 as u128);
+                let bottom = (*b as u64 as u128) * (*b as u64 as u128);
+                return Self::reduced(neg, Small(top), Small(bottom));
+            }
+            return Self::reduced(
+                neg,
+                super::karatsuba::promote(*a, *c),
+                super::karatsuba::promote(*b, *b),
+            );
+        }
+        self.product_components(n, d, neg)
+    }
+
+    /// Cancel both cross pairs unless a component is shared.
+    fn product_components(&self, n: &Coeff, d: &Coeff, neg: bool) -> Self {
         // A shared row component is already coprime to both opposite
         // components. This applies after reciprocal selection too.
         if self.d == *d {
@@ -261,18 +284,14 @@ impl Rational {
             } else {
                 multiply(&self.n, n)
             };
-            return Self::reduced(self.neg ^ rhs.neg, top, super::square::square(d));
+            return Self::reduced(neg, top, super::square::square(d));
         }
         if self.n == *n {
-            return Self::reduced(
-                self.neg ^ rhs.neg,
-                super::square::square(n),
-                multiply(&self.d, d),
-            );
+            return Self::reduced(neg, super::square::square(n), multiply(&self.d, d));
         }
         let (a, d) = cross(&self.n, d);
         let (c, b) = cross(n, &self.d);
-        Self::reduced(self.neg ^ rhs.neg, multiply(&a, &c), multiply(&b, &d))
+        Self::reduced(neg, multiply(&a, &c), multiply(&b, &d))
     }
 
     /// Exact quotient.
