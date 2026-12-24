@@ -21,8 +21,8 @@ use super::{
 use crate::{
     Rounding, Status,
     limbs::{
-        self, Reciprocal, accumulate, add, digits, is_zero, powers, reciprocals, scale, split, sub,
-        word,
+        self, Far, Reciprocal, accumulate, add, digits, far, is_zero, mul_wide, powers,
+        reciprocals, scale, split, split_far, sub, word,
     },
 };
 
@@ -49,25 +49,36 @@ pub(super) trait Layout<const N: usize> {
     const TEN: &'static [Pair<N>];
     /// Reciprocals for cuts of at most P + 2 digits.
     const CUT: &'static [Reciprocal<N>];
+    /// Reciprocals for cuts from [`Self::FIRST`] to 2 P - 1 digits.
+    const FAR: &'static [Far<N>];
+    /// Smallest cut in [`Self::FAR`], at most P.
+    const FIRST: usize;
     /// One past the largest coefficient, as an immediate operand.
     const LIMIT: [u64; N] = Self::TEN[Self::P].0;
     /// Smallest coefficient with P digits.
     const DECADE: [u64; N] = Self::TEN[Self::P - 1].0;
 }
 
-/// Widths with the same limb count share the tables of the widest.
+/// Widths with the same limb count share the tables. The first two numbers
+/// after the limb count are the smallest and the largest precision.
 macro_rules! layouts {
-    ($n:literal, $p:literal: $($name:ident $k:literal),+) => {
+    ($n:literal, $first:literal, $p:literal: $($name:ident $k:literal),+) => {
         const _: () = {
             const TEN: [Pair<$n>; 2 * $p + 4] = powers();
             const CUT: [Reciprocal<$n>; $p + 3] = reciprocals($p);
+            const FAR: [Far<$n>; 2 * $p - $first] = far($p, $first, &TEN);
             $(
                 impl Layout<$n> for $name {
                     const K: u32 = $k;
                     const TEN: &'static [Pair<$n>] = &TEN;
                     const CUT: &'static [Reciprocal<$n>] = &CUT;
+                    const FAR: &'static [Far<$n>] = &FAR;
+                    const FIRST: usize = $first;
                 }
-                const _: () = assert!($k <= 64 * $n && <$name as Layout<$n>>::P <= $p);
+                const _: () = {
+                    let p = <$name as Layout<$n>>::P;
+                    assert!($k <= 64 * $n && $first <= p && p <= $p);
+                };
             )+
         };
         $(
@@ -76,9 +87,9 @@ macro_rules! layouts {
         )+
     };
 }
-layouts!(1, 16: K32 32, K64 64);
-layouts!(2, 34: K96 96, K128 128);
-layouts!(4, 70: K256 256);
+layouts!(1, 7, 16: K32 32, K64 64);
+layouts!(2, 25, 34: K96 96, K128 128);
+layouts!(4, 70, 70: K256 256);
 
 /// An operand word and whether it uses the DPD encoding.
 pub(super) type Tagged<const N: usize> = ([u64; N], bool);
@@ -223,8 +234,9 @@ const fn round<T: Layout<N>, const N: usize>(
     dpd: bool,
 ) -> Option<([u64; N], Status)> {
     if is_zero(&m.1) && sub(m.0, T::LIMIT, false).1 {
-        // A short coefficient can be subnormal below exponent P - 1.
-        if exp > T::TOP || (exp < T::P as i64 - 1 && !is_zero(&m.0)) {
+        // A short coefficient can be subnormal below exponent P - 1. The
+        // exponent of an exact product can be below Etiny.
+        if exp > T::TOP || (exp < T::P as i64 - 1 && (exp < 0 || !is_zero(&m.0))) {
             return None;
         }
         let x = Finite {
@@ -341,12 +353,29 @@ pub(super) const fn sum<T: Layout<N>, const N: usize>(
         gap = most;
     }
     let m = shift::<T, N>(x.coeff, gap);
-    let (lo, hi, negative) = accumulate(m, y.coeff, x.neg != y.neg);
-    let neg = if x.neg != y.neg && is_zero(&lo) && is_zero(&hi) {
+    let y = Exact {
+        neg: y.neg,
+        exp: y.exp,
+        m: (y.coeff, [0; N]),
+    };
+    combine::<T, N>(x.neg, m, y, r, dpd)
+}
+
+/// Add y to a magnitude with the same exponent and round once.
+#[inline(always)]
+const fn combine<T: Layout<N>, const N: usize>(
+    neg: bool,
+    m: Pair<N>,
+    y: Exact<N>,
+    r: Rounding,
+    dpd: bool,
+) -> Option<([u64; N], Status)> {
+    let (lo, hi, negative) = accumulate(m, y.m, neg != y.neg);
+    let neg = if neg != y.neg && is_zero(&lo) && is_zero(&hi) {
         // Exact cancellation is negative only when rounding down.
         matches!(r, Rounding::Floor)
     } else {
-        x.neg != negative
+        neg != negative
     };
     round::<T, N>(neg, (lo, hi), y.exp, r, dpd)
 }
@@ -368,6 +397,280 @@ pub(super) const fn product<T: Layout<N>, const N: usize>(
     }
     let m = limbs::mul(a.coeff, b.coeff);
     round::<T, N>(a.neg != b.neg, m, exp, r, dpd)
+}
+
+/// An unrounded finite number of at most 2 P digits.
+#[derive(Clone, Copy)]
+struct Exact<const N: usize> {
+    /// Sign, including on zeros.
+    neg: bool,
+    /// Exponent above Etiny, which can be outside the format's range.
+    exp: i64,
+    /// Magnitude.
+    m: Pair<N>,
+}
+
+/// Decode two operands and multiply them exactly.
+#[inline(always)]
+const fn exact<T: Layout<N>, const N: usize>(a: Tagged<N>, b: Tagged<N>) -> Option<Exact<N>> {
+    let (Some(a), Some(b)) = (decode::<T, N>(a), decode::<T, N>(b)) else {
+        return None;
+    };
+    Some(Exact {
+        neg: a.neg != b.neg,
+        exp: a.exp + b.exp - T::BIAS,
+        m: limbs::mul(a.coeff, b.coeff),
+    })
+}
+
+/// Append zeros to a result of at most 2 P + 1 digits.
+#[inline(always)]
+const fn raise<T: Layout<N>, const N: usize>(m: Pair<N>, places: usize) -> Pair<N> {
+    if N > 1 && places <= 19 {
+        let (lo, c) = scale(m.0, limbs::TEN[places], 0);
+        return (lo, scale(m.1, limbs::TEN[places], c).0);
+    }
+    // Either the coefficient or the power fits in N limbs.
+    if is_zero(&m.1) {
+        mul_wide(m.0, &T::TEN[places])
+    } else {
+        mul_wide(T::TEN[places].0, &m)
+    }
+}
+
+/// Drop the last places of an exact number, keeping a nonzero tail as in
+/// [`jam`].
+#[inline(never)]
+const fn crop<T: Layout<N>, const N: usize>(y: Exact<N>, places: i64) -> Exact<N> {
+    let (p, exp) = (T::P as i64, y.exp + places);
+    let short = is_zero(&y.m.1) && sub(y.m.0, T::LIMIT, false).1;
+    let (m, exact) = if short && places <= p {
+        let (q, rem) = split(y.m, &T::CUT[places as usize]);
+        ((q, [0; N]), is_zero(&rem))
+    } else if short || places >= 2 * p {
+        (([0; N], [0; N]), is_zero(&y.m.0) && is_zero(&y.m.1))
+    } else if places >= p {
+        let k = places as usize;
+        let (q, rem) = split_far(y.m, &T::FAR[k - T::FIRST], &T::TEN[k]);
+        ((q, [0; N]), is_zero(&rem.0) && is_zero(&rem.1))
+    } else {
+        // Cut the lower P digits, then append the rest above them.
+        let (high, low) = split_far(y.m, &T::FAR[T::P - T::FIRST], &T::TEN[T::P]);
+        let (q, rem) = split(low, &T::CUT[places as usize]);
+        let m = shift::<T, N>(high, p - places);
+        // The sum stays below 10^(2 P), so that the high half has room.
+        let (lo, c) = add(m.0, q, false);
+        ((lo, add(m.1, [0; N], c).0), is_zero(&rem))
+    };
+    // Both halves count for the last digit, since 2^64 is one modulo five.
+    let mut sticky = false;
+    if !exact {
+        let five = (last_digit(&m.0) % 5 + last_digit(&m.1) % 5) % 5;
+        sticky = five == 0;
+    }
+    let (lo, c) = add(m.0, [0; N], sticky);
+    let m = (lo, add(m.1, [0; N], c).0);
+    Exact { m, exp, ..y }
+}
+
+/// Add two exact numbers and round once. The second has at most the given
+/// number of digits.
+///
+/// If the operand with the larger exponent has more than 2 P + 1 digits
+/// once aligned, it is at least ten times the other. The sum then has more
+/// than P digits after it is cut to P + 2 or more, and the tail of the
+/// smaller operand is below the last of them.
+#[inline(always)]
+const fn total<T: Layout<N>, const N: usize>(
+    a: Exact<N>,
+    b: Exact<N>,
+    b_digits: i64,
+    r: Rounding,
+    dpd: bool,
+) -> Option<([u64; N], Status)> {
+    let p = T::P as i64;
+    let (x, mut y, bound) = if a.exp < b.exp {
+        (b, a, b_digits)
+    } else {
+        (a, b, 2 * p)
+    };
+    let mut gap = x.exp - y.exp;
+    let mut m = x.m;
+    if gap > 0 {
+        if bound + gap > 2 * p + 1 {
+            let len = digits(m, T::TEN) as i64;
+            if len + gap > 2 * p + 1 {
+                let most = if len > p { 1 } else { p + 2 - len };
+                // A zero is the same at every exponent and needs no
+                // alignment.
+                if len != 0 {
+                    y = crop::<T, N>(y, gap - most);
+                }
+                gap = most;
+            }
+        }
+        m = raise::<T, N>(m, gap as usize);
+    }
+    combine::<T, N>(x.neg, m, y, r, dpd)
+}
+
+/// Compute a × b + c, rounding once. The first operand selects the
+/// encoding.
+#[inline(always)]
+pub(super) const fn fused<T: Layout<N>, const N: usize>(
+    a: Tagged<N>,
+    b: Tagged<N>,
+    c: Tagged<N>,
+    r: Rounding,
+) -> Option<([u64; N], Status)> {
+    let (Some(m), Some(c)) = (exact::<T, N>(a, b), decode::<T, N>(c)) else {
+        return None;
+    };
+    let (p, gap) = (T::P as i64, c.exp - m.exp);
+    if gap > p + 1 {
+        let len = digits((c.coeff, [0; N]), T::TEN) as i64;
+        if len != 0
+            && len + gap > 2 * p + 1
+            && let Some(z) = dominated::<T, N>(m, c, p - len, r, a.1)
+        {
+            return Some(z);
+        }
+    }
+    let c = Exact {
+        neg: c.neg,
+        exp: c.exp,
+        m: (c.coeff, [0; N]),
+    };
+    total::<T, N>(m, c, p, r, a.1)
+}
+
+/// Add an exact product to an addend whose P digits, once padded, end at
+/// least P + 2 places above the end of the product. This is the usual step
+/// of a running sum. Cut the product at the addend's quantum, so that the
+/// remainder alone decides the rounding.
+///
+/// None also stands for a sum in another decade.
+#[inline(always)]
+const fn dominated<T: Layout<N>, const N: usize>(
+    x: Exact<N>,
+    c: Finite<N>,
+    pad: i64,
+    r: Rounding,
+    dpd: bool,
+) -> Option<([u64; N], Status)> {
+    let mut exp = c.exp - pad;
+    if exp < 0 {
+        return None;
+    }
+    let coeff = mul_wide(T::TEN[pad as usize].0, &(c.coeff, [0; N])).0;
+    let places = exp - x.exp;
+    let p = T::P as i64;
+    // Without a table entry the product is below one unit. Beyond 2 P
+    // places it is below a tenth, as it is with a larger divisor.
+    let k = if places > 2 * p + 1 {
+        2 * p + 1
+    } else {
+        places
+    } as usize;
+    let (q, rem) = if k < 2 * T::P {
+        split_far(x.m, &T::FAR[k - T::FIRST], &T::TEN[k])
+    } else {
+        ([0; N], x.m)
+    };
+    let mut flags = Status::ROUNDED;
+    let (mut z, mut half) = (coeff, Ordering::Less);
+    let minus = x.neg != c.neg;
+    let exact = is_zero(&rem.0) && is_zero(&rem.1);
+    if minus {
+        // Borrow one unit for a nonzero fraction.
+        z = sub(z, q, !exact).0;
+    } else {
+        z = add(z, q, false).0;
+    }
+    if !sub(z, T::LIMIT, false).1 || sub(z, T::DECADE, false).1 {
+        return None;
+    }
+    if !exact {
+        flags = Status(Status::ROUNDED.0 | Status::INEXACT.0);
+        let (lo, carry) = limbs::double(rem.0, false);
+        let twice = (lo, limbs::double(rem.1, carry).0);
+        let (gap, below) = limbs::sub_pair(twice, &T::TEN[k]);
+        // The fraction is the complement after a borrow.
+        if is_zero(&gap.0) && is_zero(&gap.1) {
+            half = Ordering::Equal;
+        } else if below == minus {
+            half = Ordering::Greater;
+        }
+        let up = if matches!(r, Rounding::HalfEven) {
+            matches!(half, Ordering::Greater) | (matches!(half, Ordering::Equal) & (z[0] & 1 == 1))
+        } else {
+            r.increment(c.neg, last_digit(&z), half)
+        };
+        z = add(z, [0; N], up).0;
+        if is_zero(&sub(z, T::LIMIT, false).0) {
+            z = T::DECADE;
+            exp += 1;
+            if exp > T::TOP {
+                return None;
+            }
+        }
+    }
+    let z = Finite {
+        neg: c.neg,
+        exp,
+        coeff: z,
+    };
+    Some((encode::<T, N>(z, dpd), flags))
+}
+
+/// Compute a × b + c × d or a × b - c × d, rounding once. The first
+/// operand selects the encoding.
+#[inline(always)]
+pub(super) const fn products<T: Layout<N>, const N: usize>(
+    [a, b, c, d]: [Tagged<N>; 4],
+    subtract: bool,
+    r: Rounding,
+) -> Option<([u64; N], Status)> {
+    let (Some(x), Some(mut y)) = (exact::<T, N>(a, b), exact::<T, N>(c, d)) else {
+        return None;
+    };
+    y.neg ^= subtract;
+    total::<T, N>(x, y, 2 * T::P as i64, r, a.1)
+}
+
+/// Numerical order of a × b and c × d.
+#[inline(always)]
+pub(super) const fn compare_products<T: Layout<N>, const N: usize>(
+    [a, b, c, d]: [Tagged<N>; 4],
+) -> Option<Ordering> {
+    let (Some(a), Some(b)) = (exact::<T, N>(a, b), exact::<T, N>(c, d)) else {
+        return None;
+    };
+    let swap = a.exp < b.exp;
+    let (x, y) = if swap { (b, a) } else { (a, b) };
+    let (gap, len) = (x.exp - y.exp, digits(x.m, T::TEN) as i64);
+    let m = if len == 0 {
+        x.m
+    } else if len + gap > 2 * T::P as i64 + 1 {
+        // The other product is smaller whatever its sign.
+        return Some(order(&x.m, x.neg == swap));
+    } else {
+        raise::<T, N>(x.m, gap as usize)
+    };
+    let (lo, hi, negative) = accumulate(m, y.m, x.neg == y.neg);
+    Some(order(&(lo, hi), (x.neg != negative) == swap))
+}
+
+/// Order from the magnitude and the sign of a difference.
+#[inline(always)]
+const fn order<const N: usize>(m: &Pair<N>, positive: bool) -> Ordering {
+    if is_zero(&m.0) && is_zero(&m.1) {
+        Ordering::Equal
+    } else if positive {
+        Ordering::Greater
+    } else {
+        Ordering::Less
+    }
 }
 
 /// Bound an alignment for comparison. Any nonzero multiple of 10^P
@@ -426,14 +729,8 @@ pub(super) const fn compare<T: Layout<N>, const N: usize>(
     let (x, y) = if swap { (b, a) } else { (a, b) };
     let m = shift::<T, N>(x.coeff, places(x.exp - y.exp, most));
     // Subtract signed values, so that the signs need no branch.
-    let (lo, hi, negative) = accumulate(m, y.coeff, x.neg == y.neg);
-    Some(if is_zero(&lo) && is_zero(&hi) {
-        Ordering::Equal
-    } else if (x.neg != negative) == swap {
-        Ordering::Greater
-    } else {
-        Ordering::Less
-    })
+    let (lo, hi, negative) = accumulate(m, (y.coeff, [0; N]), x.neg == y.neg);
+    Some(order(&(lo, hi), (x.neg != negative) == swap))
 }
 
 #[cfg(test)]
@@ -441,8 +738,9 @@ mod tests {
     use std::{format, string::String, vec::Vec};
 
     use super::{
-        Finite, K32, K64, K96, K128, K256, Layout, Ordering, Pair, Reciprocal, Rounding, Status,
-        compare, encode, limbs, powers, product, reciprocals, sub, sum,
+        Far, Finite, K32, K64, K96, K128, K256, Layout, Ordering, Pair, Reciprocal, Rounding,
+        Status, compare, compare_products, encode, far, fused, limbs, powers, product, products,
+        reciprocals, sub, sum,
     };
     use crate::{Bid32, Bid64, Bid96, Bid128, Bid256, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256};
 
@@ -523,14 +821,81 @@ mod tests {
         densely_packed256 K256 Dpd256 Bid256 70 1_572_864;
     }
 
+    /// Products beside a third and a fourth operand at every distance that
+    /// selects another path, with cancellation and the exponent limits.
+    macro_rules! fused_matches_general {
+        ($($test:ident $layout:ident $a:ident $b:ident $p:literal $emax:literal;)+) => {$(
+            #[test]
+            fn $test() {
+                let (p, mut hits) = ($p as i64, [0; 3]);
+                let modes = [Rounding::HalfEven, Rounding::HalfDown, Rounding::Floor, Rounding::ZeroFiveUp];
+                let coeffs = coefficients($p);
+                let gaps = [-2 * p - 2, -2 * p, -p - 2, -p, -p + 1, -1, 0, 1, p - 1, p + 1, p + 2,
+                    p + 3, 2 * p - 1, 2 * p, 2 * p + 1, 2 * p + 2, 3 * p + 2];
+                let bases = [0, 2 - $emax - p, 2 - $emax, $emax - 3 * p, $emax + 1 - p];
+                let mut i = 0usize;
+                for x in &coeffs {
+                    for y in &coeffs {
+                        for z in &coeffs {
+                            for (gap, base) in gaps.iter().flat_map(|g| bases.iter().map(move |b| (g, b))) {
+                                i += 1;
+                                let sign = |n: u32| ["", "-"][i >> n & 1];
+                                let e = base + gap;
+                                let in_range = 2 - $emax - p..=$emax + 1 - p;
+                                if !in_range.contains(&e) {
+                                    continue;
+                                }
+                                let a: $a = format!("{}{x}e{}", sign(0), base / 2).parse().unwrap();
+                                let b: $a = format!("{y}e{}", base - base / 2).parse().unwrap();
+                                let c: $a = format!("{}{z}e{e}", sign(1)).parse().unwrap();
+                                let d: $a = coeffs[i % coeffs.len()].parse().unwrap();
+                                let (m, mode, minus) = ($b::from(b), modes[(i / 4) % 4], i % 3 == 0);
+                                let [t, u, v, w] = [a.tagged(), m.tagged(), c.tagged(), d.tagged()];
+                                let rest = [m.tag_bits(), c.tag_bits(), d.tag_bits()];
+                                if let Some(z) = fused::<$layout, _>(t, u, v, mode) {
+                                    let (z, f) = $a::native(z);
+                                    let (w, g) = a.rare_fused(rest[0], rest[1], mode);
+                                    assert_eq!((z.to_bits(), f), (w.to_bits(), g), "{a} * {b} + {c} {mode:?}");
+                                    hits[0] += 1;
+                                }
+                                if let Some(z) = products::<$layout, _>([t, u, v, w], minus, mode) {
+                                    let (z, f) = $a::native(z);
+                                    let (w, g) = a.rare_products(rest, minus, mode);
+                                    assert_eq!((z.to_bits(), f), (w.to_bits(), g), "{a} * {b}, {c} * {d} {minus} {mode:?}");
+                                    hits[1] += 1;
+                                }
+                                let z = compare_products::<$layout, _>([t, u, v, w]);
+                                assert_eq!(z, a.rare_compare_products(rest), "{a} * {b}, {c} * {d}");
+                                hits[2] += 1;
+                            }
+                        }
+                    }
+                }
+                assert!(hits.iter().all(|n| *n > 20_000), "{hits:?}");
+            }
+        )+};
+    }
+    fused_matches_general! {
+        fused32 K32 Bid32 Dpd32 7 96;
+        fused_densely_packed32 K32 Dpd32 Bid32 7 96;
+        fused64 K64 Bid64 Dpd64 16 384;
+        fused_densely_packed64 K64 Dpd64 Bid64 16 384;
+        fused96 K96 Bid96 Dpd96 25 1536;
+        fused_densely_packed96 K96 Dpd96 Bid96 25 1536;
+        fused128 K128 Bid128 Dpd128 34 6144;
+        fused_densely_packed128 K128 Dpd128 Bid128 34 6144;
+        fused256 K256 Bid256 Dpd256 70 1_572_864;
+        fused_densely_packed256 K256 Dpd256 Bid256 70 1_572_864;
+    }
+
     // Building 144 reciprocals of 512 bits exceeds the lint's step count.
     #[allow(long_running_const_eval)]
     mod wide {
-        use super::{Layout, Pair, Reciprocal, powers, reciprocals};
-        layouts!(8, 142: K512 512);
+        use super::{Far, Layout, Pair, Reciprocal, far, powers, reciprocals};
+        layouts!(8, 142, 142: K512 512);
     }
     use wide::K512;
-    layouts!(3, 52: K160 160, K192 192);
+    layouts!(3, 43, 52: K160 160, K192 192);
 
     /// The layouts that no public type uses yet follow the same rules.
     fn unused_width<T: Layout<N>, const N: usize>() {
@@ -555,6 +920,32 @@ mod tests {
             let half = word(one(-1, limbs::word(5)));
             let (z, _) = sum::<T, N>(word(one(0, most)), half, false, Rounding::HalfEven).unwrap();
             assert_eq!(z, word(one(1, T::DECADE)).0);
+            // Only the exact square leaves its last digit: (10^P - 1)² minus
+            // (10^P - 2) × 10^P is one.
+            let next = word(one(T::P as i64, sub(most, limbs::word(1), false).0));
+            let [a, b] = [word(one(0, most)), word(one(0, limbs::word(1)))];
+            let (z, f) = products::<T, N>([a, a, next, b], true, Rounding::HalfEven).unwrap();
+            assert_eq!((z, f), (b.0, Status::EMPTY));
+            assert_eq!(
+                compare_products::<T, N>([a, a, next, b]),
+                Some(Ordering::Greater)
+            );
+            // A distant product breaks the tie of an exact half, or moves a
+            // power of ten into the decade below.
+            let tiny = one(-3 * T::P as i64, limbs::word(5));
+            let tiny = word(tiny);
+            let big = word(one(0, T::DECADE));
+            let minus = word(Finite {
+                neg: true,
+                ..one(0, limbs::word(1))
+            });
+            let (z, _) = fused::<T, N>(tiny, minus, big, Rounding::Down).unwrap();
+            assert_eq!(z, word(one(-1, most)).0);
+            let (z, _) = fused::<T, N>(tiny, b, big, Rounding::Up).unwrap();
+            assert_eq!(
+                z,
+                word(one(0, limbs::add(T::DECADE, limbs::word(1), false).0)).0
+            );
             // Exact cancellation, and a distant tail below one unit.
             let (z, f) = sum::<T, N>(
                 word(one(3, most)),

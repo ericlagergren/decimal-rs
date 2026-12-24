@@ -397,16 +397,6 @@ impl Format256 {
 }
 
 impl Format256 {
-    /// Use the same full-width product in both evaluation modes.
-    pub(super) const fn product(
-        self,
-        a: Fields,
-        b: Fields,
-        c: Option<Fields>,
-        r: Rounding,
-    ) -> (Fields, Status) {
-        self.const_product(a, b, c, r)
-    }
     /// Keep all 140 digits before cancellation.
     const fn round_product(
         self,

@@ -273,6 +273,53 @@ macro_rules! numeric {
                 let b = Self::unpack_word(b.0, b.1);
                 Self::result(Self::FORMAT.const_product(self.fields(), b, None, mode))
             }
+            /// Fused results that the shared kernel leaves to the general one.
+            #[cold]
+            #[inline(never)]
+            const fn rare_fused(
+                self,
+                b: ($storage, bool),
+                c: ($storage, bool),
+                mode: Rounding,
+            ) -> (Self, Status) {
+                let (b, c) = (Self::unpack_word(b.0, b.1), Self::unpack_word(c.0, c.1));
+                Self::result(Self::FORMAT.const_product(self.fields(), b, Some(c), mode))
+            }
+            /// Sums of two products that the shared kernel leaves to the
+            /// general one.
+            #[cold]
+            #[inline(never)]
+            const fn rare_products(
+                self,
+                [b, c, d]: [($storage, bool); 3],
+                sub: bool,
+                mode: Rounding,
+            ) -> (Self, Status) {
+                Self::result(Self::FORMAT.products(
+                    [
+                        self.fields(),
+                        Self::unpack_word(b.0, b.1),
+                        Self::unpack_word(c.0, c.1),
+                        Self::unpack_word(d.0, d.1),
+                    ],
+                    sub,
+                    mode,
+                ))
+            }
+            /// Comparisons of products with an infinity or a NaN.
+            #[cold]
+            #[inline(never)]
+            const fn rare_compare_products(
+                self,
+                [b, c, d]: [($storage, bool); 3],
+            ) -> Option<Ordering> {
+                Self::FORMAT.compare_products([
+                    self.fields(),
+                    Self::unpack_word(b.0, b.1),
+                    Self::unpack_word(c.0, c.1),
+                    Self::unpack_word(d.0, d.1),
+                ])
+            }
             /// Comparisons with an infinity or a NaN.
             #[cold]
             #[inline(never)]
@@ -290,6 +337,11 @@ macro_rules! numeric {
                 b: B,
             ) -> kernel::Tagged<{ layout!(count $storage) }> {
                 Self::limbs(b.to_bits(), B::DPD)
+            }
+            /// Bits of an operand in either encoding of the same width.
+            #[inline(always)]
+            fn raw<B: DecimalEncoding<Bits = $storage>>(b: B) -> ($storage, bool) {
+                (b.to_bits(), B::DPD)
             }
             /// Native bits with their encoding, for the shared kernel.
             #[inline(always)]
@@ -351,12 +403,10 @@ macro_rules! numeric {
                 c: Self,
                 mode: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.const_product(
-                    self.fields(),
-                    b.fields(),
-                    Some(c.fields()),
-                    mode,
-                ))
+                if let Some(z) = kernel::fused::<layout!($storage), _>(self.tagged(), b.tagged(), c.tagged(), mode) {
+                    return Self::native(z);
+                }
+                self.rare_fused(b.tag_bits(), c.tag_bits(), mode)
             }
 
             /// Same-encoding `div_round` with ties to even in constant expressions.
@@ -580,17 +630,19 @@ macro_rules! numeric {
                 d: impl DecimalEncoding<Bits = $storage>,
                 r: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.product(
-                    self.fields(),
-                    Self::operand(b),
-                    Some(Self::operand(d)),
-                    r,
-                ))
+                if let Some(z) = kernel::fused::<layout!($storage), _>(self.tagged(), Self::tag(b), Self::tag(d), r) {
+                    return Self::native(z);
+                }
+                self.rare_fused(Self::raw(b), Self::raw(d), r)
             }
 
             /// Same-encoding comparison of two unrounded products in a constant expression.
             pub const fn const_cmp_products(self, b: Self, c: Self, d: Self) -> Option<Ordering> {
-                Self::FORMAT.compare_products([self.fields(), b.fields(), c.fields(), d.fields()])
+                let z = kernel::compare_products::<layout!($storage), _>([self.tagged(), b.tagged(), c.tagged(), d.tagged()]);
+                if z.is_some() {
+                    return z;
+                }
+                self.rare_compare_products([b.tag_bits(), c.tag_bits(), d.tag_bits()])
             }
 
             /// Compute `self * b + c * d` in a constant expression, ties to even.
@@ -606,11 +658,10 @@ macro_rules! numeric {
                 d: Self,
                 mode: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.products(
-                    [self.fields(), b.fields(), c.fields(), d.fields()],
-                    false,
-                    mode,
-                ))
+                if let Some(z) = kernel::products::<layout!($storage), _>([self.tagged(), b.tagged(), c.tagged(), d.tagged()], false, mode) {
+                    return Self::native(z);
+                }
+                self.rare_products([b.tag_bits(), c.tag_bits(), d.tag_bits()], false, mode)
             }
 
             /// Compute `self * b - c * d` in a constant expression, ties to even.
@@ -626,11 +677,10 @@ macro_rules! numeric {
                 d: Self,
                 mode: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.products(
-                    [self.fields(), b.fields(), c.fields(), d.fields()],
-                    true,
-                    mode,
-                ))
+                if let Some(z) = kernel::products::<layout!($storage), _>([self.tagged(), b.tagged(), c.tagged(), d.tagged()], true, mode) {
+                    return Self::native(z);
+                }
+                self.rare_products([b.tag_bits(), c.tag_bits(), d.tag_bits()], true, mode)
             }
 
             /// Compare two exact products. NaNs and zero times infinity are unordered.
@@ -640,12 +690,11 @@ macro_rules! numeric {
                 c: &impl DecimalEncoding<Bits = $storage>,
                 d: &impl DecimalEncoding<Bits = $storage>,
             ) -> Option<Ordering> {
-                Self::FORMAT.compare_products([
-                    self.fields(),
-                    Self::operand(*b),
-                    Self::operand(*c),
-                    Self::operand(*d),
-                ])
+                let z = kernel::compare_products::<layout!($storage), _>([self.tagged(), Self::tag(*b), Self::tag(*c), Self::tag(*d)]);
+                if z.is_some() {
+                    return z;
+                }
+                self.rare_compare_products([Self::raw(*b), Self::raw(*c), Self::raw(*d)])
             }
 
             /// Compute `self * b + c * d`, rounding once to nearest, ties to even.
@@ -666,16 +715,10 @@ macro_rules! numeric {
                 d: impl DecimalEncoding<Bits = $storage>,
                 mode: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.products(
-                    [
-                        self.fields(),
-                        Self::operand(b),
-                        Self::operand(c),
-                        Self::operand(d),
-                    ],
-                    false,
-                    mode,
-                ))
+                if let Some(z) = kernel::products::<layout!($storage), _>([self.tagged(), Self::tag(b), Self::tag(c), Self::tag(d)], false, mode) {
+                    return Self::native(z);
+                }
+                self.rare_products([Self::raw(b), Self::raw(c), Self::raw(d)], false, mode)
             }
 
             /// Compute `self * b - c * d`, rounding once to nearest, ties to even.
@@ -696,16 +739,10 @@ macro_rules! numeric {
                 d: impl DecimalEncoding<Bits = $storage>,
                 mode: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.products(
-                    [
-                        self.fields(),
-                        Self::operand(b),
-                        Self::operand(c),
-                        Self::operand(d),
-                    ],
-                    true,
-                    mode,
-                ))
+                if let Some(z) = kernel::products::<layout!($storage), _>([self.tagged(), Self::tag(b), Self::tag(c), Self::tag(d)], true, mode) {
+                    return Self::native(z);
+                }
+                self.rare_products([Self::raw(b), Self::raw(c), Self::raw(d)], true, mode)
             }
 
             /// Square root rounded to nearest, ties to even.
