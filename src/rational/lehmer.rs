@@ -178,9 +178,21 @@ fn trim(words: &mut Vec<u64>) {
 /// previous signed carry. Both products are unsigned 64-by-64. Their
 /// difference plus the carry fits i128 because each multiplier is
 /// below 2^63 and each input limb is below 2^64.
+#[cfg(any(not(target_arch = "aarch64"), test))]
 #[inline]
 const fn difference(x: u64, a: u64, y: u64, b: u64, carry: i64) -> i128 {
     (x as u128 * a as u128) as i128 - (y as u128 * b as u128) as i128 + carry as i128
+}
+
+/// Store the signed carry c as c+b. For B = 2^64 the biased
+/// accumulator is a*x + b*(B-1-y) + (c+b) = a*x - b*y + c + B*b.
+/// Thus the low word is unchanged and the high word already contains
+/// the next biased carry. Both coefficients are below B/2, so by
+/// induction the biased carry is at most a+b and the sum fits u128.
+#[cfg(any(target_arch = "aarch64", test))]
+#[inline(always)]
+const fn biased(x: u64, a: u64, y: u64, b: u64, carry: u64) -> u128 {
+    x as u128 * a as u128 + (!y) as u128 * b as u128 + carry as u128
 }
 
 /// Beyond this length, saving a sweep repays a few prefix divisions.
@@ -195,21 +207,39 @@ pub(super) fn apply(a: &mut Vec<u64>, b: &mut Vec<u64>, f: Row, s: Row) {
     debug_assert!(f.0 >= 0 && f.1 <= 0 && s.0 <= 0 && s.1 >= 0);
     let (u, v, w, z) = (f.0 as u64, (-f.1) as u64, (-s.0) as u64, s.1 as u64);
     b.resize(a.len(), 0);
-    let (mut c, mut d) = (0_i64, 0_i64);
+    #[cfg(target_arch = "aarch64")]
+    let initial = (v, w);
+    #[cfg(not(target_arch = "aarch64"))]
+    let initial = (0i64, 0i64);
+    let (mut c, mut d) = initial;
     let mut step = |x: &mut u64, y: &mut u64| {
-        let left = difference(*x, u, *y, v, c);
-        let right = difference(*y, z, *x, w, d);
+        #[cfg(target_arch = "aarch64")]
+        let (left, right) = (biased(*x, u, *y, v, c), biased(*y, z, *x, w, d));
+        #[cfg(not(target_arch = "aarch64"))]
+        let (left, right) = (difference(*x, u, *y, v, c), difference(*y, z, *x, w, d));
         *x = left as u64;
         *y = right as u64;
-        c = (left >> 64) as i64;
-        d = (right >> 64) as i64;
+        c = (left >> 64) as _;
+        d = (right >> 64) as _;
     };
-    // Four pairs expose independent word products before the carries.
+    // Two pairs allow paired loads and stores without spilling the
+    // product halves on AArch64. Keep the four-pair unroll elsewhere.
+    const CHUNK: usize = if cfg!(target_arch = "aarch64") { 2 } else { 4 };
     let (mut aa, mut bb) = (a.as_mut_slice(), b.as_mut_slice());
     if aa.len() >= LONG {
-        let (xs, xt) = aa.as_chunks_mut::<4>();
-        let (ys, yt) = bb.as_chunks_mut::<4>();
+        let (xs, xt) = aa.as_chunks_mut::<CHUNK>();
+        let (ys, yt) = bb.as_chunks_mut::<CHUNK>();
         for (x, y) in xs.iter_mut().zip(ys) {
+            // Stage the inputs together so adjacent loads and stores can pair.
+            #[cfg(target_arch = "aarch64")]
+            {
+                let (mut left, mut right) = (*x, *y);
+                for (u, v) in left.iter_mut().zip(&mut right) {
+                    step(u, v);
+                }
+                (*x, *y) = (left, right);
+            }
+            #[cfg(not(target_arch = "aarch64"))]
             for (u, v) in x.iter_mut().zip(y) {
                 step(u, v);
             }
@@ -219,7 +249,7 @@ pub(super) fn apply(a: &mut Vec<u64>, b: &mut Vec<u64>, f: Row, s: Row) {
     for (x, y) in aa.iter_mut().zip(bb) {
         step(x, y);
     }
-    debug_assert_eq!((c, d), (0, 0));
+    debug_assert_eq!((c, d), initial);
     trim(a);
     trim(b);
     if reverse {
@@ -388,6 +418,35 @@ mod tests {
             let b = BigUint::new((0..2 * n).map(|_| next() as u32).collect());
             check(&(&a * 105u8), &(&b * 105u8));
             check(&a, &(&a - 1u8));
+        }
+    }
+
+    #[test]
+    fn unsigned_sweep_matches_signed_residuals() {
+        use super::{biased, difference};
+        let max = i64::MAX as u64;
+        for a in [0, 1, 1 << 31, max - 1, max] {
+            for b in [0, 1, 1 << 31, max - 1, max] {
+                for incoming in [0, b, a + b] {
+                    let mut carry = incoming;
+                    for i in 0..=1024 {
+                        let x = [0, u64::MAX, 1, max, max + 1]
+                            .get(i % 5)
+                            .copied()
+                            .unwrap_or(0);
+                        let y = [u64::MAX, 0, max, 1, max + 1]
+                            .get((i / 5) % 5)
+                            .copied()
+                            .unwrap_or(0);
+                        let signed = difference(x, a, y, b, (carry as i128 - b as i128) as i64);
+                        let unsigned = biased(x, a, y, b, carry);
+                        assert_eq!(unsigned as u64, signed as u64);
+                        carry = (unsigned >> 64) as u64;
+                        assert_eq!(carry as i128, (signed >> 64) + b as i128);
+                        assert!(carry <= a + b);
+                    }
+                }
+            }
         }
     }
 
