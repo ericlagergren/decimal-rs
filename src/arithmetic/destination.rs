@@ -161,6 +161,8 @@ impl Context {
             if !x.is_finite()
                 || !y.is_finite()
                 || Self::inline_product(x, y)
+                // The short binary product kernel returns an inline result.
+                || (self.p <= 38 && matches!((&x.coeff, &y.coeff), (Small(_), Small(_))))
                 || x.is_zero()
                 || y.is_zero()
             {
@@ -191,6 +193,11 @@ impl Context {
             if !x.is_finite()
                 || !y.is_finite()
                 || !z.is_finite()
+                || (self.p <= 38
+                    && matches!(
+                        (&x.coeff, &y.coeff, &z.coeff),
+                        (Small(_), Small(_), Small(_))
+                    ))
                 || gap.unsigned_abs() > self.p as u64 + 1
             {
                 return self.fused(x, y, z);
