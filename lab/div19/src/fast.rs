@@ -12,9 +12,18 @@ pub struct Tuning {
     pub truncated: usize,
 }
 
-/// Default thresholds for this target.
+/// Neoverse V3 calibration for AArch64.
+#[cfg(target_arch = "aarch64")]
 pub const DEFAULT: Tuning = Tuning {
-    karatsuba: 12,
+    karatsuba: 24,
+    recursive: 128,
+    truncated: 64,
+};
+
+/// Xeon Platinum 8573C calibration for x86-64 and fallback on other targets.
+#[cfg(not(target_arch = "aarch64"))]
+pub const DEFAULT: Tuning = Tuning {
+    karatsuba: 16,
     recursive: 96,
     truncated: 40,
 };

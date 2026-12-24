@@ -124,7 +124,7 @@ fn clamp_borrow_and_normalization_edges() {
                 check(&a, &v);
                 a.fill(BASE - 1);
                 check(&a, &v);
-                // The high prefix says one, but the omitted tail makes it zero.
+                // Exercise a shifted exact multiple minus one.
                 a.fill(0);
                 a[k - 1..][..m].copy_from_slice(&v);
                 a[k - 1] -= 1;
@@ -139,7 +139,7 @@ fn randomized_shapes() {
     for i in 1..=1800 {
         let m = 8 + (seed as usize) % 142;
         let mut v = digits(&mut seed, m);
-        let mut a = digits(&mut seed, m + 1 + (seed_copy(i) % (m * 3)));
+        let mut a = digits(&mut seed, m + 1 + (i * 997 % (m * 3)));
         if i % 5 == 0 {
             v[m - 1] = 1;
         }
@@ -150,6 +150,56 @@ fn randomized_shapes() {
         check(&a, &v);
     }
 }
-fn seed_copy(i: usize) -> usize {
-    i * 997
+
+#[test]
+fn published_shapes_and_default_api() {
+    let mut seed = 0x7219a812d;
+    for (m, k) in [
+        (48, 48),
+        (500, 23),
+        (500, 64),
+        (500, 500),
+        (2000, 128),
+        (2000, 2000),
+        (193, 1037),
+    ] {
+        let mut v = digits(&mut seed, m);
+        v[m - 1] = 1;
+        let mut u = digits(&mut seed, m + k);
+        let mut reference = u.clone();
+        let mut q = vec![0; k + 1];
+        let mut expected = q.clone();
+        let lengths = div_rem(&mut reference, &v, &mut expected);
+        let mut s = vec![BASE; div_scratch_len(u.len(), v.len())];
+        assert_eq!(
+            div19::div_rem_with_scratch(&mut u, &v, &mut q, &mut s),
+            lengths
+        );
+        assert_eq!(u, reference);
+        assert_eq!(q, expected);
+    }
+}
+
+#[test]
+fn guard_carry_and_single_addback() {
+    // A=(B^k-1)*V-1 forces a decrement after the truncated estimate.
+    // A=B^k*V-1 saturates the prefix and carries through D + B^k-1.
+    for k in [8, 17, 40, 64, 100] {
+        let m = 4 * k + 3;
+        let v = vec![BASE - 1; m];
+        let mut a = vec![0; m + k];
+        a[k..].fill(BASE - 1);
+        a[k] -= 1;
+        a[..k].fill(BASE - 1);
+        check(&a, &v);
+        // (B^k-1)(B^m-1)-1 = B^(m+k)-B^m-B^k.
+        a.fill(0);
+        a[k..].fill(BASE - 1);
+        a[m] -= 1;
+        check(&a, &v);
+        // The many lower zeroes exercise debt through both subtraction passes.
+        let mut a = vec![0; m + k];
+        a[m + k - 1] = 1;
+        check(&a, &v);
+    }
 }

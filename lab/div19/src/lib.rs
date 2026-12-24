@@ -1,5 +1,7 @@
 //! Exact unsigned division with little-endian radix 10^19 digits.
 //! No allocation, floating point, architecture-specific intrinsics or unsafe code.
+//! Use [div_rem_with_scratch] to enable recursive and truncated division.
+//! Use [div_rem] with no workspace for the direct kernel at every size.
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]

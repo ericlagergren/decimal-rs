@@ -1,10 +1,9 @@
 [package]
 name = "div19"
 version = "0.1.0"
+description = "Allocation-free radix 10^19 multiplication and division"
 edition = "2024"
 publish = false
 
-[features]
-mpdec-bench = []
 
 [workspace]
