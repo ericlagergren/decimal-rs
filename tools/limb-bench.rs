@@ -38,14 +38,16 @@ fn main() {
     let args: Vec<_> = std::env::args().collect();
     let mut seed = args[2].parse().unwrap();
     for n in [
-        511usize, 512, 513, 516, 517, 520, 544, 576, 577, 640, 641, 768, 1024, 1039, 1152, 1280,
-        1281, 2048, 2077, 4095, 4096, 4097, 4101, 4154, 4352, 4608, 5120, 5121, 6144, 8192, 8307,
-        9216, 10240, 10241, 16614,
+        8usize, 13, 14, 16, 20, 24, 32, 39, 40, 47, 48, 64, 80, 96, 112, 128, 159, 160, 192, 224,
+        256, 300, 319, 320, 360, 383, 384, 400, 447, 448, 480, 511, 512, 576, 577, 640, 641, 704,
+        768, 832, 833, 896, 1024, 2048,
     ] {
         let x: Decimal = text(n, &mut seed).parse().unwrap();
         let y: Decimal = text(n, &mut seed).parse().unwrap();
         let mut c = Context::new(40 * n).unwrap();
-        let (v, t) = timed((4096 / n).max(1), || c.mul(black_box(&x), black_box(&y)));
+        let (v, t) = timed((500000 / (n * n)).clamp(3, 512), || {
+            c.mul(black_box(&x), black_box(&y))
+        });
         println!("mul,{n},{n},{t:.3},{:x}-{:?}", fingerprint(&v), c.status());
     }
 }
