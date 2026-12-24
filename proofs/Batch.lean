@@ -49,3 +49,30 @@ theorem first_error (xs ys : List α) (err : ε) (tail : List (Except ε α))
       simp [run, ih ys eq]
 
 end Decimal.Batch
+
+namespace Decimal.Batch
+variable {α ε : Type}
+
+-- A scalar parser may return a decimal or a (decimal, status) pair.
+-- Successful borrowed fields preserve order and every component of the
+-- result. Following a malformed field, no suffix can affect the output.
+theorem parse_success (parse : String → Except ε α) (fields : List String)
+    (values old : List α) (ok : fields.map parse = values.map Except.ok)
+    (h : values.length = old.length) :
+    checked (fields.map parse) old = (values.length, values) := by
+  rw [ok]
+  exact success values old h
+
+theorem parse_failure (parse : String → Except ε α) (fields rest : List String)
+    (bad : String) (err : ε) (values old : List α)
+    (ok : fields.map parse = values.map Except.ok) (reject : parse bad = .error err)
+    (h : (fields ++ bad :: rest).length = old.length) :
+    checked ((fields ++ bad :: rest).map parse) old =
+      (fields.length, values ++ old.drop fields.length) := by
+  have len : fields.length = values.length := by
+    simpa using congrArg List.length ok
+  rw [List.map_append, List.map_cons, ok, reject, len]
+  apply first_error
+  simpa [len] using h
+
+end Decimal.Batch

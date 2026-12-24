@@ -219,3 +219,5 @@ mixed!(Fixed96);
 mixed!(Fixed128);
 mixed!(Fixed256);
 mixed!(Numeric<P>);
+
+mod parse;
