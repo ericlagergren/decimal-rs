@@ -73,6 +73,21 @@ fn main() -> Result<(), decimal::ConversionError> {
         )?;
         measure("arbitrary/four-word-add", || black_box(&x) + black_box(&y));
         measure("arbitrary/four-word-sub", || black_box(&x) - black_box(&y));
+        let factor = BigUint::from(3u8 * 5 * 7);
+        let u = Rational::from_ratio(
+            1u8.into(),
+            ((BigUint::from(1u8) << 240usize) + 1u8) * &factor,
+        )?;
+        let v = Rational::from_ratio(
+            1u8.into(),
+            ((BigUint::from(1u8) << 241usize) + 1u8) * factor,
+        )?;
+        measure("arbitrary/four-word-factor-add", || {
+            black_box(&u) + black_box(&v)
+        });
+        measure("arbitrary/four-word-factor-sub", || {
+            black_box(&u) - black_box(&v)
+        });
         let wide = Rational::from_ratio(BigInt::from(1u8) << 200usize, 3u8.into())?;
         let narrow = Rational::new(-7, 13)?;
         measure("arbitrary/mixed-inline-add", || {

@@ -155,3 +155,25 @@ fn four_word_independent() -> Result<(), ConversionError> {
     }
     Ok(())
 }
+
+#[test]
+fn word_cancellation_and_wide_parse() -> Result<(), ConversionError> {
+    use decimal::Rational256;
+    let a = (BigUint::from(1u8) << 191usize) + 1u8;
+    let b = (BigUint::from(1u8) << 192usize) + 1u8;
+    for g in [2, 3, 15, 105, 1u64 << 63, u64::MAX - 1, u64::MAX] {
+        let x = Rational::from_ratio(1u8.into(), &a * g)?;
+        let y = Rational::from_ratio(1u8.into(), &b * g)?;
+        pair(&x, &y);
+        pair(&x, &y.checked_recip()?);
+        pair(&x, &x);
+        // The parser accepts 512 bits before checking the reduced width.
+        let n = (BigUint::from(1u8) << 254usize) + 1u8;
+        let d = &n + 1u8;
+        assert_eq!(
+            format!("{}/{}", &n * g, &d * g).parse::<Rational256>()?,
+            format!("{n}/{d}").parse::<Rational256>()?
+        );
+    }
+    Ok(())
+}
