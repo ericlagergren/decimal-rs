@@ -1,6 +1,6 @@
 //! Bounded Karatsuba products for promoted components of similar size.
-//! The 16-word base case keeps the inner loop length visible to LLVM.
-//! One or two levels need no intermediate BigUint allocations.
+//! At most three splits, with eight-word product and 16-word square
+//! leaves. All intermediate blocks stay on the stack.
 use super::magnitude::Coeff;
 use crate::BigUint;
 
@@ -55,22 +55,42 @@ const fn mac(x: u64, y: u64, z: u64, c: u64) -> (u64, u64) {
     }
 }
 
-/// A row ends one word beyond the previous row, so its carry is a store.
-#[expect(clippy::indexing_slicing, reason = "i,j < 16 and i+16 < 32")]
-const fn base(x: &[u64; 16], y: &[u64; 16]) -> [u64; 32] {
-    let mut out = [0; 32];
-    let mut i = 0;
-    while i < 16 {
-        let mut c = 0u64;
-        let mut j = 0;
-        while j < 16 {
-            (out[i + j], c) = mac(x[j], y[i], out[i + j], c);
-            j += 1;
-        }
-        out[i + 16] = c;
-        i += 1;
+/// One row of the eight-word product. All row lengths and offsets
+/// are constants, so the accumulator stays in registers where possible.
+#[inline(always)]
+#[expect(clippy::indexing_slicing, reason = "I,j < 8 and I+8 < 16")]
+const fn add_row<const I: usize>(x: &[u64; 8], y: u64, out: &mut [u64; 16]) {
+    const {
+        assert!(I < 8);
     }
+    let mut c = 0u64;
+    let mut j = 0;
+    while j < 8 {
+        (out[I + j], c) = mac(x[j], y, out[I + j], c);
+        j += 1;
+    }
+    out[I + 8] = c;
+}
+
+/// Rotate eight rows through one accumulator, writing the new top word
+/// directly because it lies beyond the previous row.
+#[inline(never)]
+const fn leaf(x: &[u64; 8], y: &[u64; 8]) -> [u64; 16] {
+    let mut out = [0; 16];
+    macro_rules! rows {
+        ($($i:literal),+) => {
+            $(add_row::<$i>(x, y[$i], &mut out);)+
+        };
+    }
+    rows!(0, 1, 2, 3, 4, 5, 6, 7);
     out
+}
+
+/// Save 64 word products at the 16-word level. Squares already
+/// omit the second triangle, so keep their existing cutoff.
+#[inline(never)]
+fn base(x: &[u64; 16], y: &[u64; 16]) -> [u64; 32] {
+    split::<false, 8, 16, 32>(x, y, leaf)
 }
 
 /// Expose the carry chain to LLVM. These are baseline ADC and SBB,
@@ -124,7 +144,7 @@ const fn portable<const N: usize>(a: &[u64; N], b: &[u64; N], sub: bool) -> ([u6
 /// The final product fits M words, including the last propagation.
 #[expect(
     clippy::indexing_slicing,
-    reason = "L = 2*N, M = 2*L for both instantiations"
+    reason = "L = 2*N, M = 2*L for every instantiation"
 )]
 #[inline]
 fn split<const SQUARE: bool, const N: usize, const L: usize, const M: usize>(
@@ -140,12 +160,14 @@ fn split<const SQUARE: bool, const N: usize, const L: usize, const M: usize>(
     let hi = mul(&x[1], &y[1]);
     // Subtractive Karatsuba keeps both differences within the half width.
     let difference = |a: &[u64; N], b: &[u64; N]| {
-        let (v, neg) = combine(a, b, true);
-        if neg {
-            (combine(b, a, true).0, true)
+        // Compare the top words first. Equal prefixes require a full comparison.
+        let neg = if a[N - 1] != b[N - 1] {
+            a[N - 1] < b[N - 1]
         } else {
-            (v, false)
-        }
+            a.iter().rev().cmp(b.iter().rev()).is_lt()
+        };
+        let (larger, smaller) = if neg { (b, a) } else { (a, b) };
+        (combine(larger, smaller, true).0, neg)
     };
     let (dx, sx) = difference(&x[0], &x[1]);
     // With equal operands the signed correction is always -dx².
@@ -279,12 +301,12 @@ pub(super) fn square(x: &BigUint) -> Option<BigUint> {
     }
 }
 
-/// One split for two 32-word factors.
+/// Two splits for two 32-word factors.
 fn medium(x: &[u64; 32], y: &[u64; 32]) -> [u64; 64] {
     split::<false, 16, 32, 64>(x, y, base)
 }
 
-/// Two splits for two 64-word factors.
+/// Three splits for two 64-word factors.
 fn large(x: &[u64; 64], y: &[u64; 64]) -> [u64; 128] {
     split::<false, 32, 64, 128>(x, y, medium)
 }
@@ -292,6 +314,24 @@ fn large(x: &[u64; 64], y: &[u64; 64]) -> [u64; 128] {
 #[cfg(test)]
 mod tests {
     use super::{BigUint, Coeff, multiply};
+
+    #[test]
+    fn equal_prefixes_and_leaf_carries() {
+        use super::{base, leaf, pack};
+        for i in 0..8 {
+            for digit in [0, 1, 1 << 63, u64::MAX - 1, u64::MAX] {
+                let a = core::array::from_fn(|j| if j == i { digit } else { u64::MAX });
+                let b = core::array::from_fn(|j| if j == 7 - i { !digit } else { u64::MAX });
+                assert_eq!(pack(&leaf(&a, &b)), pack(&a) * pack(&b));
+                let x = core::array::from_fn(|j| if j == i { digit } else { u64::MAX });
+                let mut y = x;
+                y.rotate_left(8);
+                for (l, r) in [(&x, &x), (&x, &y), (&y, &x), (&y, &y)] {
+                    assert_eq!(pack(&base(l, r)), pack(l) * pack(r));
+                }
+            }
+        }
+    }
 
     #[test]
     fn overlap_carries_and_borrows() {
@@ -363,7 +403,7 @@ mod tests {
                     .collect(),
             )
         };
-        for len in [32usize, 64] {
+        for len in [16usize, 32, 64] {
             let half = BigUint::from(1u8) << (len * 32);
             let full = &half * &half;
             let values = [
