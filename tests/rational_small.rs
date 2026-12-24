@@ -103,3 +103,55 @@ fn two_word_magnitudes() -> Result<(), ConversionError> {
     }
     Ok(())
 }
+
+#[test]
+fn four_word_signed_and_mixed() -> Result<(), ConversionError> {
+    let m = (BigUint::from(1u8) << 256usize) - 1u8;
+    let x = Rational::from_ratio(m.clone().into(), &m - 1u8)?;
+    let y = Rational::from_ratio((&m - 1u8).into(), m.clone())?;
+    assert_eq!((&x + &y).numerator().bits(), 513);
+    let values = [
+        x,
+        y,
+        Rational::from_ratio(3.into(), m.clone() - 2u8)?,
+        Rational::from_ratio(m.into(), 7u8.into())?,
+        Rational::new(-5, 1 << 127)?,
+        Rational::ZERO,
+        Rational::ONE,
+    ];
+    for a in &values {
+        for b in &values {
+            pair(a, b);
+            pair(&(-a.clone()), b);
+            assert_eq!(
+                a.cmp(b),
+                (a.numerator() * BigInt::from(b.denominator()))
+                    .cmp(&(b.numerator() * BigInt::from(a.denominator())))
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn four_word_independent() -> Result<(), ConversionError> {
+    let mut seed = 123456789u128;
+    let mut next = || {
+        seed = seed
+            .wrapping_mul(0x2360ed051fc65da44385df649fccf645)
+            .wrapping_add(1);
+        BigUint::from(seed)
+    };
+    for bits in [129, 160, 191, 192, 193, 224, 255, 256] {
+        for _ in 0..16 {
+            let mut fraction = || {
+                let a = (next() << (bits - 128usize)) + next();
+                let b = (next() << (bits - 128usize)) + next() + 1u8;
+                Rational::from_ratio(a.into(), b)
+            };
+            let (x, y) = (fraction()?, fraction()?);
+            pair(&x, &y);
+        }
+    }
+    Ok(())
+}

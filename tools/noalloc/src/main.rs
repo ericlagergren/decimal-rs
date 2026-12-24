@@ -430,6 +430,25 @@ fn main() {
         "compact decimal conversion allocated"
     );
 
+    // Construct the inputs before measuring. Reusing a four-word pair
+    // must not allocate scratch buffers, even with a mixed-width operand.
+    let x =
+        decimal::Rational::from_ratio(decimal::BigInt::from(1u8) << 200usize, 3u8.into()).unwrap();
+    let y =
+        decimal::Rational::from_ratio(decimal::BigInt::from(1u8) << 199usize, 5u8.into()).unwrap();
+    let z = decimal::Rational::new(-7, 13).unwrap();
+    let before = counter::calls();
+    let _ = black_box(black_box(&x) + black_box(&y));
+    let _ = black_box(black_box(&x) - black_box(&z));
+    let _ = black_box(black_box(&x) * black_box(&z));
+    let _ = black_box(black_box(&x).checked_div(black_box(&y)).unwrap());
+    let _ = black_box(black_box(&x).cmp(black_box(&y)));
+    assert_eq!(
+        counter::calls(),
+        before,
+        "inline rational arithmetic allocated"
+    );
+
     // A promoted integer already owns enough space for these updates.
     let mut acc =
         decimal::Rational::from_ratio(decimal::BigInt::from(1u8) << 1024usize, 1u8.into()).unwrap();
