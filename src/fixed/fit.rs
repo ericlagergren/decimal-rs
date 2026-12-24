@@ -196,7 +196,7 @@ const fn raised<F: Format<N>, const N: usize>(q: [u64; N], up: bool) -> Option<[
 
 /// Remove trailing zeros, up to a limit.
 #[cfg_attr(not(debug_assertions), inline(always))]
-const fn strip<const N: usize>(mut q: [u64; N], most: i64) -> ([u64; N], i64)
+pub(super) const fn strip<const N: usize>(mut q: [u64; N], most: i64) -> ([u64; N], i64)
 where
     Limbs: Tables<N>,
 {
