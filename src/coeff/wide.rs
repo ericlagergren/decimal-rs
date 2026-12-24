@@ -10,8 +10,12 @@ use alloc::vec::Vec;
 use num_bigint::BigUint;
 
 mod divide;
-mod inverse;
+/// Bind the shared reciprocal algorithm to this radix at compile time.
+mod inverse {
+    include!("inverse.rs");
+}
 pub(crate) use divide::quotient;
+use divide::{fit, long, use_inverse};
 mod ntt;
 mod toom;
 

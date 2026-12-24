@@ -8,7 +8,10 @@ use alloc::{vec, vec::Vec};
 
 use super::Coeff;
 
-mod inverse;
+/// Bind the shared reciprocal algorithm to this radix at compile time.
+mod inverse {
+    include!("inverse.rs");
+}
 mod ntt;
 mod toom;
 
@@ -232,12 +235,12 @@ pub(super) fn quotient(a: &[u64], v: &[u64]) -> (Coeff, Coeff) {
     } else {
         let w = k.min(m.div_ceil(2));
         let work = if use_inverse(n, m) {
-            21 * m + 6
+            inverse::space(m)
         } else {
             3 * w + space(w)
         };
         let mut s = vec![0; work];
-        blocks(u, v, &mut q, &mut s);
+        inverse::blocks(u, v, &mut q, &mut s);
     }
     result.truncate(skip + m);
     (Coeff::pack(q), Coeff::pack(result))
@@ -806,41 +809,6 @@ const fn use_inverse(n: usize, m: usize) -> bool {
     (windows >= 4 && (extra <= 4 || extra >= 3 * base / 4))
         || (windows >= 8 && (extra <= base / 4 || m >= 4096))
         || (windows >= 12 && extra > 8)
-}
-
-/// Produce the leading word and consume partial and full quotient windows.
-const fn blocks(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64]) {
-    let m = v.len();
-    let mut k = q.len() - 1;
-    let (mu, s) = if use_inverse(u.len(), m) {
-        let (mu, t) = s.split_at_mut(m + 2);
-        inverse::invert(v, mu, t);
-        (Some(&*mu), t)
-    } else {
-        (None, s)
-    };
-    let top = u.split_at_mut(k).1;
-    if less(top, v) {
-        q[k] = 0;
-    } else {
-        long(top, v, q.split_at_mut(k).1);
-    }
-    // Strip a partial leading block first. A full leading zero block would
-    // otherwise force a second recursive division for a 2m-by-m input.
-    while k != 0 {
-        let width = if k.is_multiple_of(m) { m } else { k % m };
-        let i = k - width;
-        let window = u.split_at_mut(i).1.split_at_mut(m + width).0;
-        let out = q.split_at_mut(i).1.split_at_mut(width).0;
-        if let Some(mu) = mu
-            && width == m
-        {
-            inverse::barrett(window, v, out, mu, s);
-        } else {
-            fit(window, v, out, s);
-        }
-        k = i;
-    }
 }
 
 /// Number of significant limbs.
