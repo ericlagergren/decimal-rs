@@ -456,6 +456,7 @@ Every feature has the name of the package that defines the traits.
 | `ctutils` | `CtAssign` and `CtSelect` for all fixed-width types. `CtEq`, `CtGt` and `CtLt` for `Fixed*` and `Numeric`. `CtEq` for the raw words `Dpd` and `Bits96` |
 | `postgres-types` | `ToSql` and `FromSql` between NUMERIC and all numeric types, for the `postgres` and `tokio-postgres` drivers. Enables `std` |
 | `proptest` | `Arbitrary` for all numeric types, shrinking toward zero |
+| `rand` | `StandardUniform` for IEEE types and `random_range` for `Fixed*` and `Numeric` |
 | `zeroize` | `Zeroize` for all fixed-width types |
 
 `arbitrary` and `proptest` share one distribution. It favors small exponents,
@@ -471,6 +472,10 @@ Only the `ctutils` operations avoid branches on the operands. Arithmetic,
 conversion, parsing and formatting take variable time. The types without
 `CtEq` have several encodings of equal numbers. Compare their raw bits
 instead if that is the intended meaning.
+
+With `rand`, an IEEE type samples `[0, 1)` in steps of `10^-DIGITS`. A fixed
+scale samples every coefficient of a range with equal probability. Runtime
+scales have no canonical spacing, so they have neither distribution.
 
 `zeroize` clears the value itself, not copies left by arithmetic. `Decimal`
 has no implementation because `BigUint` does not expose its buffer.

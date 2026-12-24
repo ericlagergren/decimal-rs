@@ -206,6 +206,7 @@ dependencies = [
  "postcard",
  "postgres-types",
  "proptest",
+ "rand",
  "ruint",
  "serde",
  "serde_json",
