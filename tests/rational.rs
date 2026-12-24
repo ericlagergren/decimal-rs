@@ -564,3 +564,24 @@ fn promoted_exact_cofactors() -> Result<(), ConversionError> {
     }
     Ok(())
 }
+
+#[cfg(feature = "alloc")]
+#[test]
+fn shared_components_after_reciprocal() -> Result<(), ConversionError> {
+    use decimal::{BigInt, BigUint, Rational};
+    for bits in [128usize, 1535, 1536, 4096, 6144, 6145] {
+        let p = (BigUint::from(1u8) << bits) - 1u8;
+        let a = Rational::from_ratio(BigInt::from(-2), p.clone())?;
+        let b = Rational::from_ratio(BigInt::from(4), p.clone())?;
+        let ab = Rational::from_ratio(BigInt::from(-8), &p * &p)?;
+        assert_eq!(&a * &b, ab);
+        assert_eq!(a.checked_div(&b.checked_recip()?)?, ab);
+        assert_eq!(
+            &a.checked_recip()? * &b.checked_recip()?,
+            ab.checked_recip()?
+        );
+        assert_eq!(&a * &a, Rational::from_ratio(BigInt::from(4), &p * &p)?);
+        assert_eq!(&a * &Rational::ZERO, Rational::ZERO);
+    }
+    Ok(())
+}
