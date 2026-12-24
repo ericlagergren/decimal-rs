@@ -43,3 +43,33 @@ fn odd_differences_and_exact_division() {
         }
     }
 }
+
+#[test]
+fn mixed_width_finish() {
+    const SKEW: u128 = kernel::gcd(u128::MAX, u64::MAX as u128);
+    assert_eq!(SKEW, u64::MAX as u128);
+    for b in [
+        3u128,
+        5,
+        65537,
+        1 << 31 | 1,
+        (1 << 63) + 1,
+        u64::MAX as u128,
+    ] {
+        let multiple = u128::MAX / b * b;
+        for a in [
+            multiple,
+            multiple - 1,
+            multiple - 2,
+            multiple - b + 2,
+            1 << 127,
+        ] {
+            let (mut u, mut v) = (a, b);
+            while v != 0 {
+                (u, v) = (v, u % v);
+            }
+            assert_eq!(kernel::gcd(a, b), u);
+            assert_eq!(kernel::gcd(b, a), u);
+        }
+    }
+}
