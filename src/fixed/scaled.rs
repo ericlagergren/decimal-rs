@@ -438,6 +438,16 @@ const fn expand(m: i128, gap: u32) -> Option<i128> {
     m.checked_mul(crate::bounded::compact::POW10[gap as usize] as i128)
 }
 
+/// Multiply without the overflow check that single words do not need.
+#[inline]
+const fn multiply(x: i128, y: i128) -> Option<i128> {
+    let (a, b) = (x as i64, y as i64);
+    if a as i128 == x && b as i128 == y {
+        return Some(a as i128 * b as i128);
+    }
+    x.checked_mul(y)
+}
+
 /// Align at the finer scale. abs_diff handles even MIN versus MAX.
 #[inline]
 const fn aligned(x: i128, sx: i32, y: i128, sy: i32) -> Option<(i128, i128, i32)> {
@@ -592,6 +602,7 @@ macro_rules! scaled {
             /// # Errors
             ///
             /// Rejects results outside the exponent and coefficient range.
+            #[inline]
             pub const fn checked_mul(
                 self,
                 rhs: Self,
@@ -605,6 +616,7 @@ macro_rules! scaled {
             /// # Errors
             ///
             /// Rejects an unrepresentable exact product.
+            #[inline]
             pub const fn checked_mul_exact(self, rhs: Self) -> Result<Self, ConversionError> {
                 self.runtime_product(rhs, None)
             }
@@ -619,11 +631,22 @@ macro_rules! scaled {
                 mode: Option<Rounding>,
             ) -> Result<Self, ConversionError> {
                 if let Some(scale) = self.scale().checked_add(rhs.scale())
-                    && let Some(m) = self.coefficient().checked_mul(rhs.coefficient())
+                    && let Some(m) = multiply(self.coefficient(), rhs.coefficient())
                     && let Ok(z) = Self::$construct(m, scale)
                 {
                     return Ok(z);
                 }
+                self.rounded_product(rhs, mode)
+            }
+
+            /// Fit a product of any size. A separate function keeps its
+            /// registers out of the short path.
+            #[inline(never)]
+            const fn rounded_product(
+                self,
+                rhs: Self,
+                mode: Option<Rounding>,
+            ) -> Result<Self, ConversionError> {
                 let ((n, x, s), (m, y, t)) = (self.parts(), rhs.parts());
                 let p = limbs::mul(x, y);
                 if let Some(z) = Self::fitted(n != m, fit::fit::<Self, $n>(n != m, p, s + t, mode))
