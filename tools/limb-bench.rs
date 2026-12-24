@@ -1,21 +1,7 @@
 //! Focused public API comparison against the immediate PR parent. Widths count 19-digit words.
 use std::{hint::black_box, time::Instant};
 
-use decimal::Decimal;
-
-// On the parent, obtain the low decimal word through its public binary API.
-// On the candidate the inherent coefficient_limbs method takes precedence.
-#[allow(dead_code)]
-trait BinaryLow {
-    fn coefficient_limbs(&self) -> [u64; 1];
-}
-impl BinaryLow for Decimal {
-    fn coefficient_limbs(&self) -> [u64; 1] {
-        [(self.coefficient() % 10_000_000_000_000_000_000u64)
-            .try_into()
-            .unwrap()]
-    }
-}
+use decimal::{Context, Decimal};
 
 fn text(n: usize, s: &mut u64) -> String {
     (0..19 * n)
@@ -51,22 +37,35 @@ fn fingerprint(x: &Decimal) -> u64 {
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     let mut seed = args[2].parse().unwrap();
-    for n in [2usize, 3, 16, 32, 33, 64, 128, 512, 2048, 8192] {
-        let x: Decimal = text(n, &mut seed).parse().unwrap();
-        let binary = x.coefficient();
-        let (v, t) = timed((20000 / n).clamp(8, 512), || {
-            black_box(&x).coefficient_limbs().as_slice()[0]
-        });
-        assert_eq!(v, BinaryLow::coefficient_limbs(&x)[0]);
-        println!("low_word,{n},0,{t:.3},{v}");
-        let reps = (12000 / n / n).clamp(1, 128);
+    for n in [3usize, 16, 128, 512, 2048] {
+        let digits = text(n, &mut seed);
+        let x: Decimal = format!("{digits}e-{}", n * 9).parse().unwrap();
+        let mut c = Context::new(n * 10).unwrap();
+        let reps = (8000 / n / n).clamp(2, 128);
+        let ((a, b), t) = timed(reps, || black_box(&x).split().unwrap());
+        println!(
+            "split,{n},0,{t:.3},{:x}-{:x}",
+            fingerprint(&a),
+            fingerprint(&b)
+        );
         let (v, t) = timed(reps, || {
-            Decimal::from_parts(false, black_box(&binary).clone(), 0).unwrap()
+            c.rotate(black_box(&x), black_box(&Decimal::from(17)))
         });
-        assert_eq!(x, v);
-        println!("from_parts,{n},0,{t:.3},{:x}", fingerprint(&v));
-        let (v, t) = timed(reps, || black_box(&x).coefficient());
-        assert_eq!(v, binary);
-        println!("coefficient,{n},0,{t:.3},{}", v.bits());
+        println!(
+            "rotate,{n},17,{t:.3},{:x}-{:?}",
+            fingerprint(&v),
+            c.status()
+        );
+        if n <= 512 {
+            let mut full = Context::new(n * 80).unwrap();
+            let (v, t) = timed(reps, || {
+                full.pow(black_box(&x), black_box(&Decimal::from(3)))
+            });
+            println!(
+                "cube,{n},3,{t:.3},{:x}-{:?}",
+                fingerprint(&v),
+                full.status()
+            );
+        }
     }
 }

@@ -2,9 +2,7 @@
 
 use core::{cmp::Ordering, fmt};
 
-use crate::{
-    Decimal, Kind, MAX_EXPONENT, MAX_PRECISION, Small, Status, coeff::ten, midpoint::Rounding,
-};
+use crate::{Decimal, Kind, MAX_EXPONENT, MAX_PRECISION, Small, Status, midpoint::Rounding};
 
 /// A precision or exponent bound is out of range.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -371,7 +369,7 @@ impl Context {
         y.kind = Kind::Quiet;
         let max = self.p - usize::from(self.clamp);
         if y.precision() > max {
-            y.coeff = (y.coefficient() % ten(max)).into();
+            y.coeff = y.coeff.low(max);
         }
         Some(y)
     }
@@ -380,7 +378,7 @@ impl Context {
     pub(crate) fn max_finite(&self, neg: bool) -> Decimal {
         Decimal::raw(
             neg,
-            (ten(self.p) - 1u8).into(),
+            Small(1).scale(self.p).sub(&Small(1)),
             self.emax - self.p as i64 + 1,
         )
     }

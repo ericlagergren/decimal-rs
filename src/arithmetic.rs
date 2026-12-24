@@ -3,8 +3,8 @@
 use core::cmp::Ordering;
 
 use crate::{
-    BigUint, Context, Decimal, DecimalOperand, ExactDivisionError, Rounding, Small, Status,
-    bounded::Value, interchange::Decoded,
+    Context, Decimal, DecimalOperand, ExactDivisionError, Rounding, Small, Status, bounded::Value,
+    interchange::Decoded,
 };
 
 /// Exponent gap below which aligning a dividend always beats reducing the
@@ -780,10 +780,8 @@ impl Decimal {
         {
             return None;
         }
-        let modulus = b.coefficient() << 1usize;
-        let factor = BigUint::from(10u8).modpow(&shift.unsigned_abs().into(), &modulus);
-        let m = (self.coefficient() % &modulus) * factor % modulus;
-        Some(Self::raw(self.neg, m.into(), b.exp))
+        let m = self.coeff.shifted_residue(&b.coeff, shift.unsigned_abs());
+        Some(Self::raw(self.neg, m, b.exp))
     }
 
     /// Removes trailing fractional zeros, or all trailing zeros for a positive exponent.
