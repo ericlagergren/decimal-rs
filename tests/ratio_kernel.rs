@@ -18,3 +18,28 @@ fn reduction() {
         }
     }
 }
+
+#[test]
+fn odd_differences_and_exact_division() {
+    const POWER: u128 = kernel::exact(3 << 126, 1 << 126);
+    assert_eq!(POWER, 3);
+    for shift in 0..128 {
+        let p = 1u128 << shift;
+        assert_eq!(kernel::exact(0, p), 0);
+        for x in [1u128, 3, 27, u64::MAX as u128, (1 << 64) + 1, u128::MAX] {
+            let a = x << shift;
+            assert_eq!(kernel::exact(a, p), a / p);
+            for b in [a, p, a.wrapping_sub(2), a.wrapping_add(2), u128::MAX, 0] {
+                let (mut r, mut s) = (a, b);
+                while s != 0 {
+                    (r, s) = (s, r % s);
+                }
+                assert_eq!(kernel::gcd(a, b), r);
+                assert_eq!(kernel::gcd(b, a), r);
+                if r != 0 {
+                    assert_eq!(kernel::cancel(a, b), (a / r, b / r, r));
+                }
+            }
+        }
+    }
+}
