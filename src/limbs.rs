@@ -755,11 +755,17 @@ const fn two_by_one(u: u64, low: u64, d: u64, v: u64) -> (u64, u64) {
     q = q.wrapping_add(high);
     rem = rem.wrapping_add(high & d);
     if rem >= d {
+        rare();
         q = q.wrapping_add(1);
         rem -= d;
     }
     (q, rem)
 }
+
+/// Mark a branch as unlikely.
+#[cold]
+#[inline(always)]
+const fn rare() {}
 
 /// Quotient and remainder of (u, low) / d, for u < d and the inverse of d.
 /// Algorithm 5.

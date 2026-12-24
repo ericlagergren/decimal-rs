@@ -80,6 +80,15 @@ impl Scaled96 {
         }
     }
 
+    /// Construct from a coefficient in range.
+    const fn pack(coefficient: i128, scale: i32) -> Self {
+        let m = coefficient as u128;
+        Self {
+            coefficient: Fixed96([m as u32, (m >> 32) as u32, (m >> 64) as u32]),
+            scale,
+        }
+    }
+
     /// The sign-extended coefficient without rescaling.
     pub const fn coefficient(self) -> i128 {
         self.coefficient.raw()
@@ -550,10 +559,9 @@ macro_rules! scaled {
                 let Some((m, scale)) = z else { return None };
                 let m = join(m) as i128;
                 let n = if neg { m.wrapping_neg() } else { m };
-                match Self::$construct(n, scale as i32) {
-                    Ok(z) => Some(z),
-                    Err(_) => None,
-                }
+                let z = Self::pack(n, scale as i32);
+                debug_assert!(z.coefficient() == n && z.scale() as i64 == scale);
+                Some(z)
             }
 
             /// Check a rounded magnitude against the signed range.
@@ -680,6 +688,17 @@ macro_rules! scaled {
                 {
                     return Ok(z);
                 }
+                self.general_product(rhs, mode)
+            }
+
+            /// Round in 512 bits, which also decides the errors.
+            #[cold]
+            #[inline(never)]
+            const fn general_product(
+                self,
+                rhs: Self,
+                mode: Option<Rounding>,
+            ) -> Result<Self, ConversionError> {
                 Self::fit(Value::product(self.fields(), rhs.fields()), mode)
             }
 
@@ -901,6 +920,11 @@ impl Scaled128 {
         i128::from_ne_bytes(self.coefficient)
     }
 
+    /// Construct from a coefficient and scale in range.
+    const fn pack(coefficient: i128, scale: i32) -> Self {
+        Self::new(coefficient, scale)
+    }
+
     /// The full signed word needs no additional range check.
     const fn narrow(coefficient: i128, scale: i32) -> Result<Self, ConversionError> {
         Ok(Self::new(coefficient, scale))
@@ -940,13 +964,18 @@ impl Compact64 {
     ///
     /// Rejects coefficients outside signed 56 bits or scales outside signed 8 bits.
     pub const fn new(coefficient: i128, scale: i32) -> Result<Self, ConversionError> {
-        let x = Self(((coefficient as u64) << 8) | scale as u8 as u64);
+        let x = Self::pack(coefficient, scale);
         if x.coefficient() != coefficient || x.scale() != scale {
             Err(ConversionError::Range)
         } else {
             Ok(x)
         }
     }
+    /// Construct from a coefficient and scale in range.
+    const fn pack(coefficient: i128, scale: i32) -> Self {
+        Self(((coefficient as u64) << 8) | scale as u8 as u64)
+    }
+
     /// Decode a word with the scale in the low byte.
     pub const fn from_bits(bits: u64) -> Self {
         Self(bits)
