@@ -65,7 +65,8 @@ fn main() -> Result<(), decimal::ConversionError> {
             });
         }
         for bits in [
-            60usize, 64, 65, 120, 128, 129, 960, 961, 1024, 1025, 2048, 4096,
+            60usize, 64, 65, 120, 128, 129, 960, 961, 992, 993, 1024, 1025, 1920, 1921, 2048, 2049,
+            4096,
         ] {
             let d = (BigUint::from(1u8) << bits) - 1u8;
             let a = Rational::from_ratio(BigInt::from(&d - 1u8), d.clone())?;

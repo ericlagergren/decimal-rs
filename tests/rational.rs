@@ -677,6 +677,35 @@ fn promoted_product_edges() -> Result<(), ConversionError> {
 
 #[cfg(feature = "alloc")]
 #[test]
+fn paired_product_and_general_constructor_agree() -> Result<(), ConversionError> {
+    use std::collections::HashSet;
+
+    use decimal::{BigInt, BigUint, Rational};
+
+    for bits in [960usize, 961, 992, 993, 1024, 1025] {
+        let d = (BigUint::from(1u8) << bits) - 1u8;
+        let a = Rational::from_ratio(BigInt::from(&d - 1u8), d.clone())?;
+        let b = Rational::from_ratio(-BigInt::from(&d - 2u8), d.clone())?;
+        for rhs in [a.clone(), b] {
+            let product = &a * &rhs;
+            let expected = Rational::from_ratio(a.numerator() * rhs.numerator(), &d * &d)?;
+            assert!(HashSet::from([expected.clone()]).contains(&product));
+            assert_eq!(product.cmp(&expected), core::cmp::Ordering::Equal);
+            assert_eq!(product.numerator(), expected.numerator());
+            assert_eq!(product.denominator(), &d * &d);
+            assert!(!product.is_integer());
+            assert_eq!(product.checked_div(&a)?, rhs);
+            assert_eq!(a.checked_div(&(-a.clone()))?, -Rational::ONE);
+            assert_eq!(a.checked_div(&rhs.checked_recip()?)?, product);
+            assert_eq!(&product * &product.checked_recip()?, Rational::ONE);
+            assert_eq!(product - expected, Rational::ZERO);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "alloc")]
+#[test]
 fn inline_pair_boundaries() -> Result<(), ConversionError> {
     use std::hash::{DefaultHasher, Hash, Hasher};
 
