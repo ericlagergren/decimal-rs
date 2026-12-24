@@ -4,7 +4,8 @@ on:
     paths:
       - src/coeff.rs
       - src/coeff/inverse.rs
-      - src/coeff/toom.rs
+      - src/coeff/recursive.rs
+      - src/coeff/words.rs
       - src/coeff/ntt.rs
       - src/coeff/wide.rs
       - src/coeff/wide/**

@@ -17,7 +17,13 @@ mod inverse {
 pub(crate) use divide::quotient;
 use divide::{fit, long, use_inverse};
 mod ntt;
-mod toom;
+/// Bind Karatsuba and Toom to the local schoolbook kernel and digit operations.
+mod recursive {
+    include!("recursive.rs");
+}
+use recursive::{extended, kar};
+
+use super::words::{clear, len, less};
 
 /// Minimum balanced width for the coefficient adapter, in 64-bit limbs.
 // Native comparisons with num-bigint 0.5.1 showed consistent medium-size
@@ -104,31 +110,12 @@ const fn product(out: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64]) {
     } else if n >= NTT && (n <= 4096 || n >= 5120) && n <= ntt::LIMIT && scratch.len() >= space(n) {
         ntt::multiply(out, a, b, scratch, (2 * n).next_power_of_two());
     } else if n >= TOOM {
-        toom::multiply(out, a, b, scratch);
+        recursive::toom(out, a, b, scratch);
     } else {
         kar(out, a, b, scratch);
     }
 }
 
-/// Zero the entire buffer.
-const fn clear(a: &mut [u64]) {
-    let mut i = 0;
-    while i < a.len() {
-        a[i] = 0;
-        i += 1;
-    }
-}
-/// Compare equal-length unsigned integers.
-const fn less(a: &[u64], b: &[u64]) -> bool {
-    let mut i = a.len();
-    while i > 0 {
-        i -= 1;
-        if a[i] != b[i] {
-            return a[i] < b[i];
-        }
-    }
-    false
-}
 /// Add or subtract with propagation beyond the shorter argument.
 #[inline]
 const fn update<const SUB: bool>(a: &mut [u64], b: &[u64]) -> bool {
@@ -164,25 +151,6 @@ const fn update_in<const SUB: bool>(a: &mut [u64], b: &[u64], mut c: bool) -> bo
     c
 }
 
-/// |lo-hi| in a single pass after comparison. The high half may be one shorter.
-const fn difference(dst: &mut [u64], lo: &[u64], hi: &[u64]) -> bool {
-    let n = lo.len();
-    let m = hi.len();
-    let neg = (n == m || lo[n - 1] == 0) && less(lo.split_at(m).0, hi);
-    let mut borrow = false;
-    let mut i = 0;
-    while i < m {
-        let (x, y) = if neg { (hi[i], lo[i]) } else { (lo[i], hi[i]) };
-        let (z, c) = sub(x, y, borrow);
-        dst[i] = z;
-        borrow = c;
-        i += 1;
-    }
-    if n > m {
-        dst[m] = lo[m] - borrow as u64;
-    }
-    neg
-}
 /// Schoolbook product, accumulating a row with one double-width temporary.
 const fn school(z: &mut [u64], a: &[u64], b: &[u64]) {
     let n = b.len();
@@ -202,36 +170,6 @@ const fn school(z: &mut [u64], a: &[u64], b: &[u64]) {
     }
 }
 
-/// Difference-form Karatsuba. Low and high products go straight into output.
-const fn kar(z: &mut [u64], a: &[u64], b: &[u64], s: &mut [u64]) {
-    let n = a.len();
-    if n < KAR {
-        school(z, a, b);
-        return;
-    }
-    let h = n.div_ceil(2);
-    let (a0, a1) = a.split_at(h);
-    let (b0, b1) = b.split_at(h);
-    let (z0, z1) = z.split_at_mut(2 * h);
-    kar(z0, a0, b0, s);
-    kar(z1, a1, b1, s);
-    let (mid, s) = s.split_at_mut(2 * h + 1);
-    let (d, s) = s.split_at_mut(2 * h + 1);
-    let (da, db) = mid.split_at_mut(2 * h).0.split_at_mut(h);
-    let neg = difference(da, a0, a1) ^ difference(db, b0, b1);
-    kar(d.split_at_mut(2 * h).0, da, db, s);
-    d[2 * h] = 0;
-    mid.split_at_mut(2 * h).0.copy_from_slice(z0);
-    mid[2 * h] = 0;
-    update::<false>(mid, z1);
-    if neg {
-        update::<false>(mid, d);
-    } else {
-        update::<true>(mid, d);
-    }
-    update::<false>(z.split_at_mut(h).1, mid);
-}
-
 /// Let the original implementation handle a workspace reservation failure.
 fn workspace(n: usize) -> Option<Vec<u64>> {
     let mut v = Vec::new();
@@ -240,55 +178,18 @@ fn workspace(n: usize) -> Option<Vec<u64>> {
     Some(v)
 }
 
+/// Join the binary digit and the small remainder before division.
+#[inline]
+const fn divide_digit<const D: u64>(r: u64, digit: u64) -> (u64, u64) {
+    let word = ((r as u128) << 64) | digit as u128;
+    ((word / D as u128) as u64, (word % D as u128) as u64)
+}
+
 /// Subtract with a separate borrow to handle MAX + 1.
 const fn sub(x: u64, y: u64, b: bool) -> (u64, bool) {
     let (t, c) = x.overflowing_sub(y);
     let (r, d) = t.overflowing_sub(b as u64);
     (r, c | d)
-}
-
-/// Number of significant limbs.
-const fn len(x: &[u64]) -> usize {
-    let mut n = x.len();
-    while n > 0 && x[n - 1] == 0 {
-        n -= 1;
-    }
-    n
-}
-/// Add digit * x to the running product. The spill beyond x fits one limb.
-const fn row(out: &mut [u64], x: &[u64], digit: u64) {
-    if digit == 0 {
-        return;
-    }
-    let mut carry = 0;
-    let mut i = 0;
-    while i < x.len() {
-        (carry, out[i]) = split(x[i] as u128 * digit as u128 + out[i] as u128 + carry as u128);
-        i += 1;
-    }
-    if carry != 0 {
-        let overflow = update::<false>(out.split_at_mut(i).1, &[carry]);
-        debug_assert!(!overflow);
-    }
-}
-
-/// Product of two numbers with small overhangs. Keeping the main product at
-/// width n avoids doubling the NTT length at a power-of-two boundary.
-const fn extended(out: &mut [u64], x: &[u64], y: &[u64], n: usize, s: &mut [u64]) {
-    let (lo, hi) = out.split_at_mut(2 * n);
-    let a = x.split_at(n).0;
-    product(lo, a, y.split_at(n).0, s);
-    clear(hi);
-    let mut i = n;
-    while i < y.len() {
-        row(out.split_at_mut(i).1, a, y[i]);
-        i += 1;
-    }
-    i = n;
-    while i < x.len() {
-        row(out.split_at_mut(i).1, y, x[i]);
-        i += 1;
-    }
 }
 
 #[cfg(test)]
