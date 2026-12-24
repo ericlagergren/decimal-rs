@@ -24,6 +24,9 @@ pub(crate) fn ten(n: usize) -> BigUint {
     if let Some(&v) = POW10.get(n) {
         return v.into();
     }
+    if let Some(v) = crate::quad::ten(n) {
+        return v;
+    }
 
     // Avoid repeated general-purpose exponentiation by squaring for 2^n.
     num_traits::Pow::pow(BigUint::from(5u8), n) << n
@@ -307,7 +310,8 @@ impl Coeff {
         {
             return Small(z);
         }
-        (self.big() * ten(n)).into()
+        self.scale_limbs(n)
+            .unwrap_or_else(|| (self.big() * ten(n)).into())
     }
 
     /// Add magnitudes without rounding.
@@ -496,6 +500,7 @@ impl Coeff {
                 let r = x % d;
                 (Small(x / d), r != 0, r.cmp(&(d / 2)))
             }
+            _ if let Some(z) = self.cut_limbs(n as usize, digits as usize) => z,
             _ => {
                 // Divide floor(c / 2^n) by 5^n. With f the discarded bits as
                 // a fraction, the remainder over 10^n is (r + f) / 5^n, and

@@ -6,7 +6,8 @@ use num_integer::Integer;
 
 use crate::{
     BigUint, Context, Decimal, DecimalOperand, ExactDivisionError, MAX_PRECISION, Rounding, Small,
-    Status, bounded::Value, coeff::fives as factors, interchange::Decoded,
+    Status,
+    coeff::{Coeff::Large, fives as factors},
 };
 
 /// Exponent gap below which aligning a dividend always beats reducing the
@@ -117,20 +118,6 @@ impl Context {
         self.sum(&x.as_decimal(), &y.as_decimal(), true)
     }
 
-    /// Round an exact or sticky sum or product of compact operands without
-    /// allocating. Keep 37 digits and a sticky bit, at least one digit more
-    /// than the precision, so that the final rounding is the only one.
-    fn compact(&mut self, v: Value) -> Option<Decimal> {
-        const KEPT: i64 = 37;
-        let cut = crate::bounded::digits(v.m) - KEPT;
-        if self.p as i64 >= KEPT || self.exact || cut <= 0 {
-            return None;
-        }
-        let (q, lost, _) = v.cut(cut);
-        let coeff = Small(q.wrapping_to());
-        Some(self.finish(Decimal::raw(v.neg, coeff, v.e + cut), lost))
-    }
-
     /// Combine signs before alignment so subtraction never negates a NaN.
     fn sum(&mut self, x: &Decimal, y: &Decimal, subtract: bool) -> Decimal {
         if let Some(n) = self.nan(&[x, y]) {
@@ -142,6 +129,11 @@ impl Context {
                 return self.invalid();
             }
             return Decimal::INFINITY.with_sign(if x.is_infinite() { x.neg } else { ys });
+        }
+
+        let long = matches!((&x.coeff, &y.coeff), (Large(_), _) | (_, Large(_)));
+        if long && let Some(z) = self.sum_limbs(x, y, ys) {
+            return z;
         }
 
         // Equal scales need neither alignment nor an adjusted exponent.
@@ -181,20 +173,12 @@ impl Context {
             );
         }
 
-        // Align in a bounded intermediate when an inline coefficient would
-        // overflow.
-        if let (Small(m), Small(n)) = (&a.coeff, &b.coeff)
-            && *n != 0
-            && self.p <= 36
+        // Align in limbs when an inline coefficient would overflow.
+        if !long
             && a.adjusted() - e >= 37
+            && let Some(z) = self.sum_limbs(x, y, ys)
         {
-            let left = Decoded::finite(false, *m, a.exp).wide();
-            let right = Decoded::finite(opposite, *n, b.exp).wide();
-            let mut v = left.sum(right, false);
-            v.neg = sign;
-            if let Some(z) = self.compact(v) {
-                return z;
-            }
+            return z;
         }
 
         // Beyond the last significant digit plus two guard positions the
@@ -223,6 +207,13 @@ impl Context {
         self.finish(Decimal::raw(neg, coeff, e), false)
     }
 
+    /// Whether the exact product of two coefficients fits u128. Limbs only
+    /// pay off beyond that.
+    #[inline]
+    const fn inline_product(x: &Decimal, y: &Decimal) -> bool {
+        matches!((&x.coeff, &y.coeff), (Small(a), Small(b)) if a.checked_mul(*b).is_some())
+    }
+
     /// Compute the exact intermediate shared by multiplication and FMA.
     pub(crate) fn product(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
         let neg = x.neg ^ y.neg;
@@ -245,17 +236,12 @@ impl Context {
         if let Some(n) = self.nan(&[x, y]) {
             return n;
         }
-        if let (Small(a), Small(b)) = (&x.coeff, &y.coeff)
-            && self.p <= 36
+        if !Self::inline_product(x, y)
             && x.is_finite()
             && y.is_finite()
-            && a.checked_mul(*b).is_none()
+            && let Some(z) = self.product_limbs(x, y)
         {
-            let a = Decoded::finite(x.neg, *a, x.exp);
-            let b = Decoded::finite(y.neg, *b, y.exp);
-            if let Some(z) = self.compact(Value::product(a, b)) {
-                return z;
-            }
+            return z;
         }
         let p = self.product(x, y);
         self.finish(p, false)
@@ -339,6 +325,12 @@ impl Context {
         if let Some(n) = self.nan(&[a, b, c, d]) {
             return n;
         }
+        if !(Self::inline_product(a, b) && Self::inline_product(c, d))
+            && [a, b, c, d].iter().all(|x| x.is_finite())
+            && let Some(z) = self.products_limbs([a, b, c, d], sub)
+        {
+            return z;
+        }
         let x = self.product(a, b);
         let y = self.product(c, d);
         self.sum(&x, &y, sub)
@@ -351,6 +343,12 @@ impl Context {
         }
         if let Some(n) = self.nan(&[x, y, z]) {
             return n;
+        }
+        if !Self::inline_product(x, y)
+            && [x, y, z].iter().all(|v| v.is_finite())
+            && let Some(sum) = self.fused_limbs(x, y, z)
+        {
+            return sum;
         }
         let p = self.product(x, y);
         self.add(&p, z)
@@ -393,30 +391,63 @@ impl Context {
             self.flags |= Status::DIVISION_BY_ZERO;
             return Decimal::INFINITY.with_sign(neg);
         }
-        match self.finite_div(x, y) {
+        if let Some(q) = Self::simple_quotient(x, y) {
+            return self.finish(q, false);
+        }
+        if !self.few_blocks(x, y)
+            && let Some(q) = self.quotient_limbs(x, y)
+        {
+            return q;
+        }
+        match self.scaled_quotient(x, y) {
             Ok((q, sticky)) => self.finish(q, sticky),
             Err(ExactDivisionError::Limit) => self.limit(),
             Err(_) => self.invalid(),
         }
     }
 
+    /// Whether generating a quotient in u128 blocks beats long division. A
+    /// divisor below 2^96 leaves room for ten digits per block.
+    #[inline]
+    fn few_blocks(&self, x: &Decimal, y: &Decimal) -> bool {
+        self.p <= 36 && matches!((&x.coeff, &y.coeff), (Small(_), Small(d)) if d >> 96 == 0)
+    }
+
+    /// Exact quotient of finite numbers that needs no scaled dividend.
+    #[inline]
+    fn simple_quotient(x: &Decimal, y: &Decimal) -> Option<Decimal> {
+        let neg = x.neg ^ y.neg;
+        let exp = x.exp - y.exp;
+        if x.is_zero() {
+            return Some(Decimal::raw(neg, Small(0), exp));
+        }
+        let Small(d) = y.coeff else { return None };
+        if d == 1 {
+            return Some(Decimal::raw(neg, x.coeff.clone(), exp));
+        }
+        let (q, places) = x.coeff.terminating(d)?;
+        Some(Decimal::raw(neg, q, exp - i64::from(places)))
+    }
+
     /// Return the unrounded finite quotient and sticky bit. Preserve the reason
     /// exact coefficient construction failed until the caller can choose
     /// between a typed error and a context condition.
     fn finite_div(&self, x: &Decimal, y: &Decimal) -> Result<(Decimal, bool), ExactDivisionError> {
+        match Self::simple_quotient(x, y) {
+            Some(q) => Ok((q, false)),
+            None => self.scaled_quotient(x, y),
+        }
+    }
+
+    /// The remaining quotients of nonzero numbers.
+    fn scaled_quotient(
+        &self,
+        x: &Decimal,
+        y: &Decimal,
+    ) -> Result<(Decimal, bool), ExactDivisionError> {
         let neg = x.neg ^ y.neg;
         let exp = x.exp - y.exp;
-        if x.is_zero() {
-            return Ok((Decimal::raw(neg, Small(0), exp), false));
-        }
-        if y.coeff == Small(1) {
-            return Ok((Decimal::raw(neg, x.coeff.clone(), exp), false));
-        }
-        if let Small(d) = y.coeff {
-            if let Some((q, places)) = x.coeff.terminating(d) {
-                return Ok((Decimal::raw(neg, q, exp - i64::from(places)), false));
-            }
-        } else if let (crate::Coeff::Large(a), crate::Coeff::Large(b)) = (&x.coeff, &y.coeff) {
+        if let (Large(a), Large(b)) = (&x.coeff, &y.coeff) {
             // For high precision, try a single unscaled division before
             // constructing a much larger scaled dividend.
             if self.p >= 128 && a >= b {

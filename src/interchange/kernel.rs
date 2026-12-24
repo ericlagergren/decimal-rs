@@ -96,6 +96,36 @@ layouts!(1, 7, 16: K32 32, K64 64);
 layouts!(2, 25, 34: K96 96, K128 128);
 layouts!(4, 70, 70: K256 256);
 
+/// Tables of the 256-bit formats, for other types with coefficients of at
+/// most 70 digits.
+#[cfg(feature = "alloc")]
+pub(crate) mod quad {
+    use super::{Far, K256, Layout, Pair, Reciprocal};
+    use crate::Rounding;
+
+    /// Powers of ten through 10^143.
+    pub(crate) const TEN: &[Pair<4>] = <K256 as Layout<4>>::TEN;
+    /// Reciprocals for cuts of at most 72 digits.
+    pub(crate) const CUT: &[Reciprocal<4>] = <K256 as Layout<4>>::CUT;
+    /// Reciprocals for cuts from [`FIRST`] to 139 digits.
+    pub(crate) const FAR: &[Far<4>] = <K256 as Layout<4>>::FAR;
+    /// Smallest cut in [`FAR`].
+    pub(crate) const FIRST: usize = <K256 as Layout<4>>::FIRST;
+
+    /// Whether an inexact quotient rounds away from zero. The discarded part
+    /// is below half a unit, half a unit or above it.
+    #[cfg_attr(not(debug_assertions), inline(always))]
+    pub(crate) const fn increments(
+        neg: bool,
+        q: &[u64; 4],
+        below: bool,
+        tie: bool,
+        r: Rounding,
+    ) -> bool {
+        super::increments(neg, q, below, tie, r)
+    }
+}
+
 /// An operand word and whether it uses the DPD encoding.
 pub(super) type Tagged<const N: usize> = ([u64; N], bool);
 

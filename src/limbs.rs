@@ -302,7 +302,7 @@ pub(crate) struct Far<const N: usize> {
 
 /// Quotient and remainder of a value and one word, with an incoming
 /// remainder.
-const fn unscale<const N: usize>(a: [u64; N], d: u64, rem: u64) -> ([u64; N], u64) {
+pub(crate) const fn unscale<const N: usize>(a: [u64; N], d: u64, rem: u64) -> ([u64; N], u64) {
     let (mut z, mut rem, mut i) = ([0; N], rem, N);
     while i > 0 {
         i -= 1;
