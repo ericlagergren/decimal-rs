@@ -40,6 +40,8 @@ extern crate alloc;
 pub mod __dec;
 pub mod batch;
 mod bounded;
+#[cfg(feature = "alloc")]
+mod cancel;
 mod capabilities;
 mod const_convert;
 mod decompose;

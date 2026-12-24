@@ -370,8 +370,7 @@ impl Coeff {
             if !d.is_multiple_of(5) {
                 return None;
             }
-            let common = u128::gcd(n, &d);
-            let (numerator, denominator) = (*n / common, d / common);
+            let (numerator, denominator, _) = crate::cancel::cancel(*n, d);
             let twos = denominator.trailing_zeros();
             let mut odd = denominator >> twos;
             let mut fives = 0;
