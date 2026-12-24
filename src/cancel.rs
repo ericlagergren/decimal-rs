@@ -13,9 +13,22 @@ const fn odd(mut a: u64, mut b: u64) -> u64 {
     a
 }
 
+/// GCD of two single-word magnitudes, including zero.
+#[inline]
+pub(crate) const fn word(a: u64, b: u64) -> u64 {
+    if a == 0 || b == 0 {
+        return a | b;
+    }
+    let shift = (a | b).trailing_zeros();
+    odd(a >> a.trailing_zeros(), b >> b.trailing_zeros()) << shift
+}
+
 /// Strip the common power of two once. A wide pair switches to single
 /// words as soon as both odd parts fit.
 pub(crate) const fn gcd(mut a: u128, mut b: u128) -> u128 {
+    if (a | b) >> 64 == 0 {
+        return word(a as u64, b as u64) as u128;
+    }
     if a == 0 || b == 0 {
         return a | b;
     }

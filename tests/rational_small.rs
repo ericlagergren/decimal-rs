@@ -1,0 +1,65 @@
+//! Compare all four operations to unrestricted integer cross products.
+#![cfg(feature = "alloc")]
+
+use decimal::{BigInt, BigUint, ConversionError, Rational};
+use num_integer::Integer;
+
+fn check(z: Rational, n: BigInt, d: BigUint) {
+    let x = z.numerator();
+    let y = z.denominator();
+    assert_eq!(&x * BigInt::from(d), n * BigInt::from(y.clone()));
+    assert_ne!(y, BigUint::ZERO);
+    assert_eq!(x.magnitude().gcd(&y), BigUint::from(1u8));
+    assert_eq!(Rational::from_ratio(x, y), Ok(z));
+}
+
+fn pair(x: &Rational, y: &Rational) {
+    let (a, b, c, d) = (
+        x.numerator(),
+        x.denominator(),
+        y.numerator(),
+        y.denominator(),
+    );
+    let (l, r) = (&a * BigInt::from(d.clone()), &c * BigInt::from(b.clone()));
+    check(x + y, &l + &r, &b * &d);
+    check(x - y, &l - &r, &b * &d);
+    check(x * y, &a * &c, &b * &d);
+    if c == BigInt::ZERO {
+        assert_eq!(x.checked_div(y), Err(ConversionError::DivisionByZero));
+    } else {
+        let q = x.checked_div(y).expect("nonzero divisor");
+        check(q, if c < BigInt::ZERO { -l } else { l }, b * c.magnitude());
+    }
+    let mut z = x.clone();
+    z += y;
+    assert_eq!(z, x + y);
+    z -= y;
+    assert_eq!(z, *x);
+    z *= y;
+    assert_eq!(z, x * y);
+}
+
+#[test]
+fn full_words_and_carry() -> Result<(), ConversionError> {
+    let max = u64::MAX as u128;
+    let x = Rational::new(max as i128, max - 1)?;
+    let y = Rational::new((max - 1) as i128, max)?;
+    assert_eq!((&x + &y).numerator().bits(), 129);
+    let values = [
+        x,
+        y,
+        Rational::new(-7, 30)?,
+        Rational::new(11, 42)?,
+        Rational::new(1, max)?,
+        Rational::new(15, 14)?,
+        Rational::ZERO,
+        Rational::ONE,
+    ];
+    for a in &values {
+        for b in &values {
+            pair(a, b);
+            pair(&(-a.clone()), b);
+        }
+    }
+    Ok(())
+}

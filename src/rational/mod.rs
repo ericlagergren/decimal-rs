@@ -464,26 +464,63 @@ macro_rules! arithmetic {
     };
 }
 
-/// Single-word specialization of the same denominator-GCD recurrence.
-/// The sum of magnitudes is at most 2^64 * (2^64 - 1), even when
-/// subtracting the signed minimum. No temporary requires a signed cast.
-const fn word_sum(a: i64, b: u64, c: i64, d: u64, sub: bool) -> Parts {
-    let (u, v, g) = cancel::cancel(b as u128, d as u128);
-    let x = a.unsigned_abs() as u128 * v;
-    let y = c.unsigned_abs() as u128 * u;
-    let sign = a < 0;
-    let (neg, t) = if sign == ((c < 0) ^ sub) {
-        (sign, x + y)
-    } else if x < y {
-        (!sign, y - x)
+/// Reduce a pair of words. At least one is nonzero.
+#[inline]
+const fn reduce64(a: u64, b: u64) -> (u64, u64, u64) {
+    let g = cancel::word(a, b);
+    if g == 1 { (a, b, 1) } else { (a / g, b / g, g) }
+}
+
+/// Exact cross-cancelled product. The caller selects the reciprocal
+/// first for division. Both remaining denominators are positive.
+#[inline]
+const fn product64(a: u64, b: u64, c: u64, d: u64) -> (u128, u128) {
+    let (a, d, _) = reduce64(a, d);
+    let (c, b, _) = reduce64(c, b);
+    (a as u128 * c as u128, b as u128 * d as u128)
+}
+
+/// Return the numerator magnitude, denominator, sign reversal and carry.
+/// A carry requires coprime denominators because scaling by any non-unit
+/// gcd at least halves both products. It is impossible for signed i64 inputs.
+#[inline]
+const fn sum64(a: u64, b: u64, c: u64, d: u64, subtract: bool) -> (u128, u128, bool, bool) {
+    let (u, v, g) = if b == d { (1, 1, b) } else { reduce64(b, d) };
+    let x = a as u128 * v as u128;
+    let y = c as u128 * u as u128;
+    let (t, flip, carry) = if subtract {
+        (x.abs_diff(y), x < y, false)
     } else {
-        (sign, x - y)
+        let (t, carry) = x.overflowing_add(y);
+        (t, false, carry)
     };
-    let h = if g == 1 { 1 } else { cancel::gcd(t, g) };
+    if g == 1 {
+        return (t, u as u128 * d as u128, flip, carry);
+    }
+    debug_assert!(!carry);
+    let h = cancel::gcd(t, g as u128);
+    (
+        cancel::exact(t, h),
+        u as u128 * cancel::exact(d as u128, h),
+        flip,
+        false,
+    )
+}
+
+/// A signed word contributes at most 2^63*(2^64-1).
+const fn word_sum(a: i64, b: u64, c: i64, d: u64, sub: bool) -> Parts {
+    let (n, d, flip, carry) = sum64(
+        a.unsigned_abs(),
+        b,
+        c.unsigned_abs(),
+        d,
+        sub ^ ((a < 0) != (c < 0)),
+    );
+    debug_assert!(!carry);
     Parts {
-        neg,
-        n: extend(cancel::exact(t, h)),
-        d: extend(u * cancel::exact(d as u128, h)),
+        neg: (a < 0) ^ flip,
+        n: extend(n),
+        d: extend(d),
     }
 }
 
@@ -686,12 +723,13 @@ macro_rules! native {
             const fn product_parts(self,rhs:Self,div:bool)->Parts {
                 let n=rhs.n.unsigned_abs();
                 let (c,d)=if div {(rhs.d,n)} else {(n,rhs.d)};
-                let (a,d,_)=cancel::cancel(self.n.unsigned_abs() as u128,d as u128);
-                let (c,b,_)=cancel::cancel(c as u128,self.d as u128);
                 let neg=(self.n<0) ^ (rhs.n<0);
                 if <$u>::BITS<=64 {
-                    Parts{neg,n:extend(a*c),d:extend(b*d)}
+                    let (n,d)=product64(self.n.unsigned_abs() as u64,self.d as u64,c as u64,d as u64);
+                    Parts{neg,n:extend(n),d:extend(d)}
                 } else {
+                    let (a,d,_)=cancel::cancel(self.n.unsigned_abs() as u128,d as u128);
+                    let (c,b,_)=cancel::cancel(c as u128,self.d as u128);
                     Parts{neg,n:product_128(a,c),d:product_128(b,d)}
                 }
             }
