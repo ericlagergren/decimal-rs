@@ -654,6 +654,8 @@ arithmetic!(Rational256, Fixed256<0>, [u64; 4]);
 #[cfg(feature = "alloc")]
 mod big;
 #[cfg(feature = "alloc")]
+mod cofactor;
+#[cfg(feature = "alloc")]
 mod lehmer;
 #[cfg(feature = "alloc")]
 pub use big::Rational;

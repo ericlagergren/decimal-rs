@@ -56,6 +56,17 @@ fn main() -> Result<(), decimal::ConversionError> {
     #[cfg(feature = "alloc")]
     {
         use decimal::{BigInt, BigUint, Rational};
+        for (name, factor) in [
+            ("4096/exact-odd", 3u64),
+            ("4096/exact-even", 42),
+            ("4096/exact-power", 1 << 47),
+            ("4096/exact-limb", u64::MAX),
+        ] {
+            let n = (BigUint::from(1u8) << 4096usize) - 1u8;
+            let a = Rational::from_ratio(BigInt::from(1u8), n * factor)?;
+            let b = Rational::from_integer(factor as i128);
+            measure(name, || black_box(&a) * black_box(&b));
+        }
         let a = Rational::new(71, 84)?;
         let b = Rational::new(35, 132)?;
         measure("arbitrary/inline-add", || black_box(&a) + black_box(&b));
