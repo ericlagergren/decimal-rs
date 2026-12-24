@@ -36,3 +36,15 @@ fn fixed_width() {
     raw.zeroize();
     assert_eq!(raw, Dpd(Bits96::default()));
 }
+
+/// The documented constant, which is not all zeros for an IEEE type.
+#[test]
+fn ieee_bits() {
+    let mut x = Bid32::MAX;
+    x.zeroize();
+    assert_eq!(x.to_bits(), Bid32::ZERO.to_bits());
+    assert_ne!(x.to_bits(), 0);
+    let mut slice = [Dpd96::MIN, Dpd96::NAN];
+    slice.as_mut_slice().zeroize();
+    assert_eq!(slice.map(Dpd96::to_bits), [Dpd96::ZERO.to_bits(); 2]);
+}

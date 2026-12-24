@@ -129,6 +129,10 @@ impl Context {
     pub const DECIMAL256: Self = Self::ieee(70, 1_572_864);
 
     /// Exact basic arithmetic up to the precision ceiling. Nonterminating quotients are invalid.
+    ///
+    /// The length of a result follows the distance between the exponents of
+    /// the operands, up to [`MAX_PRECISION`] digits. Use a finite precision
+    /// for operands with untrusted exponents.
     pub const UNLIMITED: Self = Self {
         p: MAX_PRECISION,
         exact: true,

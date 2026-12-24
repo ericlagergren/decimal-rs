@@ -167,6 +167,10 @@ impl Decimal {
 
     /// Returns a reduced exact numerator and positive denominator.
     ///
+    /// The result holds a power of ten as long as the exponent asks for, up
+    /// to [`MAX_PRECISION`] digits. Check the exponent of an untrusted value
+    /// first.
+    ///
     /// # Errors
     ///
     /// Returns [`ConversionError::NonFinite`] for special values or

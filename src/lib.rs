@@ -237,6 +237,25 @@ enum Kind {
 /// to compare exponents or [`Self::total_cmp`] to order representations,
 /// including NaNs.
 ///
+/// # Untrusted input
+///
+/// A few characters can stand for a very long number. The operators `+`,
+/// `-`, `*` and `%` and methods such as [`Self::to_bigint`] and
+/// [`Self::to_ratio`] are exact, so they can expand `1e9999999` to
+/// [`MAX_PRECISION`] digits. Check [`Self::adjusted`] and
+/// [`Self::exponent`] of values from outside first, or use a [`Context`],
+/// whose rounded operations follow its precision instead.
+///
+/// ```
+/// use decimal::{Context, Decimal};
+///
+/// let x: Decimal = "1e9999999".parse()?;
+/// // The operator would return ten million digits.
+/// let sum = Context::DEFAULT.add(&x, &Decimal::ONE);
+/// assert_eq!(sum.precision(), 16);
+/// # Ok::<(), decimal::ParseError>(())
+/// ```
+///
 /// # Examples
 ///
 /// ```
