@@ -6,7 +6,7 @@ use core::{cmp::Ordering, fmt, ops, str::FromStr};
 use super::rescale;
 use crate::{
     ConversionError, Rounding,
-    bounded::{Value, Wide, ten},
+    bounded::{Value, Wide, compact::POW10, ten},
     interchange::Decoded,
     literal,
 };
@@ -23,6 +23,9 @@ use crate::{Decimal, Small};
 /// Parsing and `TryFrom` require an exact value. Arithmetic
 /// rounds to nearest with ties to even when necessary.
 ///
+/// This is the only fixed-point type with operators. They panic on
+/// overflow and zero divisors. Use the checked methods to handle errors.
+///
 /// # Examples
 ///
 /// ```
@@ -33,11 +36,18 @@ use crate::{Decimal, Small};
 /// assert_eq!(x.to_string(), "-12.30");
 /// # Ok::<(), decimal::ConversionError>(())
 /// ```
-#[derive(Copy, Clone, Debug, Default)]
+#[derive(Copy, Clone, Default)]
 #[repr(transparent)]
 #[cfg_attr(feature = "bytemuck", derive(bytemuck::NoUninit, bytemuck::Zeroable))]
 #[cfg_attr(feature = "diesel", derive(diesel::expression::AsExpression, diesel::deserialize::FromSqlRow), diesel(sql_type = diesel::sql_types::Numeric))]
 pub struct DotNetDecimal(pub(crate) [u32; 4]);
+
+/// Power of ten for a difference between two scales.
+#[inline]
+#[expect(clippy::indexing_slicing, reason = "scales differ by at most 28")]
+const fn power(gap: u8) -> u128 {
+    POW10[gap as usize]
+}
 
 impl DotNetDecimal {
     /// Smallest finite value.
@@ -182,15 +192,79 @@ impl DotNetDecimal {
         Self::from_decimal(x, Some(r))
     }
 
+    /// Coefficient of at most 64 bits.
+    #[inline]
+    const fn word(self) -> Option<u64> {
+        let [low, mid, high, _] = self.0;
+        if high == 0 {
+            Some((mid as u64) << 32 | low as u64)
+        } else {
+            None
+        }
+    }
+
+    /// Store fields that are already within the limits.
+    #[inline]
+    const fn pack(neg: bool, m: u128, scale: u8) -> Self {
+        Self([
+            m as u32,
+            (m >> 32) as u32,
+            (m >> 64) as u32,
+            (neg as u32) << 31 | (scale as u32) << 16,
+        ])
+    }
+
+    /// Word-sized magnitudes at the finer of the two scales. The scaled one
+    /// is below 2^64 × 10^19, which leaves room to add the other.
+    #[inline]
+    const fn align_words(self, b: Self) -> Option<(u128, u128, u8)> {
+        let (Some(x), Some(y)) = (self.word(), b.word()) else {
+            return None;
+        };
+        let (s, t) = (self.scale(), b.scale());
+        let gap = s.abs_diff(t);
+        if gap > 19 {
+            return None;
+        }
+        let power = power(gap) as u64 as u128;
+        let (x, y) = (x as u128, y as u128);
+        Some(if s >= t {
+            (x, y * power, s)
+        } else {
+            (x * power, y, t)
+        })
+    }
+
     /// Align a signed magnitude without dropping digits.
     const fn aligned(self, scale: u8) -> Option<i128> {
         let v = self.coefficient() as i128;
         (if self.is_sign_negative() { -v } else { v })
-            .checked_mul(10i128.pow((scale - self.scale()) as u32))
+            .checked_mul(power(scale - self.scale()) as i128)
+    }
+
+    /// Prices and quantities take the short path. Its results are the same
+    /// as those of [`Self::add_sub_general`].
+    #[inline]
+    const fn add_sub(self, b: Self, sub: bool) -> Result<Self, ConversionError> {
+        if let Some((x, y, scale)) = self.align_words(b) {
+            let (n, m) = (self.is_sign_negative(), b.is_sign_negative() ^ sub);
+            let (neg, z) = if n == m {
+                (n, x + y)
+            } else if x >= y {
+                (n, x - y)
+            } else {
+                (m, y - x)
+            };
+            if z <= Self::MAX_COEFFICIENT {
+                // A zero sum is positive, even for two negative zeros.
+                return Ok(Self::pack(neg && z != 0, z, scale));
+            }
+        }
+        self.add_sub_general(b, sub)
     }
 
     /// Align the two scales before performing signed addition or subtraction.
-    const fn add_sub(self, b: Self, sub: bool) -> Result<Self, ConversionError> {
+    const fn add_sub_general(self, b: Self, sub: bool) -> Result<Self, ConversionError> {
         let s = if self.scale() > b.scale() {
             self.scale()
         } else {
@@ -245,7 +319,23 @@ impl DotNetDecimal {
     /// # Errors
     ///
     /// Rejects overflow.
+    #[inline]
     pub const fn checked_mul_round(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
+        let scale = self.scale() + b.scale();
+        if let (Some(x), Some(y)) = (self.word(), b.word())
+            && scale <= 28
+        {
+            let m = x as u128 * y as u128;
+            if m <= Self::MAX_COEFFICIENT {
+                let neg = self.is_sign_negative() ^ b.is_sign_negative();
+                return Ok(Self::pack(neg, m, scale));
+            }
+        }
+        self.mul_general(b, mode)
+    }
+
+    /// Round a product of any size.
+    const fn mul_general(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
         let scale = self.scale() + b.scale();
         if scale <= 28
             && let Some(m) = self.coefficient().checked_mul(b.coefficient())
@@ -409,7 +499,28 @@ impl PartialOrd for DotNetDecimal {
 }
 
 impl Ord for DotNetDecimal {
+    #[inline]
     fn cmp(&self, b: &Self) -> Ordering {
+        if let Some((x, y, _)) = self.align_words(*b) {
+            // Both zeros are equal, whatever their signs.
+            let negative = (
+                self.is_sign_negative() && x != 0,
+                b.is_sign_negative() && y != 0,
+            );
+            return match negative {
+                (false, false) => x.cmp(&y),
+                (true, true) => y.cmp(&x),
+                (true, false) => Ordering::Less,
+                (false, true) => Ordering::Greater,
+            };
+        }
+        self.cmp_general(b)
+    }
+}
+
+impl DotNetDecimal {
+    /// Compare coefficients of any size.
+    fn cmp_general(&self, b: &Self) -> Ordering {
         self.fields().compare(b.fields()).unwrap_or(Ordering::Equal)
     }
 }
@@ -428,6 +539,13 @@ impl DotNetDecimal {
     const fn flip_sign(mut self) -> Self {
         self.0[3] ^= 1 << 31;
         self
+    }
+}
+
+/// Print the number, so that logs and derived `Debug` output are readable.
+impl fmt::Debug for DotNetDecimal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
     }
 }
 
@@ -457,5 +575,53 @@ impl core::hash::Hash for DotNetDecimal {
             scale -= 1;
         }
         (self.is_sign_negative() && m != 0, m, scale).hash(state);
+    }
+}
+
+/// Each short path must agree with the general code, including the scale and
+/// the sign of zero.
+#[cfg(test)]
+mod tests {
+    use super::{DotNetDecimal as D, Rounding};
+
+    /// Coefficients around the limits of the short paths.
+    fn values() -> impl Iterator<Item = D> + Clone {
+        let limits = [
+            0,
+            1,
+            5,
+            99_999,
+            1 << 32,
+            1 << 63,
+            1 << 64,
+            1 << 76,
+            D::MAX_COEFFICIENT,
+        ];
+        limits
+            .into_iter()
+            .flat_map(|m| [m.saturating_sub(1), m, (m + 1).min(D::MAX_COEFFICIENT)])
+            .flat_map(|m| [0, 1, 2, 8, 9, 14, 19, 20, 27, 28].map(|s| (m, s)))
+            .flat_map(|(m, s)| [false, true].map(|neg| D::new(neg, m, s).unwrap()))
+    }
+
+    #[test]
+    fn short_paths_match_the_general_code() {
+        let mut short = 0;
+        for a in values() {
+            for b in values() {
+                let bits = |x: Result<D, _>| x.map(D::to_bits);
+                for sub in [false, true] {
+                    assert_eq!(bits(a.add_sub(b, sub)), bits(a.add_sub_general(b, sub)));
+                }
+                let mode = Rounding::HalfEven;
+                assert_eq!(
+                    bits(a.checked_mul_round(b, mode)),
+                    bits(a.mul_general(b, mode))
+                );
+                assert_eq!(a.cmp(&b), a.cmp_general(&b), "{a} {b}");
+                short += usize::from(a.align_words(b).is_some());
+            }
+        }
+        assert!(short > 50_000, "{short}");
     }
 }
