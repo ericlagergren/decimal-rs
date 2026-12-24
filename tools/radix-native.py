@@ -12,10 +12,11 @@ ratios = {}
 with Path("paired.csv").open("w") as f:
     w = csv.writer(f)
     w.writerow(["op","n","m","trial","seed","base_ns","head_ns","speedup"])
-    for trial in range(11):
+    for trial in range(20):
         seed = str(rng.randrange(1,2**64))
         order = [base,head]
-        rng.shuffle(order)
+        if trial % 2:
+            order.reverse()
         observations = {}
         for exe in order:
             rows = subprocess.check_output([exe,suite,seed],text=True).splitlines()
@@ -28,6 +29,6 @@ with Path("paired.csv").open("w") as f:
             w.writerow([*shape,trial,seed,a[3],b[3],ratio])
 print("operation,dividend_or_left,divisor_or_right,base_ns,head_ns,paired_speedup")
 for key,v in ratios.items():
-    assert len(v)==11
+    assert len(v)==20
     before,after,ratio=map(median,zip(*v))
     print(*key,before,after,f"{ratio:.3f}",sep=",")

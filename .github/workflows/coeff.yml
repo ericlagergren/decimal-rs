@@ -3,10 +3,15 @@ on:
   pull_request:
     paths:
       - src/coeff.rs
+      - src/coeff/inverse.rs
+      - src/coeff/toom.rs
+      - src/coeff/ntt.rs
       - src/coeff/wide.rs
       - src/coeff/wide/**
       - proofs/coeff_*.py
       - tools/coeff-native.*
+      - tools/coeff-probe.rs
+      - tools/coeff-kernels.rs
       - .github/workflows/coeff.yml
   workflow_dispatch:
     inputs:
@@ -41,7 +46,7 @@ jobs:
           - os: ubuntu-24.04
             arch: x86_64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,12 +58,13 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || inputs.baseline }}
           persist-credentials: false
           path: before
-      - name: Compare public operations with the PR base
+      - name: Compare public operations and both internal radices
+        shell: bash
         env:
           SUITE: ${{ inputs.suite }}
         run: |
           test "$(uname -m)" = "${{ matrix.arch }}"
-          lscpu | head -25
+          lscpu | sed -n '1,25p'
           rustc -Vv
           if [[ -z "$SUITE" ]]; then
             SUITE=mul
@@ -66,18 +72,36 @@ jobs:
               file=src/coeff/wide/$name.rs
               if [[ -f after/$file ]] && ! cmp -s before/$file after/$file; then SUITE=$name; fi
             done
+            if [[ -f after/src/coeff/inverse.rs ]] && ! cmp -s before/src/coeff/inverse.rs after/src/coeff/inverse.rs; then
+              SUITE=inverse
+            fi
           fi
           for dir in before after; do
             git -C "$dir" rev-parse HEAD
             cp after/tools/coeff-native.rs "$dir/examples/coeff_native.rs"
-            (cd "$dir" && cargo build --release --features alloc --locked --example coeff_native)
+            # Use the same probe in both throwaway checkouts. No production API.
+            cp after/tools/coeff-kernels.rs "$dir/examples/coeff_kernels.rs"
+            for backend in radix wide; do
+              cat after/tools/coeff-probe.rs >> "$dir/src/coeff/$backend.rs"
+            done
+            echo 'pub use radix::bench as decimal_probe;' >> "$dir/src/coeff.rs"
+            echo 'pub use wide::bench as binary_probe;' >> "$dir/src/coeff.rs"
+            echo '#[doc(hidden)] pub use coeff::{binary_probe, decimal_probe};' >> "$dir/src/lib.rs"
+            (cd "$dir" && cargo build --release --features alloc --locked --example coeff_native --example coeff_kernels)
+            size -A "$dir/target/release/examples/coeff_kernels" > "$dir-size.txt"
           done
           cpu=$(python3 -c 'import os;print(min(os.sched_getaffinity(0)))')
           taskset -c "$cpu" python3 after/tools/coeff-native.py "$SUITE" \
             before/target/release/examples/coeff_native after/target/release/examples/coeff_native | tee medians.csv
+          mkdir direct
+          cd direct
+          taskset -c "$cpu" python3 ../after/tools/coeff-native.py "$SUITE" \
+            ../before/target/release/examples/coeff_kernels ../after/target/release/examples/coeff_kernels | tee medians.csv
       - uses: actions/upload-artifact@v4
         with:
           name: coeff-${{ matrix.arch }}
           path: |
+            direct/*.csv
+            *-size.txt
             paired.csv
             medians.csv
