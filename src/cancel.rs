@@ -26,6 +26,16 @@ pub(crate) const fn gcd(mut a: u128, mut b: u128) -> u128 {
         return 1 << shift;
     }
     while (a | b) > u64::MAX as u128 {
+        // A long run of binary subtractions against a short divisor
+        // costs more than one remainder. Finish entirely in registers.
+        if a <= u64::MAX as u128 || b <= u64::MAX as u128 {
+            let (large, small) = if a < b { (b, a) } else { (a, b) };
+            let r = (large % small) as u64;
+            if r == 0 {
+                return small << shift;
+            }
+            return (odd(small as u64, r >> r.trailing_zeros()) as u128) << shift;
+        }
         if a == b {
             return a << shift;
         }

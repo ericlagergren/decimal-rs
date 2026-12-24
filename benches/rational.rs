@@ -34,6 +34,12 @@ fn main() -> Result<(), decimal::ConversionError> {
     measure("cancel/word", || {
         kernel::cancel(black_box(123456789), black_box(987654321))
     });
+    measure("cancel/mixed-16", || {
+        kernel::cancel(black_box(u128::MAX - 2), black_box(61441))
+    });
+    measure("cancel/mixed-64", || {
+        kernel::cancel(black_box(u128::MAX - 2), black_box(u64::MAX as u128 - 18))
+    });
     measure("cancel/full", || {
         kernel::cancel(black_box(u128::MAX), black_box((1 << 123) - 1))
     });
