@@ -87,6 +87,8 @@ mod midpoint;
 mod number;
 mod operators;
 mod order;
+#[cfg(feature = "alloc")]
+mod quad;
 #[cfg(feature = "serde")]
 mod serialization;
 #[cfg(feature = "serde")]

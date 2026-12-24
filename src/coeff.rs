@@ -27,6 +27,9 @@ pub(crate) fn ten(n: usize) -> BigUint {
     if let Some(&v) = POW10.get(n) {
         return v.into();
     }
+    if let Some(v) = crate::quad::ten(n) {
+        return v;
+    }
 
     // Avoid repeated general-purpose exponentiation by squaring for 2^n.
     num_traits::Pow::pow(BigUint::from(5u8), n) << n
@@ -310,7 +313,8 @@ impl Coeff {
         {
             return Small(z);
         }
-        (self.big() * ten(n)).into()
+        self.scale_limbs(n)
+            .unwrap_or_else(|| (self.big() * ten(n)).into())
     }
 
     /// Add magnitudes without rounding.
@@ -493,43 +497,42 @@ impl Coeff {
         if n > digits {
             return (Small(0), sticky || *self != Small(0), Ordering::Less);
         }
-        let (q, nonzero, half) = match (self, POW10.get(n as usize)) {
-            (Small(x), Some(&d)) => {
-                let r = x % d;
-                (Small(x / d), r != 0, r.cmp(&(d / 2)))
-            }
-            _ => {
-                // Divide floor(c / 2^n) by 5^n. With f the discarded bits as
-                // a fraction, the remainder over 10^n is (r + f) / 5^n, and
-                // half of the odd divisor is h + 1/2 for h = floor(5^n / 2).
-                let n = n as u64;
-                let d = num_traits::Pow::pow(BigUint::from(5u8), n);
-                let (m, bits, top) = match self {
-                    Small(c) => {
-                        let low = u64::from(c.trailing_zeros());
-                        let half = n <= 128 && c >> (n - 1) & 1 != 0;
-                        (
-                            BigUint::from(c.checked_shr(n as u32).unwrap_or(0)),
-                            low,
-                            half,
-                        )
-                    }
-                    Large(c) => (c >> n, c.trailing_zeros().unwrap_or(0), c.bit(n - 1)),
-                };
-                // The fraction is zero, below, equal to or above one half.
-                let exact = bits >= n || *self == Small(0);
-                let (q, r) = quotient(&m, &d);
-                let side = r.cmp(&(d >> 1usize)).then_with(|| {
-                    if !top {
-                        Ordering::Less
-                    } else if bits == n - 1 {
-                        Ordering::Equal
-                    } else {
-                        Ordering::Greater
-                    }
-                });
-                (q.into(), !exact || r != BigUint::ZERO, side)
-            }
+        let (q, nonzero, half) = if let (Small(x), Some(&d)) = (self, POW10.get(n as usize)) {
+            let r = x % d;
+            (Small(x / d), r != 0, r.cmp(&(d / 2)))
+        } else if let Some(z) = self.cut_limbs(n as usize, digits as usize) {
+            z
+        } else {
+            // Divide floor(c / 2^n) by 5^n. With f the discarded bits as
+            // a fraction, the remainder over 10^n is (r + f) / 5^n, and
+            // half of the odd divisor is h + 1/2 for h = floor(5^n / 2).
+            let n = n as u64;
+            let d = num_traits::Pow::pow(BigUint::from(5u8), n);
+            let (m, bits, top) = match self {
+                Small(c) => {
+                    let low = u64::from(c.trailing_zeros());
+                    let half = n <= 128 && c >> (n - 1) & 1 != 0;
+                    (
+                        BigUint::from(c.checked_shr(n as u32).unwrap_or(0)),
+                        low,
+                        half,
+                    )
+                }
+                Large(c) => (c >> n, c.trailing_zeros().unwrap_or(0), c.bit(n - 1)),
+            };
+            // The fraction is zero, below, equal to or above one half.
+            let exact = bits >= n || *self == Small(0);
+            let (q, r) = quotient(&m, &d);
+            let side = r.cmp(&(d >> 1usize)).then_with(|| {
+                if !top {
+                    Ordering::Less
+                } else if bits == n - 1 {
+                    Ordering::Equal
+                } else {
+                    Ordering::Greater
+                }
+            });
+            (q.into(), !exact || r != BigUint::ZERO, side)
         };
         (q, nonzero || sticky, half.then(sticky.cmp(&false)))
     }
