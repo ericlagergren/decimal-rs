@@ -433,3 +433,20 @@ fn dense_and_saturated_recursive_windows() {
         }
     }
 }
+
+/// Compare the word shifts used for alignment and rounding against
+/// independently scaled binary integers, including exact word cuts.
+#[test]
+fn decimal_shifts_across_words() {
+    let x = Coeff::pack(vec![BASE - 1, 0, 1, BASE / 2, BASE - 1, 1]);
+    let n = x.big();
+    for places in 1..=x.digits() {
+        let power = ten(places);
+        assert_eq!(x.scale(places).big(), &n * &power);
+        let (q, lost, side) = x.discard(places as i64, false);
+        let (want, rem) = n.div_rem(&power);
+        assert_eq!(q.big(), want);
+        assert_eq!(lost, rem != BigUint::ZERO);
+        assert_eq!(side, (rem * 2u8).cmp(&power));
+    }
+}
