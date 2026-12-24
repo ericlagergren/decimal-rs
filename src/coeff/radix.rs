@@ -333,14 +333,20 @@ const fn diagonal<const SUB: bool>(z: &mut [u64], a: &[u64], b: &[u64]) {
         let start = (k + 1).saturating_sub(b.len());
         let end = if k < a.len() { k + 1 } else { a.len() };
         let mut wraps = 0u64;
-        let mut i = start;
+        // Check both diagonal slices once. Pair left[i] with right[n-1-i]
+        // so their original indices always sum to k, including the tails
+        // of unequal factors.
+        let n = end - start;
+        let left = a.split_at(start).1.split_at(n).0;
+        let right = b.split_at(k + 1 - end).1.split_at(n).0;
+        let mut i = 0;
         let mut low = if SUB {
             carry + (BASE - 1 - z[k]) as u128
         } else {
             carry
         };
-        while i < end {
-            let (v, c) = low.overflowing_add(mul(a[i], b[k - i]));
+        while i < n {
+            let (v, c) = low.overflowing_add(mul(left[i], right[n - 1 - i]));
             wraps += c as u64;
             low = v;
             i += 1;
@@ -895,5 +901,42 @@ mod subtract_tests {
             NEGATIVE,
             [BASE - 1, BASE - 1, 0, 0, 1, 0, BASE - 1, BASE - 1]
         );
+    }
+}
+
+/// Compare rising, flat and falling columns with an independent product.
+/// A subtracting pass over the exact output must clear every digit.
+#[test]
+fn diagonal_windows() {
+    use num_bigint::BigUint;
+
+    let base = BigUint::from(BASE);
+    let value = |x: &[u64]| x.iter().rev().fold(BigUint::ZERO, |a, &b| a * &base + b);
+    for (n, m) in [
+        (1, 1),
+        (1, 37),
+        (14, 15),
+        (17, 32),
+        (32, 32),
+        (39, 80),
+        (65, 64),
+    ] {
+        let mut a = vec![BASE - 1; n];
+        let mut b = vec![BASE - 1; m];
+        for pattern in 0..2 {
+            if pattern == 1 {
+                for (i, d) in a.iter_mut().chain(b.iter_mut()).enumerate() {
+                    *d = (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) % BASE;
+                }
+            }
+            let expected = value(&a) * value(&b);
+            for (x, y) in [(&a, &b), (&b, &a)] {
+                let mut z = vec![BASE - 1; n + m];
+                diagonal::<false>(&mut z, x, y);
+                assert_eq!(value(&z), expected);
+                diagonal::<true>(&mut z, x, y);
+                assert!(z.iter().all(|&v| v == 0));
+            }
+        }
     }
 }
