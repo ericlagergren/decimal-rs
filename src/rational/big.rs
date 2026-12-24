@@ -7,6 +7,7 @@ use core::{
 
 use num_bigint::Sign;
 
+use super::karatsuba::multiply;
 use crate::{BigInt, BigUint, Coeff, ConversionError, Small, cancel};
 
 /// Canonical finite fraction. Both magnitudes up to 128 bits stay inline.
@@ -226,8 +227,8 @@ impl Rational {
             scaled = (quotient(&self.d, &g), quotient(&rhs.d, &g));
             (&scaled.0, &scaled.1)
         };
-        let x = self.n.mul(d);
-        let y = rhs.n.mul(b);
+        let x = multiply(&self.n, d);
+        let y = multiply(&rhs.n, b);
         let (neg, t) = if self.neg == (rhs.neg ^ sub) {
             (self.neg, combine(x, &y, false))
         } else if x < y {
@@ -236,13 +237,13 @@ impl Rational {
             (self.neg, combine(x, &y, true))
         };
         if g == Small(1) {
-            return Self::reduced(neg, t, b.mul(d));
+            return Self::reduced(neg, t, multiply(b, d));
         }
         let h = common(&t, &g);
         if h == Small(1) {
-            return Self::reduced(neg, t, b.mul(&rhs.d));
+            return Self::reduced(neg, t, multiply(b, &rhs.d));
         }
-        Self::reduced(neg, quotient(&t, &h), b.mul(&quotient(&rhs.d, &h)))
+        Self::reduced(neg, quotient(&t, &h), multiply(b, &quotient(&rhs.d, &h)))
     }
 
     /// Cancel both cross pairs before either product.
@@ -258,16 +259,20 @@ impl Rational {
             let top = if self.n == *n {
                 super::square::square(n)
             } else {
-                self.n.mul(n)
+                multiply(&self.n, n)
             };
             return Self::reduced(self.neg ^ rhs.neg, top, super::square::square(d));
         }
         if self.n == *n {
-            return Self::reduced(self.neg ^ rhs.neg, super::square::square(n), self.d.mul(d));
+            return Self::reduced(
+                self.neg ^ rhs.neg,
+                super::square::square(n),
+                multiply(&self.d, d),
+            );
         }
         let (a, d) = cross(&self.n, d);
         let (c, b) = cross(n, &self.d);
-        Self::reduced(self.neg ^ rhs.neg, a.mul(&c), b.mul(&d))
+        Self::reduced(self.neg ^ rhs.neg, multiply(&a, &c), multiply(&b, &d))
     }
 
     /// Exact quotient.
