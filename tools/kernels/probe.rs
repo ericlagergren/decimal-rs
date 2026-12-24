@@ -222,7 +222,29 @@ fn transforms(s: &mut u128) {
     }
 }
 
+/// A resize replaces the old allocation exactly once. Check the counter
+/// in the single-threaded probe before recording any measurements.
+#[cfg(count)]
+fn check_counter() {
+    use std::sync::atomic::Ordering::Relaxed;
+
+    let start = counter::LIVE.load(Relaxed);
+    counter::PEAK.store(start, Relaxed);
+    let mut bytes = bb(vec![0u8; 16]);
+    bytes.reserve_exact(bb(1024));
+    let capacity = bb(&bytes).capacity();
+    assert_eq!(counter::LIVE.load(Relaxed), start + capacity);
+    assert_eq!(counter::PEAK.load(Relaxed), start + capacity);
+    bytes.shrink_to_fit();
+    assert_eq!(counter::LIVE.load(Relaxed), start + bb(&bytes).capacity());
+    assert_eq!(counter::PEAK.load(Relaxed), start + capacity);
+    drop(bytes);
+    assert_eq!(counter::LIVE.load(Relaxed), start);
+}
+
 fn main() {
+    #[cfg(count)]
+    check_counter();
     let mut args = env::args().skip(1);
     let op = args.next().unwrap();
     let mut s = args.next().unwrap().parse().unwrap();

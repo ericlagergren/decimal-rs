@@ -54,7 +54,6 @@ unsafe impl GlobalAlloc for Counter {
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         CALLS.fetch_add(1, Ordering::Relaxed);
-        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
         // SAFETY: System owns the block and the caller supplied its layout.
         let p = unsafe { System.realloc(ptr, layout, size) };
         if !p.is_null() {

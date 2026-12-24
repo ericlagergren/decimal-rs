@@ -38,6 +38,7 @@ jobs:
           rustc -Vv
           python3 tools/kernels/test_run.py
       - name: Measure both revisions
+        shell: bash
         env:
           BASE: ${{ inputs.baseline || github.event.pull_request.base.sha }}
         run: |
