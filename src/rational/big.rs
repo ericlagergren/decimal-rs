@@ -5,7 +5,6 @@ use core::{
 };
 
 use num_bigint::Sign;
-use num_integer::Integer;
 
 use crate::{BigInt, BigUint, Coeff, ConversionError, Small, cancel};
 
@@ -48,7 +47,7 @@ fn split(a: &Coeff, b: &Coeff) -> (Coeff, Coeff, Coeff) {
     if *a == Small(1) || *b == Small(1) {
         return (a.clone(), b.clone(), Small(1));
     }
-    let g = a.as_big().gcd(&b.as_big()).into();
+    let g = super::lehmer::gcd(&a.as_big(), &b.as_big()).into();
     (exact(a, &g), exact(b, &g), g)
 }
 
