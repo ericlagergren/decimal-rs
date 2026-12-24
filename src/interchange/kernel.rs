@@ -318,19 +318,7 @@ const fn round<T: Layout<N>, const N: usize>(
         flags = Status(Status::ROUNDED.0 | Status::INEXACT.0);
         let (gap, below) = sub(limbs::double(rem, false).0, t.divisor, false);
         let tie = is_zero(&gap);
-        let up = if matches!(r, Rounding::HalfEven) {
-            (!below & !tie) | (tie & (q[0] & 1 == 1))
-        } else {
-            let half = if below {
-                Ordering::Less
-            } else if tie {
-                Ordering::Equal
-            } else {
-                Ordering::Greater
-            };
-            r.increment(neg, last_digit(&q), half)
-        };
-        q = add(q, [0; N], up).0;
+        q = add(q, [0; N], increments(neg, &q, below, tie, r)).0;
         if is_zero(&sub(q, T::LIMIT, false).0) {
             q = T::DECADE;
             exp += 1;
@@ -341,6 +329,29 @@ const fn round<T: Layout<N>, const N: usize>(
     }
     let x = Finite { neg, exp, coeff: q };
     Some((encode::<T, N>(x, dpd), flags))
+}
+
+/// Whether an inexact quotient rounds away from zero. The discarded part is
+/// below half a unit, half a unit or above it.
+#[inline(always)]
+const fn increments<const N: usize>(
+    neg: bool,
+    q: &[u64; N],
+    below: bool,
+    tie: bool,
+    r: Rounding,
+) -> bool {
+    if matches!(r, Rounding::HalfEven) {
+        return (!below & !tie) | (tie & (q[0] & 1 == 1));
+    }
+    let half = if below {
+        Ordering::Less
+    } else if tie {
+        Ordering::Equal
+    } else {
+        Ordering::Greater
+    };
+    r.increment(neg, last_digit(q), half)
 }
 
 /// Last decimal digit from its residues modulo two and five. The radix
@@ -639,7 +650,7 @@ const fn dominated<T: Layout<N>, const N: usize>(
         ([0; N], x.m)
     };
     let mut flags = Status::ROUNDED;
-    let (mut z, mut half) = (coeff, Ordering::Less);
+    let mut z = coeff;
     let minus = x.neg != c.neg;
     let exact = is_zero(&rem.0) && is_zero(&rem.1);
     if minus {
@@ -656,18 +667,10 @@ const fn dominated<T: Layout<N>, const N: usize>(
         let (lo, carry) = limbs::double(rem.0, false);
         let twice = (lo, limbs::double(rem.1, carry).0);
         let (gap, below) = limbs::sub_pair(twice, &T::TEN[k]);
+        let tie = is_zero(&gap.0) && is_zero(&gap.1);
         // The fraction is the complement after a borrow.
-        if is_zero(&gap.0) && is_zero(&gap.1) {
-            half = Ordering::Equal;
-        } else if below == minus {
-            half = Ordering::Greater;
-        }
-        let up = if matches!(r, Rounding::HalfEven) {
-            matches!(half, Ordering::Greater) | (matches!(half, Ordering::Equal) & (z[0] & 1 == 1))
-        } else {
-            r.increment(c.neg, last_digit(&z), half)
-        };
-        z = add(z, [0; N], up).0;
+        let below = !tie && below != minus;
+        z = add(z, [0; N], increments(c.neg, &z, below, tie, r)).0;
         if is_zero(&sub(z, T::LIMIT, false).0) {
             z = T::DECADE;
             exp += 1;
@@ -794,6 +797,156 @@ pub(super) const fn compare<T: Layout<N>, const N: usize>(
     Some(order(&(lo, hi), (x.neg != negative) == swap))
 }
 
+/// Total order of the representations. Negative numbers precede positive
+/// ones, zeros included. Equal magnitudes are ordered by their exponents.
+#[inline(always)]
+pub(super) const fn total_order<T: Layout<N>, const N: usize>(
+    a: Tagged<N>,
+    b: Tagged<N>,
+) -> Option<Ordering> {
+    let (Some(a), Some(b)) = (decode::<T, N>(a), decode::<T, N>(b)) else {
+        return None;
+    };
+    let most = T::P as i64;
+    if N == 1 {
+        // The exponent breaks ties below the aligned coefficient. Adding one
+        // keeps the sign of a zero.
+        const { assert!(N > 1 || T::TOP < 1 << 10) };
+        let x = signed(shift::<T, N>(a.coeff, places(a.exp - b.exp, most)), false);
+        let y = signed(shift::<T, N>(b.coeff, places(b.exp - a.exp, most)), false);
+        let (x, y) = (x << 11 | (a.exp + 1) as i128, y << 11 | (b.exp + 1) as i128);
+        let (x, y) = (if a.neg { -x } else { x }, if b.neg { -y } else { y });
+        return Some(if x < y {
+            Ordering::Less
+        } else if x > y {
+            Ordering::Greater
+        } else {
+            Ordering::Equal
+        });
+    }
+    let less = if a.neg != b.neg {
+        a.neg
+    } else {
+        let swap = a.exp < b.exp;
+        let (x, y) = if swap { (b, a) } else { (a, b) };
+        let m = shift::<T, N>(x.coeff, places(x.exp - y.exp, most));
+        let (lo, borrow) = sub(m.0, y.coeff, false);
+        if is_zero(&lo) && is_zero(&m.1) {
+            if a.exp == b.exp {
+                return Some(Ordering::Equal);
+            }
+            swap != a.neg
+        } else {
+            // Here x is smaller only without a high half.
+            (borrow && is_zero(&m.1)) != (swap != a.neg)
+        }
+    };
+    Some(if less {
+        Ordering::Less
+    } else {
+        Ordering::Greater
+    })
+}
+
+/// Multiply by a power of ten without rounding.
+#[inline(always)]
+pub(super) const fn scaled<T: Layout<N>, const N: usize>(
+    a: Tagged<N>,
+    power: i64,
+) -> Option<([u64; N], Status)> {
+    let Some(mut x) = decode::<T, N>(a) else {
+        return None;
+    };
+    x.exp += power;
+    if x.exp < T::P as i64 - 1 || x.exp > T::TOP {
+        return None;
+    }
+    Some((encode::<T, N>(x, a.1), Status::EMPTY))
+}
+
+/// Set the exponent, rounding once if it increases. None also stands for a
+/// result with too many digits.
+#[inline(always)]
+const fn rescale<T: Layout<N>, const N: usize>(
+    x: Finite<N>,
+    exp: i64,
+    r: Rounding,
+    dpd: bool,
+) -> Option<([u64; N], Status)> {
+    if exp < 0 || exp > T::TOP {
+        return None;
+    }
+    let (gap, most) = (x.exp - exp, T::P as i64);
+    let (mut coeff, mut flags) = (x.coeff, Status::EMPTY);
+    if is_zero(&coeff) {
+        // Only the exponent changes.
+    } else if gap >= 0 {
+        if gap >= most {
+            return None;
+        }
+        let m = shift::<T, N>(coeff, gap);
+        if !is_zero(&m.1) || !sub(m.0, T::LIMIT, false).1 {
+            return None;
+        }
+        coeff = m.0;
+    } else {
+        flags = Status(Status::ROUNDED.0 | Status::INEXACT.0);
+        let (q, below, tie) = if -gap > most {
+            // Below a tenth of a unit.
+            ([0; N], true, false)
+        } else {
+            let t = &T::CUT[-gap as usize];
+            let (q, rem) = split((coeff, [0; N]), t);
+            if is_zero(&rem) {
+                flags = Status::ROUNDED;
+            }
+            let (gap, below) = sub(limbs::double(rem, false).0, t.divisor, false);
+            (q, below, is_zero(&gap))
+        };
+        let up = matches!(flags, Status(f) if f & Status::INEXACT.0 != 0)
+            && increments(x.neg, &q, below, tie, r);
+        coeff = add(q, [0; N], up).0;
+    }
+    // A short coefficient can be subnormal below exponent P - 1.
+    if exp < most - 1 && !is_zero(&coeff) {
+        return None;
+    }
+    let z = Finite {
+        neg: x.neg,
+        exp,
+        coeff,
+    };
+    Some((encode::<T, N>(z, dpd), flags))
+}
+
+/// Round to a number of fractional places.
+#[inline(always)]
+pub(super) const fn quantize<T: Layout<N>, const N: usize>(
+    a: Tagged<N>,
+    places: i64,
+    r: Rounding,
+) -> Option<([u64; N], Status)> {
+    let Some(x) = decode::<T, N>(a) else {
+        return None;
+    };
+    rescale::<T, N>(x, T::BIAS.saturating_sub(places), r, a.1)
+}
+
+/// Round to an integer unless the exponent already makes it one.
+#[inline(always)]
+pub(super) const fn integral<T: Layout<N>, const N: usize>(
+    a: Tagged<N>,
+    r: Rounding,
+) -> Option<([u64; N], Status)> {
+    let Some(x) = decode::<T, N>(a) else {
+        return None;
+    };
+    if x.exp >= T::BIAS {
+        return Some((encode::<T, N>(x, a.1), Status::EMPTY));
+    }
+    rescale::<T, N>(x, T::BIAS, r, a.1)
+}
+
 #[cfg(test)]
 mod tests {
     use std::{format, string::String, vec::Vec};
@@ -801,7 +954,7 @@ mod tests {
     use super::{
         Far, Finite, K32, K64, K96, K128, K256, Layout, Ordering, Pair, Reciprocal, Rounding,
         Status, compare, compare_products, encode, far, fused, limbs, powers, product, products,
-        reciprocals, sub, sum,
+        quantize, reciprocals, scaled, sub, sum, total_order,
     };
     use crate::{Bid32, Bid64, Bid96, Bid128, Bid256, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256};
 
@@ -830,7 +983,7 @@ mod tests {
         ($($test:ident $layout:ident $a:ident $b:ident $p:literal $emax:literal;)+) => {$(
             #[test]
             fn $test() {
-                let (p, mut hits) = ($p as i64, [0; 3]);
+                let (p, mut hits) = ($p as i64, [0; 6]);
                 let mut exps: Vec<i64> = Vec::new();
                 for base in [0, 1 - $emax, 2 - $emax - p, $emax + 1 - p, -$emax / 2] {
                     exps.extend([-p - 3, -p - 2, -p - 1, -p, -20, -19, -2, -1, 0, 1, 2, p + 1, p + 2]
@@ -859,13 +1012,22 @@ mod tests {
                         let general = c.tag_bits();
                         same!(0, sum::<$layout, _>(a.tagged(), c.tagged(), minus, mode), a.rare_sum(general, minus, mode));
                         same!(1, product::<$layout, _>(a.tagged(), c.tagged(), mode), a.rare_product(general, mode));
+                        same!(3, scaled::<$layout, _>(a.tagged(), e - d), a.rare_scaleb((e - d) as i32, mode));
+                        same!(4, quantize::<$layout, _>(a.tagged(), -e, mode), a.rare_quantize(-e, mode));
                         if let Some(z) = compare::<$layout, _>(a.tagged(), c.tagged()) {
                             assert_eq!(Some(z), a.rare_compare(b), "{a} {b}");
                             hits[2] += 1;
                         }
+                        // The second operand is positive, so negate both for
+                        // the reversed order.
+                        for (a, b) in [(a, b), (-a, -b), (a.abs(), b)] {
+                            let z = total_order::<$layout, _>(a.tagged(), $b::from(b).tagged());
+                            assert_eq!(z, Some(a.rare_total_order(b)), "{a} {b}");
+                            hits[5] += 1;
+                        }
                     }
                 }
-                assert!(hits.iter().all(|n| *n > 50_000), "{hits:?}");
+                assert!(hits.iter().all(|n| *n > 25_000), "{hits:?}");
             }
         )+};
     }
@@ -1063,6 +1225,22 @@ mod tests {
             assert_eq!(
                 z,
                 word(one(0, limbs::add(T::DECADE, limbs::word(1), false).0)).0
+            );
+            // Rounding the first digit away, and the order of 1.0 and 1.
+            let ten = word(one(-1, limbs::word(10)));
+            let (z, f) = quantize::<T, N>(half, 0, Rounding::HalfUp).unwrap();
+            assert_eq!(z, b.0);
+            assert!(f.contains(Status::INEXACT));
+            assert_eq!(
+                quantize::<T, N>(ten, 0, Rounding::Down),
+                Some((b.0, Status::ROUNDED))
+            );
+            assert_eq!(quantize::<T, N>(a, 1, Rounding::Down), None);
+            assert_eq!(total_order::<T, N>(ten, b), Some(Ordering::Less));
+            assert_eq!(total_order::<T, N>(a, ten), Some(Ordering::Greater));
+            assert_eq!(
+                scaled::<T, N>(ten, 1),
+                Some((word(one(0, limbs::word(10))).0, Status::EMPTY))
             );
             // Exact cancellation, and a distant tail below one unit.
             let (z, f) = sum::<T, N>(

@@ -124,7 +124,10 @@ macro_rules! numeric {
         impl $name {
             /// Compares representations using the decimal total order.
             pub const fn total_cmp(&self, b: &Self) -> Ordering {
-                self.fields().total_cmp(b.fields())
+                if let Some(z) = kernel::total_order::<layout!($storage), _>(self.tagged(), b.tagged()) {
+                    return z;
+                }
+                self.rare_total_order(*b)
             }
 
             /// Order representations ignoring their signs.
@@ -305,6 +308,31 @@ macro_rules! numeric {
                     sub,
                     mode,
                 ))
+            }
+            /// Total order with an infinity or a NaN.
+            #[cold]
+            #[inline(never)]
+            const fn rare_total_order(self, b: Self) -> Ordering {
+                self.fields().total_cmp(b.fields())
+            }
+            /// Scaled numbers that the shared kernel leaves to the general one.
+            #[cold]
+            #[inline(never)]
+            const fn rare_scaleb(self, power: i32, mode: Rounding) -> (Self, Status) {
+                let x = self.fields();
+                if !matches!(x.kind, Kind::Finite) {
+                    return self.round_to_int(mode);
+                }
+                let mut v = x.wide();
+                v.e += power as i64;
+                Self::result(Self::FORMAT.round(v, mode))
+            }
+            /// Quantized numbers that the shared kernel leaves to the general
+            /// one, invalid results included.
+            #[cold]
+            #[inline(never)]
+            const fn rare_quantize(self, scale: i64, mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.quantize(self.fields(), scale, mode))
             }
             /// Comparisons of products with an infinity or a NaN.
             #[cold]
@@ -778,29 +806,30 @@ macro_rules! numeric {
 
             /// Multiply by a power of ten and round once to the word format.
             pub const fn scaleb_round(self, power: i32, mode: Rounding) -> (Self, Status) {
-                let x = self.fields();
-                if !matches!(x.kind, Kind::Finite) {
-                    return self.round_to_int(mode);
+                if let Some(z) = kernel::scaled::<layout!($storage), _>(self.tagged(), power as i64) {
+                    return Self::native(z);
                 }
-                let mut v = x.wide();
-                v.e += power as i64;
-                Self::result(Self::FORMAT.round(v, mode))
+                self.rare_scaleb(power, mode)
             }
 
             /// Round to the requested number of fractional places.
             pub const fn quantize_round(self, scale: i64, mode: Rounding) -> (Self, Status) {
-                Self::result(Self::FORMAT.quantize(self.fields(), scale, mode))
+                if let Some(z) = kernel::quantize::<layout!($storage), _>(self.tagged(), scale, mode) {
+                    return Self::native(z);
+                }
+                self.rare_quantize(scale, mode)
             }
 
             /// Round to an integer, preserving positive exponents and infinities.
             pub const fn round_to_int(self, mode: Rounding) -> (Self, Status) {
+                if let Some(z) = kernel::integral::<layout!($storage), _>(self.tagged(), mode) {
+                    return Self::native(z);
+                }
                 let x = self.fields();
-                if matches!(x.kind, Kind::Infinite)
-                    || (matches!(x.kind, Kind::Finite) && x.exp >= 0)
-                {
+                if matches!(x.kind, Kind::Infinite) {
                     return (Self::encode(x), Status::EMPTY);
                 }
-                Self::result(Self::FORMAT.quantize(x, 0, mode))
+                self.rare_quantize(0, mode)
             }
 
             /// Round a fast approximation without conditions.
