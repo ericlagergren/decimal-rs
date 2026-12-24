@@ -6,8 +6,7 @@ namespace Decimal.GaussianConst
 def step (a n d : Nat) := a + n / (2*d)
 
 theorem lower (a n d : Nat) : a ≤ step a n d := by
-  unfold step
-  omega
+  exact Nat.le_add_right a (n / (2*d))
 
 theorem reverseStep (a n x y : Nat) (hx : 0 < x) (xy : x ≤ y) :
     step a n y ≤ step a n x := by
