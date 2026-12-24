@@ -48,6 +48,8 @@ mod elementary_round;
 mod errors;
 mod fraction;
 mod fused;
+#[cfg(feature = "alloc")]
+mod gcd;
 mod gda;
 mod grouping;
 mod inherent;

@@ -53,6 +53,12 @@ fn main() {
     bench("Decimal add", || c.add(black_box(&x), black_box(&y)));
     bench("Decimal mul", || c.mul(black_box(&x), black_box(&y)));
     bench("Decimal div", || c.div(black_box(&x), black_box(&y)));
+    // Terminating quotients cancel common factors first.
+    let fives = Decimal::from(5i64.pow(20));
+    let product = "123456789012345678.75".parse::<Decimal>().unwrap();
+    bench("Decimal div by 5^20", || {
+        c.div(black_box(&product), black_box(&fives))
+    });
     let numerator = "9876543210".repeat(102).parse::<Decimal>().unwrap();
     let divisor = "1234567890".repeat(51).parse::<Decimal>().unwrap();
     let mut large_ctx = Context::new(1200).unwrap();

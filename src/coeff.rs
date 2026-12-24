@@ -8,7 +8,10 @@ use num_integer::Integer;
 use num_traits::ToPrimitive;
 
 use self::Coeff::{Large, Small};
-use crate::bounded::compact::{POW10, compact_digits};
+use crate::{
+    bounded::compact::{POW10, compact_digits},
+    gcd::gcd,
+};
 
 /// Keep the common case entirely on the stack. Large always exceeds u128::MAX.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -370,7 +373,7 @@ impl Coeff {
             if !d.is_multiple_of(5) {
                 return None;
             }
-            let common = u128::gcd(n, &d);
+            let common = gcd(*n, d);
             let (numerator, denominator) = (*n / common, d / common);
             let twos = denominator.trailing_zeros();
             let mut odd = denominator >> twos;

@@ -528,6 +528,15 @@ It checks prefix replacement, preservation of a short destination, offset
 bounds and recovery of any field using consecutive offsets. Rendering
 itself remains the scalar Rust formatter.
 
+### Greatest common divisors
+
+[Gcd.lean](Gcd.lean) checks each step of the [binary loop](../src/gcd.rs).
+The difference and the shift of an even operand preserve the divisor, the
+common factors of two are restored at the end, a wrapped difference yields
+both the minimum and the magnitude, and the sum of the operands decreases.
+Unit tests compare the Rust loop with Euclid's algorithm for every pair of
+operand lengths.
+
 ### Centered statistics
 
 [Moments.lean](Moments.lean) checks translation invariance, expansion of
