@@ -44,3 +44,14 @@ borrow = z.ULT(x,y+c)
 word = z.If(borrow,x-y-c+B,x-y-c)
 prove("borrow through common prefix or unmatched tail",valid,
       z.And(z.ULT(word,B),wide(word)+wide(y)+wide(c)==wide(x)+z.If(borrow,z.BitVecVal(B,65),z.BitVecVal(0,65))))
+
+a,b,x,y,q,f,g = z.Reals("a b x y q f g")
+# f and g include the dropped powers of B and the signed decimal shift.
+# A floor on each endpoint supplies the two non-strict exterior bounds.
+pre=[a>0,b>0,a<=x,x<a+1,b<=y,y<b+1,f>0,g>0,q>=0,
+     q*g*(b+1)<=a*f,(a+1)*f<=(q+1)*g*b]
+prove("strict floor enclosure and sticky bit",pre,
+      z.And(q*g*y<x*f,x*f<(q+1)*g*y))
+m,k=z.Ints("m k")
+prove("skinny block guard and workspace",[16<=k,4*k<=m],
+      z.And(k+1<m,m-k-1>=2*k,k<=(m+1)/2))

@@ -37,18 +37,39 @@ fn fingerprint(x: &Decimal) -> u64 {
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     let mut seed = args[2].parse().unwrap();
-    for n in [2usize, 3, 8, 16, 64, 128, 512, 2048, 8192] {
-        let digits = text(n, &mut seed);
-        let a: Decimal = digits.parse().unwrap();
+    for n in [32usize, 128, 512, 2048, 8192] {
+        let a: Decimal = text(n, &mut seed).parse().unwrap();
         let b: Decimal = text(n, &mut seed).parse().unwrap();
-        let high: Decimal = "9".repeat(19 * n).parse().unwrap();
-        let mut cx = Context::new(20 * n).unwrap();
-        let reps = (100000 / n).clamp(10, 1024);
-        let (v, t) = timed(reps, || cx.add(black_box(&a), black_box(&b)));
-        println!("add,{n},{n},{t:.3},{:x}", fingerprint(&v));
-        let (v, t) = timed(reps, || cx.sub(black_box(&a), black_box(&b)));
-        println!("sub,{n},{n},{t:.3},{:x}", fingerprint(&v));
-        let (v, t) = timed(reps, || cx.add(black_box(&high), black_box(&Decimal::ONE)));
-        println!("propagate,{n},1,{t:.3},{:x}", fingerprint(&v));
+        for p in [34, 128] {
+            let mut c = Context::new(p).unwrap();
+            let (v, t) = timed((12000 / n).clamp(3, 64), || {
+                c.div(black_box(&a), black_box(&b))
+            });
+            println!(
+                "rounded,{n},{p},{t:.3},{:x}-{:?}",
+                fingerprint(&v),
+                c.status()
+            );
+        }
+        for k in [16, 32, 64] {
+            let x: Decimal = text(n + k, &mut seed).parse().unwrap();
+            let mut c = Context::new(20 * (n + k)).unwrap();
+            let reps = (2000 / n).clamp(2, 16);
+            let (v, t) = timed(reps, || c.div_int(black_box(&x), black_box(&b)));
+            println!(
+                "integer,{},{n},{t:.3},{:x}-{:?}",
+                n + k,
+                fingerprint(&v),
+                c.status()
+            );
+            let ((q, r), t) = timed(reps, || c.div_rem(black_box(&x), black_box(&b)));
+            println!(
+                "div_rem,{},{n},{t:.3},{:x}-{:x}-{:?}",
+                n + k,
+                fingerprint(&q),
+                fingerprint(&r),
+                c.status()
+            );
+        }
     }
 }
