@@ -83,3 +83,61 @@ fn const_product() {
     assert_eq!(CONST_PRODUCT, u64::MAX - 1);
     assert_eq!(integer(&[u64::MAX, u64::MAX]), BigUint::from(u128::MAX));
 }
+
+#[test]
+fn truncated_and_recursive_match_biguint() {
+    use num_integer::Integer;
+    let mut seed = 0x7323f8;
+    for (m, k) in [
+        (127, 64),
+        (128, 63),
+        (128, 64),
+        (128, 65),
+        (128, 95),
+        (128, 96),
+        (131, 131),
+        (192, 96),
+        (193, 97),
+        (193, 192),
+        (257, 258),
+        (512, 64),
+        (513, 128),
+        (513, 1027),
+        (1025, 1025),
+    ] {
+        let mut d = words(m, &mut seed);
+        for high in [1, 2, 1 << 31, (1 << 63) - 1, 1 << 63, u64::MAX] {
+            d[m - 1] = high;
+            let divisor = integer(&d);
+            let a = integer(&words(m + k, &mut seed));
+            assert_eq!(super::quotient(&a, &divisor), a.div_rem(&divisor));
+            // Exact products and dividends on either side of a quotient carry.
+            let power = BigUint::from(1u8) << (64 * k);
+            let exact = &divisor * &power;
+            let q = &power - 1u8;
+            let r = &divisor - 1u8;
+            assert_eq!(super::quotient(&(&exact - 1u8), &divisor), (q, r));
+            assert_eq!(super::quotient(&exact, &divisor), (power, BigUint::ZERO));
+        }
+    }
+}
+
+#[test]
+fn public_remainder_sign_and_rounded_quotient() {
+    use crate::Status;
+    let d = (BigUint::from(1u8) << 16384usize) + 17u8;
+    let q = (BigUint::from(1u8) << 9000usize) - 1u8;
+    let x = Decimal::from_parts(true, &d * &q + 42u8, -9).unwrap();
+    let y = Decimal::from_parts(false, d.clone(), -9).unwrap();
+    let mut ctx = Context::new(3200).unwrap();
+    let (a, b) = ctx.div_rem(&x, &y);
+    assert_eq!(a.coefficient(), q);
+    assert_eq!(b.mantissa(), Some(42));
+    assert_eq!((a.exponent(), b.exponent()), (0, -9));
+    assert!(a.is_sign_negative() && b.is_sign_negative() && ctx.status().is_empty());
+    let triple = Decimal::from_parts(false, &d * 3u8, -9).unwrap();
+    let third = ctx.div(&y, &triple);
+    assert_eq!(third.coefficient(), BigUint::from(10u8).pow(3200) / 3u8);
+    assert_eq!(third.exponent(), -3200);
+    assert_eq!(ctx.status(), Status::ROUNDED | Status::INEXACT);
+}

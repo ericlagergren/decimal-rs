@@ -9,6 +9,8 @@ use alloc::vec::Vec;
 
 use num_bigint::BigUint;
 
+mod divide;
+pub(crate) use divide::quotient;
 mod ntt;
 mod toom;
 
