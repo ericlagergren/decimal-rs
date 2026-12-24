@@ -1,0 +1,58 @@
+name: Kernel comparisons
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/kernels.yml'
+      - 'tools/kernels/**'
+      - 'tools/noalloc/src/counter.rs'
+  workflow_dispatch:
+    inputs:
+      baseline:
+        required: true
+        description: Baseline commit
+permissions:
+  contents: read
+concurrency:
+  group: kernels-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04-arm, arch: aarch64}
+          - {runner: ubuntu-24.04, arch: x86_64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check native runner and driver
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          rustc -Vv | grep -F "host: $(uname -m)-unknown-linux-gnu"
+          lscpu
+          rustc -Vv
+          python3 tools/kernels/test_run.py
+      - name: Measure both revisions
+        shell: bash
+        env:
+          BASE: ${{ inputs.baseline || github.event.pull_request.base.sha }}
+        run: |
+          ulimit -c 0
+          python3 -u tools/kernels/run.py "$BASE" "$GITHUB_SHA" scalar numeric wide moments ntt | tee kernel.log
+      - name: Collect public API signatures
+        if: matrix.arch == 'x86_64'
+        run: |
+          cargo doc -p decimal --no-deps --locked --target-dir core-doc
+          cargo doc -p decimal --no-deps --locked --features alloc --target-dir alloc-doc
+          python3 tools/kernels/inventory.py core-doc/doc/decimal alloc-doc/doc/decimal > kernel-results/methods.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernels-${{ matrix.arch }}
+          path: |
+            kernel.log
+            kernel-results/
