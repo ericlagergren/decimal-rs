@@ -35,6 +35,9 @@
 extern crate alloc;
 
 pub mod batch;
+#[doc(hidden)]
+#[path = "dec.rs"]
+pub mod __dec;
 mod bounded;
 mod capabilities;
 mod const_convert;
@@ -175,7 +178,7 @@ pub mod prelude {
         DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128,
         Fixed256, InterchangeContext, Interval, IntervalEndpoint, Numeric, NumericPrecision,
         Population, Rounding, Scaled96, Scaled128, Scaled256, Status, Ulps, d32, d64, d96, d128,
-        d256,
+        d256, dec,
     };
     #[cfg(feature = "alloc")]
     pub use crate::{Context, Decimal};
