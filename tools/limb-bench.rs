@@ -37,24 +37,18 @@ fn fingerprint(x: &Decimal) -> u64 {
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     let mut seed = args[2].parse().unwrap();
-    for n in [8usize, 14, 16, 24, 32, 47, 48, 64, 96, 128, 256, 512] {
-        let x: Decimal = text(n, &mut seed).parse().unwrap();
-        let y: Decimal = text(n, &mut seed).parse().unwrap();
-        let a: Decimal = text(n + 8, &mut seed).parse().unwrap();
-        let mut cx = Context::new(48 * n).unwrap();
-        let (p, t) = timed((200000 / (n * n)).clamp(2, 512), || {
-            cx.mul(black_box(&x), black_box(&y))
-        });
-        println!("mul,{n},{n},{t:.3},{:x}-{:?}", fingerprint(&p), cx.status());
-        let ((q, r), t) = timed((5000 / n).clamp(2, 256), || {
-            cx.div_rem(black_box(&a), black_box(&y))
-        });
-        println!(
-            "submul,{},{n},{t:.3},{:x}-{:x}-{:?}",
-            n + 8,
-            fingerprint(&q),
-            fingerprint(&r),
-            cx.status()
-        );
+    for n in [2usize, 3, 8, 16, 64, 128, 512, 2048, 8192] {
+        let digits = text(n, &mut seed);
+        let a: Decimal = digits.parse().unwrap();
+        let b: Decimal = text(n, &mut seed).parse().unwrap();
+        let high: Decimal = "9".repeat(19 * n).parse().unwrap();
+        let mut cx = Context::new(20 * n).unwrap();
+        let reps = (100000 / n).clamp(10, 1024);
+        let (v, t) = timed(reps, || cx.add(black_box(&a), black_box(&b)));
+        println!("add,{n},{n},{t:.3},{:x}", fingerprint(&v));
+        let (v, t) = timed(reps, || cx.sub(black_box(&a), black_box(&b)));
+        println!("sub,{n},{n},{t:.3},{:x}", fingerprint(&v));
+        let (v, t) = timed(reps, || cx.add(black_box(&high), black_box(&Decimal::ONE)));
+        println!("propagate,{n},1,{t:.3},{:x}", fingerprint(&v));
     }
 }

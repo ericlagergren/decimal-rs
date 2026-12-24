@@ -249,26 +249,30 @@ const fn update<const SUB: bool>(a: &mut [u64], b: &[u64]) -> bool {
 /// Propagate an incoming borrow or carry through a chunk.
 #[inline]
 const fn update_in<const SUB: bool>(a: &mut [u64], b: &[u64], mut c: bool) -> bool {
+    let (head, rest) = a.split_at_mut(b.len());
     let mut i = 0;
     while i < b.len() {
         if SUB {
-            let (z, borrow) = a[i].overflowing_sub(b[i] + c as u64);
-            a[i] = if borrow { z.wrapping_add(BASE) } else { z };
+            let (z, borrow) = head[i].overflowing_sub(b[i] + c as u64);
+            head[i] = if borrow { z.wrapping_add(BASE) } else { z };
             c = borrow;
         } else {
-            let z = a[i] as u128 + b[i] as u128 + c as u128;
-            c = z >= B;
-            a[i] = (z as u64).wrapping_sub(if c { BASE } else { 0 });
+            // Bias by 2^64−B so machine overflow is exactly decimal carry.
+            // b[i]+c fits even for the largest input digit.
+            let (z, over) = head[i].wrapping_sub(BASE).overflowing_add(b[i] + c as u64);
+            head[i] = if over { z } else { z.wrapping_add(BASE) };
+            c = over;
         }
         i += 1;
     }
-    while c && i < a.len() {
+    i = 0;
+    while c && i < rest.len() {
         if SUB {
-            c = a[i] == 0;
-            a[i] = if c { BASE - 1 } else { a[i] - 1 };
+            c = rest[i] == 0;
+            rest[i] = if c { BASE - 1 } else { rest[i] - 1 };
         } else {
-            c = a[i] == BASE - 1;
-            a[i] = if c { 0 } else { a[i] + 1 };
+            c = rest[i] == BASE - 1;
+            rest[i] = if c { 0 } else { rest[i] + 1 };
         }
         i += 1;
     }
