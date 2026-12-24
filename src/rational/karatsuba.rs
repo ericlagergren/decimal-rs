@@ -24,7 +24,7 @@ pub(super) fn multiply(a: &Coeff, b: &Coeff) -> Coeff {
 }
 
 /// Feed the portable constructor a bounded array of digit pairs.
-/// Avoid allocating a temporary Vec<u32> for each product on 64-bit
+/// Avoid allocating a temporary `Vec<u32>` for each product on 64-bit
 /// systems, where BigUint copies pairs into a new native buffer.
 fn pack<const N: usize>(a: &[u64; N]) -> BigUint {
     let pairs = a.map(|x| [x as u32, (x >> 32) as u32]);
@@ -41,6 +41,20 @@ fn words<const N: usize>(a: &BigUint) -> [u64; N] {
     out
 }
 
+/// On ARM, form each partial product independently of the carry.
+/// Only the final low-word addition waits on the preceding limb.
+#[inline(always)]
+const fn mac(x: u64, y: u64, z: u64, c: u64) -> (u64, u64) {
+    let p = x as u128 * y as u128 + z as u128;
+    if cfg!(target_arch = "aarch64") {
+        let (v, k) = (p as u64).overflowing_add(c);
+        (v, ((p >> 64) as u64).wrapping_add(k as u64))
+    } else {
+        let t = p + c as u128;
+        (t as u64, (t >> 64) as u64)
+    }
+}
+
 /// A row ends one word beyond the previous row, so its carry is a store.
 #[expect(clippy::indexing_slicing, reason = "i,j < 16 and i+16 < 32")]
 const fn base(x: &[u64; 16], y: &[u64; 16]) -> [u64; 32] {
@@ -50,9 +64,7 @@ const fn base(x: &[u64; 16], y: &[u64; 16]) -> [u64; 32] {
         let mut c = 0u64;
         let mut j = 0;
         while j < 16 {
-            let p = x[j] as u128 * y[i] as u128 + out[i + j] as u128 + c as u128;
-            out[i + j] = p as u64;
-            c = (p >> 64) as u64;
+            (out[i + j], c) = mac(x[j], y[i], out[i + j], c);
             j += 1;
         }
         out[i + 16] = c;
@@ -68,24 +80,15 @@ const fn base(x: &[u64; 16], y: &[u64; 16]) -> [u64; 32] {
 fn combine<const N: usize>(a: &[u64; N], b: &[u64; N], sub: bool) -> ([u64; N], bool) {
     use core::arch::x86_64::{_addcarry_u64, _subborrow_u64};
     let mut out = [0u64; N];
-    const {
-        assert!(N.is_multiple_of(8));
-    }
     let mut c = 0u8;
     let mut i = 0;
     while i < N {
-        // Bound each chain so the loop never needs a partial tail.
-        let mut j = 0;
-        while j < 8 {
-            let k = i + j;
-            c = if sub {
-                _subborrow_u64(c, a[k], b[k], &mut out[k])
-            } else {
-                _addcarry_u64(c, a[k], b[k], &mut out[k])
-            };
-            j += 1;
-        }
-        i += 8;
+        c = if sub {
+            _subborrow_u64(c, a[i], b[i], &mut out[i])
+        } else {
+            _addcarry_u64(c, a[i], b[i], &mut out[i])
+        };
+        i += 1;
     }
     (out, c != 0)
 }
@@ -152,28 +155,55 @@ fn split<const SQUARE: bool, const N: usize, const L: usize, const M: usize>(
         let (dy, sy) = difference(&y[1], &y[0]);
         (mul(&dx, &dy), sx != sy)
     };
-    let mut out = [0u64; M];
-    out[..L].copy_from_slice(&lo);
-    out[L..].copy_from_slice(&hi);
-    let (sum, top) = combine(&lo, &hi, false);
-    let (middle, adjust) = combine(&sum, &t, sub);
-    debug_assert!(!adjust || top == sub);
-    let mut carry = false;
-    let mut i = 0;
-    while i < L {
-        (out[N + i], carry) = out[N + i].carrying_add(middle[i], carry);
-        i += 1;
-    }
-    let mut extra = (top ^ adjust) as u64 + carry as u64;
-    for v in &mut out[N + L..] {
-        let (z, c) = v.overflowing_add(extra);
-        *v = z;
-        extra = c as u64;
-        if !c {
+    // In base B=2^(64*N), both middle digits need lo[1]+hi[0].
+    // Compute this overlap once. The signed correction is split into
+    // independent halves before propagating the two short carries.
+    let lo = lo.as_chunks::<N>().0;
+    let hi = hi.as_chunks::<N>().0;
+    let t = t.as_chunks::<N>().0;
+    let (overlap, c) = combine(&lo[1], &hi[0], false);
+    let middle = |block: &[u64; N], correction: &[u64; N]| {
+        let (sum, carry) = combine(&overlap, block, false);
+        let (digit, adjust) = combine(&sum, correction, sub);
+        let high = i64::from(c) + i64::from(carry);
+        (
+            digit,
+            if sub {
+                high - i64::from(adjust)
+            } else {
+                high + i64::from(adjust)
+            },
+        )
+    };
+    let (low_digit, mut extra) = middle(&lo[0], &t[0]);
+    let (mut high_digit, top) = middle(&hi[1], &t[1]);
+    // A subtractive low correction can borrow one unit. The complete
+    // middle coefficient is nonnegative, so its final carry cannot.
+    for digit in &mut high_digit {
+        let sum = *digit as i128 + extra as i128;
+        *digit = sum as u64;
+        extra = (sum >> 64) as i64;
+        if extra == 0 {
             break;
         }
     }
-    debug_assert_eq!(extra, 0);
+    debug_assert!(top + extra >= 0);
+    let mut carry = (top + extra) as u64;
+    let mut out = [0; M];
+    let blocks = out.as_chunks_mut::<N>().0;
+    blocks[0] = lo[0];
+    blocks[1] = low_digit;
+    blocks[2] = high_digit;
+    blocks[3] = hi[1];
+    for digit in &mut blocks[3] {
+        let (v, k) = digit.overflowing_add(carry);
+        *digit = v;
+        carry = k as u64;
+        if !k {
+            break;
+        }
+    }
+    debug_assert_eq!(carry, 0);
     out
 }
 
@@ -188,9 +218,7 @@ const fn row<const I: usize>(x: &[u64; 16], t: &mut [u64; 32]) {
     let mut c = 0u64;
     let mut j = I + 1;
     while j < 16 {
-        let p = x[j] as u128 * x[I] as u128 + t[I + j] as u128 + c as u128;
-        t[I + j] = p as u64;
-        c = (p >> 64) as u64;
+        (t[I + j], c) = mac(x[j], x[I], t[I + j], c);
         j += 1;
     }
     t[I + 16] = c;
@@ -264,6 +292,29 @@ fn large(x: &[u64; 64], y: &[u64; 64]) -> [u64; 128] {
 #[cfg(test)]
 mod tests {
     use super::{BigUint, Coeff, multiply};
+
+    #[test]
+    fn overlap_carries_and_borrows() {
+        use super::{large, pack};
+        for mask in 0u32..256 {
+            // Four quarters per factor, each entirely zero or maximal.
+            let a = core::array::from_fn::<_, 64, _>(|i| {
+                if mask & (1 << (i / 16)) != 0 {
+                    u64::MAX
+                } else {
+                    0
+                }
+            });
+            let b = core::array::from_fn::<_, 64, _>(|i| {
+                if mask & (16 << (i / 16)) != 0 {
+                    u64::MAX
+                } else {
+                    0
+                }
+            });
+            assert_eq!(pack(&large(&a, &b)), pack(&a) * pack(&b));
+        }
+    }
 
     #[test]
     fn digit_pairs_and_base_products() {
