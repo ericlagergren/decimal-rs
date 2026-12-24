@@ -667,6 +667,20 @@ fn runtime_arithmetic() {
                 }
                 sums!(checked_add);
                 sums!(checked_sub);
+                fixed_pair(
+                    &format!("{label},round_mul"),
+                    &left,
+                    &right,
+                    |&(x, y)| {
+                        let z = x.checked_mul(y, base::Rounding::HalfEven).unwrap();
+                        (z.raw(), z.scale())
+                    },
+                    |&(x, y)| {
+                        let z = x.checked_mul(y, trial::Rounding::HalfEven).unwrap();
+                        (z.raw(), z.scale())
+                    },
+                );
+                sums!(checked_mul_exact);
             }
         }};
     }

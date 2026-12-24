@@ -421,7 +421,7 @@ macro_rules! scaled {
                 rhs: Self,
                 mode: Rounding,
             ) -> Result<Self, ConversionError> {
-                Self::fit(Value::product(self.fields(), rhs.fields()), Some(mode))
+                self.runtime_product(rhs, Some(mode))
             }
 
             /// Multiply without rounding, preferring the sum of the scales.
@@ -430,7 +430,25 @@ macro_rules! scaled {
             ///
             /// Rejects an unrepresentable exact product.
             pub const fn checked_mul_exact(self, rhs: Self) -> Result<Self, ConversionError> {
-                Self::fit(Value::product(self.fields(), rhs.fields()), None)
+                self.runtime_product(rhs, None)
+            }
+
+            /// Both the scale and signed coefficient must fit before returning.
+            /// Otherwise fit the original exact product, including zero at an
+            /// out-of-range preferred scale.
+            #[inline]
+            const fn runtime_product(
+                self,
+                rhs: Self,
+                mode: Option<Rounding>,
+            ) -> Result<Self, ConversionError> {
+                if let Some(scale) = self.scale().checked_add(rhs.scale())
+                    && let Some(m) = self.coefficient().checked_mul(rhs.coefficient())
+                    && let Ok(z) = Self::$construct(m, scale)
+                {
+                    return Ok(z);
+                }
+                Self::fit(Value::product(self.fields(), rhs.fields()), mode)
             }
 
             /// Use the compact guarded divider.
