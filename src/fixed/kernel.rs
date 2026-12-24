@@ -270,7 +270,7 @@ pub(super) const fn quotient<const N: usize>(
 /// Round a × 10^-places for a runtime number of places, which can be
 /// negative. Without a rounding mode the result must be exact.
 #[cfg_attr(not(debug_assertions), inline(always))]
-pub(super) const fn rescaled<const N: usize>(
+pub(crate) const fn rescaled<const N: usize>(
     neg: bool,
     a: [u64; N],
     places: i64,

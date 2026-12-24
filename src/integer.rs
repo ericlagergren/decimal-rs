@@ -687,3 +687,117 @@ impl Decimal {
         (check(q), check(r))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Limbs, Rule, Tables, Term, Value, Wide, is_zero, split, split_limbs};
+
+    /// Widen a term for the general code.
+    fn value<const N: usize>((neg, m, e): Term<N>) -> Value {
+        let mut limbs = [0; 8];
+        limbs[..N].copy_from_slice(&m);
+        Value::new(neg, Wide::from_limbs(limbs), e)
+    }
+
+    /// Coefficients of every length, limits, and powers of ten with neighbors.
+    fn coefficient<const N: usize>(state: &mut u64, i: usize) -> [u64; N]
+    where
+        Limbs: Tables<N>,
+    {
+        let mut next = || {
+            *state ^= *state << 13;
+            *state ^= *state >> 7;
+            *state ^= *state << 17;
+            *state
+        };
+        let mut m = [0; N];
+        let bits = next() % (64 * N as u64) + 1;
+        for (j, limb) in m.iter_mut().enumerate() {
+            let keep = bits.saturating_sub(64 * j as u64).min(64) as u32;
+            *limb = next() & u64::MAX.checked_shr(64 - keep).unwrap_or(0);
+        }
+        let k = next() as usize % Limbs::DIVISORS.len();
+        match i % 6 {
+            0 => [u64::MAX; N],
+            1 => Limbs::DIVISORS.get(k).unwrap().power,
+            2 => {
+                let mut z = Limbs::DIVISORS.get(k).unwrap().power;
+                z[0] ^= 1;
+                z
+            }
+            3 => {
+                let mut z = [0; N];
+                z[0] = next() % 12;
+                z
+            }
+            _ => m,
+        }
+    }
+
+    fn check<const N: usize>()
+    where
+        Limbs: Tables<N>,
+    {
+        let mut state = 11 * N as u64;
+        let rules = [
+            Rule::Trunc,
+            Rule::Euclid,
+            Rule::Floor,
+            Rule::Ceil,
+            Rule::Near,
+        ];
+        let last = Limbs::DIVISORS.len() as i64;
+        let mut covered = 0;
+        for i in 0..60_000usize {
+            let (a, b) = (
+                coefficient::<N>(&mut state, i),
+                coefficient::<N>(&mut state, i / 6),
+            );
+            let gap = match i % 4 {
+                0 => 0,
+                1 => state as i64 % 4,
+                _ => state as i64 % (last + 2),
+            };
+            let a = (state >> 60 & 1 == 0, a, gap);
+            let mut b = (state >> 61 & 1 == 0, b, 0);
+            if i % 5 == 0 && !is_zero(&a.1) {
+                // Ties of the nearest quotient need an even divisor.
+                b = (b.0, a.1, gap);
+                b.1[0] &= !1;
+            }
+            for rule in rules {
+                let Some((q, r)) = split_limbs(a, b, rule) else {
+                    continue;
+                };
+                covered += 1;
+                let (want_q, want_r) = split(value(a), value(b), rule);
+                for (z, want) in [(q, want_q), (r, want_r)] {
+                    let (z, want) = (value(z), want.unwrap());
+                    assert_eq!((z.neg, z.m, z.e), (want.neg, want.m, want.e), "{a:?} {b:?}");
+                }
+            }
+        }
+        assert!(covered > 60_000, "{covered}");
+    }
+
+    #[test]
+    fn limbs_match_general_division() {
+        check::<1>();
+        check::<2>();
+        check::<4>();
+    }
+
+    /// Half of an odd multiple is a tie, which needs the parity.
+    #[test]
+    fn nearest_ties() {
+        for (n, q) in [(1, 0), (3, 2), (5, 2), (7, 4)] {
+            for neg in [false, true] {
+                let (z, r) =
+                    split_limbs::<2>((neg, [n * 7, 0], 0), (false, [14, 0], 0), Rule::Near)
+                        .unwrap();
+                assert_eq!(z.1, [q, 0]);
+                assert_eq!((r.0, r.1), (neg ^ (n < 2 * q), [7, 0]));
+            }
+        }
+    }
+}

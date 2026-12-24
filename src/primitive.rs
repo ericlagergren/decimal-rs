@@ -5,12 +5,22 @@ use core::fmt;
 use crate::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64,
     Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Kind, Numeric, Scaled96,
-    Scaled128, Scaled256, interchange::Decoded, literal,
+    Scaled128, Scaled256, fixed::rescaled, interchange::Decoded, limbs, literal,
 };
 
 impl crate::bounded::Value {
     /// Narrow a wide signed magnitude only after removing the scale.
     const fn integer_magnitude(self) -> Result<u128, ConversionError> {
+        if let [a, b, c, d, 0, 0, 0, 0] = self.m.into_limbs()
+            && let Ok(m) = rescaled(self.neg, [a, b, c, d], -self.e, None)
+        {
+            let [a, b, c, d] = m;
+            return if c | d == 0 {
+                Ok(limbs::pair([a, b]))
+            } else {
+                Err(ConversionError::Range)
+            };
+        }
         self.scaled(0, None)
     }
 }
@@ -22,7 +32,10 @@ impl Decoded {
         if !matches!(self.kind, Kind::Finite) {
             return Err(ConversionError::NonFinite);
         }
-        self.wide().scaled(0, None)
+        match rescaled(self.neg, limbs::unpair(self.coeff), -self.exp, None) {
+            Ok(m) => Ok(limbs::pair::<2>(m)),
+            Err(e) => Err(e),
+        }
     }
 }
 
