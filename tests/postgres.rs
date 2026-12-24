@@ -15,6 +15,56 @@ fn bytes(s: &str) -> Vec<u8> {
         .collect()
 }
 
+/// The bounded types use words of four groups. [`decimal::Decimal`] has its
+/// own encoder and decoder.
+#[cfg(feature = "alloc")]
+#[test]
+fn group_boundaries() {
+    use decimal::Decimal;
+
+    let check = |s: &str| {
+        macro_rules! check {
+            ($($t:ty),*) => {$(
+                if let Ok(x) = s.parse::<$t>() {
+                    // The text of a fixed scale includes trailing zeros.
+                    let text = x.to_string().parse::<Decimal>().unwrap();
+                    let want = text.to_pg_numeric().unwrap();
+                    assert_eq!(x.write_pg_numeric(&mut [0; 48]).unwrap(), want, "{s}");
+                    assert_eq!(<$t>::from_pg_numeric(&want).unwrap(), x, "{s}");
+                }
+            )*};
+        }
+        check!(
+            Fixed64<2>,
+            Fixed128<0>,
+            Fixed128<18>,
+            Scaled128,
+            Bid128,
+            Bid256,
+            Fixed256<20>
+        );
+    };
+    for n in 1..=70 {
+        for digits in [
+            "9".repeat(n),
+            format!("1{}", "0".repeat(n - 1)),
+            format!("5{}7", "0".repeat(n - 1)),
+            "90001000200030004".repeat(5)[..n].to_string(),
+        ] {
+            check(&digits);
+            for point in [1, 2, 3, 4, 16, 20] {
+                if point < digits.len() {
+                    let (a, b) = digits.split_at(digits.len() - point);
+                    check(&format!("-{a}.{b}"));
+                }
+            }
+        }
+    }
+    for x in [i128::MIN, i128::MAX, 1 << 64, (1 << 64) - 1] {
+        check(&x.to_string());
+    }
+}
+
 #[test]
 fn from_server() {
     for (s, hex) in [

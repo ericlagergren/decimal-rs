@@ -49,6 +49,22 @@ pub trait PostgresNumeric: Sized {
     fn from_pg_numeric(bytes: &[u8]) -> Result<Self, ConversionError>;
 }
 
+/// Four groups of base-10000 digits, the most that fit a word.
+const FOUR: u64 = 10_000_000_000_000_000;
+
+/// Pass on the four groups of a word below [`FOUR`], lowest first.
+#[inline]
+fn four(
+    mut word: u64,
+    put: &mut impl FnMut(u16) -> Result<(), ConversionError>,
+) -> Result<(), ConversionError> {
+    for _ in 0..4 {
+        put((word % 10000) as u16)?;
+        word /= 10000;
+    }
+    Ok(())
+}
+
 /// A 77-digit magnitude can gain at most three zeros during alignment.
 /// Build groups least-significant first, skipping low zero groups.
 fn encode(x: Value, out: &mut [u8]) -> Result<&[u8], ConversionError> {
@@ -65,15 +81,30 @@ fn encode(x: Value, out: &mut [u8]) -> Result<&[u8], ConversionError> {
     let sign = if x.neg && !m.is_zero() { 0x4000u16 } else { 0 };
     let mut groups = [0u16; 20];
     let mut n = 0usize;
-    let radix = Wide::from(10000);
-    while !m.is_zero() {
-        let (q, r) = m.div_rem(radix);
+    let mut put = |r: u16| {
         weight += 1;
-        if n > 0 || !r.is_zero() {
-            *groups.get_mut(n).ok_or(ConversionError::Range)? = r.wrapping_to();
+        if n > 0 || r != 0 {
+            *groups.get_mut(n).ok_or(ConversionError::Range)? = r;
             n += 1;
         }
+        Ok(())
+    };
+    // Peel off four groups at a time, so that only one division per word
+    // of the text is wide.
+    while m.bit_len() > 128 {
+        let (q, r) = m.div_rem(Wide::from(FOUR));
+        four(r.wrapping_to(), &mut put)?;
         m = q;
+    }
+    let mut rest: u128 = m.wrapping_to();
+    while rest > u128::from(u64::MAX) {
+        four((rest % u128::from(FOUR)) as u64, &mut put)?;
+        rest /= u128::from(FOUR);
+    }
+    let mut rest = rest as u64;
+    while rest != 0 {
+        put((rest % 10000) as u16)?;
+        rest /= 10000;
     }
     let weight = i16::try_from(weight).map_err(|_| ConversionError::Range)?;
     let header = [n as u16, weight as u16, sign, scale as u16];
