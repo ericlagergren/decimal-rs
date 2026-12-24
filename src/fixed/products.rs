@@ -39,7 +39,7 @@ const fn short(
 /// Compact formats share one guarded alignment. Keep the fast native
 /// multiply-add in the runtime path for statically scaled inputs.
 macro_rules! compact {
-    ($t:ident $(<$s:ident>)? $(, $qual:ident)?) => {
+    ($t:ident $(<$s:ident>)? $(, $qual:ident, $op:ident)?) => {
         impl$(<const $s:i16>)? $t$(<$s>)? {
             /// Multiply and add, rounding once after cancellation.
             ///
@@ -71,9 +71,13 @@ macro_rules! compact {
             ///
             /// Rejects overflow.
             pub const fn const_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
-                Self::fit(Value::product(self.fields(), b.fields()), Some(mode))
+                compact!(@product self, b, mode $(, $op)?)
             }
         }
+    };
+    (@product $a:ident,$b:ident,$r:ident,$op:ident) => { $a.$op($b,$r) };
+    (@product $a:ident,$b:ident,$r:ident) => {
+        Self::fit(Value::product($a.fields(), $b.fields()), Some($r))
     };
     (@call $a:ident,$b:ident,$c:ident,$r:ident,$s:ident) => { $a.try_mul_add_round(&$b,&$c,$r) };
     (@call $a:ident,$b:ident,$c:ident,$r:ident) => { $a.const_mul_add($b,$c,$r) };
@@ -82,10 +86,10 @@ compact!(Fixed32<S>);
 compact!(Fixed64<S>);
 compact!(Fixed96<S>);
 compact!(Fixed128<S>);
-compact!(Scaled96, const);
-compact!(Scaled128, const);
-compact!(Compact64, const);
-compact!(DotNetDecimal, const);
+compact!(Scaled96, const, checked_mul);
+compact!(Scaled128, const, checked_mul);
+compact!(Compact64, const, checked_mul);
+compact!(DotNetDecimal, const, checked_mul_round);
 
 /// Share final rounding with the runtime paths while using four-limb
 /// multiplication in const contexts.
@@ -98,7 +102,7 @@ macro_rules! wide {
             ///
             /// Rejects overflow.
             pub const fn const_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
-                Self::fit(product(self.fields(),b.fields()),Some(mode))
+                wide!(@product self,b,mode $(,$s)?)
             }
             /// Constant-evaluable multiply-add with one final rounding.
             ///
@@ -111,6 +115,10 @@ macro_rules! wide {
             }
         }
     };
+    (@product $a:ident,$b:ident,$mode:ident,$s:ident) => {
+        Self::fit(product($a.fields(),$b.fields()),Some($mode))
+    };
+    (@product $a:ident,$b:ident,$mode:ident) => { $a.checked_mul($b,$mode) };
     (@finish $p:ident,$c:ident,$mode:ident,$s:ident) => {
         Self::finish_at($p,$c,Some($mode),$s as i32)
     };

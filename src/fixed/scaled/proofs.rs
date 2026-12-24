@@ -121,3 +121,56 @@ fn scaled128_storage() {
     assert_eq!(y.scale, scale);
     assert_eq!(x.raw(), i128::from_ne_bytes(coefficient));
 }
+
+/// The shortcut either returns the exact signed sum at the original
+/// scale or delegates. Check both encodings of narrow signed ranges.
+#[kani::proof]
+fn direct_signed_sums() {
+    use super::Compact64;
+    let (a, b, s, sub): (i128, i128, i32, bool) = kani::any();
+    let exact = if sub {
+        a.checked_sub(b)
+    } else {
+        a.checked_add(b)
+    };
+    let x = Scaled128::new(a, s);
+    let y = Scaled128::new(b, s);
+    assert_eq!(
+        x.direct_sum(y, sub).map(|z| (z.raw(), z.scale())),
+        exact.map(|m| (m, s))
+    );
+    macro_rules! narrow {
+        ($ty:ident,$bits:literal) => {
+            if let (Ok(x), Ok(y)) = ($ty::new(a, s), $ty::new(b, s)) {
+                let limit = 1i128 << ($bits - 1);
+                let want = exact.filter(|n| (-limit..limit).contains(n));
+                assert_eq!(
+                    x.direct_sum(y, sub).map(|z| (z.raw(), z.scale())),
+                    want.map(|m| (m, s))
+                );
+            }
+        };
+    }
+    narrow!(Scaled96, 96);
+    narrow!(Compact64, 56);
+}
+
+/// Check caller-visible signed inputs across a one-place scale change.
+/// Two i32 coefficients, even with one expanded by ten, fit signed 56 bits.
+#[kani::proof]
+fn short_mixed_sums() {
+    use super::Compact64;
+    let (a, b, sub): (i32, i32, bool) = kani::any();
+    let (x, y) = (i128::from(a), i128::from(b));
+    let signed = if sub { -y } else { y };
+    macro_rules! check {
+        ($a:expr, $b:expr) => {{
+            let (lhs, rhs) = ($a, $b);
+            let z = lhs.direct_sum(rhs, sub);
+            assert_eq!(z.map(|v| (v.raw(), v.scale())), Some((10 * x + signed, 3)));
+        }};
+    }
+    check!(Compact64::new(x, 2).unwrap(), Compact64::new(y, 3).unwrap());
+    check!(Scaled96::new(x, 2).unwrap(), Scaled96::new(y, 3).unwrap());
+    check!(Scaled128::new(x, 2), Scaled128::new(y, 3));
+}

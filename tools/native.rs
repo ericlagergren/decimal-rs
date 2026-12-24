@@ -289,6 +289,7 @@ fn division128() {
 }
 
 fn main() {
+    runtime_arithmetic();
     const_products();
     numeric();
     scaled256();
@@ -457,6 +458,33 @@ fn scaled256() {
         left.push(base::Scaled256::new(words, scale));
         right.push(trial::Scaled256::new(words, scale));
     }
+    // Full coefficients normally require rounding, even when their scales fit.
+    let pairs = |i: usize| (i, N - 1 - i);
+    let l: Vec<_> = (0..N).map(pairs).map(|(i, j)| (left[i], left[j])).collect();
+    let r: Vec<_> = (0..N)
+        .map(pairs)
+        .map(|(i, j)| (right[i], right[j]))
+        .collect();
+    fixed_pair(
+        "256,full,Scaled256,round_mul",
+        &l,
+        &r,
+        |&(x, y)| {
+            let z = x.checked_mul(y, base::Rounding::HalfEven).unwrap();
+            (z.raw(), z.scale())
+        },
+        |&(x, y)| {
+            let z = x.checked_mul(y, trial::Rounding::HalfEven).unwrap();
+            (z.raw(), z.scale())
+        },
+    );
+    fixed_pair(
+        "256,full,Scaled256,cmp",
+        &l,
+        &r,
+        |(x, y)| x.cmp(y),
+        |(x, y)| x.cmp(y),
+    );
     fixed_pair(
         "256,full,Scaled256,read",
         &left,
@@ -624,4 +652,88 @@ fn const_products() {
     bench!(19, 2, "compact");
     bench!(38, 38, "dense");
     bench!(76, 76, "dense");
+}
+
+/// Build both inputs outside the timed loop and check the stored scale
+/// as well as the coefficient. All timed operations here are exact.
+fn runtime_arithmetic() {
+    macro_rules! cases {
+        ($t:ident,$bits:literal) => {{
+            for (case, scale) in [
+                ("same", 2),
+                ("mixed", 3),
+                ("coarser", 0),
+                ("gap8", 10),
+                ("alternating", 0),
+            ] {
+                let mut rng = Stream(0x516a);
+                let (mut left, mut right) = (Vec::with_capacity(N), Vec::with_capacity(N));
+                for i in 0..N {
+                    let (sx, scale) = if case == "alternating" {
+                        (2 + (i / 2) % 2, 2 + i % 2)
+                    } else {
+                        (2, scale)
+                    };
+                    let x = format!("{}e-{sx}", (rng.next() % 2000001) as i64 - 1000000);
+                    let y = format!("{}e-{scale}", (rng.next() % 20001) as i64 - 10000);
+                    left.push((
+                        x.parse::<base::$t>().unwrap(),
+                        y.parse::<base::$t>().unwrap(),
+                    ));
+                    right.push((
+                        x.parse::<trial::$t>().unwrap(),
+                        y.parse::<trial::$t>().unwrap(),
+                    ));
+                }
+                let label = format!("{},{case},{}", $bits, stringify!($t));
+                macro_rules! sums {
+                    ($op:ident) => {{
+                        fixed_pair(
+                            &format!("{label},{}", stringify!($op)),
+                            &left,
+                            &right,
+                            |&(x, y)| {
+                                let z = x.$op(y).unwrap();
+                                (z.raw(), z.scale())
+                            },
+                            |&(x, y)| {
+                                let z = x.$op(y).unwrap();
+                                (z.raw(), z.scale())
+                            },
+                        );
+                    }};
+                }
+                sums!(checked_add);
+                sums!(checked_sub);
+                if case == "alternating" {
+                    continue;
+                }
+                fixed_pair(
+                    &format!("{label},round_mul"),
+                    &left,
+                    &right,
+                    |&(x, y)| {
+                        let z = x.checked_mul(y, base::Rounding::HalfEven).unwrap();
+                        (z.raw(), z.scale())
+                    },
+                    |&(x, y)| {
+                        let z = x.checked_mul(y, trial::Rounding::HalfEven).unwrap();
+                        (z.raw(), z.scale())
+                    },
+                );
+                sums!(checked_mul_exact);
+                fixed_pair(
+                    &format!("{label},cmp"),
+                    &left,
+                    &right,
+                    |(x, y)| x.cmp(y),
+                    |(x, y)| x.cmp(y),
+                );
+            }
+        }};
+    }
+    cases!(Compact64, 64);
+    cases!(Scaled96, 96);
+    cases!(Scaled128, 128);
+    cases!(Scaled256, 256);
 }

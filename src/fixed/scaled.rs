@@ -144,7 +144,7 @@ const fn quotient(a: Decoded, b: Decoded) -> Result<Value, ConversionError> {
 
 /// Scale selection, exact sums and parsing are identical for all widths.
 macro_rules! runtime {
-    ($name:ident, $digits:literal, $scale:ty) => {
+    ($name:ident, $digits:literal, $scale:ty $(, $mixed:ident)?) => {
         impl $name {
             /// Minimum supported decimal scale.
             pub const MIN_SCALE: i32 = <$scale>::MIN as i32;
@@ -254,13 +254,39 @@ macro_rules! runtime {
                 Self::at(self.term(), scale, None)
             }
 
+            /// Keep the preferred quantum on a successful native operation.
+            /// Overflow may still be exact after removing trailing zeros.
+            #[inline]
+            const fn sum(self, rhs: Self, subtract: bool) -> Result<Self, ConversionError> {
+                if let Some(z) = self.direct_sum(rhs, subtract) {
+                    return Ok(z);
+                }
+                self.wide_sum(rhs, subtract)
+            }
+
+            /// Align once, then fit the exact signed result.
+            #[inline(never)]
+            const fn wide_sum(self, rhs: Self, subtract: bool) -> Result<Self, ConversionError> {
+                $(
+                    if self.scale() != rhs.scale()
+                        && let Some(z) = self.$mixed(rhs, subtract)
+                    {
+                        return Ok(z);
+                    }
+                )?
+                let mut b = rhs.term();
+                b.neg ^= subtract;
+                Self::fit(self.term().sum(b, false), None)
+            }
+
             /// Add at the finer scale, removing only redundant zeros if necessary.
             ///
             /// # Errors
             ///
             /// Rejects an unrepresentable exact sum.
+            #[inline]
             pub const fn checked_add(self, rhs: Self) -> Result<Self, ConversionError> {
-                Self::fit(self.term().sum(rhs.term(), false), None)
+                self.sum(rhs, false)
             }
 
             /// Subtract exactly, including a minimum coefficient on the right.
@@ -268,10 +294,9 @@ macro_rules! runtime {
             /// # Errors
             ///
             /// Rejects an unrepresentable exact difference.
+            #[inline]
             pub const fn checked_sub(self, rhs: Self) -> Result<Self, ConversionError> {
-                let mut b = rhs.term();
-                b.neg = !b.neg;
-                Self::fit(self.term().sum(b, false), None)
+                self.sum(rhs, true)
             }
         }
 
@@ -285,11 +310,86 @@ macro_rules! runtime {
 }
 pub(super) use runtime;
 
+/// Multiply by a positive power of ten without narrowing a scale gap.
+/// A nonzero i128 cannot expand by 39 digits, even at the negative endpoint.
+#[inline]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "gaps through 38 index the 39 powers"
+)]
+const fn expand(m: i128, gap: u32) -> Option<i128> {
+    if m == 0 {
+        return Some(0);
+    }
+    if gap > 38 {
+        return None;
+    }
+    m.checked_mul(crate::bounded::compact::POW10[gap as usize] as i128)
+}
+
+/// Align at the finer scale. abs_diff handles even MIN versus MAX.
+#[inline]
+const fn aligned(x: i128, sx: i32, y: i128, sy: i32) -> Option<(i128, i128, i32)> {
+    if sx == sy {
+        return Some((x, y, sx));
+    }
+    let gap = sx.abs_diff(sy);
+    if sx < sy {
+        let Some(x) = expand(x, gap) else { return None };
+        Some((x, y, sy))
+    } else {
+        let Some(y) = expand(y, gap) else { return None };
+        Some((x, y, sx))
+    }
+}
+
+/// Compare the aligned integers. If the coarser operand overflows
+/// during expansion it lies strictly beyond every possible finer one.
+#[inline]
+pub(super) const fn compare_coefficients(x: i128, sx: i32, y: i128, sy: i32) -> Ordering {
+    if let Some((a, b, _)) = aligned(x, sx, y, sy) {
+        if a < b {
+            Ordering::Less
+        } else if a > b {
+            Ordering::Greater
+        } else {
+            Ordering::Equal
+        }
+    } else {
+        let less = if sx < sy { x < 0 } else { y > 0 };
+        if less {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        }
+    }
+}
+
 /// Arithmetic and conversions shared by the runtime coefficient widths.
 macro_rules! scaled {
     ($name:ident, $digits:literal, $construct:ident, $scale:ty) => {
         runtime!($name, $digits, $scale);
         impl $name {
+            /// Try a signed sum at the common scale without negating MIN.
+            #[inline]
+            const fn direct_sum(self, b: Self, subtract: bool) -> Option<Self> {
+                let Some((x, y, scale)) =
+                    aligned(self.coefficient(), self.scale(), b.coefficient(), b.scale())
+                else {
+                    return None;
+                };
+                let n = if subtract {
+                    x.checked_sub(y)
+                } else {
+                    x.checked_add(y)
+                };
+                let Some(n) = n else { return None };
+                match Self::$construct(n, scale) {
+                    Ok(z) => Some(z),
+                    Err(_) => None,
+                }
+            }
+
             /// Exact input for scale changes and sums.
             const fn term(self) -> Value {
                 self.fields().wide()
@@ -352,7 +452,7 @@ macro_rules! scaled {
                 rhs: Self,
                 mode: Rounding,
             ) -> Result<Self, ConversionError> {
-                Self::fit(Value::product(self.fields(), rhs.fields()), Some(mode))
+                self.runtime_product(rhs, Some(mode))
             }
 
             /// Multiply without rounding, preferring the sum of the scales.
@@ -361,7 +461,25 @@ macro_rules! scaled {
             ///
             /// Rejects an unrepresentable exact product.
             pub const fn checked_mul_exact(self, rhs: Self) -> Result<Self, ConversionError> {
-                Self::fit(Value::product(self.fields(), rhs.fields()), None)
+                self.runtime_product(rhs, None)
+            }
+
+            /// Both the scale and signed coefficient must fit before returning.
+            /// Otherwise fit the original exact product, including zero at an
+            /// out-of-range preferred scale.
+            #[inline]
+            const fn runtime_product(
+                self,
+                rhs: Self,
+                mode: Option<Rounding>,
+            ) -> Result<Self, ConversionError> {
+                if let Some(scale) = self.scale().checked_add(rhs.scale())
+                    && let Some(m) = self.coefficient().checked_mul(rhs.coefficient())
+                    && let Ok(z) = Self::$construct(m, scale)
+                {
+                    return Ok(z);
+                }
+                Self::fit(Value::product(self.fields(), rhs.fields()), mode)
             }
 
             /// Use the compact guarded divider.
@@ -489,9 +607,12 @@ macro_rules! scaled {
         }
         impl Ord for $name {
             fn cmp(&self, other: &Self) -> Ordering {
-                self.fields()
-                    .compare(other.fields())
-                    .unwrap_or(Ordering::Equal)
+                compare_coefficients(
+                    self.coefficient(),
+                    self.scale(),
+                    other.coefficient(),
+                    other.scale(),
+                )
             }
         }
         impl Hash for $name {
