@@ -80,7 +80,6 @@ pub(crate) const fn exponent(s: &str) -> Result<i64, ParseError> {
 }
 
 /// Value of eight ASCII digits, or None if any other byte is present.
-/// Combine neighbors into two, four and then eight digits.
 #[inline]
 const fn eight(bytes: [u8; 8]) -> Option<u64> {
     let v = u64::from_le_bytes(bytes);
@@ -92,9 +91,169 @@ const fn eight(bytes: [u8; 8]) -> Option<u64> {
     {
         return None;
     }
-    let v = (v & 0x0f0f_0f0f_0f0f_0f0f).wrapping_mul(10 * 256 + 1) >> 8;
+    Some(join(v & 0x0f0f_0f0f_0f0f_0f0f))
+}
+
+/// Value of eight digits, the first in the low byte. Combine neighbors
+/// into two, four and then eight digits.
+#[inline]
+const fn join(v: u64) -> u64 {
+    let v = v.wrapping_mul(10 * 256 + 1) >> 8;
     let v = (v & 0x00ff_00ff_00ff_00ff).wrapping_mul(100 * 65_536 + 1) >> 16;
-    Some((v & 0x0000_ffff_0000_ffff).wrapping_mul(10_000 * 4_294_967_296 + 1) >> 32)
+    (v & 0x0000_ffff_0000_ffff).wrapping_mul(10_000 * 4_294_967_296 + 1) >> 32
+}
+
+/// Repeat a byte in every lane.
+const fn lanes(b: u8) -> u128 {
+    u128::from_le_bytes([b; 16])
+}
+
+/// Load 1 to 16 bytes so that the last one occupies the top lane. Convert
+/// each ASCII digit to its value and fill the unused low lanes with zeros.
+/// Longer input would lose bytes.
+#[inline]
+const fn load(s: &[u8]) -> u128 {
+    let up = 8 * (16 - s.len() as u32);
+    // The two reads overlap on equal bytes, so OR joins them.
+    let v = if let (Some(a), Some(b)) = (s.first_chunk::<8>(), s.last_chunk::<8>()) {
+        (u64::from_le_bytes(*a) as u128) << up | (u64::from_le_bytes(*b) as u128) << 64
+    } else if let (Some(a), Some(b)) = (s.first_chunk::<4>(), s.last_chunk::<4>()) {
+        (u32::from_le_bytes(*a) as u128) << up | (u32::from_le_bytes(*b) as u128) << 96
+    } else if let ([a, ..], [b, ..], [.., c]) = (s, s.split_at(s.len() / 2).1, s) {
+        let middle = up + 8 * (s.len() as u32 / 2);
+        (*a as u128) << up | (*b as u128) << middle | (*c as u128) << 120
+    } else {
+        return 0;
+    };
+    v ^ (lanes(b'0') >> up << up)
+}
+
+/// Bit offset of the first lane that held a byte before [`load`], or 128. A
+/// borrow can only flag lanes above a real match, so the lowest is exact.
+#[inline]
+const fn lane(v: u128, byte: u8) -> u32 {
+    let x = v ^ lanes(byte ^ b'0');
+    let flags = x.wrapping_sub(lanes(1)) & !x & lanes(0x80);
+    if flags == 0 {
+        128
+    } else {
+        flags.trailing_zeros() - 7
+    }
+}
+
+/// Delete the lane at a bit offset below 128. Move the lanes below it up
+/// and shift in a zero.
+#[inline]
+const fn delete(v: u128, at: u32) -> u128 {
+    let below = (1 << at) - 1;
+    (v & below) << 8 | v & !(below << 8 | 0xff)
+}
+
+/// Value of 16 lanes, or None if one of them is above nine.
+#[inline]
+const fn sixteen(v: u128) -> Option<u64> {
+    let high = lanes(0x80);
+    if (((v & !high) + lanes(0x80 - 10)) | v) & high != 0 {
+        return None;
+    }
+    Some(join(v as u64) * 100_000_000 + join((v >> 64) as u64))
+}
+
+/// Split off a leading sign without branching on it. Return whether it is
+/// negative and the remaining bytes.
+#[inline]
+const fn sign(bytes: &[u8]) -> (bool, &[u8]) {
+    let first = match bytes {
+        [b, ..] => *b,
+        [] => 0,
+    };
+    let signed = (first == b'-') | (first == b'+');
+    (first == b'-', bytes.split_at(signed as usize).1)
+}
+
+/// The last bytes, at most 16.
+#[inline]
+const fn ending(bytes: &[u8]) -> &[u8] {
+    bytes.split_at(bytes.len().saturating_sub(16)).1
+}
+
+/// Value and quantum of 1 to 32 bytes with digits and at most one point,
+/// given the lanes of the [`ending`]. No branch depends on the position of
+/// the point, and only the choice of the reads on the length.
+#[inline]
+const fn mantissa(bytes: &[u8], mut low: u128) -> Option<(u128, i64)> {
+    let below = lane(low, b'.');
+    if bytes.len() <= 16 {
+        let mut e = 0;
+        if below < 128 {
+            // A lone point has no digits.
+            if bytes.len() == 1 {
+                return None;
+            }
+            low = delete(low, below);
+            e = below as i64 / 8 - 15;
+        }
+        return match sixteen(low) {
+            Some(m) => Some((m as u128, e)),
+            None => None,
+        };
+    }
+    let mut high = load(bytes.split_at(bytes.len() - 16).0);
+    let at = lane(high, b'.');
+    let mut e = 0;
+    if at < 128 {
+        high = delete(high, at);
+        e = at as i64 / 8 - 31;
+    } else if below < 128 {
+        // The last digit of the high half moves into the lane it frees.
+        low = delete(low, below) | high >> 120;
+        high <<= 8;
+        e = below as i64 / 8 - 15;
+    }
+    match (sixteen(high), sixteen(low)) {
+        (Some(a), Some(b)) => Some((a as u128 * 10_000_000_000_000_000 + b as u128, e)),
+        _ => None,
+    }
+}
+
+/// Value and quantum of a [`mantissa`] with an optional exponent of one to
+/// nine digits. Decline other text and longer numbers.
+#[inline]
+const fn lanes_of_digits(mut bytes: &[u8]) -> Option<(u128, i64)> {
+    // The longest mantissa, a marker, a sign and nine digits.
+    if bytes.is_empty() || bytes.len() > 43 {
+        return None;
+    }
+    let mut last = load(ending(bytes));
+    let mut exp = 0;
+    // Digits and the point have bit 6 clear after the conversion. The marker
+    // is among the last eleven bytes, and a test of one bit finds it.
+    if last & lanes(0x40) != 0 {
+        // Setting bit 5 folds both cases of the marker into one. Lanes below
+        // the first byte are zero and never match.
+        let at = lane(last | lanes(0x20), b'E');
+        if at == 128 {
+            return None;
+        }
+        let (digits, suffix) = bytes.split_at(bytes.len() + (at / 8) as usize - 16);
+        let (down, suffix) = sign(suffix.split_at(1).1);
+        if digits.is_empty() || suffix.is_empty() || suffix.len() > 9 {
+            return None;
+        }
+        let Some(n) = sixteen(load(suffix)) else {
+            return None;
+        };
+        exp = if down { -(n as i64) } else { n as i64 };
+        bytes = digits;
+        last = load(ending(bytes));
+    }
+    if bytes.len() > 32 {
+        return None;
+    }
+    match mantissa(bytes, last) {
+        Some((m, e)) => Some((m, e + exp)),
+        None => None,
+    }
 }
 
 /// The digits of a finite number in groups of 19.
@@ -197,6 +356,19 @@ const fn groups<const W: usize>(s: &str) -> Option<Groups<W>> {
 /// quantum.
 #[inline]
 pub(crate) const fn short(s: &str) -> Option<(bool, u128, i64)> {
+    // The lanes need wide registers. One group at a time is faster without.
+    if cfg!(target_pointer_width = "64") {
+        let (neg, bytes) = sign(s.as_bytes());
+        if let Some((m, e)) = lanes_of_digits(bytes) {
+            return Some((neg, m, e));
+        }
+    }
+    grouped(s)
+}
+
+/// [`short`] one group of digits at a time, for the longest input and for
+/// 32-bit targets.
+const fn grouped(s: &str) -> Option<(bool, u128, i64)> {
     let Some(g) = groups::<2>(s) else { return None };
     let [high, low] = g.words;
     let m = if g.last == 0 {
@@ -871,8 +1043,8 @@ mod tests {
     use std::format;
 
     use super::{
-        Decoded, Kind, Value, Wide, display, eight, finite, fmt, long, scan, scientific_finite,
-        short, streamed, streamed_exponential,
+        Decoded, Kind, Value, Wide, display, eight, finite, fmt, grouped, lanes_of_digits, long,
+        scan, scientific_finite, short, streamed, streamed_exponential,
     };
 
     /// Every byte at every position, with digits everywhere else.
@@ -1083,6 +1255,58 @@ mod tests {
             for e in [-1_572_932, -6176, 6111, 1_572_795] {
                 check(m, e);
             }
+        }
+    }
+
+    /// Replace each byte in turn at every length that the lanes take and at
+    /// the first ones that they decline.
+    #[test]
+    fn lanes_match_groups() {
+        let check = |s: &str| {
+            let want = grouped(s);
+            assert_eq!(short(s), want, "{s:?}");
+            // The dispatch depends on the target, so call the lanes directly.
+            if let Some((m, e)) = lanes_of_digits(s.as_bytes()) {
+                assert_eq!(want, Some((false, m, e)), "{s:?}");
+            }
+        };
+        let digits = "3141592653589793238462643383279502";
+        for tail in ["", "e5", "E-123456789", "e+1234567890"] {
+            for n in 0..=digits.len() {
+                for point in 0..=n {
+                    // The point replaces a digit, so that n stays the length.
+                    let (a, b) = digits[..n].split_at(point);
+                    let dot = if b.is_empty() { "" } else { "." };
+                    let text = format!("{a}{dot}{}{tail}", b.get(1..).unwrap_or(""));
+                    check(&text);
+                    let used = if b.is_empty() { n } else { n - 1 };
+                    if used > 0 && n <= 32 && tail.len() < 12 {
+                        assert!(lanes_of_digits(text.as_bytes()).is_some(), "{text}");
+                    }
+                    for i in 0..text.len() {
+                        for b in 0..=0x7fu8 {
+                            if tail.is_empty() || b"09+-./:eEu \0".contains(&b) {
+                                check(&format!(
+                                    "{}{}{}",
+                                    &text[..i],
+                                    char::from(b),
+                                    &text[i + 1..]
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Bytes above the ASCII range never pass for digits.
+        for s in [
+            "1\u{b0}2",
+            "\u{ff10}",
+            "12345678901234\u{b1}",
+            "-\u{80}.5",
+            "1e\u{b1}",
+        ] {
+            assert_eq!(short(s), None, "{s}");
         }
     }
 

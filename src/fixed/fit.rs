@@ -53,6 +53,31 @@ where
     Some(&Limbs::TEN[k as usize])
 }
 
+/// The input itself if the format holds it without a change of scale. That is
+/// also the finest scale that preserves the quantum.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn unchanged<F: Format<N>, const N: usize>(v: Value) -> Option<Fitted<N>> {
+    let (min, max) = F::SCALES;
+    if v.tail || v.e > -min || v.e < -max {
+        return None;
+    }
+    let a = v.m.into_limbs();
+    let (mut m, mut above, mut i) = ([0; N], 0, 0);
+    while i < a.len() {
+        if i < N {
+            m[i] = a[i];
+        } else {
+            above |= a[i];
+        }
+        i += 1;
+    }
+    above |= m[N - 1] >> (F::BITS - 64 * (N as u32 - 1));
+    if above != 0 {
+        return None;
+    }
+    Some((m, -v.e))
+}
+
 /// Drop as few digits as possible from an exact magnitude below
 /// 2^(64 N + BITS).
 #[cfg_attr(not(debug_assertions), inline(always))]
@@ -617,6 +642,69 @@ mod tests {
         }
         let (low, high) = (c as u64, (c >> 64) as u64);
         Scaled256::new([!low, high, low, high ^ (1 << 62)], s)
+    }
+
+    /// Products of single words skip the general code, up to the limits of a
+    /// word and of the scale.
+    #[test]
+    fn short_products() {
+        let word = i64::MAX as i128;
+        let edges = [0, 1, 10, 9_999_999_999, word, word + 1, 2 * word + 1];
+        let edges = edges.into_iter().flat_map(|c| [c, -c, -c - 1]);
+        macro_rules! check {
+            ($($t:ident $scales:expr, |$c:ident, $s:ident| $new:expr;)+) => {$(
+                let mut hits = 0;
+                for a in edges.clone() {
+                    for b in edges.clone() {
+                        for (s, t) in $scales {
+                            let new = |$c: i128, $s: i32| -> Option<$t> { $new };
+                            let (Some(x), Some(y)) = (new(a, s), new(b, t)) else { continue };
+                            let mode = Rounding::HalfEven;
+                            let bits = |z: $t| (z.coefficient(), z.scale());
+                            let p = product(x.fields().wide(), y.fields().wide());
+                            let want = $t::fit(p, Some(mode)).map(bits);
+                            assert_eq!(x.checked_mul(y, mode).map(bits), want, "{x} * {y}");
+                            let want = $t::fit(p, None).map(bits);
+                            assert_eq!(x.checked_mul_exact(y).map(bits), want, "{x} * {y}");
+                            hits += 1;
+                        }
+                    }
+                }
+                assert!(hits > 200, "{hits}");
+            )+};
+        }
+        check! {
+            Compact64 [(2, 2), (127, 1), (-128, -1)], |c, s| Compact64::new(c, s).ok();
+            Scaled96 [(2, 2), (i32::MAX, 1), (i32::MIN, -1)], |c, s| Scaled96::new(c, s).ok();
+            Scaled128 [(2, 2), (i32::MAX, 1), (i32::MIN, -1)], |c, s| Some(Scaled128::new(c, s));
+        }
+        // Also set only the upper half, below which the word looks short.
+        let mut wide = Vec::new();
+        for c in edges {
+            let [low, high, sign, _] = Scaled256::from_i128(c, 0).raw();
+            wide.extend([
+                [low, high, sign, sign],
+                [low, high, 1, 0],
+                [low, high, sign, !0],
+            ]);
+        }
+        for &a in &wide {
+            for &b in &wide {
+                for (s, t) in [(2, 2), (i32::MAX, 1), (i32::MIN, -1)] {
+                    let (x, y) = (Scaled256::new(a, s), Scaled256::new(b, t));
+                    let bits = |z: Scaled256| (z.raw(), z.scale());
+                    let p = product(x.fields(), y.fields());
+                    let want = Scaled256::fit(p, Some(Rounding::HalfEven)).map(bits);
+                    assert_eq!(
+                        x.checked_mul(y, Rounding::HalfEven).map(bits),
+                        want,
+                        "{x} * {y}"
+                    );
+                    let want = Scaled256::fit(p, None).map(bits);
+                    assert_eq!(x.checked_mul_exact(y).map(bits), want, "{x} * {y}");
+                }
+            }
+        }
     }
 
     /// The most negative integer has no positive counterpart at any width.

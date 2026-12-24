@@ -73,3 +73,12 @@ fn mixed_width_finish() {
         }
     }
 }
+
+#[test]
+fn signed_limb_carry() {
+    let max = u64::MAX;
+    let m = (1u64 << 30) - 1;
+    let expected = max as i128 * m as i128 + m as i128;
+    assert_eq!(kernel::difference(max, m, 0, 0, m as i64), expected);
+    assert_eq!(kernel::difference(0, 0, max, m, -(m as i64)), -expected);
+}

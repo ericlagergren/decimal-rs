@@ -2,6 +2,10 @@
 use core::hint::black_box;
 use std::time::Instant;
 
+#[allow(
+    dead_code,
+    reason = "only the public benchmark inputs need the word kernel"
+)]
 #[path = "../src/cancel.rs"]
 mod kernel;
 
@@ -31,6 +35,9 @@ fn main() -> Result<(), decimal::ConversionError> {
     measure("64/div", || black_box(a).checked_div(black_box(b)));
     let x = decimal::Rational128::new(i128::MAX, u128::MAX)?;
     measure("128/div", || black_box(x).checked_div(black_box(x)));
+    measure("cancel/terminal", || {
+        kernel::cancel(black_box(117), black_box(91))
+    });
     measure("cancel/word", || {
         kernel::cancel(black_box(123456789), black_box(987654321))
     });
@@ -56,6 +63,55 @@ fn main() -> Result<(), decimal::ConversionError> {
     #[cfg(feature = "alloc")]
     {
         use decimal::{BigInt, BigUint, Rational};
+        let x = Rational::from_ratio(
+            ((BigUint::from(1u8) << 256usize) - 189u8).into(),
+            (BigUint::from(1u8) << 256usize) - 357u16,
+        )?;
+        let y = Rational::from_ratio(
+            ((BigUint::from(1u8) << 254usize) + 83u8).into(),
+            (BigUint::from(1u8) << 255usize) + 97u8,
+        )?;
+        measure("arbitrary/four-word-add", || black_box(&x) + black_box(&y));
+        measure("arbitrary/four-word-sub", || black_box(&x) - black_box(&y));
+        let factor = BigUint::from(3u8 * 5 * 7);
+        let u = Rational::from_ratio(
+            1u8.into(),
+            ((BigUint::from(1u8) << 240usize) + 1u8) * &factor,
+        )?;
+        let v = Rational::from_ratio(
+            1u8.into(),
+            ((BigUint::from(1u8) << 241usize) + 1u8) * factor,
+        )?;
+        measure("arbitrary/four-word-factor-add", || {
+            black_box(&u) + black_box(&v)
+        });
+        measure("arbitrary/four-word-factor-sub", || {
+            black_box(&u) - black_box(&v)
+        });
+        let wide = Rational::from_ratio(BigInt::from(1u8) << 200usize, 3u8.into())?;
+        let narrow = Rational::new(-7, 13)?;
+        measure("arbitrary/mixed-inline-add", || {
+            black_box(&wide) + black_box(&narrow)
+        });
+        measure("arbitrary/mixed-inline-mul", || {
+            black_box(&wide) * black_box(&narrow)
+        });
+        let high = Rational::new(i128::MAX, u128::MAX)?;
+        let low = Rational::new(i128::MIN, u128::MAX - 2)?;
+        measure("arbitrary/two-word-add", || {
+            black_box(&high) + black_box(&low)
+        });
+        measure("arbitrary/two-word-mul", || {
+            black_box(&high) * black_box(&low)
+        });
+        let small = Rational::new(65521, 65519)?;
+        let other = Rational::new(-65497, 65479)?;
+        measure("arbitrary/word-add", || {
+            black_box(&small) + black_box(&other)
+        });
+        measure("arbitrary/word-mul", || {
+            black_box(&small) * black_box(&other)
+        });
         for bits in [1856usize, 1857, 2048, 2049, 3712, 3713, 3840, 4096, 4097] {
             let num = BigUint::from(1u8) << bits;
             let a = Rational::from_ratio(BigInt::from(&num - &num / 7919u32), 1u8.into())?;

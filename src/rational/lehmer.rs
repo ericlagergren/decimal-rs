@@ -1,9 +1,9 @@
 //! Lehmer reduction for promoted magnitudes. Only the two scratch vectors
-//! are updated during a batch. No fixed-width operation calls this module.
+//! are updated during a batch. The inline kernel shares the signed limb update.
 use alloc::vec::Vec;
 use core::mem::swap;
 
-use crate::{BigUint, cancel};
+use crate::{BigUint, cancel, cancel::difference};
 
 /// Coefficients of a linear combination of the two original magnitudes.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -184,15 +184,6 @@ fn trim(words: &mut Vec<u64>) {
     while words.last() == Some(&0) {
         words.pop();
     }
-}
-
-/// Accumulate a positive product minus a negative product and the
-/// previous signed carry. Both products are unsigned 64-by-64. Their
-/// difference plus the carry fits i128 because each multiplier is
-/// below 2^63 and each input limb is below 2^64.
-#[inline]
-const fn difference(x: u64, a: u64, y: u64, b: u64, carry: i64) -> i128 {
-    (x as u128 * a as u128) as i128 - (y as u128 * b as u128) as i128 + carry as i128
 }
 
 /// Beyond this length, saving a sweep repays a few prefix divisions.

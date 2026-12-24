@@ -258,6 +258,85 @@ impl Rational {
         }
     }
 
+    /// Store a reduced pair in the smallest inline representation.
+    const fn inline(neg: bool, n: [u64; 4], d: [u64; 4]) -> Self {
+        let [l, h, i, j] = n;
+        let [u, v, k, m] = d;
+        if i | j | k | m == 0 {
+            return Self(Repr::Native(
+                neg && (l | h) != 0,
+                super::join([l, h]),
+                super::join([u, v]),
+            ));
+        }
+        Self(Repr::Double(neg, n, d))
+    }
+
+    /// Both components fit in 256 bits except for an optional 257th
+    /// numerator bit. Only that final result needs heap storage.
+    fn finish128(p: super::Parts, carry: bool) -> Self {
+        let [a, b, c, d, ..] = p.n.into_limbs();
+        let [e, f, g, h, ..] = p.d.into_limbs();
+        if carry {
+            return Self::reduced(
+                p.neg,
+                Coeff::Large(super::karatsuba::pack(&[a, b, c, d, 1])),
+                super::karatsuba::pack(&[e, f, g, h]).into(),
+            );
+        }
+        Self::inline(p.neg, [a, b, c, d], [e, f, g, h])
+    }
+
+    /// Widen both inline representations without constructing a BigUint.
+    const fn bounded(&self) -> Option<super::Parts> {
+        const fn wide([a, b, c, d]: [u64; 4]) -> super::Wide {
+            super::Wide::from_limbs([a, b, c, d, 0, 0, 0, 0])
+        }
+        match &self.0 {
+            Repr::Native(s, a, b) => Some(super::Parts {
+                neg: *s,
+                n: super::extend(*a),
+                d: super::extend(*b),
+            }),
+            Repr::Double(s, a, b) => Some(super::Parts {
+                neg: *s,
+                n: wide(*a),
+                d: wide(*b),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Only final components exceeding the inline pair capacity can allocate.
+    fn finish256(p: super::Parts, carry: bool) -> Self {
+        let [a, b, c, d, e, f, g, h] = p.n.into_limbs();
+        let [i, j, k, l, m, n, o, q] = p.d.into_limbs();
+        if !carry && e | f | g | h | m | n | o | q == 0 {
+            return Self::inline(p.neg, [a, b, c, d], [i, j, k, l]);
+        }
+        let num = if carry || e | f | g | h != 0 {
+            Coeff::Large(super::karatsuba::pack(&[
+                a,
+                b,
+                c,
+                d,
+                e,
+                f,
+                g,
+                h,
+                carry as u64,
+            ]))
+        } else {
+            unpack([a, b, c, d])
+        };
+        let den = if m | n | o | q == 0 {
+            unpack([i, j, k, l])
+        } else {
+            Coeff::Large(super::karatsuba::pack(&p.d.into_limbs()))
+        };
+        Self::reduced(p.neg, num, den)
+    }
+
     /// Accept already-coprime components, clearing negative zero.
     fn reduced(neg: bool, n: Coeff, d: Coeff) -> Self {
         if let (Small(a), Small(b)) = (&n, &d) {
@@ -304,12 +383,45 @@ impl Rational {
     }
 
     /// Add using a borrowed right operand.
+    #[inline]
     fn sum(&self, rhs: &Self, sub: bool) -> Self {
+        if let (Repr::Native(s, a, b), Repr::Native(t, c, d)) = (&self.0, &rhs.0)
+            && (*a | *b | *c | *d) >> 64 == 0
+        {
+            let (n, d, flip, carry) =
+                super::sum64(*a as u64, *b as u64, *c as u64, *d as u64, s ^ t ^ sub);
+            if carry {
+                return Self(Repr::Double(
+                    *s,
+                    [n as u64, (n >> 64) as u64, 1, 0],
+                    [d as u64, (d >> 64) as u64, 0, 0],
+                ));
+            }
+            return Self(Repr::Native((*s ^ flip) && n != 0, n, d));
+        }
+        if let (Repr::Native(s, a, b), Repr::Native(t, c, d)) = (&self.0, &rhs.0) {
+            let (sum, carry) = super::Sum::carrying(*s, *a, *b, *c, *d, s ^ t ^ sub);
+            return Self::finish128(sum.parts(), carry);
+        }
+        self.general_sum(rhs, sub)
+    }
+
+    /// Borrow both components for unbounded addition.
+    #[inline(never)]
+    fn general_sum(&self, rhs: &Self, sub: bool) -> Self {
+        if let (Some(a), Some(b)) = (self.bounded(), rhs.bounded()) {
+            let (sum, carry) = a.carrying_sum(b, sub);
+            return Self::finish256(sum, carry);
+        }
         self.parts().sum(&rhs.parts(), sub)
     }
 
     /// Recover the owned left buffer for a common denominator.
     fn assign_sum(&mut self, rhs: &Self, sub: bool) {
+        if !matches!(self.0, Repr::General(_)) {
+            *self = self.sum(rhs, sub);
+            return;
+        }
         let r = rhs.parts();
         if let Repr::General(p) = &mut self.0
             && p.d == r.d
@@ -402,24 +514,17 @@ impl Rational {
             if *a == d && *b == c {
                 return Self(Repr::Native(s ^ t, 1, 1));
             }
-            if *b == d {
-                let neg = s ^ t;
-                if (*a | *b | c) >> 64 == 0 {
-                    let n = (*a as u64 as u128) * (c as u64 as u128);
-                    let d = (*b as u64 as u128) * (*b as u64 as u128);
-                    return Self(Repr::Native(neg && n != 0, n, d));
-                }
-                let [l, h, i, j, ..] = super::product_128(*a, c).into_limbs();
-                let [u, v, k, m, ..] = super::product_128(*b, *b).into_limbs();
-                if i | j | k | m == 0 {
-                    return Self(Repr::Native(
-                        neg && (l | h) != 0,
-                        super::join([l, h]),
-                        super::join([u, v]),
-                    ));
-                }
-                return Self(Repr::Double(neg, [l, h, i, j], [u, v, k, m]));
+            if *b != d && (*a | *b | c | d) >> 64 == 0 {
+                let (n, d) = super::product64(*a as u64, *b as u64, c as u64, d as u64);
+                return Self(Repr::Native((s ^ t) && n != 0, n, d));
             }
+            let neg = s ^ t;
+            if *b == d && (*a | *b | c) >> 64 == 0 {
+                let n = (*a as u64 as u128) * (c as u64 as u128);
+                let d = (*b as u64 as u128) * (*b as u64 as u128);
+                return Self(Repr::Native(neg && n != 0, n, d));
+            }
+            return Self::finish128(super::product128(neg, *a, *b, c, d), false);
         }
         self.general_product(rhs, div)
     }
@@ -460,6 +565,9 @@ impl Rational {
             if a == d && b == c {
                 return Self(Repr::Native(s ^ t, 1, 1));
             }
+        }
+        if let (Some(a), Some(b)) = (self.bounded(), rhs.bounded()) {
+            return Self::finish256(a.product(b, div), false);
         }
         let (a, b) = (self.parts(), rhs.parts());
         let (n, d) = if div { (&b.d, &b.n) } else { (&b.n, &b.d) };
@@ -543,6 +651,9 @@ impl Ord for Rational {
     fn cmp(&self, rhs: &Self) -> Ordering {
         if self.negative() != rhs.negative() {
             return rhs.negative().cmp(&self.negative());
+        }
+        if let (Some(a), Some(b)) = (self.bounded(), rhs.bounded()) {
+            return a.compare(b);
         }
         let (a, b) = (self.parts(), rhs.parts());
         let cmp = a.n.mul(&b.d).cmp(&a.d.mul(&b.n));

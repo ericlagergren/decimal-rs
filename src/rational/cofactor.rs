@@ -1,18 +1,7 @@
 //! Low-to-high integer division for known exact rational cofactors.
 use alloc::vec::Vec;
 
-use crate::BigUint;
-
-/// Six precision doublings starting from an inverse modulo two.
-const fn inverse(d: u64) -> u64 {
-    let mut v = 1u64;
-    let mut i = 0;
-    while i < 6 {
-        v = v.wrapping_mul(2u64.wrapping_sub(d.wrapping_mul(v)));
-        i += 1;
-    }
-    v
-}
+use crate::{BigUint, limbs::inverse_odd as inverse};
 
 /// Divide by a known nonzero factor. Remove its powers of two in the
 /// digit stream. The low product digit then uniquely determines the
