@@ -95,10 +95,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: rustup component add rustfmt clippy
+      - run: rustup toolchain install "$(cat rust-lint.txt)" --profile minimal --component clippy --target wasm32-unknown-unknown
       - run: rustup target add wasm32-unknown-unknown aarch64-apple-darwin
       - run: rustup toolchain install "$(cat rust-nightly.txt)" --profile minimal --component rustfmt
       - run: tools/fmt.sh --check
+      - run: python3 tools/links.py
       # Check imports in doctests and verification-only modules too.
       - name: Reject glob imports
         run: |
