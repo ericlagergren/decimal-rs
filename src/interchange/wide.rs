@@ -397,17 +397,6 @@ impl Format256 {
 }
 
 impl Format256 {
-    /// Align exact operands in the shared guarded sum.
-    #[inline]
-    pub(super) const fn add(
-        self,
-        a: Fields,
-        b: Fields,
-        sub: bool,
-        r: Rounding,
-    ) -> (Fields, Status) {
-        self.const_sum(a, b, sub, r)
-    }
     /// Use the same full-width product in both evaluation modes.
     pub(super) const fn product(
         self,
