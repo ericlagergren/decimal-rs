@@ -11,7 +11,7 @@ use self::Coeff::{Large, Small};
 use crate::bounded::compact::{POW10, compact_digits};
 
 /// Keep the common case entirely on the stack. Large always exceeds u128::MAX.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub(crate) enum Coeff {
     /// An inline coefficient, including zero.
     Small(u128),

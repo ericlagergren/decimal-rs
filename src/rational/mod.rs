@@ -290,3 +290,8 @@ impl Rational256 {
     }
 }
 arithmetic!(Rational256, Fixed256<0>, [u64; 4]);
+
+#[cfg(feature = "alloc")]
+mod big;
+#[cfg(feature = "alloc")]
+pub use big::Rational;
