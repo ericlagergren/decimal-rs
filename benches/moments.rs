@@ -21,6 +21,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             black_box(Fixed64::variance(black_box(&xs), Population::Sample)?);
             Ok(())
         })?;
+        measure::run("std_dev", n, || {
+            black_box(Fixed64::std_dev(black_box(&xs), Population::Sample)?);
+            Ok(())
+        })?;
         measure::run("covariance", n, || {
             black_box(Fixed64::covariance(
                 black_box(&xs),

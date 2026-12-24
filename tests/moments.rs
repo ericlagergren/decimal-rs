@@ -15,6 +15,11 @@ fn check<T: DecimalMath + Debug + FromStr<Err: std::error::Error + 'static>>() -
     let x = ["-3".parse::<T>()?, "1".parse()?];
     let y = ["4".parse::<T>()?, "-2".parse()?];
     assert_eq!(T::try_variance_exact(&x, Entire)?, "4".parse()?);
+    assert_eq!(T::try_std_dev_exact(&x, Entire)?, "2".parse()?);
+    assert_eq!(
+        T::try_std_dev_exact(&x, Sample),
+        Err(ConversionError::Inexact)
+    );
     assert_eq!(T::try_variance(&x, Sample)?, "8".parse()?);
     assert_eq!(T::try_covariance_exact(&x, &y, Sample)?, "-12".parse()?);
     assert_eq!(T::try_covariance(&y, &x, Entire)?, "-6".parse()?);
@@ -164,5 +169,74 @@ fn arbitrary_context() -> Test {
     let mut cx = Context::new(5)?.with_rounding(Rounding::Floor);
     assert_eq!(cx.variance(&xs, Entire)?, "0.88888".parse()?);
     assert!(cx.status().contains(Status::INEXACT));
+    Ok(())
+}
+
+#[test]
+fn root_before_destination_rounding() -> Test {
+    type T = Fixed64<2>;
+    const CENTS: [T; 2] = [T::ZERO, T::from_raw(2)];
+    const ROOT: Result<T, ConversionError> = T::std_dev_exact(&CENTS, Entire);
+    assert_eq!(T::variance(&CENTS, Entire)?, T::ZERO);
+    assert_eq!(ROOT?, T::from_raw(1));
+    let mid = [T::ZERO, T::from_raw(5)];
+    assert_eq!(T::std_dev(&mid, Entire)?.raw(), 2);
+    let (up, flags) = T::std_dev_round(&mid, Entire, Rounding::HalfUp)?;
+    assert_eq!(up.raw(), 3);
+    assert!(flags.contains(Status::INEXACT | Status::ROUNDED));
+    assert_eq!(
+        T::std_dev_exact(&mid, Entire),
+        Err(ConversionError::Inexact)
+    );
+    let large = [T::from_raw(-i64::MAX), T::MAX];
+    assert_eq!(T::variance(&large, Entire), Err(ConversionError::Range));
+    assert_eq!(T::std_dev_exact(&large, Entire)?, T::MAX);
+    let wide = [Bid128::MAX, Bid128::MAX.with_sign(true)];
+    assert_eq!(Bid128::std_dev_exact(&wide, Entire)?, Bid128::MAX);
+    let tiny = Bid64::MIN_POSITIVE_SUBNORMAL;
+    assert_eq!(
+        Bid64::std_dev_exact(&[tiny, tiny.with_sign(true)], Entire)?,
+        tiny
+    );
+    Ok(())
+}
+
+#[test]
+fn compare_with_integer_square_boundaries() -> Test {
+    type F = Fixed32<0>;
+    for n in 2..=23i32 {
+        let xs: Vec<_> = (0..n).map(|i| F::from_raw(i * i % 27 - 13)).collect();
+        let mut sum = 0u64;
+        for (i, a) in xs.iter().enumerate() {
+            for b in &xs[..i] {
+                sum += u64::from(a.raw().abs_diff(b.raw())).pow(2);
+            }
+        }
+        for (p, d) in [(Entire, n * n), (Sample, n * (n - 1))] {
+            let d = d as u64;
+            let floor = (sum / d).isqrt();
+            let mid = d * (2 * floor + 1).pow(2);
+            let near =
+                floor + u64::from(4 * sum > mid || (4 * sum == mid && !floor.is_multiple_of(2)));
+            assert_eq!(F::std_dev(&xs, p)?.raw(), near as i32);
+            let (down, flags) = F::std_dev_round(&xs, p, Rounding::Floor)?;
+            assert_eq!(down.raw(), floor as i32);
+            assert_eq!(flags.contains(Status::INEXACT), floor * floor * d != sum);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn context_root_avoids_double_rounding() -> Test {
+    use decimal::{Context, Decimal};
+    let xs = [Decimal::from(0), Decimal::from(2)];
+    let mut cx = Context::new(8)?.with_rounding(Rounding::Ceiling);
+    assert_eq!(cx.std_dev(&xs, Sample)?, "1.4142136".parse()?);
+    assert!(cx.status().contains(Status::INEXACT));
+    let mut cx = Context::new(8)?.with_rounding(Rounding::Floor);
+    assert_eq!(cx.std_dev(&xs, Sample)?, "1.4142135".parse()?);
+    assert_eq!(Decimal::std_dev_exact(&xs, Entire)?, Decimal::from(1));
     Ok(())
 }
