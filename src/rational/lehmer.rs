@@ -87,6 +87,48 @@ pub(super) const fn batch(x: u128, y: u128) -> (Row, Row) {
     )
 }
 
+/// For long inputs, amortize the next full sweep by spending the
+/// remaining coefficient headroom on exact 128-bit prefix steps.
+/// Each omitted suffix is in [0,1) prefix units. Opposite signs and
+/// multipliers below 2^63 keep the error strictly below 2^63.
+/// With v >= 2^64 the trial quotient fits u64, so a trial row fits
+/// i128 even before checking that both entries fit the sweep.
+const fn extend(x: u128, y: u128, mut f: Row, mut s: Row) -> (Row, Row) {
+    if f.1 == 0 {
+        return (f, s);
+    }
+    let a = residual(f.0 as i64, f.1 as i64, x, y);
+    let b = residual(s.0 as i64, s.1 as i64, x, y);
+
+    let (mut u, mut v) = (a, b);
+    if v > u {
+        (f, s, u, v) = (s, f, v, u);
+    }
+
+    while v >= 1 << 64 {
+        let mut q = u / v;
+        let mut r = u % v;
+
+        // If the full quotient violates the guard, one less leaves
+        // v+r. This partial quotient must be the last step.
+        if r < 1 << 63 {
+            if q == 1 {
+                break;
+            }
+            q -= 1;
+            r += v;
+        }
+        let next = Row(f.0 - q as i128 * s.0, f.1 - q as i128 * s.1);
+        if next.0.unsigned_abs() >= 1 << 63 || next.1.unsigned_abs() >= 1 << 63 {
+            break;
+        }
+        (u, v, f, s) = (v, r, s, next);
+        if r >= u {
+            return (s, f);
+        }
+    }
+    (f, s)
+}
 /// Read two aligned leading words, padding the high end of a shorter
 /// operand. The third word supplies bits exposed by normalization.
 pub(super) fn prefix(v: &[u64], len: usize, shift: u32) -> u128 {
@@ -141,6 +183,9 @@ const fn difference(x: u64, a: u64, y: u64, b: u64, carry: i64) -> i128 {
     (x as u128 * a as u128) as i128 - (y as u128 * b as u128) as i128 + carry as i128
 }
 
+/// Beyond this length, saving a sweep repays a few prefix divisions.
+const LONG: usize = 256;
+
 /// Consecutive rows have opposite sign patterns. Normalize their
 /// orientation once, then store each output over its positive input.
 /// Restore the logical row order with a vector swap.
@@ -151,13 +196,28 @@ pub(super) fn apply(a: &mut Vec<u64>, b: &mut Vec<u64>, f: Row, s: Row) {
     let (u, v, w, z) = (f.0 as u64, (-f.1) as u64, (-s.0) as u64, s.1 as u64);
     b.resize(a.len(), 0);
     let (mut c, mut d) = (0_i64, 0_i64);
-    for (x, y) in a.iter_mut().zip(b.iter_mut()) {
+    let mut step = |x: &mut u64, y: &mut u64| {
         let left = difference(*x, u, *y, v, c);
         let right = difference(*y, z, *x, w, d);
         *x = left as u64;
         *y = right as u64;
         c = (left >> 64) as i64;
         d = (right >> 64) as i64;
+    };
+    // Four pairs expose independent word products before the carries.
+    let (mut aa, mut bb) = (a.as_mut_slice(), b.as_mut_slice());
+    if aa.len() >= LONG {
+        let (xs, xt) = aa.as_chunks_mut::<4>();
+        let (ys, yt) = bb.as_chunks_mut::<4>();
+        for (x, y) in xs.iter_mut().zip(ys) {
+            for (u, v) in x.iter_mut().zip(y) {
+                step(u, v);
+            }
+        }
+        (aa, bb) = (xt, yt);
+    }
+    for (x, y) in aa.iter_mut().zip(bb) {
+        step(x, y);
     }
     debug_assert_eq!((c, d), (0, 0));
     trim(a);
@@ -194,6 +254,11 @@ pub(super) fn gcd(a: &BigUint, b: &BigUint) -> BigUint {
         let x = prefix(&a, a.len(), shift);
         let y = prefix(&b, a.len(), shift);
         let (f, s) = batch(x, y);
+        let (f, s) = if a.len() >= LONG {
+            extend(x, y, f, s)
+        } else {
+            (f, s)
+        };
         if f == TOP {
             a = remainder(&a, &b);
         } else {
@@ -290,6 +355,39 @@ mod tests {
                 }
                 check(&a, &b);
             }
+        }
+    }
+
+    #[test]
+    fn long_batch_boundaries() {
+        use super::{LONG, batch, extend};
+        use crate::BigInt;
+        let mut seed = 411265u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for i in 0..4096 {
+            let x = (next() as u128) << 64 | next() as u128 | 1 << 127;
+            let y = ((next() as u128) << 64 | next() as u128) % x;
+            let (u, v) = batch(x, y);
+            let (p, q) = extend(x, y, u, v);
+            assert_eq!((p.0 * q.1 - p.1 * q.0).abs(), 1);
+            let a = (BigInt::from(x) << 64usize) + if i % 2 == 0 { u64::MAX } else { 0 };
+            let b = (BigInt::from(y) << 64usize) + if i % 2 == 0 { 0 } else { u64::MAX };
+            for r in [p, q] {
+                assert!(r.0.unsigned_abs() < 1 << 63 && r.1.unsigned_abs() < 1 << 63);
+                let z = &a * r.0 + &b * r.1;
+                assert!(z >= BigInt::ZERO && z <= a);
+            }
+        }
+        for n in [LONG - 1, LONG, LONG + 1, LONG + 2, LONG + 3, 1024] {
+            let a = BigUint::new((0..2 * n).map(|_| next() as u32).collect());
+            let b = BigUint::new((0..2 * n).map(|_| next() as u32).collect());
+            check(&(&a * 105u8), &(&b * 105u8));
+            check(&a, &(&a - 1u8));
         }
     }
 
