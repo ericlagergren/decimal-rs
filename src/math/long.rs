@@ -35,7 +35,7 @@ impl Context {
     }
 
     /// Whether a rounded function can save work on this operand.
-    fn is_long(&self, x: &Decimal) -> bool {
+    pub(super) fn is_long(&self, x: &Decimal) -> bool {
         !self.exact && x.is_finite() && x.precision() >= self.p.saturating_mul(2).max(LONG)
     }
 

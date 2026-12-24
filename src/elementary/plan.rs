@@ -103,6 +103,12 @@ pub(crate) const fn trig(op: Trig, x: &Input) -> Option<Op> {
     Some(Op::Radians(op, some!(visible(x))))
 }
 
+/// Angle of a shared sine and cosine.
+#[inline]
+pub(crate) const fn angle(x: &Input) -> Option<Arg> {
+    visible(x)
+}
+
 /// The same kernel serves formats with an extended reduction.
 #[cfg(feature = "alloc")]
 #[inline]

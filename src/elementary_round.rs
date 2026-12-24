@@ -119,10 +119,7 @@ macro_rules! directed {
                 (self.try_sin_round(mode),self.try_cos_round(mode))
             }else{
                 let x=self.fields().elementary();
-                if let (Some(s),Some(c))=(
-                    Self::quick(elementary::plan::trig(elementary::Trig::Sin,&x),mode),
-                    Self::quick(elementary::plan::trig(elementary::Trig::Cos,&x),mode),
-                ){return Ok((s,c));}
+                if let Some(pair)=Self::quick_pair(elementary::plan::angle(&x),mode){return Ok(pair);}
                 let (s,c)=elementary::$pair(x);
                 (Self::finish_math(s,mode),Self::finish_math(c,mode))
             };
