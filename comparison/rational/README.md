@@ -24,7 +24,14 @@ different paths and should be analyzed separately.
 
 The gcd rows use positive random integers of the indicated width. They
 compare the production Lehmer source with a recursive half-GCD prototype,
-Malachite Natural, FLINT fmpz and GMP mpz. All five results are checked
+Malachite Natural, FLINT fmpz and GMP mpz. All results are checked
 against Python math.gcd. The prototype uses signed matrices of arbitrary
 precision and switches to Lehmer at 2,048 bits. This cutoff is experimental.
 Run `cargo test --release --locked` here for the matrix and GCD tests.
+
+Malachite-roundtrip measures a possible GCD backend with the current public
+BigUint representation. Both input conversions and the output conversion
+are timed. Malachite alone takes native Natural operands. The adapter targets
+the benchmark runners with Malachite's default 64-bit limbs. It adds no
+dependency or feature to decimal. The comparison does not measure the cost of
+migrating every arithmetic operation or changing the public API.

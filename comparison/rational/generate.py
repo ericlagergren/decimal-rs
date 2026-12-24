@@ -22,7 +22,7 @@ for k in [60,120,1024,4096]:
         write('common',k,x,val(k,x.denominator))
         write('inverse',k,x,1/x)
         write('identical',k,x,x)
-for k in [4096, 16384, 65536]:
+for k in [256, 1024, 4096, 16384, 65536]:
     for _ in range(32):
         a,b = word(k),word(k)
         print('gcd',k,a,b,gcd(a,b),sep='\t')
