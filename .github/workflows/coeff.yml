@@ -1,0 +1,83 @@
+name: Coefficient arithmetic
+on:
+  pull_request:
+    paths:
+      - src/coeff.rs
+      - src/coeff/wide.rs
+      - src/coeff/wide/**
+      - proofs/coeff_*.py
+      - tools/coeff-native.*
+      - .github/workflows/coeff.yml
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Base revision
+        required: true
+      suite:
+        type: choice
+        options: [mul, divide, inverse]
+        required: true
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/solver"
+          "$RUNNER_TEMP/solver/bin/python" -m pip install z3-solver==4.15.4.0
+          for f in proofs/coeff_*.py; do "$RUNNER_TEMP/solver/bin/python" "$f"; done
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+          - os: ubuntu-24.04
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          path: after
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || inputs.baseline }}
+          persist-credentials: false
+          path: before
+      - name: Compare public operations with the PR base
+        env:
+          SUITE: ${{ inputs.suite }}
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          lscpu | head -25
+          rustc -Vv
+          if [[ -z "$SUITE" ]]; then
+            SUITE=mul
+            for name in divide inverse; do
+              file=src/coeff/wide/$name.rs
+              if [[ -f after/$file ]] && ! cmp -s before/$file after/$file; then SUITE=$name; fi
+            done
+          fi
+          for dir in before after; do
+            git -C "$dir" rev-parse HEAD
+            cp after/tools/coeff-native.rs "$dir/examples/coeff_native.rs"
+            (cd "$dir" && cargo build --release --features alloc --locked --example coeff_native)
+          done
+          cpu=$(python3 -c 'import os;print(min(os.sched_getaffinity(0)))')
+          taskset -c "$cpu" python3 after/tools/coeff-native.py "$SUITE" \
+            before/target/release/examples/coeff_native after/target/release/examples/coeff_native | tee medians.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coeff-${{ matrix.arch }}
+          path: |
+            paired.csv
+            medians.csv

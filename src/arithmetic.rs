@@ -2,11 +2,12 @@
 
 use core::cmp::Ordering;
 
-use num_integer::Integer;
-
 use crate::{
     BigUint, Context, Decimal, DecimalOperand, ExactDivisionError, MAX_PRECISION, Rounding, Small,
-    Status, bounded::Value, coeff::fives as factors, interchange::Decoded,
+    Status,
+    bounded::Value,
+    coeff::{fives as factors, quotient},
+    interchange::Decoded,
 };
 
 /// Exponent gap below which aligning a dividend always beats reducing the
@@ -420,7 +421,7 @@ impl Context {
             // For high precision, try a single unscaled division before
             // constructing a much larger scaled dividend.
             if self.p >= 128 && a >= b {
-                let (q, r) = a.div_rem(b);
+                let (q, r) = quotient(a, b);
                 if r == BigUint::ZERO {
                     return Ok((Decimal::raw(neg, q.into(), exp), false));
                 }
@@ -434,7 +435,7 @@ impl Context {
             let mut twos = b.trailing_zeros().unwrap_or(0);
             b >>= twos;
             let mut fives = factors(&mut b, u64::MAX);
-            let (mut a, r) = x.coefficient().div_rem(&b);
+            let (mut a, r) = quotient(&x.coeff.as_big(), &b);
             if r != BigUint::ZERO {
                 return Err(ExactDivisionError::NonTerminating);
             }

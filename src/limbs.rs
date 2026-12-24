@@ -638,7 +638,7 @@ const fn inverse(d: u64) -> u64 {
 /// The inverse for dividing three words by two, floor((2^192 - 1) / d) -
 /// 2^64. See algorithm 6 in the same article.
 #[cfg_attr(not(debug_assertions), inline(always))]
-const fn inverse_pair(d: u128) -> u64 {
+pub(crate) const fn inverse_pair(d: u128) -> u64 {
     let (d1, d0) = ((d >> 64) as u64, d as u64);
     let mut v = inverse(d1);
     let (mut p, carry) = d1.wrapping_mul(v).overflowing_add(d0);
@@ -680,7 +680,7 @@ const fn two_by_one(u: u64, low: u64, d: u64, v: u64) -> (u64, u64) {
 /// Quotient and remainder of (u, low) / d, for u < d and the inverse of d.
 /// Algorithm 5.
 #[cfg_attr(not(debug_assertions), inline(always))]
-const fn three_by_two(u: u128, low: u64, d: u128, v: u64) -> (u64, u128) {
+pub(crate) const fn three_by_two(u: u128, low: u64, d: u128, v: u64) -> (u64, u128) {
     let (d1, d0) = ((d >> 64) as u64, d as u64);
     let t = (v as u128 * (u >> 64)).wrapping_add(u);
     let mut q = (t >> 64) as u64;
