@@ -65,5 +65,7 @@ fn main() -> Result<(), decimal::ConversionError> {
     measure("64/joint-caps", || {
         black_box(pi).limit_bits(5, 3, decimal::RationalRounding::Nearest)
     });
+    let square = decimal::Rational128::new(15241578750190521, 49)?;
+    measure("128/sqrt", || black_box(square).sqrt_exact());
     Ok(())
 }

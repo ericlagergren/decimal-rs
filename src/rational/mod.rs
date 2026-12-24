@@ -199,6 +199,92 @@ macro_rules! arithmetic {
                     Err(e) => Err(e),
                 }
             }
+            /// Raise to a signed integer power. The zeroth power is one.
+            ///
+            /// # Errors
+            ///
+            /// Rejects negative powers of zero and overflow.
+            pub const fn checked_powi(self, k: i32) -> Result<Self, ConversionError> {
+                match self.parts().power(k) {
+                    Ok(x) => Self::fit(x),
+                    Err(e) => Err(e),
+                }
+            }
+
+            /// Exact real root of positive degree.
+            ///
+            /// # Errors
+            ///
+            /// Rejects invalid degrees, even roots of negatives and irrational results.
+            pub const fn nth_root_exact(self, k: u32) -> Result<Self, ConversionError> {
+                match self.parts().root(k) {
+                    Ok(x) => Self::fit(x),
+                    Err(e) => Err(e),
+                }
+            }
+
+            /// Exact nonnegative square root.
+            ///
+            /// # Errors
+            ///
+            /// Rejects negative inputs and irrational results.
+            pub const fn sqrt_exact(self) -> Result<Self, ConversionError> {
+                self.nth_root_exact(2)
+            }
+
+            /// Exact signed cube root.
+            ///
+            /// # Errors
+            ///
+            /// Rejects irrational results.
+            pub const fn cbrt_exact(self) -> Result<Self, ConversionError> {
+                self.nth_root_exact(3)
+            }
+
+            /// Remainder after truncating division.
+            ///
+            /// # Errors
+            ///
+            /// Rejects a zero divisor and overflow of the reduced remainder.
+            pub const fn checked_rem(self, rhs: Self) -> Result<Self, ConversionError> {
+                match self.parts().remainder(rhs.parts()) {
+                    Ok(x) => Self::fit(x),
+                    Err(e) => Err(e),
+                }
+            }
+
+            /// Round to an integral rational according to the given mode.
+            pub const fn round(self, mode: crate::Rounding) -> Self {
+                // Rounding cannot exceed the magnitude of the input numerator.
+                let x = self.parts().integer(mode);
+                Self::from_integer(Self::signed(x.n, x.neg))
+            }
+
+            /// Greatest integer at or below the value.
+            pub const fn floor(self) -> Self {
+                self.round(crate::Rounding::Floor)
+            }
+            /// Least integer at or above the value.
+            pub const fn ceil(self) -> Self {
+                self.round(crate::Rounding::Ceiling)
+            }
+            /// Integral part toward zero.
+            pub const fn trunc(self) -> Self {
+                self.round(crate::Rounding::Down)
+            }
+            /// Signed fractional part.
+            pub const fn fract(self) -> Self {
+                let x = self.parts();
+                let r = divide(x.n, x.d).1;
+                if r.bit_len() == 0 {
+                    return Self::ZERO;
+                }
+                // gcd(n % d,d) = gcd(n,d).
+                Self {
+                    n: Self::signed(r, x.neg),
+                    ..self
+                }
+            }
             /// Signed numerator in lowest terms.
             pub const fn numerator(self) -> $i {
                 self.n
@@ -309,6 +395,11 @@ macro_rules! native {
             const fn parts(self)->Parts {
                 Parts{neg:self.n<0,n:extend(self.n.unsigned_abs() as u128),d:extend(self.d as u128)}
             }
+            /// Restore a signed numerator already known to fit.
+            const fn signed(x:Wide,neg:bool)->$i {
+                let n=short(x) as $i;
+                if neg {n.wrapping_neg()}else{n}
+            }
             /// Check the reduced components before narrowing.
             const fn fit(x:Parts)->Result<Self,ConversionError> {
                 if x.n.bit_len() > <$i>::BITS as usize || x.d.bit_len() > <$u>::BITS as usize {
@@ -316,7 +407,7 @@ macro_rules! native {
                 }
                 let n=short(x.n);
                 if n > <$i>::MAX as u128 + x.neg as u128 {return Err(ConversionError::Range);}
-                Ok(Self{n:if x.neg {(n as $i).wrapping_neg()}else{n as $i},d:short(x.d) as $u})
+                Ok(Self{n:Self::signed(x.n,x.neg),d:short(x.d) as $u})
             }
         }
         arithmetic!($name,$i,$u);
@@ -366,6 +457,11 @@ impl Rational256 {
             n: self.n.fields().m,
             d: Wide::from_limbs([a, b, c, d, 0, 0, 0, 0]),
         }
+    }
+    /// Restore a signed numerator already known to fit.
+    const fn signed(n: Wide, neg: bool) -> Fixed256<0> {
+        let [a, b, c, d, ..] = if neg { n.wrapping_neg() } else { n }.into_limbs();
+        Fixed256::from_raw([a, b, c, d])
     }
     /// Narrow only after all reductions.
     const fn fit(x: Parts) -> Result<Self, ConversionError> {
@@ -459,3 +555,5 @@ impl Parts {
         }
     }
 }
+mod ops;
+mod text;

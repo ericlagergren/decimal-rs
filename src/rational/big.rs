@@ -388,3 +388,120 @@ impl Rational {
         Ok(Self::reduced(self.neg, x.into(), y.into()))
     }
 }
+
+/// Keep exact roots of compact integers in the shared bounded implementation.
+fn root(x: &Coeff, k: u32) -> Result<Coeff, ConversionError> {
+    if let Small(n) = x {
+        let value = super::Parts {
+            neg: false,
+            n: super::extend(*n),
+            d: super::Wide::ONE,
+        };
+        return Ok(Small(super::short(value.root(k)?.n)));
+    }
+    let a = x.as_big();
+    if u64::from(k) >= a.bits() {
+        return Err(ConversionError::Inexact);
+    }
+    let y = a.nth_root(k);
+    if y.pow(k) != *a {
+        return Err(ConversionError::Inexact);
+    }
+    Ok(y.into())
+}
+
+impl Rational {
+    /// Raise to a signed integer power by repeated squaring. Zero to zero is one.
+    ///
+    /// # Errors
+    ///
+    /// Rejects negative powers of zero.
+    pub fn checked_powi(&self, k: i32) -> Result<Self, ConversionError> {
+        let mut x = if k < 0 {
+            self.checked_recip()?
+        } else {
+            self.clone()
+        };
+        let mut e = k.unsigned_abs();
+        let mut y = Self::ONE;
+        while e != 0 {
+            if e & 1 != 0 {
+                y = y * &x;
+            }
+            e >>= 1;
+            if e != 0 {
+                x = Self::reduced(false, x.n.mul(&x.n), x.d.mul(&x.d));
+            }
+        }
+        Ok(y)
+    }
+
+    /// Exact real root of a positive degree.
+    ///
+    /// # Errors
+    ///
+    /// Rejects zero degrees, even roots of negatives and irrational results.
+    pub fn nth_root_exact(&self, k: u32) -> Result<Self, ConversionError> {
+        if k == 0 || (self.neg && k.is_multiple_of(2)) {
+            return Err(ConversionError::Invalid);
+        }
+        Ok(Self::reduced(
+            self.neg,
+            root(&self.n, k)?,
+            root(&self.d, k)?,
+        ))
+    }
+
+    /// Exact square root.
+    ///
+    /// # Errors
+    ///
+    /// Rejects negative inputs and irrational results.
+    pub fn sqrt_exact(&self) -> Result<Self, ConversionError> {
+        self.nth_root_exact(2)
+    }
+
+    /// Exact cube root.
+    ///
+    /// # Errors
+    ///
+    /// Rejects irrational results.
+    pub fn cbrt_exact(&self) -> Result<Self, ConversionError> {
+        self.nth_root_exact(3)
+    }
+
+    /// Signed remainder after truncating division.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a zero divisor.
+    pub fn checked_rem(&self, rhs: &Self) -> Result<Self, ConversionError> {
+        let q = self.checked_div(rhs)?;
+        Ok(self - q.trunc() * rhs)
+    }
+
+    /// Round to an integer with an exact midpoint comparison.
+    pub fn round(&self, mode: crate::Rounding) -> Self {
+        let (mut n, r) = self.n.div_rem(&self.d);
+        if r != Small(0) && mode.increment(self.neg, n.last(), r.add(&r).cmp(&self.d)) {
+            n = n.add(&Small(1));
+        }
+        Self::reduced(self.neg, n, Small(1))
+    }
+    /// Greatest integer at or below this value.
+    pub fn floor(&self) -> Self {
+        self.round(crate::Rounding::Floor)
+    }
+    /// Least integer at or above this value.
+    pub fn ceil(&self) -> Self {
+        self.round(crate::Rounding::Ceiling)
+    }
+    /// Integral part toward zero.
+    pub fn trunc(&self) -> Self {
+        self.round(crate::Rounding::Down)
+    }
+    /// Signed fractional part.
+    pub fn fract(&self) -> Self {
+        self - self.trunc()
+    }
+}
