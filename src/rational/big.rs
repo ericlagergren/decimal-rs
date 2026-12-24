@@ -258,6 +258,35 @@ impl Rational {
         }
     }
 
+    /// Store a reduced pair in the smallest inline representation.
+    const fn inline(neg: bool, n: [u64; 4], d: [u64; 4]) -> Self {
+        let [l, h, i, j] = n;
+        let [u, v, k, m] = d;
+        if i | j | k | m == 0 {
+            return Self(Repr::Native(
+                neg && (l | h) != 0,
+                super::join([l, h]),
+                super::join([u, v]),
+            ));
+        }
+        Self(Repr::Double(neg, n, d))
+    }
+
+    /// Both components fit in 256 bits except for an optional 257th
+    /// numerator bit. Only that final result needs heap storage.
+    fn finish128(p: super::Parts, carry: bool) -> Self {
+        let [a, b, c, d, ..] = p.n.into_limbs();
+        let [e, f, g, h, ..] = p.d.into_limbs();
+        if carry {
+            return Self::reduced(
+                p.neg,
+                Coeff::Large(super::karatsuba::pack(&[a, b, c, d, 1])),
+                super::karatsuba::pack(&[e, f, g, h]).into(),
+            );
+        }
+        Self::inline(p.neg, [a, b, c, d], [e, f, g, h])
+    }
+
     /// Accept already-coprime components, clearing negative zero.
     fn reduced(neg: bool, n: Coeff, d: Coeff) -> Self {
         if let (Small(a), Small(b)) = (&n, &d) {
@@ -319,6 +348,10 @@ impl Rational {
                 ));
             }
             return Self(Repr::Native((*s ^ flip) && n != 0, n, d));
+        }
+        if let (Repr::Native(s, a, b), Repr::Native(t, c, d)) = (&self.0, &rhs.0) {
+            let (sum, carry) = super::Sum::carrying(*s, *a, *b, *c, *d, s ^ t ^ sub);
+            return Self::finish128(sum.parts(), carry);
         }
         self.general_sum(rhs, sub)
     }
@@ -431,24 +464,13 @@ impl Rational {
                 let (n, d) = super::product64(*a as u64, *b as u64, c as u64, d as u64);
                 return Self(Repr::Native((s ^ t) && n != 0, n, d));
             }
-            if *b == d {
-                let neg = s ^ t;
-                if (*a | *b | c) >> 64 == 0 {
-                    let n = (*a as u64 as u128) * (c as u64 as u128);
-                    let d = (*b as u64 as u128) * (*b as u64 as u128);
-                    return Self(Repr::Native(neg && n != 0, n, d));
-                }
-                let [l, h, i, j, ..] = super::product_128(*a, c).into_limbs();
-                let [u, v, k, m, ..] = super::product_128(*b, *b).into_limbs();
-                if i | j | k | m == 0 {
-                    return Self(Repr::Native(
-                        neg && (l | h) != 0,
-                        super::join([l, h]),
-                        super::join([u, v]),
-                    ));
-                }
-                return Self(Repr::Double(neg, [l, h, i, j], [u, v, k, m]));
+            let neg = s ^ t;
+            if *b == d && (*a | *b | c) >> 64 == 0 {
+                let n = (*a as u64 as u128) * (c as u64 as u128);
+                let d = (*b as u64 as u128) * (*b as u64 as u128);
+                return Self(Repr::Native(neg && n != 0, n, d));
             }
+            return Self::finish128(super::product128(neg, *a, *b, c, d), false);
         }
         self.general_product(rhs, div)
     }

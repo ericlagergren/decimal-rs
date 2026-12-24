@@ -78,3 +78,28 @@ fn paired_tails_and_equal_odd_parts() -> Result<(), ConversionError> {
     }
     Ok(())
 }
+
+#[test]
+fn two_word_magnitudes() -> Result<(), ConversionError> {
+    let m = u128::MAX;
+    let x = Rational::from_ratio(m.into(), (m - 1).into())?;
+    let y = Rational::from_ratio((m - 1).into(), m.into())?;
+    assert_eq!((&x + &y).numerator().bits(), 257);
+    let values = [
+        x,
+        y,
+        Rational::new(i128::MIN, m)?,
+        Rational::new(i128::MAX, m - 3)?,
+        Rational::new(17, (1 << 100) * 3)?,
+        Rational::new(-5, (1 << 90) * 9)?,
+        Rational::ZERO,
+        Rational::ONE,
+    ];
+    for a in &values {
+        for b in &values {
+            pair(a, b);
+            pair(&(-a.clone()), b);
+        }
+    }
+    Ok(())
+}

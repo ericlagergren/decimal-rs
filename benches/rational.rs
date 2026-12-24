@@ -59,6 +59,14 @@ fn main() -> Result<(), decimal::ConversionError> {
     #[cfg(feature = "alloc")]
     {
         use decimal::{BigInt, BigUint, Rational};
+        let high = Rational::new(i128::MAX, u128::MAX)?;
+        let low = Rational::new(i128::MIN, u128::MAX - 2)?;
+        measure("arbitrary/two-word-add", || {
+            black_box(&high) + black_box(&low)
+        });
+        measure("arbitrary/two-word-mul", || {
+            black_box(&high) * black_box(&low)
+        });
         let small = Rational::new(65521, 65519)?;
         let other = Rational::new(-65497, 65479)?;
         measure("arbitrary/word-add", || {
