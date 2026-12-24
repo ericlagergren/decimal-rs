@@ -27,23 +27,6 @@ impl Format {
         self.round(z, r)
     }
 
-    /// Add after folding subtraction into the second sign.
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        requires contract::format(self), math::operand(a), math::operand(b),
-    ))]
-    pub(super) const fn round_sum(
-        self,
-        a: Word,
-        b: Word,
-        floor: bool,
-        r: Rounding,
-    ) -> (Word, Status) {
-        let z = a.wide().sum(b.wide(), floor);
-        #[cfg(verus_keep_ghost)]
-        proof! { math::ready(self,z,79); }
-        self.round(z, r)
-    }
-
     /// The two products may each exceed the destination exponent range.
     #[cfg_attr(verus_keep_ghost, verus_spec(
         requires contract::format(self), math::operand(a), math::operand(b),

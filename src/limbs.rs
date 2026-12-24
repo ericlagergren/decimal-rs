@@ -195,25 +195,46 @@ const fn shift_right<const N: usize>(lo: [u64; N], hi: [u64; N], shift: u32) -> 
     z
 }
 
-/// Add b to or subtract it from a 2N-limb magnitude. Return the magnitude
-/// of the result and whether it was negative.
+/// Low 2N limbs of the product with a 2N-limb value.
+#[inline(always)]
+pub(crate) const fn mul_wide<const N: usize>(
+    a: [u64; N],
+    b: &([u64; N], [u64; N]),
+) -> ([u64; N], [u64; N]) {
+    let (lo, hi) = mul(a, b.0);
+    (lo, add(hi, mul_low(a, b.1), false).0)
+}
+
+/// Difference and borrow of 2N-limb values.
+#[inline(always)]
+pub(crate) const fn sub_pair<const N: usize>(
+    a: ([u64; N], [u64; N]),
+    b: &([u64; N], [u64; N]),
+) -> (([u64; N], [u64; N]), bool) {
+    let (lo, c) = sub(a.0, b.0, false);
+    let (hi, c) = sub(a.1, b.1, c);
+    ((lo, hi), c)
+}
+
+/// Add b to or subtract it from a, as 2N-limb magnitudes. Return the
+/// magnitude of the result and whether it was negative. With one limb both
+/// operands must stay below 2^126.
 #[inline(always)]
 pub(crate) const fn accumulate<const N: usize>(
     (lo, hi): ([u64; N], [u64; N]),
-    b: [u64; N],
+    b: ([u64; N], [u64; N]),
     subtract: bool,
 ) -> ([u64; N], [u64; N], bool) {
     if N == 1 {
-        // Both operands stay below 10^35. One signed word avoids the
-        // carries between limbs.
+        // One signed word avoids the carries between limbs.
         let x = lo[0] as i128 | (hi[0] as i128) << 64;
-        let y = b[0] as i128;
+        let y = b.0[0] as i128 | (b.1[0] as i128) << 64;
         let z = x + if subtract { -y } else { y };
         let m = z.unsigned_abs();
         return (word(m as u64), word((m >> 64) as u64), z < 0);
     }
-    let (lo, c) = add(lo, flip(b, subtract), subtract);
-    let (hi, c) = add(hi, flip([0; N], subtract), c);
+    let (lo, c) = add(lo, flip(b.0, subtract), subtract);
+    let (hi, c) = add(hi, flip(b.1, subtract), c);
     // A subtraction without a carry is a negative number in two's complement.
     let negative = subtract && !c;
     let (lo, c) = add(flip(lo, negative), [0; N], negative);
@@ -246,6 +267,109 @@ pub(crate) struct Reciprocal<const N: usize> {
     factor: [u64; N],
     /// The shift s.
     shift: u32,
+}
+
+/// The multiplier and shift of a [`Reciprocal`] whose divisor can need 2N
+/// limbs. The same bounds hold, and the residual is taken modulo 2^(128 N).
+#[derive(Clone, Copy)]
+pub(crate) struct Far<const N: usize> {
+    /// The multiplier c.
+    factor: [u64; N],
+    /// The shift s, which can exceed 64 N.
+    shift: u32,
+}
+
+/// Quotient and remainder of a value and one word, with an incoming
+/// remainder.
+const fn unscale<const N: usize>(a: [u64; N], d: u64, rem: u64) -> ([u64; N], u64) {
+    let (mut z, mut rem, mut i) = ([0; N], rem, N);
+    while i > 0 {
+        i -= 1;
+        let t = (rem as u128) << 64 | a[i] as u128;
+        z[i] = (t / d as u128) as u64;
+        rem = (t % d as u128) as u64;
+    }
+    (z, rem)
+}
+
+/// Compute floor(2^(64 N + shift) / 10^k), which must fit in N limbs. The
+/// floor of a quotient of floors is the floor of the whole quotient.
+const fn invert<const N: usize>(shift: u32, k: usize) -> [u64; N] {
+    let mut a = [[0; N]; 3];
+    let at = (shift / 64) as usize;
+    a[1 + at / N][at % N] = 1 << (shift % 64);
+    let mut left = k;
+    while left > 0 {
+        let step = if left > 19 { 19 } else { left };
+        let d = TEN[step];
+        let (hi, rem) = unscale(a[2], d, 0);
+        let (mid, rem) = unscale(a[1], d, rem);
+        let (lo, _) = unscale(a[0], d, rem);
+        a = [lo, mid, hi];
+        left -= step;
+    }
+    assert!(is_zero(&a[1]) && is_zero(&a[2]));
+    a[0]
+}
+
+/// Multipliers for 10^first and the powers after it, with quotients
+/// below 10^p.
+pub(crate) const fn far<const N: usize, const COUNT: usize>(
+    p: usize,
+    first: usize,
+    powers: &[([u64; N], [u64; N])],
+) -> [Far<N>; COUNT] {
+    let half = 64 * N as u32;
+    let mut t = [Far {
+        factor: [0; N],
+        shift: 0,
+    }; COUNT];
+    let mut k = 0;
+    while k < COUNT {
+        let d = &powers[first + k];
+        // The largest power of two below the divisor.
+        let shift = if is_zero(&d.1) {
+            bits(&d.0) - 1
+        } else {
+            half + bits(&d.1) - 1
+        };
+        // Doubled remainders must fit.
+        assert!(shift + 2 < 2 * half);
+        // The truncated dividend loses 2^s / d, and the truncated factor
+        // less than 2 × 10^p / 2^(64 N). Their sum must not exceed one for
+        // the quotient to be at most one low. Compare in units of
+        // 2^(s - 63).
+        let (mut top, mut i) = (0u64, 0);
+        while i < 64 && i <= shift {
+            let at = shift - i;
+            let limb = (at / 64) as usize;
+            let x = if limb < N { d.0[limb] } else { d.1[limb - N] };
+            top |= ((x >> (at % 64)) & 1) << (63 - i);
+            i += 1;
+        }
+        assert!(top - (1 << 63) > 2 * (powers[p].0[N - 1] + 1));
+        let factor = invert(shift, first + k);
+        t[k] = Far { factor, shift };
+        k += 1;
+    }
+    t
+}
+
+/// Quotient below 10^p and 2N-limb remainder.
+#[inline(always)]
+pub(crate) const fn split_far<const N: usize>(
+    m: ([u64; N], [u64; N]),
+    t: &Far<N>,
+    divisor: &([u64; N], [u64; N]),
+) -> ([u64; N], ([u64; N], [u64; N])) {
+    let half = 64 * N as u32;
+    // Move a whole half first, which leaves a shift below 64 N.
+    let (lo, hi) = if t.shift >= half { (m.1, [0; N]) } else { m };
+    let (_, q) = mul(shift_right(lo, hi, t.shift % half), t.factor);
+    let (rem, _) = sub_pair(m, &mul_wide(q, divisor));
+    let (fixed, low) = sub_pair(rem, divisor);
+    let q = add(q, [0; N], !low).0;
+    (q, if low { rem } else { fixed })
 }
 
 /// Consecutive powers of ten, starting with one.
@@ -286,23 +410,14 @@ pub(crate) const fn reciprocals<const N: usize, const COUNT: usize>(
         let shift = bits(&d) - 1;
         // The residual before correction is below 2 d.
         assert!(shift + 1 < 64 * N as u32);
-        let mut rem = [0; N];
-        rem[(shift / 64) as usize] = 1 << (shift % 64);
+        let mut bit = [0; N];
+        bit[(shift / 64) as usize] = 1 << (shift % 64);
         // The first term, 2^s / d, is at most 499/500.
-        let (small, large) = (scale(rem, 500, 0), scale(d, 499, 0));
+        let (small, large) = (scale(bit, 500, 0), scale(d, 499, 0));
         assert!(small.1 < large.1 || (small.1 == large.1 && !sub(large.0, small.0, false).1));
-        let mut factor = [0; N];
-        let mut i = 0;
-        while i < 64 * N {
-            let (twice, _) = double(rem, false);
-            let (next, borrow) = sub(twice, d, false);
-            rem = if borrow { twice } else { next };
-            factor = double(factor, !borrow).0;
-            i += 1;
-        }
         t[k] = Reciprocal {
             divisor: d,
-            factor,
+            factor: invert(shift, k),
             shift,
         };
         k += 1;
@@ -343,7 +458,7 @@ pub(crate) const fn digits<const N: usize>(
 mod tests {
     use ruint::Uint;
 
-    use super::{accumulate, digits, mul, powers, reciprocals, split, sub};
+    use super::{accumulate, digits, far, mul, powers, reciprocals, split, split_far, sub};
 
     /// Edge limbs and a simple mixing generator.
     fn limb(state: &mut u64) -> u64 {
@@ -378,7 +493,7 @@ mod tests {
                 if N == 1 && m.1[0] >> 62 != 0 {
                     continue;
                 }
-                let (lo, hi, negative) = accumulate(m, b, subtract);
+                let (lo, hi, negative) = accumulate(m, (b, [0; N]), subtract);
                 let (m, z) = (join::<N, B, L>(m), join::<N, B, L>((lo, hi)));
                 let want = match (subtract, m >= y) {
                     (false, _) => (m + y, false),
@@ -415,6 +530,49 @@ mod tests {
         }
     }
 
+    /// Longer cuts, whose divisor and remainder can fill both halves.
+    fn check_far<const N: usize, const B: usize, const L: usize, const T: usize, const C: usize>(
+        first: usize,
+        p: usize,
+    ) {
+        let tens = powers::<N, T>();
+        let cuts = far::<N, C>(p, first, &tens);
+        let ten = Uint::<B, L>::from(10);
+        let mut state = N as u64;
+        for _ in 0..20_000 {
+            let mut next = || core::array::from_fn::<u64, N, _>(|_| limb(&mut state));
+            let x = join::<N, B, L>((next(), next()));
+            for (i, t) in cuts.iter().enumerate() {
+                let k = first + i;
+                let d = ten.pow(Uint::from(k));
+                let bound = ten.pow(Uint::from(2 * p));
+                let bound = bound.min(d * ten.pow(Uint::from(p.min(2 * p - k))));
+                let (q, _) = (x % bound).div_rem(d);
+                for m in [
+                    bound - Uint::from(1),
+                    q * d,
+                    q * d + d - Uint::from(1),
+                    x % bound,
+                ] {
+                    let l = m.as_limbs();
+                    let half = |i: usize| core::array::from_fn(|j| l[i + j]);
+                    let (q, r) = split_far((half(0), half(N)), t, &tens[k]);
+                    let (u, v) = m.div_rem(d);
+                    assert_eq!(join::<N, B, L>((q, [0; N])), u, "{m} / 10^{k}");
+                    assert_eq!(join::<N, B, L>(r), v, "{m} % 10^{k}");
+                }
+            }
+        }
+    }
+
+    /// The first cut is the smallest precision that shares the limb count.
+    #[test]
+    fn far_cuts_match_ruint() {
+        check_far::<1, 128, 2, 36, 25>(7, 16);
+        check_far::<2, 256, 4, 72, 43>(25, 34);
+        check_far::<4, 512, 8, 144, 70>(70, 70);
+    }
+
     /// The largest cut is P + 2, for the precision that each width carries.
     #[test]
     fn arithmetic_matches_ruint() {
@@ -425,5 +583,60 @@ mod tests {
     #[test]
     fn wide_arithmetic_matches_ruint() {
         check::<4, 512, 8, 144, 73>(70);
+    }
+}
+
+/// The digit count decides how many digits a rounded result drops.
+#[cfg(kani)]
+mod proofs {
+    use super::{digits, powers};
+
+    /// Compare from the most significant limb, independently of `less`.
+    fn at_least<const N: usize>(a: &([u64; N], [u64; N]), b: &([u64; N], [u64; N])) -> bool {
+        for i in (0..2 * N).rev() {
+            let (x, y) = if i < N {
+                (a.0[i], b.0[i])
+            } else {
+                (a.1[i - N], b.1[i - N])
+            };
+            if x != y {
+                return x > y;
+            }
+        }
+        true
+    }
+
+    /// Every magnitude below 10^(COUNT - 1) has the counted decimal length,
+    /// with no digits for zero.
+    fn check<const N: usize, const COUNT: usize>(powers: &[([u64; N], [u64; N]); COUNT]) {
+        let m = (kani::any(), kani::any());
+        kani::assume(!at_least(&m, &powers[COUNT - 1]));
+        let n = digits(m, powers);
+        assert!(n < COUNT && !at_least(&m, &powers[n]));
+        assert!(n == 0 || at_least(&m, &powers[n - 1]));
+    }
+
+    /// Through decimal64, whose products have at most 32 digits.
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn digits_in_two_limbs() {
+        const POWERS: [([u64; 1], [u64; 1]); 36] = powers();
+        check(&POWERS);
+    }
+
+    /// Through decimal128, whose products have at most 68 digits.
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn digits_in_four_limbs() {
+        const POWERS: [([u64; 2], [u64; 2]); 72] = powers();
+        check(&POWERS);
+    }
+
+    /// Through decimal256, whose products have at most 140 digits.
+    #[kani::proof]
+    #[kani::unwind(9)]
+    fn digits_in_eight_limbs() {
+        const POWERS: [([u64; 4], [u64; 4]); 144] = powers();
+        check(&POWERS);
     }
 }

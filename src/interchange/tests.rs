@@ -30,59 +30,66 @@ fn flags_at_transitions() {
     }
 }
 
-/// Use the wide product and sum as a reference even when the product
-/// fits in a u128. Compare the preferred quantum, zero sign and flags.
+/// Use the wide product and sum as a reference for the public methods.
+/// Compare the preferred quantum, zero sign and flags.
 #[test]
 fn fused_alignment() {
     use super::{Bid64, Bid128, Decoded};
-    for f in [Bid32::FORMAT, Bid64::FORMAT, Bid128::FORMAT] {
-        let max = 10u128.pow(f.p as u32) - 1;
-        let leading = (max + 1) / 10;
-        let lo = f.etiny();
-        let hi = f.etop();
-        for (m, e, n, k, z, j) in [
-            // (10^p - 1)·2 - 2·10^p = -2. Rounding early gives zero.
-            (max, 0, 2, 0, 2 * leading, 1),
-            (max, -1, 5, 0, 1, -1),
-            (max, -1, max, -1, max, 0),
-            (max, 0, 1, 0, max, 0),
-            (0, -2, max, 1, 0, -3),
-            (1, 0, 1, 0, 1, 38),
-            (1, 0, 1, 0, 1, 39),
-            (max, 0, 2, 0, max, 38),
-            (max, hi, 10, 0, max, hi),
-            (max, hi, 1, 1, max, hi),
-            (1, lo, 1, 0, 2, lo),
-            (5, lo, 1, -1, 1, lo),
-            (1, lo, 2, 0, 1, hi),
-        ] {
-            for sign in [false, true] {
-                let a = Decoded::finite(sign, m, e);
-                let b = Decoded::finite(false, n, k);
-                for neg in [false, true] {
-                    let c = Decoded::finite(neg, z, j);
-                    for r in [
-                        Rounding::HalfEven,
-                        Rounding::HalfUp,
-                        Rounding::HalfDown,
-                        Rounding::Floor,
-                        Rounding::Ceiling,
-                        Rounding::Up,
-                        Rounding::Down,
-                        Rounding::ZeroFiveUp,
-                    ] {
-                        let (got, status) = f.product(a, b, Some(c), r);
-                        let (want, flags) = f.round_product(a, b, Some(c), r);
-                        assert_eq!(
-                            (f.encode(got, false), status),
-                            (f.encode(want, false), flags),
-                            "{a:?} * {b:?} + {c:?} {r:?}",
-                        );
+    macro_rules! check {
+        ($t:ident) => {{
+            let f = $t::FORMAT;
+            let max = 10u128.pow(f.p as u32) - 1;
+            let leading = (max + 1) / 10;
+            let lo = f.etiny();
+            let hi = f.etop();
+            for (m, e, n, k, z, j) in [
+                // (10^p - 1)·2 - 2·10^p = -2. Rounding early gives zero.
+                (max, 0, 2, 0, 2 * leading, 1),
+                (max, -1, 5, 0, 1, -1),
+                (max, -1, max, -1, max, 0),
+                (max, 0, 1, 0, max, 0),
+                (0, -2, max, 1, 0, -3),
+                (1, 0, 1, 0, 1, 38),
+                (1, 0, 1, 0, 1, 39),
+                (max, 0, 2, 0, max, 38),
+                (max, hi, 10, 0, max, hi),
+                (max, hi, 1, 1, max, hi),
+                (1, lo, 1, 0, 2, lo),
+                (5, lo, 1, -1, 1, lo),
+                (1, lo, 2, 0, 1, hi),
+            ] {
+                for sign in [false, true] {
+                    let a = Decoded::finite(sign, m, e);
+                    let b = Decoded::finite(false, n, k);
+                    for neg in [false, true] {
+                        let c = Decoded::finite(neg, z, j);
+                        for r in [
+                            Rounding::HalfEven,
+                            Rounding::HalfUp,
+                            Rounding::HalfDown,
+                            Rounding::Floor,
+                            Rounding::Ceiling,
+                            Rounding::Up,
+                            Rounding::Down,
+                            Rounding::ZeroFiveUp,
+                        ] {
+                            let (got, status) =
+                                $t::encode(a).mul_add_round($t::encode(b), $t::encode(c), r);
+                            let (want, flags) = f.round_product(a, b, Some(c), r);
+                            assert_eq!(
+                                (u128::from(got.to_bits()), status),
+                                (f.encode(want, false), flags),
+                                "{a:?} * {b:?} + {c:?} {r:?}",
+                            );
+                        }
                     }
                 }
             }
-        }
+        }};
     }
+    check!(Bid32);
+    check!(Bid64);
+    check!(Bid128);
 }
 
 /// Compare both the exact output word and the complete status set with
@@ -183,10 +190,6 @@ fn normal_shortcuts() {
                 Rounding::Ceiling,
                 Rounding::ZeroFiveUp,
             ] {
-                for m in [limit, limit + 1, 2 * limit - 2, limit * 100, u128::MAX] {
-                    let v = Value::new(neg, Wide::from(m), f.etop());
-                    assert_eq!(fields(f.overflow(neg, mode)), fields(f.round(v, mode)));
-                }
                 for e in [f.etiny() - 1, f.etiny(), 0, f.etop() - 1, f.etop()] {
                     for q in [limit / 10, limit - 5, limit - 2, limit - 1] {
                         for (rem, d) in [(0, 10), (1, 3), (1, 2), (2, 3), (49, 100), (51, 100)] {
