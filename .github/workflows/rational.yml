@@ -46,7 +46,15 @@ jobs:
           python3 comparison/rational/generate.py > comparison/rational/corpus.tsv
           if [[ -f baseline/benches/rational.rs ]]; then
             mkdir -p baseline/comparison/rational
+            # Use identical inputs and timing code, but measure each
+            # revision's own recursive kernel and sibling Lehmer source.
+            if [[ -f baseline/comparison/rational/src/half.rs ]]; then
+              cp baseline/comparison/rational/src/half.rs "$RUNNER_TEMP/base-half.rs"
+            fi
             cp -R comparison/rational/. baseline/comparison/rational/
+            if [[ -f "$RUNNER_TEMP/base-half.rs" ]]; then
+              cp "$RUNNER_TEMP/base-half.rs" baseline/comparison/rational/src/half.rs
+            fi
             echo "Base comparison"
             (cd baseline/comparison/rational && cargo run --locked --release > raw.csv && python3 summarize.py < raw.csv)
             (cd baseline/comparison/rational && cargo clean --release -p decimal -p rational-comparison)
