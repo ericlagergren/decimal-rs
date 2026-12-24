@@ -9,7 +9,7 @@ use crate::BigUint;
 /// still benefit from the general multiplier's recursive algorithms.
 pub(super) fn square(a: &Coeff) -> Coeff {
     if let Coeff::Large(n) = a
-        && (1536..=4096).contains(&n.bits())
+        && ((961..=1024).contains(&n.bits()) || (1536..=4096).contains(&n.bits()))
     {
         // Subtractive Karatsuba skips an entire subproduct for equal
         // halves. Preserve that path for repeated blocks and all ones.
@@ -22,7 +22,10 @@ pub(super) fn square(a: &Coeff) -> Coeff {
         {
             return a.mul(a);
         }
-        return Coeff::Large(triangle(n));
+        if n.trailing_zeros().unwrap_or(0) >= 64 {
+            return a.mul(a);
+        }
+        return Coeff::Large(super::karatsuba::square(n).unwrap_or_else(|| triangle(n)));
     }
     a.mul(a)
 }
@@ -64,6 +67,38 @@ fn triangle(a: &BigUint) -> BigUint {
 #[cfg(test)]
 mod tests {
     use super::{BigUint, triangle};
+
+    #[test]
+    fn block_squares() {
+        use super::super::karatsuba;
+        let mut seed = 291301u64;
+        for bits in [
+            960usize, 961, 1024, 1025, 1984, 1985, 2048, 2049, 3840, 3841, 4096, 4097,
+        ] {
+            let p = BigUint::from(1u8) << bits;
+            for _ in 0..32 {
+                let v = BigUint::new(
+                    (0..bits.div_ceil(32))
+                        .map(|_| {
+                            seed ^= seed << 13;
+                            seed ^= seed >> 7;
+                            seed ^= seed << 17;
+                            seed as u32
+                        })
+                        .collect(),
+                );
+                for x in [(&p >> 1usize) | (v % &p), &p - 1u8, (&p >> 1usize) + 1u8] {
+                    let expected = &x * &x;
+                    let actual = karatsuba::square(&x);
+                    if matches!(bits, 961 | 1024 | 1985 | 2048 | 3841 | 4096) {
+                        assert_eq!(actual, Some(expected));
+                    } else {
+                        assert!(actual.is_none());
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn triangle_carries_and_gaps() {
