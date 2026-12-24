@@ -397,27 +397,6 @@ impl Format256 {
 }
 
 impl Format256 {
-    /// Align exact operands in the shared guarded sum.
-    #[inline]
-    pub(super) const fn add(
-        self,
-        a: Fields,
-        b: Fields,
-        sub: bool,
-        r: Rounding,
-    ) -> (Fields, Status) {
-        self.const_sum(a, b, sub, r)
-    }
-    /// Use the same full-width product in both evaluation modes.
-    pub(super) const fn product(
-        self,
-        a: Fields,
-        b: Fields,
-        c: Option<Fields>,
-        r: Rounding,
-    ) -> (Fields, Status) {
-        self.const_product(a, b, c, r)
-    }
     /// Keep all 140 digits before cancellation.
     const fn round_product(
         self,
@@ -469,14 +448,6 @@ impl Format256 {
             return Some(self.round(Value::new(neg, Wide::ZERO, a.exp - b.exp), r));
         }
         None
-    }
-    /// Preserve the optimized divider for runtime operands.
-    #[inline]
-    pub(super) fn divide(self, a: Fields, b: Fields, r: Rounding) -> (Fields, Status) {
-        if let Some(z) = self.division_special(a, b, r) {
-            return z;
-        }
-        self.round(Value::long_quotient(a.wide(), b.wide(), 70), r)
     }
     /// Keep only a bounded remainder in constant expressions.
     pub(super) const fn const_divide(self, a: Fields, b: Fields, r: Rounding) -> (Fields, Status) {
@@ -643,6 +614,14 @@ impl Format256 {
     /// Highest stored exponent.
     const fn etop(self) -> i64 {
         SPEC.etop()
+    }
+    /// Round an exact input of at most 38 digits, which only the
+    /// exponent limits can change.
+    pub(super) const fn scanned(self, neg: bool, m: u128, e: i64, r: Rounding) -> (Fields, Status) {
+        if e >= 1 - SPEC.emax && e <= self.etop() {
+            return (Fields::finite(neg, m, e), Status::EMPTY);
+        }
+        self.round(Value::new(neg, crate::integer::extend(m), e), r)
     }
     /// Apply precision and gradual underflow in one cut. Test overflow
     /// before expanding a short coefficient to the highest stored quantum.

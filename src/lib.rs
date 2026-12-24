@@ -57,6 +57,7 @@ mod integrations;
 mod interchange;
 mod interchange_context;
 mod interval;
+mod limbs;
 mod literal;
 mod polynomial;
 mod primitive;

@@ -236,127 +236,6 @@ impl Format {
         Value::products(a, b, c, d, floor)
     }
 
-    /// Align coefficients in one word when the exponent gap permits it.
-    #[inline]
-    pub(super) fn add(self, a: Word, mut b: Word, sub: bool, r: Rounding) -> (Word, Status) {
-        if a.kind != Kind::Finite || b.kind != Kind::Finite {
-            if let Some(z) = nan(&[a, b]) {
-                return z;
-            }
-            return infinite_sum(a, b, sub);
-        }
-        b.neg ^= sub;
-        let floor = r == Rounding::Floor;
-        let (x, y) = if a.exp >= b.exp { (a, b) } else { (b, a) };
-        let gap = x.exp - y.exp;
-        if gap <= 38
-            && let Some(m) = x
-                .coeff
-                .checked_mul(super::coefficient::align_power(gap as usize))
-        {
-            let (neg, z) = if x.neg == y.neg {
-                (x.neg, m.checked_add(y.coeff))
-            } else if m == y.coeff {
-                (floor, Some(0))
-            } else if m > y.coeff {
-                (x.neg, Some(m - y.coeff))
-            } else {
-                (y.neg, Some(y.coeff - m))
-            };
-            if let Some(m) = z {
-                if m >= 10u128.pow(self.p as u32) {
-                    // A carry at the largest quantum already exceeds
-                    // the exponent range. No wide division is necessary.
-                    if y.exp == self.etop() {
-                        return self.overflow(neg, r);
-                    }
-                    if let Some(result) = self.reduce_sum(neg, m, y.exp, r) {
-                        return result;
-                    }
-                    return self.round_exact(neg, m, y.exp, r);
-                }
-                let tiny = m != 0
-                    && y.exp < 1 - self.emax
-                    && y.exp + i64::from(m.ilog10()) < 1 - self.emax;
-                return (
-                    Word::finite(neg, m, y.exp),
-                    if tiny {
-                        Status::SUBNORMAL
-                    } else {
-                        Status::EMPTY
-                    },
-                );
-            }
-        }
-        self.round_sum(a, b, floor, r)
-    }
-
-    /// Inline the exact product guard into each format so the precision,
-    /// exponent bounds and presence of a fused addend are constants.
-    #[inline(always)]
-    pub(super) fn product(self, a: Word, b: Word, c: Option<Word>, r: Rounding) -> (Word, Status) {
-        if a.kind == Kind::Finite && b.kind == Kind::Finite {
-            // The smaller formats fit two u64 factors by construction.
-            // On x86-64 a single widening multiply also pays off for
-            // short decimal128. On Neoverse the extra guard costs more
-            // than it saves. Two nonzero high limbs always overflow u128.
-            let small = if self.p <= 16 {
-                Some(a.coeff * b.coeff)
-            } else if cfg!(target_arch = "x86_64")
-                && c.is_none()
-                && (a.coeff | b.coeff) <= u128::from(u64::MAX)
-            {
-                Some(u128::from(a.coeff as u64) * u128::from(b.coeff as u64))
-            } else if a.coeff > u128::from(u64::MAX) && b.coeff > u128::from(u64::MAX) {
-                None
-            } else {
-                a.coeff.checked_mul(b.coeff)
-            };
-            let e = a.exp + b.exp;
-            let neg = a.neg ^ b.neg;
-            if let Some(addend) = c {
-                // Addition accepts a full u128 coefficient. Keep all
-                // product digits, even beyond p, until after cancellation.
-                // Its direct result path requires in-range exponents.
-                if let Some(m) = small
-                    && e >= self.etiny()
-                    && e <= self.etop()
-                {
-                    return self.add(Word::finite(neg, m, e), addend, false, r);
-                }
-                if addend.kind == Kind::Finite {
-                    if self.p == 34
-                        && small.is_none()
-                        && let Some(z) = self.fused128(a, b, addend, r)
-                    {
-                        return z;
-                    }
-                    return self.round_product(a, b, c, r);
-                }
-                return self.const_product(a, b, c, r);
-            }
-            // Keep the exact path inline. Once the width is known, pass only
-            // the operands needed for that reduction across the call boundary.
-            let Some(m) = small else {
-                return self.wide_product(a, b, r);
-            };
-            if e >= 1 - self.emax && e <= self.etop() && m < 10u128.pow(self.p as u32) {
-                return (Word::finite(neg, m, e), Status::EMPTY);
-            }
-            return self.compact_product(neg, m, e, r);
-        }
-        self.const_product(a, b, c, r)
-    }
-
-    /// Reduce a compact product outside the exact return bounds.
-    #[inline(never)]
-    fn compact_product(self, neg: bool, m: u128, e: i64, r: Rounding) -> (Word, Status) {
-        if let Some(z) = self.reduce_compact(neg, m, e, r) {
-            return z;
-        }
-        self.round_exact(neg, m, e, r)
-    }
-
     /// Guarded division for constant expressions, without runtime dispatch.
     pub(super) const fn const_divide(self, a: Word, b: Word, r: Rounding) -> (Word, Status) {
         if let Some(z) = self.division_special(a, b, r) {
@@ -365,56 +244,17 @@ impl Format {
         self.round_quotient(a, b, r)
     }
 
-    /// Divide with the preferred exponent of an exact quotient.
-    /// Specialize the width before entering either coefficient kernel.
+    /// Divide decimal128 numbers with the preferred exponent of an exact
+    /// quotient. The other widths use the limb kernel.
     #[inline(always)]
     pub(super) fn divide(self, a: Word, b: Word, r: Rounding) -> (Word, Status) {
-        if self.p == 34 {
-            return self.division_dispatch(
-                a,
-                b,
-                r,
-                cfg!(target_arch = "aarch64"),
-                &crate::bounded::compact::POW10,
-            );
-        }
-        if let Some(z) = self.division_special(a, b, r) {
-            return z;
-        }
-        let neg = a.neg ^ b.neg;
-        // In the two smaller formats the dividend needs at most
-        // 32 digits. Produce exactly p digits and round straight from
-        // the remainder whenever the exponent is in the normal range.
-        if self.p <= 16 {
-            let p = self.p as u32;
-            let limit = 10u128.pow(p);
-            let mut k = p - 1 + b.coeff.ilog10() - a.coeff.ilog10();
-            let mut m = a.coeff * 10u128.pow(k);
-            if m < b.coeff * (limit / 10) {
-                m *= 10;
-                k += 1;
-            }
-            let mut e = a.exp - b.exp - i64::from(k);
-            let mut q = (m / b.coeff) as u64;
-            let rem = m % b.coeff;
-            if rem == 0 {
-                while k != 0 && q.is_multiple_of(10) {
-                    q /= 10;
-                    k -= 1;
-                    e += 1;
-                }
-                if e >= 1 - self.emax && e <= self.etop() {
-                    return (Word::finite(neg, u128::from(q), e), Status::EMPTY);
-                }
-                return self.round_exact(neg, u128::from(q), e, r);
-            }
-            if e >= self.etiny() && e < self.etop() {
-                return self.round_inexact(neg, e, q, rem, b.coeff, r);
-            }
-            // Underflow may require dropping more places. Defer the
-            // only rounding until the final quantum has been chosen.
-        }
-        self.round_quotient(a, b, r)
+        self.division_dispatch(
+            a,
+            b,
+            r,
+            cfg!(target_arch = "aarch64"),
+            &crate::bounded::compact::POW10,
+        )
     }
 
     /// A truncating quotient must fit in p digits. Checking its order
@@ -562,46 +402,22 @@ impl Format {
 
     /// Set a quantum without double rounding. Quantize can signal
     /// Subnormal but never Underflow.
+    #[inline(always)]
     pub(super) const fn quantize(self, x: Word, scale: i64, r: Rounding) -> (Word, Status) {
-        if let Some(z) = nan(&[x]) {
-            return z;
+        if !matches!(x.kind, Kind::Finite) {
+            return match nan(&[x]) {
+                Some(z) => z,
+                None => INVALID,
+            };
         }
         let e = scale.saturating_neg();
-        if matches!(x.kind, Kind::Infinite) || e < self.etiny() || e > self.emax {
+        if e < self.etiny() || e > self.emax {
             return INVALID;
         }
-        if x.coeff == 0 {
-            return self.round(Value::new(x.neg, Wide::ZERO, e), r);
+        match self.rescale(x, e, r) {
+            Some(z) => z,
+            None => INVALID,
         }
-        if x.exp + x.coeff.ilog10() as i64 - e >= self.p as i64 {
-            return INVALID;
-        }
-        let (v, lost) = if e <= x.exp {
-            (
-                Value::new(
-                    x.neg,
-                    crate::integer::extend(x.coeff * 10u128.pow((x.exp - e) as u32)),
-                    e,
-                ),
-                false,
-            )
-        } else {
-            let (m, lost) = crate::round::rounded_cut(x.wide(), e - x.exp, r);
-            (Value::new(x.neg, m, e), lost)
-        };
-        if crate::bounded::digits(v.m) > self.p as i64
-            || (v.m.bit_len() != 0 && v.adjusted() > self.emax)
-        {
-            return INVALID;
-        }
-        let (z, mut flags) = self.round(v, r);
-        if e > x.exp {
-            flags.0 |= Status::ROUNDED.0;
-        }
-        if lost {
-            flags.0 |= Status::INEXACT.0;
-        }
-        (z, flags)
     }
 
     /// At a power of ten the predecessor can have an extra fractional place.
