@@ -3,7 +3,6 @@
 //! Several cases here took from seconds to minutes before their fast paths.
 //! Values are checked exactly, and no test depends on a clock.
 
-#![cfg(feature = "alloc")]
 #![allow(clippy::unwrap_used, reason = "literals in this file are valid")]
 
 use decimal::{Context, ConversionError, Decimal, ExactDivisionError, Rounding, Status};

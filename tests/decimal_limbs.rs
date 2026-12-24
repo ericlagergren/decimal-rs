@@ -1,6 +1,5 @@
 //! Context arithmetic compared with exact integers rounded here.
 
-#![cfg(feature = "alloc")]
 #![allow(clippy::unwrap_used, reason = "literals in this file are valid")]
 
 use std::cmp::Ordering;

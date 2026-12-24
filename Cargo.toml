@@ -234,9 +234,25 @@ test = true
 harness = false
 
 [[bench]]
+name = "batch"
+harness = false
+
+[[bench]]
+name = "batch_format"
+harness = false
+
+[[bench]]
+name = "batch_parse"
+harness = false
+
+[[bench]]
 name = "decimal"
 harness = false
 required-features = ["alloc"]
+
+[[bench]]
+name = "elementary"
+harness = false
 
 [[bench]]
 name = "fast_elementary"
@@ -245,6 +261,10 @@ required-features = ["alloc"]
 
 [[bench]]
 name = "fixed"
+harness = false
+
+[[bench]]
+name = "full_width"
 harness = false
 
 [[bench]]
@@ -259,6 +279,14 @@ harness = false
 name = "mixed"
 harness = false
 
+[[bench]]
+name = "moments"
+harness = false
+
+[[bench]]
+name = "rational"
+harness = false
+
 [[test]]
 name = "bounded"
 required-features = ["alloc"]
@@ -268,11 +296,35 @@ name = "core"
 required-features = ["alloc"]
 
 [[test]]
+name = "decimal_assign"
+required-features = ["alloc"]
+
+[[test]]
+name = "decimal_destination"
+required-features = ["alloc"]
+
+[[test]]
+name = "decimal_limbs"
+required-features = ["alloc"]
+
+[[test]]
 name = "dectest"
 required-features = ["alloc"]
 
 [[test]]
 name = "differential"
+required-features = ["alloc"]
+
+[[test]]
+name = "exact_division"
+required-features = ["alloc"]
+
+[[test]]
+name = "expression"
+required-features = ["alloc"]
+
+[[test]]
+name = "fast_elementary"
 required-features = ["alloc"]
 
 [[test]]
@@ -288,6 +340,18 @@ name = "gda_spec"
 required-features = ["alloc"]
 
 [[test]]
+name = "rational_small"
+required-features = ["alloc"]
+
+[[test]]
+name = "review_regressions"
+required-features = ["alloc"]
+
+[[test]]
+name = "slow_inputs"
+required-features = ["alloc"]
+
+[[test]]
 name = "bytemuck_traits"
 required-features = ["bytemuck"]
 
@@ -296,24 +360,16 @@ name = "ctutils_traits"
 required-features = ["ctutils"]
 
 [[test]]
-name = "sqlx"
-required-features = ["sqlx"]
-
-[[test]]
-name = "zeroize_traits"
-required-features = ["zeroize"]
-
-[[test]]
-name = "num_traits"
-required-features = ["num-traits"]
-
-[[test]]
 name = "diesel"
 required-features = ["diesel"]
 
 [[test]]
 name = "json_number"
 required-features = ["serde_json"]
+
+[[test]]
+name = "num_traits"
+required-features = ["num-traits"]
 
 [[test]]
 name = "postgres_types"
@@ -327,34 +383,14 @@ required-features = ["rand"]
 name = "serialization"
 required-features = ["serde"]
 
+[[test]]
+name = "sqlx"
+required-features = ["sqlx"]
+
+[[test]]
+name = "zeroize_traits"
+required-features = ["zeroize"]
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
-
-[[bench]]
-name = "elementary"
-harness = false
-
-[[bench]]
-name = "batch"
-harness = false
-
-[[bench]]
-name = "batch_parse"
-harness = false
-
-[[bench]]
-name = "batch_format"
-harness = false
-
-[[bench]]
-name = "moments"
-harness = false
-
-[[bench]]
-name = "full_width"
-harness = false
-
-[[bench]]
-name = "rational"
-harness = false

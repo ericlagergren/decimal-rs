@@ -666,6 +666,8 @@ words for the 210-digit reduction, independent of the exponent. The fixed
 series runs first, including for `Dpd256::MAX`. A rounding ambiguity, such
 as a tangent near a pole, triggers a higher-precision retry using temporary
 heap storage. The paired `sin_cos` shares each reduction.
+[trig_size.py](tools/trig_size.py) builds small programs and reports which
+of them link this table.
 
 `Scaled96`, `Scaled128` and `Scaled256` use the higher-precision path beyond
 the small table. The adjusted exponent limit is 1572864, covering every

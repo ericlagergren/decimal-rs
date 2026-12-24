@@ -7,7 +7,9 @@ import subprocess
 import sys
 
 suite, base, head = sys.argv[1:]
-rng = random.Random(0x172E)
+# Each driver keeps its own operands, so that results stay comparable.
+COEFF = {"mul", "divide", "inverse"}
+rng = random.Random(0x172E if suite in COEFF else 0x19AB)
 ratios = {}
 with Path("paired.csv").open("w") as f:
     w = csv.writer(f)

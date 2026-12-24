@@ -1,7 +1,5 @@
 //! Operators in a context must keep local rounding and report traps once.
 
-#![cfg(feature = "alloc")]
-
 use decimal::{Context, Decimal, Fixed64, Rounding, Status};
 
 #[test]
