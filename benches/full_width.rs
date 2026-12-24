@@ -54,6 +54,30 @@ fn wide(seed: &mut u64) -> [u64; 4] {
 }
 
 fn main() -> Result<(), ConversionError> {
+    // Time repeated finalization of a sparse summary separately
+    // from constructing it. Counts are per query, not per row.
+    for (name, gap) in [("variance/dense", 0), ("variance/sparse", 300)] {
+        let mut state = decimal::ExactVariance::<decimal::Bid256, 64>::new();
+        for i in -2..=2 {
+            let value = format!(
+                "{}{}e{}",
+                if i < 0 { "-" } else { "" },
+                "1234567890".repeat(7),
+                i * gap
+            );
+            state.push(decimal::Bid256::parse_exact(&value)?)?;
+        }
+        let mut times = [0u128; 11];
+        for time in &mut times {
+            let start = Instant::now();
+            for _ in 0..64 {
+                let _ = black_box(black_box(&state).variance(decimal::Population::Sample)?);
+            }
+            *time = start.elapsed().as_nanos();
+        }
+        times.sort_unstable();
+        println!("{name} {:.3}", times[5] as f64 / 64.0);
+    }
     let mut seed = 0xA8A67FA001;
     macro_rules! pairs {
         ($a:expr, $b:expr) => {{
@@ -141,5 +165,32 @@ fn main() -> Result<(), ConversionError> {
         Fixed256::<77>::from_raw(wide(&mut seed))
     );
     measure("fixed256s77/mul", &full, |a, b| a.checked_mul(b, MODE))?;
+    // Exact quotients 1, 1/2 and 1/8 with four-word denominators.
+    let denominators: Vec<_> = (0..COUNT).map(|_| wide(&mut seed)).collect();
+    for (name, places) in [
+        ("scaled256/equal", 0),
+        ("scaled256/half", 1),
+        ("scaled256/eighth", 3),
+    ] {
+        let exact: Vec<_> = denominators
+            .iter()
+            .map(|&mut_words| {
+                let mut m = mut_words;
+                m[0] &= !7;
+                let denominator = Scaled256::new(m, 18);
+                let numerator =
+                    denominator.checked_div_exact(Scaled256::from_i128(1 << places, 0))?;
+                Ok((numerator, denominator))
+            })
+            .collect::<Result<_, ConversionError>>()?;
+        measure(name, &exact, |a, b| a.checked_div(b, MODE))?;
+    }
+    let exact: Vec<_> = (0..COUNT)
+        .map(|_| {
+            let x = signed(&mut seed, 128) & !1;
+            (Scaled128::new(x / 2, 9), Scaled128::new(x, 9))
+        })
+        .collect();
+    measure("scaled128/half", &exact, |a, b| a.checked_div(b, MODE))?;
     Ok(())
 }
