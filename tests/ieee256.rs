@@ -447,3 +447,27 @@ fn streaming_mean_tracks_window_origin() {
     check!(B);
     check!(D);
 }
+
+/// Unoptimized division must also fit when the large DPD tables are enabled.
+#[test]
+fn dpd_division_on_small_stack() {
+    let two = D::try_from(2).unwrap();
+    let three = D::try_from(3).unwrap();
+    let (half, third) = std::thread::Builder::new()
+        .stack_size(128 << 10)
+        .spawn(move || {
+            (
+                D::ONE.div_round(two, HalfEven),
+                D::ONE.div_round(three, HalfEven),
+            )
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(half, (D::parse_exact("0.5").unwrap(), Status::EMPTY));
+    assert_eq!(
+        third.0,
+        D::parse_exact(&format!("0.{}", "3".repeat(70))).unwrap()
+    );
+    assert_eq!(third.1, Status::INEXACT | Status::ROUNDED);
+}

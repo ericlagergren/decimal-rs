@@ -141,6 +141,8 @@ const fn low_bits<const N: usize>(mut a: [u64; N], n: u32) -> [u64; N] {
     a
 }
 
+// With large DPD tables, inlining every decode and encode into unoptimized
+// division can exhaust a 128 KiB stack. Keep release inlining for both.
 /// Decode a finite number, treating a noncanonical coefficient as zero.
 #[cfg_attr(not(debug_assertions), inline(always))]
 const fn decode<T: Layout<N>, const N: usize>((bits, dpd): Tagged<N>) -> Option<Finite<N>> {
