@@ -1,4 +1,6 @@
 extern crate alloc;
+#[cfg(test)]
+use decimal::BigInt;
 use decimal::BigUint;
 use malachite_base::num::arithmetic::traits::Gcd;
 use malachite_nz::natural::Natural;
