@@ -14,6 +14,7 @@ mod bridge;
 pub(crate) use bridge::{import, leaf};
 mod ntt;
 mod radix;
+pub(crate) use radix::Workspace;
 pub(crate) mod uint;
 pub(crate) mod wide;
 mod words;
@@ -182,6 +183,17 @@ impl Coeff {
     /// Canonicalize at every arithmetic boundary, including a three-word
     /// coefficient that fits in 128 bits after cancellation.
     fn pack(mut words: Vec<u64>) -> Self {
+        let mut result = Self::pack_reusing(&mut words);
+        if let Large(words) = &mut result
+            && words.capacity() / 4 > words.len()
+        {
+            words.shrink_to_fit();
+        }
+        result
+    }
+
+    /// Keep spare capacity for the next operation when the value fits inline.
+    fn pack_reusing(words: &mut Vec<u64>) -> Self {
         while words.last() == Some(&0) {
             words.pop();
         }
@@ -192,10 +204,7 @@ impl Coeff {
         {
             return Small(x);
         }
-        if words.capacity() / 4 > words.len() {
-            words.shrink_to_fit();
-        }
-        Large(words)
+        Large(core::mem::take(words))
     }
 
     /// Borrow promoted limbs or unpack an inline magnitude into a local buffer.
@@ -328,15 +337,21 @@ impl Coeff {
     /// the precision and b has at most that many digits before shifting
     /// right by 1..=19 places. The fraction is in units of 10^(-places).
     #[inline]
-    pub(crate) fn shifted_sum(&self, b: &Self, places: usize, sub: bool) -> Option<(Self, u64)> {
+    pub(crate) fn shifted_sum(
+        &self,
+        b: &Self,
+        places: usize,
+        sub: bool,
+        out: &mut Vec<u64>,
+    ) -> Option<(Self, u64)> {
         match (self, b) {
             (Large(a), _) => {
                 let mut buf = [0; 3];
                 let words = b.words(&mut buf);
                 Some(if sub {
-                    radix::shifted_sum::<true>(a, words, places)
+                    radix::shifted_sum::<true>(a, words, places, out)
                 } else {
-                    radix::shifted_sum::<false>(a, words, places)
+                    radix::shifted_sum::<false>(a, words, places, out)
                 })
             }
             (Small(a), Small(b)) => {

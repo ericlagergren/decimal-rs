@@ -1,7 +1,9 @@
 //! Basic arithmetic, quantization and adjacent representable values.
 
 pub(crate) mod assign;
+pub(crate) mod destination;
 
+use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use crate::{
@@ -127,6 +129,7 @@ impl Context {
         b: &Decimal,
         neg: bool,
         sub: bool,
+        out: &mut Vec<u64>,
     ) -> Option<Decimal> {
         // A gap of one decimal word or less leaves the entire fractional
         // part in a u64. Reserve one extra exponent for a possible carry.
@@ -142,22 +145,26 @@ impl Context {
             if let Small(n) = a.coeff
                 && (39..=57).contains(&(width + places))
             {
-                let (q, reversed, drop, sticky) = b.coeff.aligned_sum(n, places, sub, self.p)?;
+                let (q, reversed, drop, sticky) =
+                    b.coeff.aligned_sum(n, places, sub, self.p, out)?;
                 let z = Decimal::raw(neg ^ reversed, q, b.exp + drop as i64);
-                return Some(self.finish(z, sticky));
+                return Some(self.finish_into(z, sticky, out));
             }
             return None;
         }
         // With p digits in a and at most p in b, a.exp > b.exp
         // guarantees that the sign of a survives subtraction.
-        let (mut q, r) = a.coeff.shifted_sum(&b.coeff, places, sub)?;
+        let (mut q, r) = a.coeff.shifted_sum(&b.coeff, places, sub, out)?;
         let digits = q.digits();
         if digits < self.p || q == Small(0) {
+            if let Large(words) = q {
+                *out = words;
+            }
             return None;
         }
         if digits > self.p {
             // The extra leading digit leaves an explicit guard digit.
-            return Some(self.finish(Decimal::raw(neg, q, a.exp), r != 0));
+            return Some(self.finish_into(Decimal::raw(neg, q, a.exp), r != 0, out));
         }
         self.flags |= Status::ROUNDED;
         if r != 0 {
@@ -166,7 +173,7 @@ impl Context {
             if self.rounding.increment(neg, q.last(), half) {
                 q.increment();
                 if q.digits() > self.p {
-                    return Some(self.finish(Decimal::raw(neg, q, a.exp), false));
+                    return Some(self.finish_into(Decimal::raw(neg, q, a.exp), false, out));
                 }
             }
         }
@@ -192,7 +199,7 @@ impl Context {
             } else {
                 (y, x, ys)
             };
-            if let Some(z) = self.sum_at_precision(a, b, neg, x.neg != ys) {
+            if let Some(z) = self.sum_at_precision(a, b, neg, x.neg != ys, &mut Vec::new()) {
                 return z;
             }
         }

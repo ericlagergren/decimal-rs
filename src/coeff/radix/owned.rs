@@ -108,31 +108,36 @@ impl Coeff {
     /// Align and combine two magnitudes. A final borrow leaves the
     /// complement of the result in a, so reverse its sign and negate it.
     pub(crate) fn accumulate(mut a: Vec<u64>, b: &Self, gap: i64, subtract: bool) -> (Self, bool) {
-        if gap > 0 {
-            scale(&mut a, gap as usize);
+        Self::accumulate_into(&mut a, b, gap, subtract)
+    }
+
+    /// Keep temporary words available even when the sum cancels.
+    fn accumulate_into(a: &mut Vec<u64>, b: &Self, gap: i64, subtract: bool) -> (Self, bool) {
+        if gap > 0 && a.as_slice() != [0] {
+            scale(a, gap as usize);
         }
         if *b == Self::Small(0) {
-            return (Self::Large(a), false);
+            return (Self::pack_reusing(a), false);
         }
         let places = (-gap).max(0) as usize;
         let mut buf = [0; 3];
         let b = b.words(&mut buf);
         let reversed = if subtract {
-            let borrow = combine::<true>(&mut a, b, places);
+            let borrow = combine::<true>(a, b, places);
             if borrow {
                 let mut c = false;
-                for digit in &mut a {
+                for digit in &mut *a {
                     (*digit, c) = sub(0, *digit, c);
                 }
             }
             borrow
         } else {
-            if combine::<false>(&mut a, b, places) {
+            if combine::<false>(a, b, places) {
                 a.push(1);
             }
             false
         };
-        (Self::pack(a), reversed)
+        (Self::pack_reusing(a), reversed)
     }
 
     /// Preserve the left operand as the product buffer. Wider kernels
@@ -161,7 +166,8 @@ impl Coeff {
         };
         a.clear();
         a.resize(left.len() + b.len(), 0);
-        write_product(a, left, b, &mut Scratch::default())
+        write_product(&mut a, left, b, &mut Scratch::default());
+        Self::pack(a)
     }
 
     /// The default 16-digit division needs 17 or 18 quotient digits.
@@ -211,5 +217,160 @@ impl Coeff {
             return Self::pack(a);
         }
         Scratch::default().reduce(Self::Large(a), modulus)
+    }
+}
+
+impl Coeff {
+    /// The result already owns its coefficient. Classify the tail before
+    /// overwriting it and retain any storage released by demotion.
+    pub(crate) fn discard_owned(
+        self,
+        cut: i64,
+        sticky: bool,
+        digits: i64,
+        spare: &mut Vec<u64>,
+    ) -> (Self, bool, core::cmp::Ordering) {
+        use core::cmp::Ordering;
+        if cut == 0 {
+            return (self, sticky, Ordering::Less);
+        }
+        let Self::Large(mut a) = self else {
+            return self.discard_known(cut, sticky, digits);
+        };
+        if cut > digits {
+            *spare = a;
+            return (Self::Small(0), true, Ordering::Less);
+        }
+        let (lost, half) = super::discarded(&a, cut as usize);
+        truncate(&mut a, cut as usize);
+        let q = Self::pack_reusing(&mut a);
+        if a.capacity() > spare.capacity() {
+            *spare = a;
+        }
+        (q, lost || sticky, half.then(sticky.cmp(&false)))
+    }
+}
+
+/// Storage shared by successive destination operations. The result may
+/// temporarily take ownership of words until the next call.
+#[derive(Debug, Default)]
+pub struct Workspace {
+    /// Result coefficient or spare capacity behind an inline result.
+    pub(crate) words: Vec<u64>,
+    /// Scaled dividend or modulus.
+    temp: Vec<u64>,
+    /// Recursive multiplication and division scratch.
+    scratch: Scratch,
+}
+
+impl Workspace {
+    /// Copy the coefficient into the destination without cloning its Vec.
+    pub(crate) fn copy(&mut self, a: &Coeff) -> Coeff {
+        match a {
+            Coeff::Small(n) => Coeff::Small(*n),
+            Coeff::Large(v) => {
+                self.words.clone_from(v);
+                Coeff::Large(core::mem::take(&mut self.words))
+            }
+        }
+    }
+
+    /// Combine nonzero and zero magnitudes at the preferred exponent.
+    pub(crate) fn sum(&mut self, a: &Coeff, b: &Coeff, gap: i64, subtract: bool) -> (Coeff, bool) {
+        self.words.clear();
+        self.words.extend_from_slice(a.words(&mut [0; 3]));
+        Coeff::accumulate_into(&mut self.words, b, gap, subtract)
+    }
+
+    /// Multiply into a cleared output, retaining recursive scratch.
+    pub(crate) fn product(&mut self, a: &Coeff, b: &Coeff) -> Coeff {
+        self.multiply(a, b);
+        Coeff::pack_reusing(&mut self.words)
+    }
+
+    /// Add directly into a nonzero product without first packing it.
+    pub(crate) fn fused(
+        &mut self,
+        a: &Coeff,
+        b: &Coeff,
+        c: &Coeff,
+        gap: i64,
+        subtract: bool,
+    ) -> (Coeff, bool) {
+        self.multiply(a, b);
+        self.words.truncate(len(&self.words));
+        Coeff::accumulate_into(&mut self.words, c, gap, subtract)
+    }
+
+    /// Leave the full product in words, including any leading zero.
+    fn multiply(&mut self, a: &Coeff, b: &Coeff) {
+        let (mut left, mut right) = ([0; 3], [0; 3]);
+        let (a, b) = (a.words(&mut left), b.words(&mut right));
+        self.words.clear();
+        self.words.resize(a.len() + b.len(), 0);
+        write_product(&mut self.words, a, b, &mut self.scratch);
+    }
+
+    /// Generate a guarded quotient. A negative shift truncates the
+    /// dividend before division, so its low digits also contribute sticky.
+    pub(crate) fn quotient(&mut self, a: &Coeff, b: &Coeff, shift: i64) -> (Coeff, bool, usize) {
+        self.temp.clear();
+        self.temp.extend_from_slice(a.words(&mut [0; 3]));
+        let mut sticky = false;
+        if shift < 0 {
+            sticky = truncate(&mut self.temp, (-shift) as usize);
+        } else {
+            scale(&mut self.temp, shift as usize);
+        }
+        let mut buf = [0; 3];
+        let d = b.words(&mut buf);
+        let k = self.temp.len() - d.len();
+        self.words.resize(k + 1, 0);
+        if let &[word] = d {
+            sticky |= short(&self.temp, word, &mut self.words) != 0;
+        } else {
+            let s = self.scratch.words(super::division_space(k, d.len()));
+            super::divide_many(&mut self.temp, d, &mut self.words, s);
+            sticky |= len(&self.temp[..d.len()]) != 0;
+        }
+        if !sticky && shift > 0 {
+            self.words.truncate(len(&self.words));
+            let zeros = super::trailing(&self.words, shift as usize);
+            truncate(&mut self.words, zeros);
+            return (Coeff::pack_reusing(&mut self.words), sticky, zeros);
+        }
+        (Coeff::pack_reusing(&mut self.words), sticky, 0)
+    }
+
+    /// Compute the truncating remainder when the quotient is known to fit.
+    pub(crate) fn remainder(&mut self, a: &Coeff, b: &Coeff, gap: i64) -> Coeff {
+        self.words.clear();
+        self.words.extend_from_slice(a.words(&mut [0; 3]));
+        let mut buf = [0; 3];
+        let mut d = b.words(&mut buf);
+        if gap < 0 {
+            self.temp.clear();
+            self.temp.extend_from_slice(d);
+            scale(&mut self.temp, (-gap) as usize);
+            d = &self.temp;
+        } else {
+            scale(&mut self.words, gap as usize);
+        }
+        if self.words.len() >= d.len() {
+            let k = self.words.len() - d.len();
+            let space = if d.len() == 1 {
+                0
+            } else {
+                super::division_space(k, d.len())
+            };
+            let (q, s) = self.scratch.words(k + 1 + space).split_at_mut(k + 1);
+            if let &[word] = d {
+                self.words[0] = short(&self.words, word, q);
+            } else {
+                super::divide_many(&mut self.words, d, q, s);
+            }
+            self.words.truncate(d.len());
+        }
+        Coeff::pack_reusing(&mut self.words)
     }
 }

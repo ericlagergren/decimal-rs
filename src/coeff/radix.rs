@@ -14,6 +14,7 @@ mod inverse {
 }
 mod ntt;
 mod owned;
+pub(crate) use owned::Workspace;
 mod square;
 /// Bind Karatsuba and Toom to the local schoolbook kernel and digit operations.
 mod recursive {
@@ -76,6 +77,7 @@ impl Coeff {
         places: usize,
         subtract: bool,
         precision: usize,
+        out: &mut Vec<u64>,
     ) -> Option<(Self, bool, usize, bool)> {
         // Keep the low word separate so the two high parts are both
         // below B² and their sum plus carry fits u128.
@@ -113,7 +115,11 @@ impl Coeff {
         }
         let q = match hi.checked_mul(B).and_then(|h| h.checked_add(lo as u128)) {
             Some(n) => Self::Small(n),
-            None => Self::Large(vec![lo, (hi % B) as u64, (hi / B) as u64]),
+            None => {
+                out.clear();
+                out.extend_from_slice(&[lo, (hi % B) as u64, (hi / B) as u64]);
+                Self::Large(core::mem::take(out))
+            }
         };
         Some((q, reversed, 0, false))
     }
@@ -192,14 +198,20 @@ const SHIFTS: [Shift; 20] = {
 /// Combine a with b shifted right by 1..=19 digits. Both fit the
 /// precision and a fills it, so a is longer or equal in words.
 /// Return the integer part of the magnitude and its fractional numerator.
-pub(super) fn shifted_sum<const SUB: bool>(a: &[u64], b: &[u64], places: usize) -> (Coeff, u64) {
+pub(super) fn shifted_sum<const SUB: bool>(
+    a: &[u64],
+    b: &[u64],
+    places: usize,
+    words: &mut Vec<u64>,
+) -> (Coeff, u64) {
     let shift = SHIFTS[places];
     let mut q = shift.quotient(b[0]);
     let r = b[0] - q * shift.divisor;
     // Subtracting a nonzero fraction borrows one unit from the integer.
     let mut carry = SUB && r != 0;
     let fraction = if carry { shift.divisor - r } else { r };
-    let mut words = Vec::with_capacity(a.len() + 1);
+    words.clear();
+    words.reserve(a.len() + 1);
     words.extend_from_slice(a);
     let (head, rest) = words.split_at_mut(b.len() - 1);
     for (slot, &next) in head.iter_mut().zip(&b[1..]) {
@@ -216,7 +228,7 @@ pub(super) fn shifted_sum<const SUB: bool>(a: &[u64], b: &[u64], places: usize) 
         debug_assert!(!SUB);
         words.push(1);
     }
-    (Coeff::pack(words), fraction)
+    (Coeff::pack_reusing(words), fraction)
 }
 
 /// Shift by whole words, then multiply by a residual power below BASE.
@@ -238,12 +250,7 @@ pub(super) fn scale(a: &[u64], places: usize) -> Coeff {
 /// Remove places and classify the discarded fraction by its leading digit
 /// and the sticky bit below it. The caller handles zero cuts.
 pub(super) fn discard(a: &[u64], places: usize) -> (Coeff, bool, core::cmp::Ordering) {
-    let guard = (places - 1) / 19;
-    let unit = 10u64.pow(((places - 1) % 19) as u32);
-    let (low, rest) = a.split_at(guard);
-    let first = rest[0] / unit % 10;
-    let more = rest[0] % unit != 0 || low.iter().any(|&w| w != 0);
-    let side = first.cmp(&5).then(more.cmp(&false));
+    let (lost, side) = discarded(a, places);
     let mut q = vec![0; a.len() - places / 19];
     let tail = &a[places / 19..];
     if places.is_multiple_of(19) {
@@ -251,7 +258,18 @@ pub(super) fn discard(a: &[u64], places: usize) -> (Coeff, bool, core::cmp::Orde
     } else {
         SHIFTS[places % 19].apply(tail, &mut q);
     }
-    (Coeff::pack(q), first != 0 || more, side)
+    (Coeff::pack(q), lost, side)
+}
+
+/// Classify the portion below a decimal cut before overwriting it.
+fn discarded(a: &[u64], places: usize) -> (bool, core::cmp::Ordering) {
+    let guard = (places - 1) / 19;
+    let unit = 10u64.pow(((places - 1) % 19) as u32);
+    let (low, rest) = a.split_at(guard);
+    let first = rest[0] / unit % 10;
+    let more = rest[0] % unit != 0 || low.iter().any(|&w| w != 0);
+    let side = first.cmp(&5).then(more.cmp(&false));
+    (first != 0 || more, side)
 }
 
 /// Number of low decimal zeros in a nonzero coefficient, capped at limit.
@@ -338,7 +356,7 @@ const fn product(out: &mut [u64], a: &[u64], b: &[u64], s: &mut [u64]) {
 /// Temporary words for one sequence of products and reductions. The
 /// kernels initialize their own temporaries. Always lend exactly the
 /// requested prefix since some dispatch decisions depend on its length.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct Scratch(Vec<u64>);
 
 impl Scratch {
@@ -396,17 +414,19 @@ pub(super) fn square(a: &[u64], scratch: &mut Scratch) -> Coeff {
 
 /// Multiply longer operands in blocks, reusing the same scratch.
 pub(super) fn multiply(a: &[u64], b: &[u64], scratch: &mut Scratch) -> Coeff {
-    write_product(vec![0; a.len() + b.len()], a, b, scratch)
+    let mut out = vec![0; a.len() + b.len()];
+    write_product(&mut out, a, b, scratch);
+    Coeff::pack(out)
 }
 
 /// The caller provides a zeroed output of exactly a.len() + b.len() words.
-fn write_product(mut out: Vec<u64>, a: &[u64], b: &[u64], scratch: &mut Scratch) -> Coeff {
+fn write_product(out: &mut [u64], a: &[u64], b: &[u64], scratch: &mut Scratch) {
     let (a, b) = if a.len() <= b.len() { (a, b) } else { (b, a) };
     let n = a.len();
     if n < KAR {
-        school(&mut out, a, b);
+        school(out, a, b);
     } else if n == b.len() {
-        product(&mut out, a, b, scratch.words(space(n)));
+        product(out, a, b, scratch.words(space(n)));
     } else {
         let work = scratch.words(3 * n + space(n));
         let (temp, s) = work.split_at_mut(2 * n);
@@ -428,7 +448,6 @@ fn write_product(mut out: Vec<u64>, a: &[u64], b: &[u64], scratch: &mut Scratch)
             debug_assert!(!carry);
         }
     }
-    Coeff::pack(out)
 }
 
 /// Exact Euclidean division, with a nonzero canonical divisor.
