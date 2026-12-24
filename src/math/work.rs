@@ -170,7 +170,12 @@ impl Work {
 
     /// Multiply two scaled integers and restore the original scale.
     pub(super) fn mul(&self, a: &BigInt, b: &BigInt) -> BigInt {
-        (a * b) >> self.bits
+        self.rescale(a * b)
+    }
+
+    /// Restore the scale of a product or of a sum of products.
+    pub(super) fn rescale(&self, v: BigInt) -> BigInt {
+        v >> self.bits
     }
 
     /// Divide by a nonzero scaled integer, truncating toward zero.

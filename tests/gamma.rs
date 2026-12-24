@@ -3,6 +3,41 @@ use decimal::{Dpd128, Fixed64, d64, d256};
 
 type Result = core::result::Result<(), Box<dyn std::error::Error>>;
 
+/// The first 100 digits by mpmath at 400 decimal digits.
+#[cfg(feature = "alloc")]
+#[test]
+fn long_values() -> Result {
+    use decimal::{Context, Decimal, Rounding};
+
+    for (arg, answer) in [
+        (
+            "0.3",
+            "2.991568987687590628312516515904917791112806024921715112744119650956388767876320217990259952557650565",
+        ),
+        (
+            "7.5",
+            "1.871254305797788346476077053603950424041772232446084254462288403763852862837571358047687164049712761e+3",
+        ),
+        (
+            "-3.7",
+            "2.516439959024226435101081346813130602125491899396636226768045062673083813120953069027228869674422797e-1",
+        ),
+        (
+            "123.456",
+            "8.853149329319084138365117106579971867680727444164913818966428832924959566383644026990104599469217379e+203",
+        ),
+    ] {
+        let (x, want): (Decimal, Decimal) = (arg.parse()?, answer.parse()?);
+        for p in [16, 34, 71, 98] {
+            for mode in [Rounding::HalfEven, Rounding::Down, Rounding::Up] {
+                let mut c = Context::new(p)?.with_rounding(mode);
+                assert_eq!(c.gamma(&x), c.round(&want), "gamma({arg}) {p} {mode:?}");
+            }
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn reference_values() -> Result {
     for line in include_str!("gamma.txt").lines() {
