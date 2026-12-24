@@ -65,3 +65,32 @@ fn const_batch_product() {
     };
     assert_eq!(OUTPUT, [D::from_i128(225, 2)]);
 }
+
+#[test]
+fn signed_half_boundary() {
+    for value in [i128::MIN, -1, 0, 1, i128::MAX] {
+        let small = D::from_i128(value, 0);
+        let [a, b, _, _] = small.raw();
+        // Keep the same low half, but change either upper word.
+        let positive = D::new([a, b, 1, 0], 1);
+        let negative = D::new([a, b, u64::MAX - 1, u64::MAX], 1);
+        let fine = D::from_i128(value, 2);
+        assert!(negative < fine && fine < positive);
+        assert!(D::new([a, b, 0, 1], 1) > fine);
+        assert!(D::new([a, b, u64::MAX, u64::MAX - 1], 1) < fine);
+        assert_eq!(small.cmp(&fine), value.cmp(&0));
+    }
+}
+
+#[test]
+fn leading_nibble() {
+    let max = D::new(Fixed256::<0>::MAX.raw(), 1);
+    let min = D::new(Fixed256::<0>::MIN.raw(), 1);
+    let positive = D::new([0, 0, 0, 1 << 60], 0);
+    let negative = D::new([!0, !0, !0, !(1 << 60)], 0);
+    assert!(positive > max && max < positive);
+    assert!(negative < min && min > negative);
+    let small = D::new([0, 0, 0, 1 << 59], 0);
+    assert!(small < max);
+    assert!(small.checked_neg().is_ok_and(|x| x > min));
+}

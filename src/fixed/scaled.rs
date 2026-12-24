@@ -144,7 +144,7 @@ const fn quotient(a: Decoded, b: Decoded) -> Result<Value, ConversionError> {
 
 /// Scale selection, exact sums and parsing are identical for all widths.
 macro_rules! runtime {
-    ($name:ident, $digits:literal, $scale:ty) => {
+    ($name:ident, $digits:literal, $scale:ty $(, $mixed:ident)?) => {
         impl $name {
             /// Minimum supported decimal scale.
             pub const MIN_SCALE: i32 = <$scale>::MIN as i32;
@@ -267,6 +267,13 @@ macro_rules! runtime {
             /// Align once, then fit the exact signed result.
             #[inline(never)]
             const fn wide_sum(self, rhs: Self, subtract: bool) -> Result<Self, ConversionError> {
+                $(
+                    if self.scale() != rhs.scale()
+                        && let Some(z) = self.$mixed(rhs, subtract)
+                    {
+                        return Ok(z);
+                    }
+                )?
                 let mut b = rhs.term();
                 b.neg ^= subtract;
                 Self::fit(self.term().sum(b, false), None)

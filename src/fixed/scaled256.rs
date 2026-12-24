@@ -11,7 +11,7 @@ use ruint::{Uint, aliases::U256};
 use super::{
     Fixed256, Scaled128,
     mixed::product,
-    scaled::{candidate, remainder, runtime},
+    scaled::{candidate, compare_coefficients, remainder, runtime},
 };
 #[cfg(feature = "alloc")]
 use crate::Decimal;
@@ -67,7 +67,7 @@ impl Scaled128 {
     }
 }
 
-runtime!(Scaled256, 77, i32);
+runtime!(Scaled256, 77, i32, mixed_sum);
 
 impl Scaled256 {
     /// Most negative representable number.
@@ -151,30 +151,33 @@ impl Scaled256 {
         }
     }
 
-    /// Produce exact signed operands for addition, subtraction and comparison.
+    /// Keep the equal-scale operation independent of the widening multiply.
     #[inline]
-    const fn aligned(self, b: Self) -> Option<(Fixed256<0>, Fixed256<0>, i32)> {
-        if self.scale == b.scale {
-            return Some((self.fixed(), b.fixed(), self.scale));
+    const fn direct_sum(self, b: Self, subtract: bool) -> Option<Self> {
+        if self.scale != b.scale {
+            return None;
         }
+        Self::sum_at(self.fixed(), b.fixed(), self.scale, subtract)
+    }
+
+    /// Expand only the coarser coefficient and retain the finer scale.
+    #[inline]
+    const fn mixed_sum(self, b: Self, subtract: bool) -> Option<Self> {
         let gap = self.scale.abs_diff(b.scale);
         if self.scale < b.scale {
             let Some(x) = self.expand(gap) else {
                 return None;
             };
-            Some((x, b.fixed(), b.scale))
+            Self::sum_at(x, b.fixed(), b.scale, subtract)
         } else {
             let Some(y) = b.expand(gap) else { return None };
-            Some((self.fixed(), y, self.scale))
+            Self::sum_at(self.fixed(), y, self.scale, subtract)
         }
     }
 
-    /// Reuse the checked four-limb operations after successful alignment.
+    /// Apply signed addition or subtraction after both inputs are aligned.
     #[inline]
-    const fn direct_sum(self, b: Self, subtract: bool) -> Option<Self> {
-        let Some((x, y, scale)) = self.aligned(b) else {
-            return None;
-        };
+    const fn sum_at(x: Fixed256<0>, y: Fixed256<0>, scale: i32, subtract: bool) -> Option<Self> {
         let n = if subtract {
             x.checked_sub(y)
         } else {
@@ -185,6 +188,16 @@ impl Scaled256 {
             Err(_) => None,
         }
     }
+    /// Return the low half and a mask that vanishes exactly when the
+    /// upper half is its sign extension.
+    #[inline]
+    const fn short(self) -> (i128, u64) {
+        let [a, b, c, d] = self.raw();
+        let x = (b as i128) << 64 | a as i128;
+        let sign = (x >> 127) as u64;
+        (x, (c ^ sign) | (d ^ sign))
+    }
+
     /// Input to generic operations.
     pub(crate) const fn fields(self) -> Value {
         let mut v = self.fixed().fields();
@@ -475,21 +488,37 @@ pub(crate) const fn fused_sum(a: Value, b: Value, floor: bool) -> Value {
 }
 
 impl Ord for Scaled256 {
+    #[inline]
     fn cmp(&self, b: &Self) -> Ordering {
-        if let Some((x, y, _)) = self.aligned(*b) {
-            return x.cmp(&y);
+        if self.scale == b.scale {
+            return self.fixed().cmp(&b.fixed());
         }
-        // Only the coarser nonzero operand could have overflowed.
-        let less = if self.scale < b.scale {
-            self.is_sign_negative()
-        } else {
-            !b.is_sign_negative()
-        };
-        if less {
-            Ordering::Less
-        } else {
-            Ordering::Greater
+        let (x, hx) = self.short();
+        let (y, hy) = b.short();
+        if hx | hy == 0 {
+            return compare_coefficients(x, self.scale, y, b.scale);
         }
+        // A non-sign bit in the top nibble of the coarser operand
+        // implies magnitude >= 2^252. Even one extra decimal place
+        // puts it beyond the entire signed 256-bit interval.
+        let first = self.scale < b.scale;
+        let coarse = if first { self } else { b };
+        let top = (coarse.raw()[3] as i64) >> 60;
+        if !(-1..=0).contains(&top) {
+            return if first == (top < 0) {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            };
+        }
+        let neg = self.is_sign_negative();
+        b.is_sign_negative().cmp(&neg).then_with(|| {
+            if neg {
+                b.cmp_abs(*self)
+            } else {
+                self.cmp_abs(*b)
+            }
+        })
     }
 }
 impl PartialOrd for Scaled256 {
