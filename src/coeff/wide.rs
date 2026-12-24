@@ -13,7 +13,21 @@ mod ntt;
 mod toom;
 
 /// Minimum balanced width for the coefficient adapter, in 64-bit limbs.
-const ENTRY: usize = 128;
+// Native comparisons with num-bigint 0.5.1 showed consistent medium-size
+// gains on Neoverse N2. Retain the existing backend there on other CPUs.
+const ENTRY: usize = if cfg!(target_arch = "aarch64") {
+    128
+} else {
+    4096
+};
+
+/// At the first transform doubling the x86-64 crossover occurs later.
+/// Keep this adapter policy separate from internal recursive products.
+const fn eligible(width: u64) -> bool {
+    width >= ENTRY as u64
+        && width <= ntt::LIMIT as u64
+        && (cfg!(target_arch = "aarch64") || width <= 4100 || width >= 6144)
+}
 /// Schoolbook to Karatsuba crossover.
 const KAR: usize = 32;
 /// Karatsuba to Toom-3 crossover.
@@ -35,9 +49,8 @@ pub(super) fn multiply(a: &BigUint, b: &BigUint) -> BigUint {
     let x = a.bits().div_ceil(64);
     let y = b.bits().div_ceil(64);
     let width = x.max(y);
-    if width < ENTRY as u64
+    if !eligible(width)
         || x.abs_diff(y) > width / 16
-        || width > ntt::LIMIT as u64
         || a.trailing_zeros().is_some_and(|k| k >= 64)
         || b.trailing_zeros().is_some_and(|k| k >= 64)
     {

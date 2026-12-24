@@ -56,6 +56,7 @@ fn exact_decimal_product_preserves_exponent_and_sign() {
         (4096, 3999),
         (4097, 4097),
         (5120, 5120),
+        (6144, 6144),
     ] {
         let a = integer(&words(m, &mut seed));
         let b = integer(&words(n, &mut seed));
@@ -82,4 +83,14 @@ const CONST_PRODUCT: u64 = {
 fn const_product() {
     assert_eq!(CONST_PRODUCT, u64::MAX - 1);
     assert_eq!(integer(&[u64::MAX, u64::MAX]), BigUint::from(u128::MAX));
+}
+
+#[test]
+fn public_dispatch_keeps_the_first_padding_gap_on_x86() {
+    assert!(super::eligible(4096) && super::eligible(4100) && super::eligible(6144));
+    for n in [128, 1536, 3072, 4101, 5120] {
+        assert_eq!(super::eligible(n), cfg!(target_arch = "aarch64"));
+    }
+    assert!(!super::eligible(127));
+    assert!(!super::eligible((1 << 26) + 1));
 }
