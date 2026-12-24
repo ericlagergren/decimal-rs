@@ -197,6 +197,31 @@ pub(crate) const fn scan(s: &str, strict: bool) -> Result<(Kind, Value), ParseEr
     let (mut m, mut word, mut len) = (Wide::ZERO, 0u64, 0u32);
     let mut bytes = s.as_bytes();
     while let [b, rest @ ..] = bytes {
+        // Stay within the 19-digit word and the 78-digit guard.
+        // Leading zeros do not start a significant word. Beyond the guard
+        // the whole chunk contributes only to the exponent and sticky bit.
+        if ((n <= 70 && len <= 11 && (n != 0 || *b != b'0')) || n == 78)
+            && let Some((chunk, suffix)) = bytes.split_first_chunk::<8>()
+            && let Some(v) = eight(*chunk)
+        {
+            bytes = suffix;
+            any = true;
+            if n == 78 {
+                exp += if point { 0 } else { 8 };
+                tail |= v != 0;
+            } else {
+                exp -= if point { 8 } else { 0 };
+                word = word * 100_000_000 + v;
+                len += 8;
+                n += 8;
+                if len == 19 {
+                    m = append(m, word, len);
+                    word = 0;
+                    len = 0;
+                }
+            }
+            continue;
+        }
         bytes = rest;
         match *b {
             b'0'..=b'9' => {
@@ -676,6 +701,34 @@ mod tests {
             }
         }
         assert!(accepted > 5_000);
+    }
+
+    #[test]
+    fn group_boundaries_and_sticky_tail() {
+        let digits = "901234567800000000".repeat(6);
+        for len in 38..=digits.len() {
+            let input = &digits[..len];
+            let (kept, discarded) = input.split_at(len.min(78));
+            let expected = kept
+                .bytes()
+                .fold(Wide::ZERO, |n, b| n * Wide::from(10) + Wide::from(b - b'0'));
+            for point in 0..=len {
+                let (a, b) = input.split_at(point);
+                let s = format!("-000{a}.{b}e+5");
+                let (_, v) = scan(&s, true).unwrap();
+                assert_eq!(v.m, expected, "{s}");
+                assert_eq!(v.e, 5 - b.len() as i64 + discarded.len() as i64, "{s}");
+                assert_eq!(v.tail, discarded.bytes().any(|c| c != b'0'), "{s}");
+                assert!(v.neg);
+                assert!(scan(&format!("{a}x{b}"), false).is_err());
+            }
+        }
+        for suffix in ["00000000", "00000001", "10000000"] {
+            let s = format!("1.{}{suffix}", "0".repeat(77));
+            let (_, v) = scan(&s, true).unwrap();
+            assert_eq!(v.e, -77);
+            assert_eq!(v.tail, suffix != "00000000");
+        }
     }
 
     /// An explicit zero width selects the streaming formatter.
