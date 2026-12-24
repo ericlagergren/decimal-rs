@@ -34,10 +34,10 @@
 #[cfg(feature = "alloc")]
 extern crate alloc;
 
-pub mod batch;
 #[doc(hidden)]
 #[path = "dec.rs"]
 pub mod __dec;
+pub mod batch;
 mod bounded;
 mod capabilities;
 mod const_convert;
