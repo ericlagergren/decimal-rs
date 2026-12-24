@@ -239,3 +239,78 @@ fn functions_accept_operands_beyond_the_work_limit() {
     assert_eq!(a.ln(&x), b.ln(&half));
     assert_eq!(a.asin(&x), b.asin(&half));
 }
+
+/// The cost of a conversion must follow the precision, not the exponent.
+#[test]
+fn functions_accept_the_smallest_exponents() {
+    type Function = fn(&mut Context, &Decimal) -> Decimal;
+    const ONE: [&str; 3] = [
+        "1.000000000000000",
+        "0.9999999999999999",
+        "1.000000000000001",
+    ];
+    // Every function with one operand is here except gamma. The expected
+    // values are to nearest, just inside and just outside.
+    let same: [(&str, Function); 12] = [
+        ("sin", |c, x| c.sin(x)),
+        ("tan", |c, x| c.tan(x)),
+        ("asin", |c, x| c.asin(x)),
+        ("atan", |c, x| c.atan(x)),
+        ("sinh", |c, x| c.sinh(x)),
+        ("tanh", |c, x| c.tanh(x)),
+        ("asinh", |c, x| c.asinh(x)),
+        ("atanh", |c, x| c.atanh(x)),
+        ("exp_m1", |c, x| c.exp_m1(x)),
+        ("ln_1p", |c, x| c.ln_1p(x)),
+        ("atan2", |c, x| c.atan2(x, &Decimal::ONE)),
+        ("hypot", |c, x| c.hypot(x, &Decimal::ZERO)),
+    ];
+    let one: [(&str, Function); 6] = [
+        ("cos", |c, x| c.cos(x)),
+        ("cosh", |c, x| c.cosh(x)),
+        ("cos_pi", |c, x| c.cos_pi(x)),
+        ("exp", |c, x| c.exp(x)),
+        ("exp2", |c, x| c.exp2(x)),
+        ("erfc", |c, x| c.erfc(x)),
+    ];
+    for e in ["-20000", "-999999999999999"] {
+        let x = d(&format!("1e{e}"));
+        for p in [16, 100] {
+            for (name, f) in same {
+                let z = f(&mut Context::new(p).unwrap(), &x);
+                assert_eq!(z, x, "{name} 1e{e} p={p}");
+            }
+            for (name, f) in one {
+                let z = f(&mut Context::new(p).unwrap(), &x);
+                assert_eq!(z, Decimal::ONE, "{name} 1e{e} p={p}");
+            }
+        }
+        // Directed modes still see on which side of one the result lies.
+        let at = |mode: Rounding, f: Function, x: &Decimal| {
+            f(&mut Context::DEFAULT.with_rounding(mode), x).to_string()
+        };
+        assert_eq!(at(Rounding::Ceiling, |c, x| c.exp2(x), &x), ONE[2]);
+        assert_eq!(at(Rounding::Floor, |c, x| c.exp2(x), &x), ONE[0]);
+        assert_eq!(at(Rounding::Ceiling, |c, x| c.exp2(x), &-&x), ONE[0]);
+        assert_eq!(at(Rounding::Floor, |c, x| c.exp2(x), &-&x), ONE[1]);
+
+        let scaled = |digits: &str| d(&format!("{digits}e{e}"));
+        let mut cx = Context::DEFAULT;
+        assert_eq!(cx.erf(&x), scaled("1.128379167095513"));
+        assert_eq!(cx.sin_pi(&x), scaled("3.141592653589793"));
+        assert_eq!(cx.acos(&x), d("1.570796326794897"));
+        assert_eq!(cx.acos(&-&x), d("1.570796326794897"));
+        assert_eq!(cx.pow(&d("0.5"), &x), Decimal::ONE);
+    }
+}
+
+/// Zeros after the last significant digit must not reach the power of five.
+#[test]
+fn functions_ignore_the_length_of_trailing_zeros() {
+    let long = d(&format!("0.5{}", "0".repeat(200_000)));
+    let half = d("0.5");
+    let (mut a, mut b) = (Context::new(100).unwrap(), Context::new(100).unwrap());
+    assert_eq!(a.exp(&long), b.exp(&half));
+    assert_eq!(a.erf(&long), b.erf(&half));
+    assert_eq!(a.acos(&long), b.acos(&half));
+}
