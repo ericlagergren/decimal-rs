@@ -210,7 +210,7 @@ impl<const S: i16> Fixed32<S> {
     }
 
     /// Check the coefficient against the signed 32-bit range.
-    const fn narrow(v: i128) -> Result<Self, ConversionError> {
+    pub(crate) const fn narrow(v: i128) -> Result<Self, ConversionError> {
         if v < i32::MIN as i128 || v > i32::MAX as i128 {
             Err(ConversionError::Range)
         } else {
@@ -238,7 +238,7 @@ impl<const S: i16> Fixed64<S> {
     }
 
     /// Check the coefficient against the signed 64-bit range.
-    const fn narrow(v: i128) -> Result<Self, ConversionError> {
+    pub(crate) const fn narrow(v: i128) -> Result<Self, ConversionError> {
         if v < i64::MIN as i128 || v > i64::MAX as i128 {
             Err(ConversionError::Range)
         } else {
@@ -278,7 +278,7 @@ impl<const S: i16> Fixed96<S> {
     }
 
     /// Share the signed 96-bit check with raw construction.
-    const fn narrow(v: i128) -> Result<Self, ConversionError> {
+    pub(crate) const fn narrow(v: i128) -> Result<Self, ConversionError> {
         Self::from_raw(v)
     }
 }
@@ -302,7 +302,7 @@ impl<const S: i16> Fixed128<S> {
     }
 
     /// Keep an already full-width signed coefficient unchanged.
-    const fn narrow(v: i128) -> Result<Self, ConversionError> {
+    pub(crate) const fn narrow(v: i128) -> Result<Self, ConversionError> {
         Ok(Self(v))
     }
 }
