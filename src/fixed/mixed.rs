@@ -245,28 +245,7 @@ macro_rules! mixed {
                 $ty::fit(super::products::product(self.mixed_term(),rhs.mixed_term()),Some(mode))
             }
 
-            /// Multiply at full width, then round directly to the output scale.
-            ///
-            /// # Errors
-            ///
-            /// Rejects overflow of the final coefficient.
-            pub fn checked_mul_to<const B: i16, const OUT: i16>(
-                self,
-                rhs: $ty<$($p,)?B>,
-                mode: Rounding,
-            ) -> Result<$ty<$($p,)?OUT>, ConversionError> {
-                // When the natural product scale is requested, there is no
-                // rounding that could bring an overflowing product back in range.
-                $(
-                    if i32::from(S) + i32::from(B) == i32::from(OUT) {
-                        let product = i128::from(self.$raw())
-                            .checked_mul(i128::from(rhs.$raw()))
-                            .ok_or(ConversionError::Range)?;
-                        return $ty::<OUT>::narrow(product);
-                    }
-                )?
-                $ty::fit(product(self.mixed_term(), rhs.mixed_term()), Some(mode))
-            }
+            mixed!(@wide_product $ty $(<$p>)? $(, $raw)?);
 
             /// Divide and round once to the output scale.
             ///
@@ -324,6 +303,22 @@ macro_rules! mixed {
                 let count = ratio(self.mixed_term(), unit, 0, mode)?;
                 Self::fit(product(count, unit), None)
             }
+        }
+    };
+    // Compact types share the same-scale multiply kernel in fixed/mod.rs.
+    (@wide_product $ty:ident, $raw:ident) => {};
+    (@wide_product $ty:ident $(<$p:ident>)?) => {
+        /// Multiply at full width, then round directly to the output scale.
+        ///
+        /// # Errors
+        ///
+        /// Rejects overflow of the final coefficient.
+        pub fn checked_mul_to<const B: i16, const OUT: i16>(
+            self,
+            rhs: $ty<$($p,)?B>,
+            mode: Rounding,
+        ) -> Result<$ty<$($p,)?OUT>, ConversionError> {
+            $ty::fit(product(self.mixed_term(), rhs.mixed_term()), Some(mode))
         }
     };
 }

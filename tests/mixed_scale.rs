@@ -200,3 +200,89 @@ fn natural_scales_match_full_width_ratio() {
         Ok(Fixed64::ZERO)
     );
 }
+
+#[test]
+fn compact_product_matches_full_width_cut() {
+    // const_mul_to uses the independent wide product + destination fit path.
+    macro_rules! compare {
+        ($ty:ident, $s:expr, $b:expr, $out:expr) => {{
+            type A = $ty<$s>;
+            type B = $ty<$b>;
+            let inputs = [A::MIN, A::MAX, A::ZERO];
+            let factors = [B::MIN, B::MAX, B::ZERO];
+            for mode in MODES {
+                for a in inputs {
+                    for b in factors {
+                        assert_eq!(
+                            a.checked_mul_to::<$b, $out>(b, mode),
+                            a.const_mul_to::<$b, $out>(b, mode),
+                            "{} {} {} {} {mode:?}",
+                            stringify!($ty),
+                            $s,
+                            $b,
+                            $out,
+                        );
+                    }
+                }
+            }
+        }};
+    }
+    const MODES: [Rounding; 8] = [
+        Rounding::HalfEven,
+        Rounding::HalfUp,
+        Rounding::HalfDown,
+        Rounding::Down,
+        Rounding::Up,
+        Rounding::Floor,
+        Rounding::Ceiling,
+        Rounding::ZeroFiveUp,
+    ];
+    macro_rules! edges {
+        ($ty:ident,$tiny:literal,$overflow:literal) => {{
+            compare!($ty, $tiny, -1, 0);
+            compare!($ty, $tiny, 1, 1);
+            compare!($ty, -$overflow, 1, 0);
+            compare!($ty, -$overflow, 0, 0);
+            compare!($ty, { i16::MIN }, { i16::MIN }, { i16::MAX });
+            compare!($ty, { i16::MAX }, { i16::MAX }, { i16::MIN });
+            compare!($ty, 7, -3, 2);
+            compare!($ty, 27, 13, 2);
+        }};
+    }
+    edges!(Fixed32, 19, 10);
+    edges!(Fixed64, 39, 19);
+    edges!(Fixed96, 58, 29);
+    edges!(Fixed128, 77, 39);
+    for mode in MODES {
+        for n in [
+            -55,
+            -45,
+            -25,
+            -15,
+            -5,
+            -1,
+            0,
+            1,
+            5,
+            15,
+            25,
+            45,
+            55,
+            i128::MAX,
+            i128::MIN,
+        ] {
+            let a = Fixed128::<3>::from_raw(n);
+            for raw in [-10, -3, -1, 0, 1, 3, 10, i128::MIN] {
+                let b = Fixed128::<0>::from_raw(raw);
+                assert_eq!(
+                    a.checked_mul_to::<0, 2>(b, mode),
+                    a.const_mul_to::<0, 2>(b, mode)
+                );
+                assert_eq!(
+                    a.checked_mul_to::<0, 4>(b, mode),
+                    a.const_mul_to::<0, 4>(b, mode)
+                );
+            }
+        }
+    }
+}
