@@ -350,6 +350,26 @@ pub(crate) const fn mul_low<const N: usize>(a: [u64; N], b: [u64; N]) -> [u64; N
     z
 }
 
+/// The low N limbs of a wide number.
+pub(crate) const fn low_limbs<const N: usize>(a: [u64; 8]) -> [u64; N] {
+    let (mut z, mut i) = ([0; N], 0);
+    while i < N {
+        z[i] = a[i];
+        i += 1;
+    }
+    z
+}
+
+/// The inverse of [`low_limbs`].
+pub(crate) const fn widen<const N: usize>(a: [u64; N]) -> [u64; 8] {
+    let (mut z, mut i) = ([0; 8], 0);
+    while i < N {
+        z[i] = a[i];
+        i += 1;
+    }
+    z
+}
+
 /// Two limbs as a machine integer.
 #[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn pair<const N: usize>(a: [u64; N]) -> u128 {

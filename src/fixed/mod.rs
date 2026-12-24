@@ -75,7 +75,7 @@ mod wide;
 #[doc(inline)]
 pub use dotnet::DotNetDecimal;
 use kernel::Shift;
-pub(crate) use kernel::rescaled;
+pub(crate) use kernel::{narrowed_value, rescaled};
 pub use postgres::PostgresNumeric;
 pub use scaled::{Compact64, Scaled96, Scaled128};
 pub use scaled256::Scaled256;
@@ -315,6 +315,17 @@ macro_rules! fixed {
                         },
                         Err(e) => Err(e),
                     };
+                }
+                if let (Some(mode), [a, b, c, d, 0, 0, 0, 0]) = (r, v.m.into_limbs()) {
+                    let places = (-(S as i64)).saturating_sub(v.e);
+                    if let Some((m, _)) =
+                        kernel::narrowed(v.neg, ([a, b], [c, d]), v.tail, places, mode)
+                    {
+                        return match signed(limbs::pair(m), v.neg) {
+                            Ok(n) => Self::narrow(n),
+                            Err(e) => Err(e),
+                        };
+                    }
                 }
                 let n = match v.scaled(S as i32, r) {
                     Ok(n) => n,

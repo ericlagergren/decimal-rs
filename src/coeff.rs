@@ -121,7 +121,7 @@ pub(crate) fn root(n: &BigUint) -> (BigUint, bool) {
         let (q, u) = ((r << l) + mid).div_rem(&(&s << 1usize));
         let mut root = (s << l) + &q;
         let mut rest = (u << l) + low;
-        let square = &q * &q;
+        let square = wide::square(&q);
         if rest < square {
             // One correction suffices for a normalized argument.
             rest += (&root << 1usize) - 1u8;
@@ -355,6 +355,16 @@ impl Coeff {
         radix::multiply(self.words(&mut [0; 3]), b.words(&mut [0; 3]))
     }
 
+    /// Exact square when the operation already establishes equal factors.
+    pub(crate) fn square(&self) -> Self {
+        if let Small(x) = self
+            && let Some(z) = x.checked_mul(*x)
+        {
+            return Small(z);
+        }
+        radix::square(self.words(&mut [0; 3]))
+    }
+
     /// Exponentiation by squaring using the same product dispatch as Decimal.
     fn pow_word(p: u8, n: usize) -> Self {
         Small(p as u128).pow(n)
@@ -362,6 +372,9 @@ impl Coeff {
 
     /// Exact integer power, including x^0 = 1.
     pub(crate) fn pow(&self, mut n: usize) -> Self {
+        if n == 2 {
+            return self.square();
+        }
         let mut result = Small(1);
         let mut power = self.clone();
         while n > 0 {
@@ -374,7 +387,7 @@ impl Coeff {
             }
             n >>= 1;
             if n > 0 {
-                power = power.mul(&power);
+                power = power.square();
             }
         }
         result
@@ -414,7 +427,7 @@ impl Coeff {
             }
             shift >>= 1;
             if shift != 0 {
-                factor = factor.mul(&factor).div_rem(&modulus).1;
+                factor = factor.square().div_rem(&modulus).1;
             }
         }
         result
@@ -460,7 +473,7 @@ impl Coeff {
             *self = scaled.discard(step as i64, false).0;
             count += step;
             if count < limit && self.last().is_multiple_of(p) && step <= (limit - count) / 2 {
-                factor = factor.mul(&factor);
+                factor = factor.square();
                 step *= 2;
             }
         }
@@ -670,7 +683,7 @@ impl Coeff {
         let (q, t) = r.append(mid).div_rem(&s.add(&s));
         let root = s.scale(19 * k).add(&q);
         let pos = t.append(lo);
-        let neg = q.mul(&q);
+        let neg = q.square();
         if pos < neg {
             let adjusted = root.sub(&Small(1));
             let delta = root.add(&adjusted);

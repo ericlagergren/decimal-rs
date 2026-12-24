@@ -433,3 +433,28 @@ fn dense_and_saturated_recursive_windows() {
         }
     }
 }
+
+#[test]
+fn known_squares() {
+    for x in [0, 1, u64::MAX as u128, 1u128 << 64, u128::MAX] {
+        let y = Small(x).square();
+        assert_eq!(matches!(y, Small(_)), x.checked_mul(x).is_some());
+        assert_eq!(y.big(), BigUint::from(x).pow(2));
+    }
+    for n in [3, 13, 14, 15, 39, 40, 47, 48, 63, 64, 65, 129] {
+        let x = ten(19 * n) - 3u8;
+        let a = Coeff::from(x.clone());
+        let square = &x * &x;
+        assert_eq!(a.pow(2).big(), square);
+        assert_eq!(a.pow(5).big(), x.pow(5));
+        let y = Coeff::from(square.clone());
+        assert_eq!(y.sqrt_rem(), (a.clone(), Small(0)));
+        assert_eq!(y.sub(&Small(1)).sqrt().0.big(), &x - 1u8);
+        let shift = 131071u64;
+        let m = &x * 2u8;
+        assert_eq!(
+            Small(7).shifted_residue(&a, shift).big(),
+            BigUint::from(10u8).modpow(&shift.into(), &m) * 7u8 % &m
+        );
+    }
+}

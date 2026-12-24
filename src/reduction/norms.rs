@@ -410,7 +410,7 @@ impl Context {
                     largest = Some(x);
                 }
             } else if op.squares() {
-                total.push(&Decimal::raw(false, x.coeff.mul(&x.coeff), 2 * x.exp))?;
+                total.push(&Decimal::raw(false, x.coeff.square(), 2 * x.exp))?;
             } else {
                 total.push(&x.abs())?;
             }

@@ -14,17 +14,14 @@ const fn reduce_word<const M: u64>(mut v: u64) -> u64 {
     red::<M>(v)
 }
 
-/// Convolution modulo M with generator G.
-const fn convolution<const M: u64, const G: u64>(
+/// The binary backend always uses a full linear convolution.
+const fn windows<const M: u64, const SQUARE: bool>(
     out: &mut [u64],
     a: &[u64],
     b: &[u64],
-    s: &mut [u64],
-    n: usize,
+    x: &mut [u64],
+    y: &mut [u64],
+    w: &[u64],
 ) {
-    let (x, s) = s.split_at_mut(n);
-    let (y, s) = s.split_at_mut(n);
-    let w = s.split_at_mut(n).0;
-    table::<M, G>(w);
-    window::<M>(out, 0, a, b, x, y, w);
+    window::<M, SQUARE>(out, 0, a, b, x, y, w);
 }
