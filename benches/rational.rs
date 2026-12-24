@@ -35,5 +35,9 @@ fn main() -> Result<(), decimal::ConversionError> {
     measure("cancel/full", || {
         kernel::cancel(black_box(u128::MAX), black_box((1 << 123) - 1))
     });
+    let c = decimal::Rational32::new(12345, 6789)?;
+    measure("32/mul", || black_box(c).checked_mul(black_box(c)));
+    let w = decimal::Rational256::new(decimal::Fixed256::MAX, [u64::MAX; 4])?;
+    measure("256/div", || black_box(w).checked_div(black_box(w)));
     Ok(())
 }

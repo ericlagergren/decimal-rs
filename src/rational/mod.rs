@@ -3,7 +3,7 @@
 use core::cmp::Ordering;
 
 use crate::{
-    ConversionError,
+    ConversionError, Fixed256,
     bounded::{Wide, greater, product_256},
     cancel,
     integer::{divide, extend, short},
@@ -235,3 +235,58 @@ macro_rules! native {
 
 native!(Rational64, i64, u64);
 native!(Rational128, i128, u128);
+native!(Rational32, i32, u32);
+
+/// Reduced rational with a signed 256-bit numerator and a positive
+/// 256-bit denominator stored least significant word first.
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
+#[must_use]
+pub struct Rational256 {
+    /// Signed integer numerator.
+    n: Fixed256<0>,
+    /// Unsigned little-endian denominator.
+    d: [u64; 4],
+}
+
+impl Rational256 {
+    /// Additive identity.
+    pub const ZERO: Self = Self::from_integer(Fixed256::ZERO);
+    /// Multiplicative identity.
+    pub const ONE: Self = Self::from_integer(Fixed256::from_i128(1));
+    /// Embed a signed 256-bit integer.
+    pub const fn from_integer(n: Fixed256<0>) -> Self {
+        Self { n, d: [1, 0, 0, 0] }
+    }
+    /// Reduce a signed numerator and unsigned little-endian denominator.
+    ///
+    /// # Errors
+    ///
+    /// Rejects zero denominators.
+    pub const fn new(n: Fixed256<0>, d: [u64; 4]) -> Result<Self, ConversionError> {
+        if matches!(d, [0, 0, 0, 0]) {
+            return Err(ConversionError::DivisionByZero);
+        }
+        Self::fit(Self { n, d }.parts().reduced())
+    }
+    /// Expand to the shared double-width workspace.
+    const fn parts(self) -> Parts {
+        let [a, b, c, d] = self.d;
+        Parts {
+            neg: self.n.is_sign_negative(),
+            n: self.n.fields().m,
+            d: Wide::from_limbs([a, b, c, d, 0, 0, 0, 0]),
+        }
+    }
+    /// Narrow only after all reductions.
+    const fn fit(x: Parts) -> Result<Self, ConversionError> {
+        if x.d.bit_len() > 256 {
+            return Err(ConversionError::Range);
+        }
+        let [a, b, c, d, ..] = x.d.into_limbs();
+        match Fixed256::narrow(x.n, x.neg) {
+            Ok(n) => Ok(Self { n, d: [a, b, c, d] }),
+            Err(e) => Err(e),
+        }
+    }
+}
+arithmetic!(Rational256, Fixed256<0>, [u64; 4]);

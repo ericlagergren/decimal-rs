@@ -1,5 +1,5 @@
 //! Exact arithmetic, component boundaries and const evaluation.
-use decimal::{ConversionError, Rational64, Rational128};
+use decimal::{ConversionError, Fixed256, Rational32, Rational64, Rational128, Rational256};
 
 #[test]
 fn endpoints() -> Result<(), ConversionError> {
@@ -34,6 +34,7 @@ fn endpoints() -> Result<(), ConversionError> {
             assert_eq!(x.checked_mul(x), Err(ConversionError::Range));
         }};
     }
+    check!(Rational32, i32, u32);
     check!(Rational64, i64, u64);
     check!(Rational128, i128, u128);
     Ok(())
@@ -63,5 +64,31 @@ fn signed_grid() -> Result<(), ConversionError> {
             }
         }
     }
+    Ok(())
+}
+
+#[test]
+fn all_words() -> Result<(), ConversionError> {
+    type R = Rational256;
+    type I = Fixed256<0>;
+    const X: Result<R, ConversionError> = R::new(I::MIN, [0, 0, 0, 1 << 63]);
+    assert_eq!(X?, R::from_integer(I::from_i128(-1)));
+    assert_eq!(
+        R::new(I::ZERO, [0; 4]),
+        Err(ConversionError::DivisionByZero)
+    );
+    let x = R::new(I::MAX, [u64::MAX; 4])?;
+    assert_eq!(x.checked_recip(), Err(ConversionError::Range));
+    assert_eq!(x.checked_div(x)?, R::ONE);
+    assert_eq!(x.checked_sub(x)?, R::ZERO);
+    assert_eq!(x.checked_mul(x), Err(ConversionError::Range));
+    let y = R::new(I::MAX, [2, 0, 0, 0])?;
+    assert_eq!(y.checked_add(y)?, R::from_integer(I::MAX));
+    let z = R::new(I::MIN, [u64::MAX; 4])?;
+    assert_eq!(x.checked_add(z)?, R::new(I::from_i128(-1), [u64::MAX; 4])?);
+    assert_eq!(
+        R::from_integer(I::MIN).checked_mul(X?),
+        Err(ConversionError::Range)
+    );
     Ok(())
 }
