@@ -445,3 +445,38 @@ fn word_sum_reduces_before_narrowing() -> Result<(), ConversionError> {
     assert_eq!(a.checked_add(a)?, R::new(i64::MAX, 3)?);
     Ok(())
 }
+
+#[test]
+fn native_products_match_wide() -> Result<(), ConversionError> {
+    const Q: Result<Rational64, ConversionError> =
+        Rational64::from_integer(i64::MIN).checked_div(Rational64::from_integer(-2));
+    assert_eq!(Q?, Rational64::from_integer(1 << 62));
+    macro_rules! check {
+        ($r:ident,$i:ty,$u:ty) => {{
+            let a = $r::new(<$i>::MIN, <$u>::MAX)?;
+            let b = $r::new(<$i>::MIN, 1)?;
+            let c = $r::new(1, <$u>::MAX)?;
+            let d = $r::new(-1, <$u>::MAX)?;
+            assert_eq!(a.checked_div(b)?, c);
+            assert_eq!(a.checked_div(c)?, b);
+            assert_eq!(b.checked_mul(c)?, a);
+            assert_eq!(a.checked_div(d), Err(ConversionError::Range));
+            assert_eq!(c.checked_mul(c), Err(ConversionError::Range));
+            assert_eq!(a.checked_mul($r::ZERO)?, $r::ZERO);
+            for x in [a, b, c, d] {
+                for y in [a, b, c, d] {
+                    if let Ok(p) = x.checked_mul(y) {
+                        assert_eq!(p.widen(), x.widen().checked_mul(y.widen())?);
+                    }
+                    if let Ok(q) = x.checked_div(y) {
+                        assert_eq!(q.widen(), x.widen().checked_div(y.widen())?);
+                    }
+                }
+            }
+        }};
+    }
+    check!(Rational32, i32, u32);
+    check!(Rational64, i64, u64);
+    check!(Rational128, i128, u128);
+    Ok(())
+}
