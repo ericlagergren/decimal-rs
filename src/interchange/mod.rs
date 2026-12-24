@@ -42,6 +42,8 @@ mod coefficient;
 mod divide;
 mod encoding;
 mod fast;
+mod narrow;
+pub(crate) use narrow::split_group;
 mod reciprocal;
 mod reductions;
 pub use reductions::{Accumulate, ExactDot, ExactSum};
@@ -409,16 +411,20 @@ macro_rules! numeric {
                 s: &str,
                 mode: Rounding,
             ) -> Result<(Self, Status), ParseError> {
-                Self::read(literal::scan(s), mode)
+                Self::read(s, false, mode)
             }
 
-            /// Round scanned text. The exact parsers supply a scan that rejects
+            /// Round text once. The exact parsers are strict and reject
             /// exponents outside every format.
             const fn read(
-                text: Result<(Kind, crate::bounded::Value), ParseError>,
+                s: &str,
+                strict: bool,
                 mode: Rounding,
             ) -> Result<(Self, Status), ParseError> {
-                let Ok((kind, v)) = text else {
+                if let Some((neg, m, e)) = literal::short(s) {
+                    return Ok(Self::result(Self::FORMAT.scanned(neg, m, e, mode)));
+                }
+                let Ok((kind, v)) = literal::scan(s, strict) else {
                     return Err(ParseError);
                 };
                 if matches!(kind, Kind::Finite) {
@@ -444,7 +450,7 @@ macro_rules! numeric {
             ///
             /// Rejects invalid input, overflow and any numerical rounding.
             pub const fn parse_exact(s: &str) -> Result<Self, ConversionError> {
-                let Ok(result) = Self::read(literal::parse(s), Rounding::HalfEven) else {
+                let Ok(result) = Self::read(s, true, Rounding::HalfEven) else {
                     return Err(ConversionError::Invalid);
                 };
                 Self::exact_result(result, false)
@@ -457,7 +463,7 @@ macro_rules! numeric {
             ///
             /// Also rejects exact clamping and discarded trailing zeros.
             pub const fn parse_quantum(s: &str) -> Result<Self, ConversionError> {
-                let Ok(result) = Self::read(literal::parse(s), Rounding::HalfEven) else {
+                let Ok(result) = Self::read(s, true, Rounding::HalfEven) else {
                     return Err(ConversionError::Invalid);
                 };
                 Self::exact_result(result, true)

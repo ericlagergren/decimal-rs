@@ -77,18 +77,116 @@ pub(crate) const fn exponent(s: &str) -> Result<i64, ParseError> {
     }
 }
 
-/// Parse for a destination with an error channel. Reject exponents beyond
-/// the supported range, even for zero.
+/// Value of eight ASCII digits, or None if any other byte is present.
+/// Combine neighbors into two, four and then eight digits.
+#[inline]
+const fn eight(bytes: [u8; 8]) -> Option<u64> {
+    let v = u64::from_le_bytes(bytes);
+    // Bit 7 is set by the sum above '9' and by the difference below '0'.
+    // A carry or borrow only leaves a byte that is not a digit.
+    if (v.wrapping_add(0x4646_4646_4646_4646) | v.wrapping_sub(0x3030_3030_3030_3030))
+        & 0x8080_8080_8080_8080
+        != 0
+    {
+        return None;
+    }
+    let v = (v & 0x0f0f_0f0f_0f0f_0f0f).wrapping_mul(10 * 256 + 1) >> 8;
+    let v = (v & 0x00ff_00ff_00ff_00ff).wrapping_mul(100 * 65_536 + 1) >> 16;
+    Some((v & 0x0000_ffff_0000_ffff).wrapping_mul(10_000 * 4_294_967_296 + 1) >> 32)
+}
+
+/// Read a finite number with at most 38 digits, counting leading zeros,
+/// and an exponent of at most nine digits. Return its sign, coefficient and
+/// quantum. Leave everything else, including every error, to [`scan`].
+#[inline]
+pub(crate) const fn short(s: &str) -> Option<(bool, u128, i64)> {
+    let mut bytes = s.as_bytes();
+    let mut neg = false;
+    if let [sign @ (b'-' | b'+'), rest @ ..] = bytes {
+        neg = *sign == b'-';
+        bytes = rest;
+    }
+    // The first word holds 19 digits once the second is in use.
+    let (mut high, mut word, mut room, mut second) = (0u64, 0u64, 19u32, false);
+    let (mut n, mut point) = (0i64, -1i64);
+    loop {
+        if room >= 8
+            && let Some((chunk, rest)) = bytes.split_first_chunk::<8>()
+            && let Some(v) = eight(*chunk)
+        {
+            word = word * 100_000_000 + v;
+            room -= 8;
+            n += 8;
+            bytes = rest;
+            continue;
+        }
+        match bytes {
+            [d @ b'0'..=b'9', rest @ ..] => {
+                if room == 0 {
+                    if second {
+                        return None;
+                    }
+                    second = true;
+                    high = word;
+                    word = 0;
+                    room = 19;
+                }
+                word = word * 10 + (*d - b'0') as u64;
+                room -= 1;
+                n += 1;
+                bytes = rest;
+            }
+            [b'.', rest @ ..] if point < 0 => {
+                point = n;
+                bytes = rest;
+            }
+            _ => break,
+        }
+    }
+    if n == 0 {
+        return None;
+    }
+    let mut e = if point < 0 { 0 } else { point - n };
+    if let [b'e' | b'E', rest @ ..] = bytes {
+        bytes = rest;
+        let mut down = false;
+        if let [sign @ (b'-' | b'+'), rest @ ..] = bytes {
+            down = *sign == b'-';
+            bytes = rest;
+        }
+        if bytes.is_empty() || bytes.len() > 9 {
+            return None;
+        }
+        let mut exp = 0i64;
+        while let [d @ b'0'..=b'9', rest @ ..] = bytes {
+            exp = exp * 10 + (*d - b'0') as i64;
+            bytes = rest;
+        }
+        e += if down { -exp } else { exp };
+    }
+    if !bytes.is_empty() {
+        return None;
+    }
+    let m = if second {
+        high as u128 * 10u64.pow(19 - room) as u128 + word as u128
+    } else {
+        word as u128
+    };
+    Some((neg, m, e))
+}
+
+/// Parse for a destination with an error channel.
 pub(crate) const fn parse(s: &str) -> Result<(Kind, Value), ParseError> {
-    match scan(s) {
-        Ok((_, v)) if v.e.unsigned_abs() > 1_000_000_000_009_999_999 => Err(ParseError),
-        result => result,
+    match short(s) {
+        Some((neg, m, e)) => Ok((Kind::Finite, Value::new(neg, crate::integer::extend(m), e))),
+        None => scan(s, true),
     }
 }
 
 /// Scan every byte, keeping only enough leading digits for any destination.
 /// Trailing discarded zeros still contribute to the preferred exponent.
-pub(crate) const fn scan(s: &str) -> Result<(Kind, Value), ParseError> {
+/// A strict scan rejects exponents beyond the supported range, even for zero.
+pub(crate) const fn scan(s: &str, strict: bool) -> Result<(Kind, Value), ParseError> {
     let (neg, kind, s) = prefix(s);
     if matches!(kind, Kind::Infinite) {
         return Ok((kind, Value::new(neg, Wide::ZERO, 0)));
@@ -136,6 +234,9 @@ pub(crate) const fn scan(s: &str) -> Result<(Kind, Value), ParseError> {
     }
     if len != 0 {
         m = append(m, word, len)
+    }
+    if strict && exp.unsigned_abs() > 1_000_000_000_009_999_999 {
+        return Err(ParseError);
     }
     Ok((
         kind,
@@ -210,7 +311,104 @@ pub(crate) fn display(x: Decoded, f: &mut fmt::Formatter<'_>, fixed: bool) -> fm
     if x.kind != Kind::Finite {
         return special(x.kind, x.neg, x.coeff, x.coeff != 0, f);
     }
+    if let Some(done) = plain(x.neg, x.coeff, x.exp, f, fixed) {
+        return done;
+    }
     finite(x.wide(), f, fixed)
+}
+
+/// All two-digit strings.
+const PAIRS: [[u8; 2]; 100] = {
+    let mut table = [[0; 2]; 100];
+    let mut i = 0;
+    while i < 100 {
+        #[expect(clippy::indexing_slicing, reason = "the loop condition bounds i")]
+        {
+            table[i] = [b'0' + (i / 10) as u8, b'0' + (i % 10) as u8];
+        }
+        i += 1;
+    }
+    table
+};
+
+/// Fill the whole slice with decimal digits, two at a time from the right.
+#[inline]
+fn put(out: &mut [u8], mut n: u64) {
+    let mut pairs = out.rchunks_exact_mut(2);
+    for pair in &mut pairs {
+        #[expect(clippy::indexing_slicing, reason = "a remainder modulo 100")]
+        pair.copy_from_slice(&PAIRS[(n % 100) as usize]);
+        n /= 100;
+    }
+    if let [first] = pairs.into_remainder() {
+        *first = b'0' + (n % 10) as u8;
+    }
+}
+
+/// Render without any formatting options in one write. Return None if
+/// there are options or the text does not fit in the buffer.
+fn plain(
+    neg: bool,
+    m: u128,
+    e: i64,
+    f: &mut fmt::Formatter<'_>,
+    fixed: bool,
+) -> Option<fmt::Result> {
+    if f.width().is_some() || f.precision().is_some() || f.sign_plus() {
+        return None;
+    }
+    // The digits start here. Everything else is already a zero, so
+    // leading and trailing zeros only move the ends.
+    const START: usize = 48;
+    let mut out = [b'0'; 96];
+    let n = crate::bounded::compact::compact_digits(m);
+    let (mut begin, mut end) = (START, START + n);
+    let (mut rest, mut at) = (m, end);
+    while rest > u128::from(u64::MAX) {
+        let (high, low) = crate::interchange::split_group(rest);
+        put(out.get_mut(at - 18..at)?, low);
+        rest = high;
+        at -= 18;
+    }
+    put(out.get_mut(START..at)?, rest as u64);
+
+    let adjusted = e.checked_add(n as i64 - 1)?;
+    if !fixed && (e > 0 || adjusted < -6) {
+        if n > 1 {
+            begin -= 1;
+            *out.get_mut(begin)? = *out.get(START)?;
+            *out.get_mut(START)? = b'.';
+        }
+        let sign = if adjusted < 0 { b'-' } else { b'+' };
+        out.get_mut(end..end + 2)?.copy_from_slice(&[b'E', sign]);
+        end += 2;
+        let power = adjusted.unsigned_abs();
+        let k = crate::bounded::compact::compact_digits(u128::from(power));
+        put(out.get_mut(end..end + k)?, power);
+        end += k;
+    } else if e < 0 {
+        // Without leading zeros the integer digits move left by one.
+        match usize::try_from(adjusted + 1) {
+            Ok(whole @ 1..) => {
+                begin -= 1;
+                out.copy_within(START..START + whole, begin);
+                *out.get_mut(begin + whole)? = b'.';
+            }
+            _ => {
+                let zeros = usize::try_from(-(adjusted + 1)).ok()?;
+                begin = begin.checked_sub(zeros.checked_add(2)?)?;
+                *out.get_mut(begin + 1)? = b'.';
+            }
+        }
+    } else if m != 0 {
+        end = end.checked_add(usize::try_from(e).ok()?)?;
+    }
+    if neg {
+        begin = begin.checked_sub(1)?;
+        *out.get_mut(begin)? = b'-';
+    }
+    let text = core::str::from_utf8(out.get(begin..end)?).ok()?;
+    Some(f.write_str(text))
 }
 
 /// Render a signed diagnostic of either interchange width.
@@ -235,6 +433,11 @@ pub(crate) fn special(
 }
 /// Stream a finite value without narrowing a wide coefficient.
 pub(crate) fn finite(x: Value, f: &mut fmt::Formatter<'_>, fixed: bool) -> fmt::Result {
+    if let Ok(m) = u128::try_from(x.m)
+        && let Some(done) = plain(x.neg, m, x.e, f, fixed)
+    {
+        return done;
+    }
     let mut m = x.m;
     let mut e = x.e;
     let precision = f.precision();
@@ -398,5 +601,112 @@ impl Write for Buffer {
             .copy_from_slice(s.as_bytes());
         self.len = end;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::format;
+
+    use super::*;
+
+    /// Every byte at every position, with digits everywhere else.
+    #[test]
+    fn eight_digits_accepts_only_digits() {
+        assert_eq!(eight(*b"12345678"), Some(12_345_678));
+        for fill in *b"09" {
+            for i in 0..8 {
+                for b in 0..=u8::MAX {
+                    let mut chunk = [fill; 8];
+                    *chunk.get_mut(i).unwrap() = b;
+                    let want = core::str::from_utf8(&chunk)
+                        .ok()
+                        .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+                        .and_then(|s| s.parse().ok());
+                    assert_eq!(eight(chunk), want, "{chunk:?}");
+                }
+            }
+        }
+    }
+
+    /// The short scanner may decline text but never disagrees with the
+    /// general one. Cover word and chunk boundaries at every length.
+    #[test]
+    fn short_scan_matches_general_scan() {
+        let digits = "9081726354445362718090817263544453627180";
+        let mut accepted = 0;
+        for sign in ["", "-", "+"] {
+            for n in 0..=digits.len() {
+                for point in 0..=n + 1 {
+                    for tail in [
+                        "",
+                        "e0",
+                        "E+12",
+                        "e-999999999",
+                        "e1234567890",
+                        "e",
+                        "e+",
+                        "e1x",
+                        ".",
+                        "x",
+                    ] {
+                        let (a, b) = digits[..n].split_at(point.min(n));
+                        let dot = if point > n { "" } else { "." };
+                        let s = format!("{sign}{a}{dot}{b}{tail}");
+                        let Some((neg, m, e)) = short(&s) else {
+                            // Text within the documented limits must not fall back.
+                            assert!(
+                                n == 0
+                                    || n > 38
+                                    || scan(&s, true).is_err()
+                                    || tail == "e1234567890"
+                            );
+                            continue;
+                        };
+                        accepted += 1;
+                        let (kind, v) = scan(&s, true).unwrap();
+                        assert_eq!(kind, Kind::Finite, "{s}");
+                        assert_eq!(
+                            (v.neg, v.m, v.e, v.tail),
+                            (neg, Wide::from(m), e, false),
+                            "{s}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(accepted > 5_000);
+    }
+
+    /// An explicit zero width selects the streaming formatter.
+    #[test]
+    fn plain_text_matches_streamed_text() {
+        /// Choose the expansion that each family of types displays.
+        struct Shown(Decoded, bool);
+        impl fmt::Display for Shown {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                display(self.0, f, self.1)
+            }
+        }
+        let mut values = std::vec![0, u128::from(u64::MAX), u128::from(u64::MAX) + 1, u128::MAX];
+        for k in 0..39 {
+            let ten = 10u128.pow(k);
+            values.extend([ten - 1, ten, ten + 1, 7 * (ten / 3)]);
+        }
+        for m in values {
+            for e in (-60..=60).chain([-6176, 6111, i64::from(i32::MIN), i64::from(i32::MAX)]) {
+                for neg in [false, true] {
+                    let x = Decoded::finite(neg, m, e);
+                    for fixed in [false, true] {
+                        // Fixed expansion streams every zero.
+                        if fixed && e.abs() > 100 {
+                            continue;
+                        }
+                        let x = Shown(x, fixed);
+                        assert_eq!(format!("{x}"), format!("{x:0$}", 0));
+                    }
+                }
+            }
+        }
     }
 }

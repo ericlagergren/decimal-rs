@@ -644,6 +644,14 @@ impl Format256 {
     const fn etop(self) -> i64 {
         SPEC.etop()
     }
+    /// Round an exact input of at most 38 digits, which only the
+    /// exponent limits can change.
+    pub(super) const fn scanned(self, neg: bool, m: u128, e: i64, r: Rounding) -> (Fields, Status) {
+        if e >= 1 - SPEC.emax && e <= self.etop() {
+            return (Fields::finite(neg, m, e), Status::EMPTY);
+        }
+        self.round(Value::new(neg, crate::integer::extend(m), e), r)
+    }
     /// Apply precision and gradual underflow in one cut. Test overflow
     /// before expanding a short coefficient to the highest stored quantum.
     pub(super) const fn round(self, v: Value, r: Rounding) -> (Fields, Status) {

@@ -562,46 +562,22 @@ impl Format {
 
     /// Set a quantum without double rounding. Quantize can signal
     /// Subnormal but never Underflow.
+    #[inline(always)]
     pub(super) const fn quantize(self, x: Word, scale: i64, r: Rounding) -> (Word, Status) {
-        if let Some(z) = nan(&[x]) {
-            return z;
+        if !matches!(x.kind, Kind::Finite) {
+            return match nan(&[x]) {
+                Some(z) => z,
+                None => INVALID,
+            };
         }
         let e = scale.saturating_neg();
-        if matches!(x.kind, Kind::Infinite) || e < self.etiny() || e > self.emax {
+        if e < self.etiny() || e > self.emax {
             return INVALID;
         }
-        if x.coeff == 0 {
-            return self.round(Value::new(x.neg, Wide::ZERO, e), r);
+        match self.rescale(x, e, r) {
+            Some(z) => z,
+            None => INVALID,
         }
-        if x.exp + x.coeff.ilog10() as i64 - e >= self.p as i64 {
-            return INVALID;
-        }
-        let (v, lost) = if e <= x.exp {
-            (
-                Value::new(
-                    x.neg,
-                    crate::integer::extend(x.coeff * 10u128.pow((x.exp - e) as u32)),
-                    e,
-                ),
-                false,
-            )
-        } else {
-            let (m, lost) = crate::round::rounded_cut(x.wide(), e - x.exp, r);
-            (Value::new(x.neg, m, e), lost)
-        };
-        if crate::bounded::digits(v.m) > self.p as i64
-            || (v.m.bit_len() != 0 && v.adjusted() > self.emax)
-        {
-            return INVALID;
-        }
-        let (z, mut flags) = self.round(v, r);
-        if e > x.exp {
-            flags.0 |= Status::ROUNDED.0;
-        }
-        if lost {
-            flags.0 |= Status::INEXACT.0;
-        }
-        (z, flags)
     }
 
     /// At a power of ten the predecessor can have an extra fractional place.
