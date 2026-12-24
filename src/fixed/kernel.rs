@@ -16,7 +16,8 @@ use crate::{
     ConversionError, Rounding,
     bounded::{Value, Wide, power},
     limbs::{
-        self, Divisor, add, divide, divide_power, is_word, is_zero, mul, pair, sub, unpair, word,
+        self, Divisor, add, divide, divide_fixed_power, is_word, is_zero, mul, pair, sub, unpair,
+        word,
     },
 };
 
@@ -165,7 +166,7 @@ pub(super) const fn product<const N: usize>(
                 let half = side([rem], &[d]);
                 return finish(neg, word(q), rem != 0, half, mode);
             }
-            let (q, rem) = divide_power(m, d);
+            let (q, rem) = divide_fixed_power(m, d);
             finish(neg, q, !is_zero(&rem), side(rem, &d.scaled), mode)
         }
         Shift::Raise(f) => match whole(m) {

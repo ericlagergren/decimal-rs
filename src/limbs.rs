@@ -1099,6 +1099,26 @@ impl<const N: usize> Divisor<N> {
     }
 }
 
+/// Fixed scales know at compile time if normalization has supplied
+/// a whole zero word. Dividing by (d,0) after saving the low word
+/// uses two 2/1 steps and the same reciprocal. Keep runtime divisors
+/// on the regular path to avoid an additional data-dependent branch.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(crate) const fn divide_fixed_power<const N: usize>(m: Pair<N>, t: &Divisor<N>) -> Pair<N> {
+    if N != 2 || t.scaled[0] != 0 {
+        return divide_power(m, t);
+    }
+    let low = shift_left_bits(m.0, 0, t.shift);
+    let high = shift_left_bits(m.1, m.0[1], t.shift);
+    let d = t.scaled[1];
+    let (hi, r) = two_by_one(high[1], high[0], d, t.inverse);
+    let (lo, r) = two_by_one(r, low[1], d, t.inverse);
+    (
+        unpair((hi as u128) << 64 | lo as u128),
+        unpair((r as u128) << 64 | low[0] as u128),
+    )
+}
+
 /// Quotient and shifted remainder. The high half must be below the power.
 #[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn divide_power<const N: usize>(
@@ -1320,11 +1340,20 @@ mod tests {
                 let y = wide(t.power);
                 assert_eq!(y, Uint::from(10).pow(Uint::from(k)));
                 let (q, x) = (wide(next()), wide(next()));
-                for rem in [Uint::ZERO, y - Uint::from(1), y >> 1, x % y] {
+                let mid = y >> 1;
+                for rem in [
+                    Uint::ZERO,
+                    y - Uint::from(1),
+                    mid,
+                    mid.saturating_sub(Uint::from(1)),
+                    (mid + Uint::from(1)) % y,
+                    x % y,
+                ] {
                     let m = q * y + rem;
                     let l = m.as_limbs();
                     let half = |i: usize| core::array::from_fn(|j| l[i + j]);
                     let z = divide_power((half(0), half(N)), &t);
+                    assert_eq!(super::divide_fixed_power((half(0), half(N)), &t), z);
                     assert_eq!(wide(z.0), q, "{m} / 10^{k}");
                     assert_eq!(wide(z.1), rem << t.shift, "{m} % 10^{k}");
                 }
