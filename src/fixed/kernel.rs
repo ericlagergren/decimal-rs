@@ -120,6 +120,27 @@ const fn whole<const N: usize>(m: ([u64; N], [u64; N])) -> Result<[u64; N], Conv
     }
 }
 
+/// Use a native product if the destination and divisor prove that a
+/// wider product cannot fit. The caller checks the final signed range.
+/// For a destination with maximum magnitude L and divisor d, any
+/// representable result requires |a b| < (L + 1) d.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn compact_product(
+    a: i128,
+    b: i128,
+    d: u128,
+    mode: Rounding,
+) -> Result<i128, ConversionError> {
+    let neg = (a < 0) ^ (b < 0);
+    let Some(m) = a.unsigned_abs().checked_mul(b.unsigned_abs()) else {
+        return Err(ConversionError::Range);
+    };
+    match crate::midpoint::rounded_div(m, d, neg, mode) {
+        Some(q) => super::signed(q, neg),
+        None => Err(ConversionError::Range),
+    }
+}
+
 /// Round a × b × 10^-places, where the shift was made for the same places.
 #[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn product<const N: usize>(
@@ -143,6 +164,11 @@ pub(super) const fn product<const N: usize>(
                 let (q, rem) = (n / d, n % d);
                 let half = side([rem], &[d]);
                 return finish(neg, word(q), rem != 0, half, mode);
+            }
+            // The high half is already below d. A single native quotient
+            // fits a word, and the low word recovers the exact remainder.
+            if N == 1 && cfg!(target_arch = "x86_64") {
+                return native(neg, m, d.power, mode);
             }
             let (q, rem) = divide_power(m, d);
             finish(neg, q, !is_zero(&rem), side(rem, &d.scaled), mode)
