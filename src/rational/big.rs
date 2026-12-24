@@ -335,3 +335,56 @@ impl Rational {
         Self::from_ratio(n, d)
     }
 }
+
+/// A cap larger than the input component cannot exclude a prefix.
+/// Avoid constructing enormous powers of two for loose budgets.
+fn cap(x: &BigUint, bits: u32) -> BigUint {
+    if x.bits() <= u64::from(bits) {
+        x.clone()
+    } else {
+        (BigUint::from(1u8) << bits) - 1u8
+    }
+}
+
+impl Rational {
+    /// Limit absolute numerator and denominator bit lengths, excluding the sign.
+    ///
+    /// # Errors
+    ///
+    /// Rejects zero bit counts and directions with no admissible value.
+    pub fn limit_bits(
+        &self,
+        n: u32,
+        d: u32,
+        mode: crate::RationalRounding,
+    ) -> Result<Self, ConversionError> {
+        if n == 0 || d == 0 {
+            return Err(ConversionError::Invalid);
+        }
+        let (a, b) = (self.n.big(), self.d.big());
+        let (p, q) = (cap(&a, n), cap(&b, d));
+        let (x, y) = super::approx::big_bounded(a, b, p, q, self.neg, mode)?;
+        Ok(Self::reduced(self.neg, x.into(), y.into()))
+    }
+
+    /// Directed or nearest approximation under a denominator cap.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a zero bound.
+    pub fn limit_denominator_round(
+        &self,
+        max: u64,
+        mode: crate::RationalRounding,
+    ) -> Result<Self, ConversionError> {
+        let (x, y) = super::approx::big_bounded(
+            self.n.big(),
+            self.d.big(),
+            self.n.big(),
+            max.into(),
+            self.neg,
+            mode,
+        )?;
+        Ok(Self::reduced(self.neg, x.into(), y.into()))
+    }
+}

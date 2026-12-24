@@ -208,3 +208,60 @@ fn recover_third() -> Result<(), ConversionError> {
     assert_eq!(R::new(-3, 2)?.limit_denominator(1)?, R::from_integer(-2));
     Ok(())
 }
+
+#[test]
+fn bounded_oracle() -> Result<(), ConversionError> {
+    use decimal::RationalRounding::{Ceiling, Floor, Nearest};
+    type R = Rational32;
+    for n in -14i32..=14 {
+        for d in 1..=11 {
+            let x = R::new(n, d)?;
+            for (nb, db) in [(1, 3), (3, 1), (2, 2), (3, 3)] {
+                let cap = (1 << nb) - 1;
+                for mode in [Nearest, Floor, Ceiling] {
+                    let best = (1..1i32 << db)
+                        .flat_map(|q| (-cap..=cap).map(move |p| (p, q)))
+                        .filter(|&(p, q)| match mode {
+                            Nearest => true,
+                            Floor => p * d as i32 <= n * q,
+                            Ceiling => p * d as i32 >= n * q,
+                        })
+                        .min_by(|&(p, q), &(r, s)| {
+                            let err = |a: i32, b: i32| (a * d as i32 - n * b).abs();
+                            (err(p, q) * s, q, p).cmp(&(err(r, s) * q, s, r))
+                        });
+                    let expected = match best {
+                        Some((p, q)) => R::new(p, q as u32),
+                        None => Err(ConversionError::Range),
+                    };
+                    assert_eq!(
+                        x.limit_bits(nb, db, mode),
+                        expected,
+                        "{n}/{d} {nb} {db} {mode:?}"
+                    );
+                }
+            }
+        }
+    }
+    let tiny = Rational256::new(Fixed256::from_i128(-1), [u64::MAX; 4])?;
+    assert_eq!(tiny.limit_denominator(u64::MAX)?, Rational256::ZERO);
+    assert_eq!(
+        tiny.limit_denominator_round(3, Floor)?,
+        Rational32::new(-1, 3)?.widen()
+    );
+    Ok(())
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn big_bounds() -> Result<(), ConversionError> {
+    use decimal::{
+        Rational as R,
+        RationalRounding::{Ceiling, Nearest},
+    };
+    let x = R::new(355, 113)?;
+    assert_eq!(x.limit_bits(5, 3, Nearest)?, R::new(22, 7)?);
+    assert_eq!(x.limit_bits(u32::MAX, u32::MAX, Nearest)?, x);
+    assert_eq!(x.limit_bits(1, 3, Ceiling), Err(ConversionError::Range));
+    Ok(())
+}
