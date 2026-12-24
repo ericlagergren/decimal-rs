@@ -112,6 +112,10 @@ fn truncated_and_recursive_match_biguint() {
         (193, 192),
         (257, 258),
         (512, 64),
+        (512, 470),
+        (768, 680),
+        (1024, 749),
+        (1024, 992),
         (513, 128),
         (513, 1027),
         (1025, 1025),
@@ -208,17 +212,19 @@ fn signed_newton_and_barrett_corrections() {
 fn shared_inverse_handles_a_partial_leading_window() {
     use super::divide::use_inverse;
     assert!(!use_inverse(5 * 4096 - 1, 4096));
-    assert!(use_inverse(5 * 4096, 4096));
+    assert_eq!(use_inverse(5 * 4096, 4096), cfg!(target_arch = "aarch64"));
+    assert!(use_inverse(13 * 4096, 4096));
+    assert!(use_inverse(5 * 8192, 8192));
     assert!(!use_inverse(13 * 4101, 4101));
     assert!(!use_inverse(5 * 6144, 6144));
     assert!(use_inverse(13 * 6144, 6144));
     let mut seed = 0xc0933;
-    let d = integer(&words(4097, &mut seed));
-    let q = integer(&words(4 * 4097 + 123, &mut seed));
+    let d = integer(&words(8193, &mut seed));
+    let q = integer(&words(4 * 8193 + 123, &mut seed));
     let rem = &d - 1u8;
     let a = Decimal::from_parts(false, &q * &d + &rem, 0).unwrap();
     let b = Decimal::from_parts(false, d, 0).unwrap();
-    let mut ctx = Context::new(400000).unwrap();
+    let mut ctx = Context::new(800000).unwrap();
     let (quotient, remainder) = ctx.div_rem(&a, &b);
     assert_eq!((quotient.coefficient(), remainder.coefficient()), (q, rem));
     assert!(ctx.status().is_empty());

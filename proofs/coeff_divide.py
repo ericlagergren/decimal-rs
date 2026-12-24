@@ -107,4 +107,13 @@ prove("multiply-subtract carry fits",
 prove("adapter and partial block workspace",
       [n>=m,m>=128,k==n-m,k>=64,h==(m+1)/2],
       z.And(n+m+(k+1)==2*n+1,h<=m,2*h>=m),"QF_LIA")
+# Q is the already consumed prefix, X the next chunk, L its offset
+# radix and H its width radix. The fragment E has width radix T.
+Q,X,E,L,H,T=z.Reals("Q X E L H T")
+prove("rectangular fragment prefix and carry bound",
+      [L>=1,H>=2,T>=H,digit(Q,L),digit(X,H),digit(E,T)],
+      z.And(Q*E+X*E*L==(Q+L*X)*E,Q*E+X*E*L<L*H*T))
+prove("rectangular temporary and output slices",
+      [t>=1,k>=2*t,j>=0,j<k],
+      j+t+z.If(t<k-j,t,k-j)<=k+t,"QF_LIA")
 print(f"{count} binary division obligations proved using Z3 {z.get_version_string()}")

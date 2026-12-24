@@ -24,7 +24,10 @@ pub(super) const fn use_inverse(n: usize, m: usize) -> bool {
     // Near a power of two the full products have almost no padding.
     // Between those regions keep the cheaper half-width recursive products.
     let extra = m - base;
-    (windows >= 4 && (extra <= 4 || extra >= 3 * base / 4)) || (windows >= 12 && extra >= base / 2)
+    // At the first transform size, four windows did not amortize
+    // setup on the x86-64 runner. Use the conservative rule off ARM64.
+    let ready = windows >= 12 || (windows >= 4 && (cfg!(target_arch = "aarch64") || m >= 8192));
+    (ready && (extra <= 4 || extra >= 3 * base / 4)) || (windows >= 12 && extra >= base / 2)
 }
 
 /// Divide positive magnitudes. Preserve the original small and single-word paths.
@@ -111,6 +114,33 @@ pub(super) const fn long(u: &mut [u64], d: &[u64], q: &mut [u64]) {
     }
 }
 
+/// Multiply a final short divisor fragment by a longer quotient block.
+/// Each accumulated prefix fits its own output width, so the carry cannot
+/// propagate past the most recent chunk. Two fragment widths fit in pad.
+const fn rectangular(out: &mut [u64], q: &[u64], tail: &[u64], pad: &mut [u64], s: &mut [u64]) {
+    let t = tail.len();
+    let temp = pad.split_at_mut(2 * t).0;
+    clear(out);
+    let mut offset = 0;
+    while offset < q.len() {
+        let rest = q.split_at(offset).1;
+        let used = if rest.len() >= t {
+            product(temp, rest.split_at(t).0, tail, s);
+            2 * t
+        } else {
+            let width = rest.len() + t;
+            school(temp.split_at_mut(width).0, rest, tail);
+            width
+        };
+        let overflow = update::<false>(
+            out.split_at_mut(offset).1.split_at_mut(used).0,
+            temp.split_at(used).0,
+        );
+        debug_assert!(!overflow);
+        offset += t;
+    }
+}
+
 /// Subtract q times the omitted tail in chunks, retaining one signed guard digit.
 const fn subtract_tail(u: &mut [u64], tail: &[u64], q: &[u64], s: &mut [u64]) {
     let k = q.len();
@@ -129,6 +159,8 @@ const fn subtract_tail(u: &mut [u64], tail: &[u64], q: &[u64], s: &mut [u64]) {
                 product(prod, q, rest.split_at(k).0, s);
             } else if t < KAR {
                 school(prod.split_at_mut(k + t).0, rest, q);
+            } else if 2 * t <= k {
+                rectangular(prod.split_at_mut(k + t).0, q, rest, pad, s);
             } else {
                 let (lo, hi) = pad.split_at_mut(t);
                 lo.copy_from_slice(rest);
