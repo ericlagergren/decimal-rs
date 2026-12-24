@@ -64,7 +64,9 @@ fn main() -> Result<(), decimal::ConversionError> {
                 black_box(&a) * black_box(&b)
             });
         }
-        for bits in [960usize, 961, 1024, 1025, 2048, 4096] {
+        for bits in [
+            60usize, 64, 65, 120, 128, 129, 960, 961, 1024, 1025, 2048, 4096,
+        ] {
             let d = (BigUint::from(1u8) << bits) - 1u8;
             let a = Rational::from_ratio(BigInt::from(&d - 1u8), d.clone())?;
             let b = Rational::from_ratio(BigInt::from(&d - 2u8), d)?;

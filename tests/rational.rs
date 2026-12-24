@@ -590,7 +590,7 @@ fn shared_components_after_reciprocal() -> Result<(), ConversionError> {
 #[test]
 fn matched_crosses() -> Result<(), ConversionError> {
     use decimal::{BigInt, BigUint, Rational};
-    for k in [60usize, 120, 128, 129, 1024, 4096] {
+    for k in [60usize, 120, 127, 128, 129, 255, 256, 1024, 4096] {
         let n = BigUint::from(1u8) << k;
         let d = &n + 1u8;
         let x = Rational::from_ratio(BigInt::from(n.clone()), d.clone())?;
@@ -671,6 +671,42 @@ fn promoted_product_edges() -> Result<(), ConversionError> {
             assert_eq!((&x * &y).numerator(), -BigInt::from(&a * &b));
             assert_eq!((&x * &y).checked_div(&y)?, x);
         }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn inline_pair_boundaries() -> Result<(), ConversionError> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    use decimal::{BigInt, BigUint, Rational};
+
+    let hash = |v: &Rational| {
+        let mut h = DefaultHasher::new();
+        v.hash(&mut h);
+        h.finish()
+    };
+    for bits in [63usize, 64, 65, 119, 127, 128, 129, 255, 256, 257] {
+        let d = (BigUint::from(1u8) << bits) - 1u8;
+        let a = Rational::from_ratio(-BigInt::from(&d - 1u8), d.clone())?;
+        let b = Rational::from_ratio(BigInt::from(&d - 2u8), d.clone())?;
+        for rhs in [a.clone(), b, a.checked_recip()?.checked_recip()?] {
+            let z = &a * &rhs;
+            let want = Rational::from_ratio(a.numerator() * rhs.numerator(), &d * &d)?;
+            assert_eq!(z, want);
+            assert_eq!(hash(&z), hash(&want));
+            assert_eq!(z.checked_div(&rhs)?, a);
+            assert_eq!(z.checked_recip()?.checked_recip()?, z);
+            let mut t = z.clone();
+            t -= &want;
+            assert_eq!(t, Rational::ZERO);
+            assert_eq!(-t, Rational::ZERO);
+        }
+        let n = Rational::from_ratio(BigInt::from(d.clone()), 1u8.into())?;
+        assert!((&n * &n).is_integer());
+        assert_eq!(&n * &Rational::ZERO, Rational::ZERO);
+        assert_eq!(&n * &n.checked_recip()?, Rational::ONE);
     }
     Ok(())
 }
