@@ -138,6 +138,23 @@ fn main() -> Result<(), ConversionError> {
         Fixed256::<18>::from_raw(wide(&mut seed)),
         Fixed256::from_i128(signed(&mut seed, 61))
     );
+    macro_rules! narrow_cut {
+        ($k:literal, $bits:literal) => {{
+            let mixed = pairs!(
+                Fixed128::<$k>::from_raw(signed(&mut seed, 128)),
+                Fixed128::from_raw(signed(&mut seed, $bits))
+            );
+            measure(
+                concat!("fixed128s", stringify!($k), "/cut"),
+                &mixed,
+                |a, b| a.checked_mul(b, MODE),
+            )?;
+        }};
+    }
+    narrow_cut!(19, 64);
+    narrow_cut!(20, 67);
+    narrow_cut!(27, 90);
+    narrow_cut!(28, 94);
     // Operand widths keep the rescaled result representable at every
     // transition. The left input always fills the signed coefficient.
     macro_rules! transition {
