@@ -76,9 +76,7 @@ macro_rules! compact {
         }
     };
     (@product $a:ident,$b:ident,$r:ident,$op:ident) => { $a.$op($b,$r) };
-    (@product $a:ident,$b:ident,$r:ident) => {
-        Self::fit(Value::product($a.fields(), $b.fields()), Some($r))
-    };
+    (@product $a:ident,$b:ident,$r:ident) => { $a.checked_mul($b,$r) };
     (@call $a:ident,$b:ident,$c:ident,$r:ident,$s:ident) => { $a.try_mul_add_round(&$b,&$c,$r) };
     (@call $a:ident,$b:ident,$c:ident,$r:ident) => { $a.const_mul_add($b,$c,$r) };
 }
@@ -102,7 +100,7 @@ macro_rules! wide {
             ///
             /// Rejects overflow.
             pub const fn const_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
-                wide!(@product self,b,mode $(,$s)?)
+                self.checked_mul(b,mode)
             }
             /// Constant-evaluable multiply-add with one final rounding.
             ///
@@ -115,10 +113,6 @@ macro_rules! wide {
             }
         }
     };
-    (@product $a:ident,$b:ident,$mode:ident,$s:ident) => {
-        Self::fit(product($a.fields(),$b.fields()),Some($mode))
-    };
-    (@product $a:ident,$b:ident,$mode:ident) => { $a.checked_mul($b,$mode) };
     (@finish $p:ident,$c:ident,$mode:ident,$s:ident) => {
         Self::finish_at($p,$c,Some($mode),$s as i32)
     };
@@ -139,7 +133,7 @@ where
     ///
     /// Rejects a rounded result outside the declared precision.
     pub const fn const_mul(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
-        self.const_mul_add(b, Self::ZERO, mode)
+        self.checked_mul(b, mode)
     }
     /// Fuse before applying the declared precision constraint.
     ///
