@@ -254,6 +254,21 @@ pub extern "C" fn exercise_decimals() {
     let _ = black_box(x.rem_round(x, decimal::Rounding::Ceiling));
     let _ = black_box(u128::try_from(x));
     let _ = black_box(Dpd128::try_from(black_box(i128::MIN)));
+    macro_rules! rational {
+        ($t:ty) => {{
+            let r = black_box(<$t>::ONE);
+            let _ = black_box((
+                r.checked_add(r),
+                r.checked_sub(r),
+                r.checked_mul(r),
+                r.checked_div(r),
+            ));
+        }};
+    }
+    rational!(decimal::Rational32);
+    rational!(decimal::Rational64);
+    rational!(decimal::Rational128);
+    rational!(decimal::Rational256);
     exercise::<d32>();
     exercise::<d64>();
     exercise::<d96>();

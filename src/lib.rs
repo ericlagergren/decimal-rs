@@ -159,7 +159,7 @@ pub use number::{
     DecimalRoots, DecimalSpecial, DecimalTrig,
 };
 pub use polynomial::DecimalPolynomial;
-pub use rational::{Rational64, Rational128};
+pub use rational::{Rational32, Rational64, Rational128, Rational256};
 pub use reduction::{
     DecimalInterpolate, DecimalMean, DecimalMoments, DecimalNorm, DecimalQuadrature,
     DecimalWeightedMean, ExactCovariance, ExactVariance, LinearTable, Population, Quadrature,
