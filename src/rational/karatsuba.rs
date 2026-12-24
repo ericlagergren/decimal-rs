@@ -51,9 +51,33 @@ const fn base(x: &[u64; 16], y: &[u64; 16]) -> [u64; 32] {
     out
 }
 
-/// Return the low words and a carry (or borrow).
+/// Expose the carry chain to LLVM. These are baseline ADC and SBB,
+/// without a target-feature requirement or runtime CPU test.
+#[cfg(target_arch = "x86_64")]
 #[expect(clippy::indexing_slicing, reason = "all three arrays have N words")]
-const fn combine<const N: usize>(a: &[u64; N], b: &[u64; N], sub: bool) -> ([u64; N], bool) {
+fn combine<const N: usize>(a: &[u64; N], b: &[u64; N], sub: bool) -> ([u64; N], bool) {
+    use core::arch::x86_64::{_addcarry_u64, _subborrow_u64};
+    let mut out = [0u64; N];
+    let mut c = 0u8;
+    let mut i = 0;
+    while i < N {
+        c = if sub {
+            _subborrow_u64(c, a[i], b[i], &mut out[i])
+        } else {
+            _addcarry_u64(c, a[i], b[i], &mut out[i])
+        };
+        i += 1;
+    }
+    (out, c != 0)
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+use portable as combine;
+
+/// Return the low words and a carry (or borrow).
+#[cfg(any(not(target_arch = "x86_64"), test))]
+#[expect(clippy::indexing_slicing, reason = "all three arrays have N words")]
+const fn portable<const N: usize>(a: &[u64; N], b: &[u64; N], sub: bool) -> ([u64; N], bool) {
     let mut out = [0u64; N];
     let mut c = false;
     let mut i = 0;
@@ -70,16 +94,6 @@ const fn combine<const N: usize>(a: &[u64; N], b: &[u64; N], sub: bool) -> ([u64
         i += 1;
     }
     (out, c)
-}
-
-/// Subtractive Karatsuba keeps both differences within the half width.
-const fn difference<const N: usize>(a: &[u64; N], b: &[u64; N]) -> ([u64; N], bool) {
-    let (v, neg) = combine(a, b, true);
-    if neg {
-        (combine(b, a, true).0, true)
-    } else {
-        (v, false)
-    }
 }
 
 /// With B = 2^(64*N), the middle coefficient is
@@ -102,6 +116,15 @@ fn split<const N: usize, const L: usize, const M: usize>(
     let (x, y) = (x.as_chunks::<N>().0, y.as_chunks::<N>().0);
     let lo = mul(&x[0], &y[0]);
     let hi = mul(&x[1], &y[1]);
+    // Subtractive Karatsuba keeps both differences within the half width.
+    let difference = |a: &[u64; N], b: &[u64; N]| {
+        let (v, neg) = combine(a, b, true);
+        if neg {
+            (combine(b, a, true).0, true)
+        } else {
+            (v, false)
+        }
+    };
     let (dx, sx) = difference(&x[0], &x[1]);
     let (dy, sy) = difference(&y[1], &y[0]);
     let t = mul(&dx, &dy);
@@ -144,6 +167,21 @@ fn large(x: &[u64; 64], y: &[u64; 64]) -> [u64; 128] {
 #[cfg(test)]
 mod tests {
     use super::{BigUint, Coeff, multiply};
+
+    #[test]
+    fn carry_and_borrow_chains() {
+        use super::{combine, portable};
+        for len in 0..=64 {
+            let x = core::array::from_fn::<_, 64, _>(|i| if i < len { u64::MAX } else { 0 });
+            let y = core::array::from_fn::<_, 64, _>(|i| if i == 0 { 1 } else { 0 });
+            let (sum, c) = combine(&x, &y, false);
+            assert_eq!(c, len == 64);
+            assert_eq!((sum, c), portable(&x, &y, false));
+            assert_eq!(combine(&sum, &y, true), (x, c));
+            assert_eq!(combine(&x, &y, true), portable(&x, &y, true));
+            assert_eq!(combine(&y, &x, true), portable(&y, &x, true));
+        }
+    }
 
     #[test]
     fn split_carries_and_signs() {
