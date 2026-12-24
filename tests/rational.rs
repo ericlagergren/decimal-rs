@@ -172,3 +172,39 @@ fn repeating() -> Result<(), Box<dyn std::error::Error>> {
     );
     Ok(())
 }
+
+#[test]
+fn closed_intervals() -> Result<(), ConversionError> {
+    type R = Rational64;
+    for a in -25..=25 {
+        for b in a..=25 {
+            let lo = R::new(a, 17)?;
+            let hi = R::new(b, 17)?;
+            let x = R::simplest_between(lo, hi)?;
+            assert!(lo <= x && x <= hi);
+            for q in 1..x.denominator() as i64 {
+                assert!(-(-a * q).div_euclid(17) > (b * q).div_euclid(17));
+            }
+        }
+    }
+    assert_eq!(
+        R::simplest_between(R::ONE, R::ZERO),
+        Err(ConversionError::Invalid)
+    );
+    let pi = R::new(355, 113)?;
+    assert_eq!(pi.limit_denominator(100)?, R::new(311, 99)?);
+    assert_eq!(pi.convergents()?.count(), 3);
+    Ok(())
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn recover_third() -> Result<(), ConversionError> {
+    use decimal::Rational as R;
+    assert_eq!(
+        R::simplest_between(&R::new(3333, 10000)?, &R::new(3334, 10000)?)?,
+        R::new(1, 3)?
+    );
+    assert_eq!(R::new(-3, 2)?.limit_denominator(1)?, R::from_integer(-2));
+    Ok(())
+}

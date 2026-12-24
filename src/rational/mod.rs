@@ -114,6 +114,65 @@ impl Parts {
 macro_rules! arithmetic {
     ($name:ident,$i:ty,$u:ty) => {
         impl $name {
+            /// Simplest value in the closed interval. Minimize denominator,
+            /// then absolute numerator.
+            ///
+            /// # Errors
+            ///
+            /// Rejects reversed endpoints.
+            pub const fn simplest_between(lo: Self, hi: Self) -> Result<Self, ConversionError> {
+                match lo.parts().simplest(hi.parts()) {
+                    Ok(p) => Self::fit(p),
+                    Err(e) => Err(e),
+                }
+            }
+
+            /// Expand exactly using the signed 256-bit term iterator.
+            ///
+            /// # Errors
+            ///
+            /// Rejects denominators exceeding the iterator's signed range.
+            pub const fn continued_fraction(
+                self,
+            ) -> Result<crate::ContinuedFraction, ConversionError> {
+                let x = self.parts();
+                match (Fixed256::narrow(x.n, x.neg), Fixed256::narrow(x.d, false)) {
+                    (Ok(n), Ok(d)) => crate::ContinuedFraction::from_ratio(n, d),
+                    _ => Err(ConversionError::Range),
+                }
+            }
+
+            /// Iterate over reduced convergents.
+            ///
+            /// # Errors
+            ///
+            /// Same component limits as continued_fraction.
+            pub const fn convergents(self) -> Result<crate::Convergents, ConversionError> {
+                match self.continued_fraction() {
+                    Ok(x) => Ok(x.convergents()),
+                    Err(e) => Err(e),
+                }
+            }
+
+            /// Nearest fraction under a denominator cap.
+            ///
+            /// # Errors
+            ///
+            /// Rejects zero caps and denominators outside the signed iterator range.
+            pub const fn limit_denominator(self, max: u64) -> Result<Self, ConversionError> {
+                let cf = match self.continued_fraction() {
+                    Ok(cf) => cf,
+                    Err(e) => return Err(e),
+                };
+                match cf.limit_denominator(max) {
+                    Ok((n, d)) => Self::fit(Parts {
+                        neg: n.is_sign_negative(),
+                        n: n.fields().m,
+                        d: d.fields().m,
+                    }),
+                    Err(e) => Err(e),
+                }
+            }
             /// Signed numerator in lowest terms.
             pub const fn numerator(self) -> $i {
                 self.n
@@ -310,5 +369,30 @@ impl Rational256 {
             return Value::new(false, Wide::ZERO, 0);
         }
         Value::guarded_quotient(Value::new(p.neg, p.n, 0), Value::new(false, p.d, 0), 77)
+    }
+}
+
+mod approx;
+
+impl Parts {
+    /// Reflect a negative interval and handle a zero crossing immediately.
+    const fn simplest(self, hi: Self) -> Result<Self, ConversionError> {
+        if matches!(self.compare(hi), Ordering::Greater) {
+            return Err(ConversionError::Invalid);
+        }
+        if self.neg != hi.neg {
+            return Ok(Self {
+                neg: false,
+                n: Wide::ZERO,
+                d: Wide::ONE,
+            });
+        }
+        let (a, b) = if self.neg { (hi, self) } else { (self, hi) };
+        let (n, d) = approx::interval(a.n, a.d, b.n, b.d);
+        Ok(Self {
+            neg: self.neg,
+            n,
+            d,
+        })
     }
 }
