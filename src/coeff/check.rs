@@ -135,11 +135,11 @@ fn transform_padding_and_toom_signs() {
 
 #[test]
 fn barrett_partial_then_full_windows() {
-    for (m, top) in [(2048, 1), (2049, BASE - 1)] {
+    for (m, top, windows) in [(2048, 1, 4), (2049, BASE - 1, 4), (2077, 1, 8)] {
         let mut d = vec![BASE - 1; m - 1];
         d.push(top);
         let d = Coeff::pack(d);
-        let q = Coeff::pack(vec![BASE - 2; 4 * m + 127]);
+        let q = Coeff::pack(vec![BASE - 2; windows * m + 127]);
         let r = d.sub(&Small(1));
         // Build the dividend independently, including the final correction.
         let a = Coeff::from(q.big() * d.big() + r.big());
@@ -389,5 +389,47 @@ fn medium_product_transitions() {
         y.split_at_mut(n - 2).1.fill(1);
         let y = Coeff::pack(y);
         assert_eq!(x.mul(&y).big(), x.big() * y.big(), "width {n}");
+    }
+}
+
+#[test]
+fn shifted_divisors_preserve_low_remainder() {
+    for n in [1, 2, 19, 65, 256] {
+        let unit = ten(19 * n);
+        for d in [
+            BigUint::from(1u8),
+            BigUint::from(BASE - 1),
+            ten(19 * 40) + 7u8,
+        ] {
+            let y = d * &unit;
+            let want_q = ten(19 * 66) - 1u8;
+            let divisor = Coeff::from(y.clone());
+            for r in [BigUint::ZERO, &unit - 1u8, &y - 1u8] {
+                let x = Coeff::from(&y * &want_q + &r);
+                let (q, rem) = x.div_rem(&divisor);
+                assert_eq!(q.big(), want_q);
+                assert_eq!(rem.big(), r);
+            }
+        }
+    }
+}
+
+#[test]
+fn dense_and_saturated_recursive_windows() {
+    for k in [
+        15, 16, 23, 24, 31, 32, 33, 47, 48, 49, 63, 64, 95, 96, 127, 128,
+    ] {
+        for m in [k, 2 * k + 1, 3 * k + 1, 4 * k + 1] {
+            let v = ten(19 * m) - 7u8;
+            let q = ten(19 * k) - 1u8;
+            let x = &v * &q + (&v - 1u8);
+            let d = Coeff::from(v.clone());
+            let (quotient, remainder) = Coeff::from(x).div_rem(&d);
+            assert_eq!(quotient.big(), q);
+            assert_eq!(remainder.big(), &v - 1u8);
+            let x = ten(19 * (m + k) - 1) + ten(19 * m + 1) + 5u8;
+            let (q, r) = Coeff::from(x.clone()).div_rem(&d);
+            assert_eq!((q.big(), r.big()), x.div_rem(&v));
+        }
     }
 }
