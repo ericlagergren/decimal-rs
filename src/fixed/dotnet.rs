@@ -23,6 +23,9 @@ use crate::{Decimal, Small};
 /// Parsing and `TryFrom` require an exact value. Arithmetic
 /// rounds to nearest with ties to even when necessary.
 ///
+/// This is the only fixed-point type with operators. They panic on
+/// overflow and zero divisors. Use the checked methods to handle errors.
+///
 /// # Examples
 ///
 /// ```
@@ -33,7 +36,7 @@ use crate::{Decimal, Small};
 /// assert_eq!(x.to_string(), "-12.30");
 /// # Ok::<(), decimal::ConversionError>(())
 /// ```
-#[derive(Copy, Clone, Debug, Default)]
+#[derive(Copy, Clone, Default)]
 #[repr(transparent)]
 #[cfg_attr(feature = "bytemuck", derive(bytemuck::NoUninit, bytemuck::Zeroable))]
 #[cfg_attr(feature = "diesel", derive(diesel::expression::AsExpression, diesel::deserialize::FromSqlRow), diesel(sql_type = diesel::sql_types::Numeric))]
@@ -428,6 +431,13 @@ impl DotNetDecimal {
     const fn flip_sign(mut self) -> Self {
         self.0[3] ^= 1 << 31;
         self
+    }
+}
+
+/// Print the number, so that logs and derived `Debug` output are readable.
+impl fmt::Debug for DotNetDecimal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
     }
 }
 

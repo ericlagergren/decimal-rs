@@ -41,7 +41,7 @@ default dependency independently of other workspace packages.
 | `Scaled256` | Signed 256-bit coefficient, runtime i32 scale | Checked methods, generic math | Numeric `Eq`, `Ord`, `Hash` |
 | `Numeric<P, S>` | Precision-limited signed coefficient, scale S | Checked methods, generic math | `Eq`, `Ord`, `Hash` |
 | `Compact64` | Signed 56-bit coefficient, runtime i8 scale | Checked methods, generic math | Numeric `Eq`, `Ord`, `Hash` |
-| `DotNetDecimal` | 96-bit magnitude, separate sign, scale 0…28 in four words | Checked methods, unary `-`, generic math | Numeric `Eq`, `Ord`, `Hash` |
+| `DotNetDecimal` | 96-bit magnitude, separate sign, scale 0…28 in four words | Operators, checked methods, generic math | Numeric `Eq`, `Ord`, `Hash` |
 | `Decimal` (alloc) | Inline `u128` or `BigUint`, signed exponent | Operators, generic math, configurable `Context` | Partial, `total_cmp`, `total_cmp_abs` |
 
 All twenty-two implement `Clone`, `Debug`, `Default`, `PartialEq`, `PartialOrd`,
@@ -192,7 +192,10 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   the five checked binary methods. It rounds to nearest even when needed
   and accepts exact literals. `checked_mul_round` and `checked_div_round`
   allow explicit rounding. The layout follows `System.Decimal.GetBits`.
-- Fixed-point types have no binary arithmetic operators, compound
+  The operators, `Sum` and `Product` panic on overflow and zero divisors, as
+  `System.Decimal` throws. Integers of up to 64 bits convert with `From`, and
+  `from_f64_digits` rounds an `f64` to a number of significant digits.
+- The other fixed-point types have no binary arithmetic operators, compound
   assignments, `Sum` or `Product`. They return errors through checked methods.
 - [Dpd](src/dpd/mod.rs) wraps a `u32`, `u64`, `Bits96`, `u128` or `Bits256` word. It implements
   `DecimalOperand` and raw equality. It supports `from_bits`, `to_bits`,
@@ -494,7 +497,7 @@ With `num-traits`, conversions to an integer truncate as `as` does for
 exact for a fixed-point type. Conversions from `f32` and `f64` round the
 exact binary value once, to nearest even. There is no `NumCast`, because its
 only source interface would send one decimal through `f64` to reach another.
-Use `DecimalConvert`. The checked traits require infallible operators, which
+Use `DecimalConvert`. The checked traits require operators, which most
 fixed-point types do not have.
 
 NUMERIC conversions never round. A value with more digits than the
