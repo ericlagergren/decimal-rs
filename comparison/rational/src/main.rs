@@ -3,6 +3,7 @@ use decimal::BigUint;
 use malachite_base::num::arithmetic::traits::Gcd;
 use malachite_nz::natural::Natural;
 
+mod backend;
 #[allow(dead_code)]
 #[path = "../../../src/cancel.rs"]
 mod cancel;
@@ -147,6 +148,7 @@ fn main() {
                 });
             }
             rust(&mut tasks, "Malachite", &y, &want, |a, b| a.gcd(b));
+            rust(&mut tasks, "Malachite-roundtrip", &x, &want, backend::gcd);
             rust(&mut tasks, "Lehmer", &x, &want, lehmer::gcd);
             rust(&mut tasks, "Half", &x, &want, half::gcd);
             measure(kind, k, "gcd", tasks);
