@@ -490,13 +490,13 @@ pub(crate) const fn fused_sum(a: Value, b: Value, floor: bool) -> Value {
 impl Ord for Scaled256 {
     #[inline]
     fn cmp(&self, b: &Self) -> Ordering {
-        if self.scale == b.scale {
-            return self.fixed().cmp(&b.fixed());
-        }
         let (x, hx) = self.short();
         let (y, hy) = b.short();
         if hx | hy == 0 {
             return compare_coefficients(x, self.scale, y, b.scale);
+        }
+        if self.scale == b.scale {
+            return self.fixed().cmp(&b.fixed());
         }
         // A non-sign bit in the top nibble of the coarser operand
         // implies magnitude >= 2^252. Even one extra decimal place
@@ -607,4 +607,14 @@ fn direct_sum_preserves_scale() {
         got.map(|z| (z.raw(), z.scale())),
         want.ok().map(|z| (z.raw(), s))
     );
+}
+
+/// Exact sign extension is the criterion for using the short comparator.
+#[cfg(kani)]
+#[kani::proof]
+fn short_sign_extension() {
+    let words: [u64; 4] = kani::any();
+    let scale = kani::any();
+    let (low, mask) = Scaled256::new(words, scale).short();
+    assert_eq!(mask == 0, Scaled256::from_i128(low, scale).raw() == words);
 }

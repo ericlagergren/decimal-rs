@@ -659,11 +659,22 @@ fn const_products() {
 fn runtime_arithmetic() {
     macro_rules! cases {
         ($t:ident,$bits:literal) => {{
-            for (case, scale) in [("same", 2), ("mixed", 3), ("coarser", 0), ("gap8", 10)] {
+            for (case, scale) in [
+                ("same", 2),
+                ("mixed", 3),
+                ("coarser", 0),
+                ("gap8", 10),
+                ("alternating", 0),
+            ] {
                 let mut rng = Stream(0x516a);
                 let (mut left, mut right) = (Vec::with_capacity(N), Vec::with_capacity(N));
-                for _ in 0..N {
-                    let x = format!("{}e-2", (rng.next() % 2000001) as i64 - 1000000);
+                for i in 0..N {
+                    let (sx, scale) = if case == "alternating" {
+                        (2 + (i / 2) % 2, 2 + i % 2)
+                    } else {
+                        (2, scale)
+                    };
+                    let x = format!("{}e-{sx}", (rng.next() % 2000001) as i64 - 1000000);
                     let y = format!("{}e-{scale}", (rng.next() % 20001) as i64 - 10000);
                     left.push((
                         x.parse::<base::$t>().unwrap(),
@@ -694,6 +705,9 @@ fn runtime_arithmetic() {
                 }
                 sums!(checked_add);
                 sums!(checked_sub);
+                if case == "alternating" {
+                    continue;
+                }
                 fixed_pair(
                     &format!("{label},round_mul"),
                     &left,

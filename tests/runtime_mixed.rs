@@ -43,3 +43,35 @@ fn expansion_overflows_before_cancellation() -> Result<(), ConversionError> {
     assert!(x.checked_sub(Scaled128::new(1, 39)).is_err());
     Ok(())
 }
+
+#[test]
+fn alternating_scales() -> Result<(), ConversionError> {
+    macro_rules! pairs {
+        ($ty:ty) => {{
+            type D = $ty;
+            let a = D::parse_quantum("-21474836.48")?;
+            let b = D::parse_quantum("2147483.647")?;
+            for (x, y, sum, diff, s) in [
+                (a, a, -4294967296i128, 0i128, 2),
+                (a, b, -19327352833, -23622320127, 3),
+                (b, b, 4294967294, 0, 3),
+                (b, a, -19327352833, 23622320127, 3),
+            ] {
+                let (p, q) = (x.checked_add(y)?, x.checked_sub(y)?);
+                assert_eq!(
+                    (p.raw(), p.scale()),
+                    (D::parse_exact(&format!("{sum}e-{s}"))?.raw(), s)
+                );
+                assert_eq!(
+                    (q.raw(), q.scale()),
+                    (D::parse_exact(&format!("{diff}e-{s}"))?.raw(), s)
+                );
+            }
+        }};
+    }
+    pairs!(Compact64);
+    pairs!(Scaled96);
+    pairs!(Scaled128);
+    pairs!(decimal::Scaled256);
+    Ok(())
+}

@@ -94,3 +94,21 @@ fn leading_nibble() {
     assert!(small < max);
     assert!(small.checked_neg().is_ok_and(|x| x > min));
 }
+
+#[test]
+fn equal_scale_order() {
+    let values = [
+        D::new(Fixed256::<0>::MIN.raw(), 2),
+        D::from_i128(i128::MIN, 2),
+        D::from_i128(-1, 2),
+        D::from_i128(0, 2),
+        D::from_i128(i128::MAX, 2),
+        D::new([0, 1 << 63, 0, 0], 2),
+        D::new(Fixed256::<0>::MAX.raw(), 2),
+    ];
+    for (i, a) in values.iter().enumerate() {
+        for (j, b) in values.iter().enumerate() {
+            assert_eq!(a.cmp(b), i.cmp(&j));
+        }
+    }
+}

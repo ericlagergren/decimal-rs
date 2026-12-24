@@ -154,3 +154,23 @@ fn direct_signed_sums() {
     narrow!(Scaled96, 96);
     narrow!(Compact64, 56);
 }
+
+/// Check caller-visible signed inputs across a one-place scale change.
+/// Two i32 coefficients, even with one expanded by ten, fit signed 56 bits.
+#[kani::proof]
+fn short_mixed_sums() {
+    use super::Compact64;
+    let (a, b, sub): (i32, i32, bool) = kani::any();
+    let (x, y) = (i128::from(a), i128::from(b));
+    let signed = if sub { -y } else { y };
+    macro_rules! check {
+        ($a:expr, $b:expr) => {{
+            let (lhs, rhs) = ($a, $b);
+            let z = lhs.direct_sum(rhs, sub);
+            assert_eq!(z.map(|v| (v.raw(), v.scale())), Some((10 * x + signed, 3)));
+        }};
+    }
+    check!(Compact64::new(x, 2).unwrap(), Compact64::new(y, 3).unwrap());
+    check!(Scaled96::new(x, 2).unwrap(), Scaled96::new(y, 3).unwrap());
+    check!(Scaled128::new(x, 2), Scaled128::new(y, 3));
+}

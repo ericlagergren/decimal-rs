@@ -284,6 +284,7 @@ macro_rules! runtime {
             /// # Errors
             ///
             /// Rejects an unrepresentable exact sum.
+            #[inline]
             pub const fn checked_add(self, rhs: Self) -> Result<Self, ConversionError> {
                 self.sum(rhs, false)
             }
@@ -293,6 +294,7 @@ macro_rules! runtime {
             /// # Errors
             ///
             /// Rejects an unrepresentable exact difference.
+            #[inline]
             pub const fn checked_sub(self, rhs: Self) -> Result<Self, ConversionError> {
                 self.sum(rhs, true)
             }
