@@ -153,4 +153,26 @@ Q,X,E,L,H,T=z.Reals("Q X E L H T")
 prove("rectangular carry bound",
       [L>=1,H>=2,T>=H,digit(Q,L),digit(X,H),digit(E,T)],
       z.And(Q*E+X*E*L==(Q+L*X)*E,Q*E+X*E*L<L*H*T))
+
+# Scratch::reduce strips "skip" low zero words from the modulus. The
+# divider overwrites the high dividend with its remainder. The untouched
+# low words complete the original remainder, including a one-word divisor.
+U,D,Q,R,L,T=z.Reals("U D Q R L T")
+prove("in-place shifted remainder",
+      [T>=1,D>=1,digit(L,T),digit(R,D),U==Q*D+R],
+      z.And(U*T+L==Q*(D*T)+(R*T+L),digit(R*T+L,D*T)))
+
+# k+1 quotient words followed by exactly the requested division_space.
+skip,w,work,held=z.Ints("skip w work held")
+prove("scratch split and retained suffix",
+      [n>=m,m>skip,skip>=0,k==n-m,work>=0,held>=k+1+work],
+      z.And((n-skip)-(m-skip)==k,skip+(m-skip)==m,k+1<=n,
+            k+1+work<=held,held-(k+1)>=work),"QF_LIA")
+# space(w) <= 16w. Newton needs at least four full quotient windows.
+# Bound the combined word count before Vec checks the byte capacity.
+prove("combined quotient and workspace word count",
+      [m>=2,k>=0,n==m+k,w==z.If(k<(m+1)/2,k,(m+1)/2),
+       z.Or(work==0,z.And(k>=16,3*w<=work,work<=19*w),
+            z.And(k>=4*m,m>=2048,work==21*m+6))],
+      z.And(k+1+work<=8*n,z.Implies(k>=16,w>0)),"QF_LIA")
 print(f"{count} decimal storage and arithmetic obligations proved using Z3 {z.get_version_string()}")

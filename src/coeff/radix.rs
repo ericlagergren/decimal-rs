@@ -184,24 +184,76 @@ const fn product(out: &mut [u64], a: &[u64], b: &[u64], s: &mut [u64]) {
     }
 }
 
+/// Temporary words for one sequence of products and reductions. The
+/// kernels initialize their own temporaries. Always lend exactly the
+/// requested prefix since some dispatch decisions depend on its length.
+#[derive(Default)]
+pub(super) struct Scratch(Vec<u64>);
+
+impl Scratch {
+    /// Grow only at a new high water mark. The contents are unspecified.
+    fn words(&mut self, n: usize) -> &mut [u64] {
+        if n > self.0.len() {
+            // No live data to copy. Release the smaller block before growth.
+            self.0 = Vec::new();
+            self.0 = vec![0; n];
+        }
+        &mut self.0[..n]
+    }
+
+    /// Consume an owned product. Keep its low words for the remainder and
+    /// lend the discarded quotient and the divider disjoint scratch.
+    #[inline]
+    pub(super) fn reduce(&mut self, product: Coeff, modulus: &Coeff) -> Coeff {
+        match (product, modulus) {
+            (Coeff::Small(x), Coeff::Small(m)) => Coeff::Small(x % m),
+            (small @ Coeff::Small(_), Coeff::Large(_)) => small,
+            (Coeff::Large(a), _) => self.reduce_words(a, modulus),
+        }
+    }
+
+    /// Reduce a promoted product in place, preserving any low shift.
+    fn reduce_words(&mut self, mut a: Vec<u64>, modulus: &Coeff) -> Coeff {
+        let mut buf = [0; 3];
+        let v = modulus.words(&mut buf);
+        if a.len() < v.len() {
+            return Coeff::Large(a);
+        }
+        // As in quotient, stripping a common shift doesn't change k.
+        let k = a.len() - v.len();
+        let skip = v.iter().take_while(|&&word| word == 0).count();
+        let u = &mut a[skip..];
+        let d = &v[skip..];
+        if d.len() == 1 {
+            u[0] = short(u, d[0], self.words(k + 1));
+        } else {
+            let work = division_space(k, d.len());
+            let (q, s) = self.words(k + 1 + work).split_at_mut(k + 1);
+            divide_many(u, d, q, s);
+        }
+        a.truncate(v.len());
+        Coeff::pack(a)
+    }
+}
+
 /// Allocate only the result and the scratch required by the square kernel.
-pub(super) fn square(a: &[u64]) -> Coeff {
+pub(super) fn square(a: &[u64], scratch: &mut Scratch) -> Coeff {
     let mut out = vec![0; 2 * a.len()];
-    square::write(&mut out, a, &mut vec![0; square::workspace(a.len())]);
+    square::write(&mut out, a, scratch.words(square::workspace(a.len())));
     Coeff::pack(out)
 }
 
 /// Multiply longer operands in blocks, reusing the same scratch.
-pub(super) fn multiply(a: &[u64], b: &[u64]) -> Coeff {
+pub(super) fn multiply(a: &[u64], b: &[u64], scratch: &mut Scratch) -> Coeff {
     let (a, b) = if a.len() <= b.len() { (a, b) } else { (b, a) };
     let n = a.len();
     let mut out = vec![0; a.len() + b.len()];
     if n < KAR {
         school(&mut out, a, b);
     } else if n == b.len() {
-        product(&mut out, a, b, &mut vec![0; space(n)]);
+        product(&mut out, a, b, scratch.words(space(n)));
     } else {
-        let mut work = vec![0; 3 * n + space(n)];
+        let work = scratch.words(3 * n + space(n));
         let (temp, s) = work.split_at_mut(2 * n);
         let (pad, s) = s.split_at_mut(n);
         for (i, chunk) in b.chunks(n).enumerate() {
@@ -249,21 +301,34 @@ pub(super) fn quotient(a: &[u64], v: &[u64]) -> (Coeff, Coeff) {
     }
     let mut result = a.to_vec();
     let u = &mut result[skip..];
-    if (k < TRUNCATED || m < TRUNCATED) && !skinny(k, m) {
-        long(u, v, &mut q);
-    } else {
-        let w = k.min(m.div_ceil(2));
-        let work = if use_inverse(n, m) {
-            inverse::space(m)
-        } else {
-            3 * w + space(w)
-        };
-        let mut s = vec![0; work];
-        inverse::blocks(u, v, &mut q, &mut s);
-    }
+    let mut s = vec![0; division_space(k, m)];
+    divide_many(u, v, &mut q, &mut s);
     result.truncate(skip + m);
     (Coeff::pack(q), Coeff::pack(result))
 }
+
+/// Scratch for an (m+k)-by-m division with m >= 2, excluding the quotient.
+/// Zero selects long division. Every block schedule needs at least 3w > 0.
+fn division_space(k: usize, m: usize) -> usize {
+    if (k < TRUNCATED || m < TRUNCATED) && !skinny(k, m) {
+        0
+    } else if use_inverse(m + k, m) {
+        inverse::space(m)
+    } else {
+        let w = k.min(m.div_ceil(2));
+        3 * w + space(w)
+    }
+}
+
+/// Write all k+1 quotient words and leave the remainder in the low m words.
+const fn divide_many(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64]) {
+    if s.is_empty() {
+        long(u, v, q);
+    } else {
+        inverse::blocks(u, v, q, s);
+    }
+}
+
 /// Decimal digits are below 10^19, so y plus the incoming borrow fits.
 #[inline]
 const fn sub(x: u64, y: u64, borrow: bool) -> (u64, bool) {
@@ -951,5 +1016,27 @@ fn diagonal_windows() {
                 assert!(z.iter().all(|&v| v == 0));
             }
         }
+    }
+}
+
+#[test]
+fn scratch_lends_exact_dirty_prefixes() {
+    let mut scratch = Scratch::default();
+    assert!(scratch.words(0).is_empty());
+    assert_eq!(scratch.0.capacity(), 0);
+    scratch.words(8192).fill(u64::MAX);
+    let storage = scratch.0.as_ptr();
+    for n in [64, 129, 7, 384, 33] {
+        let a = vec![BASE - 1; n];
+        let b = vec![BASE - 3; n + 1];
+        let x = Coeff::pack(a.clone()).big();
+        let y = Coeff::pack(b.clone()).big();
+        assert_eq!(square(&a, &mut scratch).big(), &x * &x);
+        let z = multiply(&a, &b, &mut scratch);
+        assert_eq!(z.big(), &x * &y);
+        assert_eq!(scratch.reduce(z, &Coeff::pack(a)), Coeff::Small(0));
+        assert_eq!(scratch.words(n).len(), n);
+        assert_eq!(scratch.0.as_ptr(), storage);
+        scratch.0.fill(u64::MAX);
     }
 }
