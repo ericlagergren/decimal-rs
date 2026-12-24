@@ -128,7 +128,7 @@ impl Format {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Format, Rounding, Status, Value, Word, extend};
     use crate::bounded::Wide;
 
     const MODES: [Rounding; 8] = [

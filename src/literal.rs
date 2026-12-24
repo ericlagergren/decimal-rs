@@ -608,7 +608,7 @@ impl Write for Buffer {
 mod tests {
     use std::format;
 
-    use super::*;
+    use super::{Decoded, Kind, Wide, display, eight, fmt, scan, short};
 
     /// Every byte at every position, with digits everywhere else.
     #[test]
