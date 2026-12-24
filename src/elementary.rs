@@ -490,6 +490,10 @@ const fn multiplied(x: &Input, y: &Input, digits: u64) -> Option<Value> {
 /// A reciprocal can lie exactly on a fixed-scale midpoint. Keep the integer
 /// remainder so logarithm error cannot move it to the wrong side, e.g.
 /// 2^(-1) at scale zero.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "at most 78 digits and a precision of 76 stay within the table"
+)]
 const fn reciprocal(neg: bool, m: Wide, e: i64, precision: i64) -> Value {
     let shift = crate::bounded::digits(m) + precision;
     let mut v = if let [a, b, c, d, 0, 0, 0, 0] = m.into_limbs()
@@ -1665,10 +1669,10 @@ mod power_tests {
     #[test]
     fn power_bound_brackets() {
         let mut bases = std::vec![Wide::from(u64::MAX), Wide::from(u128::MAX), Wide::MAX];
-        for k in 0..77 {
-            let ten = POWERS[k];
-            let third = POWERS[k + 1] / Wide::from(3);
-            bases.extend([ten, ten + Wide::ONE, POWERS[k + 1] - Wide::ONE, third]);
+        for &ten in POWERS.iter().take(77) {
+            let next = ten * Wide::from(10);
+            let third = next / Wide::from(3);
+            bases.extend([ten, ten + Wide::ONE, next - Wide::ONE, third]);
         }
         for m in bases {
             for n in 1..=512 {
@@ -1700,12 +1704,9 @@ mod power_tests {
     /// Compare each digit with a division of wider integers.
     #[test]
     fn reciprocals_match_ruint() {
-        for k in 0..77 {
-            for m in [
-                POWERS[k],
-                POWERS[k + 1] - Wide::ONE,
-                POWERS[k + 1] / Wide::from(8),
-            ] {
+        for &ten in POWERS.iter().take(77) {
+            let next = ten * Wide::from(10);
+            for m in [ten, next - Wide::ONE, next / Wide::from(8)] {
                 for precision in [40, 77] {
                     let v = reciprocal(true, m, 5, precision);
                     let shift = digits(m) + precision;

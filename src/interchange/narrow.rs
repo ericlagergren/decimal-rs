@@ -139,6 +139,10 @@ impl Format {
 /// Drop the digits beyond p from a number of more than p digits, and round
 /// once. Return the coefficient and exponent. None if the exponent
 /// limits could matter, or the number is too long for the tables.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "every format has from 7 through 70 digits"
+)]
 pub(super) const fn rounded_value(
     v: &Value,
     p: i64,
@@ -166,7 +170,7 @@ pub(super) const fn rounded_value(
 #[cfg(test)]
 mod tests {
     use super::{Format, Rounding, Status, Value, Word, extend};
-    use crate::bounded::{POWERS, Wide};
+    use crate::bounded::{Wide, ten};
 
     const MODES: [Rounding; 8] = [
         Rounding::HalfEven,
@@ -234,14 +238,14 @@ mod tests {
     fn long_input_matches_general_rounding() {
         let mut values = std::vec![Wide::MAX >> 2, Wide::ONE << 128, Wide::ONE << 256];
         for k in 1..150 {
-            let ten = POWERS[k];
+            let unit = ten(k);
             values.extend([
-                ten,
-                POWERS[k + 1] - Wide::ONE,
-                ten + (ten >> 1),
-                ten * Wide::from(25),
+                unit,
+                ten(k + 1) - Wide::ONE,
+                unit + (unit >> 1),
+                unit * Wide::from(25),
             ]);
-            values.push(POWERS[k + 1] - (POWERS[k.saturating_sub(16)] >> 1));
+            values.push(ten(k + 1) - (ten(k.saturating_sub(16)) >> 1));
         }
         for (bits, exponent_bits, p, emax) in FORMATS {
             let f = Format {
