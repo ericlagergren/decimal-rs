@@ -14,27 +14,84 @@ const TOP: Row = Row(1, 0);
 /// Second row of the identity.
 const BOTTOM: Row = Row(0, 1);
 
-/// Predict Euclidean steps from equally scaled leading words. Given
-/// A = x*S + a, B = y*S + b, where a,b are in [0,S), the discarded
-/// contribution to row (u,v) is bounded by (|u|+|v|)*S. A successful
-/// guard makes the full remainder positive. It need not be the least
-/// remainder: subtracting any positive multiple preserves gcd and lowers
-/// the sum. The cap keeps even a 64-bit trial quotient safe in i128.
-const fn batch(mut x: u64, mut y: u64) -> (Row, Row) {
-    let (mut first, mut second) = (TOP, BOTTOM);
-    while y != 0 {
-        let q = (x / y) as i128;
+/// A small Euclidean transform. The second row always has the largest
+/// absolute coefficient after the first step.
+#[derive(Clone, Copy)]
+struct Block(i64, i64, i64, i64);
+
+/// Require residuals of at least 2^33. For each accepted step the input
+/// x is a nonnegative linear combination of the new residuals (inverse
+/// matrix), so each coefficient in the forward matrix is below 2^31.
+/// Trial quotients are at most 31 bits as well.
+#[inline]
+const fn block(mut x: u64, mut y: u64) -> Block {
+    let (mut a, mut b, mut c, mut d) = (1i64, 0i64, 0i64, 1i64);
+    while y >= 1 << 33 {
+        let q = (x / y) as i64;
         let r = x % y;
-        let u = first.0 - q * second.0;
-        let v = first.1 - q * second.1;
-        let error = u.abs() + v.abs();
-        if error > i32::MAX as i128 || (r as i128) < error {
+        if r < 1 << 33 {
             break;
         }
-        (first, second) = (second, Row(u, v));
         (x, y) = (y, r);
+        (a, b, c, d) = (c, d, a - q * c, b - q * d);
     }
-    (first, second)
+    Block(a, b, c, d)
+}
+
+/// Reconstruct an exact residual of two 128-bit prefixes. The block
+/// guard bounds it between zero and the original leading pair, hence
+/// the low 128 bits contain the entire result even if products wrap.
+#[inline]
+const fn residual(a: i64, b: i64, x: u128, y: u128) -> u128 {
+    x.wrapping_mul(a as u128)
+        .wrapping_add(y.wrapping_mul(b as u128))
+}
+
+/// Compose two predictions before making one pass over the limbs.
+/// The first transform loses less than 2^31 units of 2^64 to
+/// truncation, so its exact residuals exceed 2^96. In the second
+/// window each omitted suffix (including the original low limbs) has
+/// magnitude below two units. A row amplifies that by less than 2^32,
+/// leaving both final residuals positive under the 2^33 guard.
+const fn batch(x: u128, y: u128) -> (Row, Row) {
+    let Block(a, b, c, d) = block((x >> 64) as u64, (y >> 64) as u64);
+    if b == 0 {
+        return (TOP, BOTTOM);
+    }
+    let f = residual(a, b, x, y);
+    let s = residual(c, d, x, y);
+    debug_assert!(f >= 1 << 96 && s >= 1 << 96);
+    let shift = 64 - f.leading_zeros();
+    if s >= f {
+        return (Row(a as i128, b as i128), Row(c as i128, d as i128));
+    }
+    let Block(e, g, h, i) = block((f >> shift) as u64, (s >> shift) as u64);
+    (
+        Row((e * a + g * c) as i128, (e * b + g * d) as i128),
+        Row((h * a + i * c) as i128, (h * b + i * d) as i128),
+    )
+}
+
+/// Read two aligned leading words, padding the high end of a shorter
+/// operand. The third word supplies bits exposed by normalization.
+fn prefix(v: &[u64], len: usize, shift: u32) -> u128 {
+    let mut words = v.iter().rev().copied();
+    let pad = len - v.len();
+    let a = if pad == 0 {
+        words.next().unwrap_or(0)
+    } else {
+        0
+    };
+    let b = if pad <= 1 {
+        words.next().unwrap_or(0)
+    } else {
+        0
+    };
+    let top = (a as u128) << 64 | b as u128;
+    if shift == 0 || pad > 2 {
+        return top;
+    }
+    (top << shift) | (words.next().unwrap_or(0) >> (64 - shift)) as u128
 }
 
 /// Convert little-endian scratch limbs to the portable BigUint constructor.
@@ -62,7 +119,7 @@ fn trim(words: &mut Vec<u64>) {
 
 /// Evaluate both rows before overwriting either input. The signed carry
 /// is the floor quotient by 2^64. Even including the carry each linear
-/// combination has magnitude at most 2^31 * 2^64.
+/// combination has magnitude at most 2^63 * 2^64.
 fn apply(a: &mut Vec<u64>, b: &mut Vec<u64>, f: Row, s: Row) {
     b.resize(a.len(), 0);
     let (mut c, mut d) = (0_i128, 0_i128);
@@ -103,21 +160,9 @@ pub(super) fn gcd(a: &BigUint, b: &BigUint) -> BigUint {
             let r = a.iter().rev().fold(0, |r, &w| ((r << 64) | w as u128) % v);
             return BigUint::from(cancel::gcd(v, r));
         }
-        let mut lhs = a.iter().rev().copied();
-        let mut rhs = b.iter().rev().copied();
-        let high = lhs.next().unwrap_or_default();
-        let shift = 64 - high.leading_zeros();
-        let top = if a.len() == b.len() {
-            rhs.next().unwrap_or_default()
-        } else {
-            0
-        };
-        let x = (((high as u128) << 64 | lhs.next().unwrap_or_default() as u128) >> shift) as u64;
-        let y = if a.len() - b.len() <= 1 {
-            (((top as u128) << 64 | rhs.next().unwrap_or_default() as u128) >> shift) as u64
-        } else {
-            0
-        };
+        let shift = a.last().copied().unwrap_or(0).leading_zeros();
+        let x = prefix(&a, a.len(), shift);
+        let y = prefix(&b, a.len(), shift);
         let (f, s) = batch(x, y);
         if f == TOP {
             a = remainder(&a, &b);
@@ -184,6 +229,37 @@ mod tests {
         };
         for i in 0..360 {
             check(&sample(5 + i % 61), &sample(5 + i % 59));
+        }
+    }
+
+    #[test]
+    fn two_word_transforms() {
+        use super::{batch, prefix};
+        use crate::BigInt;
+        for shift in 0..64 {
+            let a = (BigUint::from(u128::MAX) << (129usize + shift)) + u64::MAX;
+            let prefix_bits = a.bits() - 128;
+            for b in [
+                &a - 1u8,
+                &a >> 65usize,
+                (&a * 13u8) / 21u8,
+                (&a * 0x9e3779b97f4a7c15u64) >> 64usize,
+                (&a >> 30usize) + 1u8,
+            ] {
+                let (lhs, rhs) = (a.to_u64_digits(), b.to_u64_digits());
+                let x = prefix(&lhs, lhs.len(), 63 - shift as u32);
+                let y = prefix(&rhs, lhs.len(), 63 - shift as u32);
+                assert_eq!(BigUint::from(x), &a >> prefix_bits);
+                assert_eq!(BigUint::from(y), &b >> prefix_bits);
+                let (r, t) = batch(x, y);
+                assert_eq!((r.0 * t.1 - r.1 * t.0).abs(), 1);
+                let (m, n) = (BigInt::from(a.clone()), BigInt::from(b.clone()));
+                for row in [r, t] {
+                    let value = &m * row.0 + &n * row.1;
+                    assert!(value >= BigInt::ZERO && value <= m);
+                }
+                check(&a, &b);
+            }
         }
     }
 }
