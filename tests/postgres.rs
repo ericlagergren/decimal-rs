@@ -230,11 +230,63 @@ fn arbitrary_precision() {
         "0001ffff000000020001",
         "0001000000000000000101",
         "00018000000000000001",
+        // The server also checks the scale of a special value.
+        "00000000c0004000",
+        "00000000d000ffff",
     ] {
         assert_eq!(
             Decimal::from_pg_numeric(&bytes(s)).map(|x| x.to_string()),
             Err(ConversionError::Invalid),
             "{s}"
         );
+    }
+}
+
+/// The scale of a special value is checked alike for every type.
+#[test]
+fn special_scales() {
+    for (hex, ok) in [
+        ("00000000c0003fff", true),
+        ("00007fffd0000000", true),
+        ("00000000c0004000", false),
+        ("00000000f000ffff", false),
+    ] {
+        let b = bytes(hex);
+        let expected = if ok {
+            ConversionError::NonFinite
+        } else {
+            ConversionError::Invalid
+        };
+        assert_eq!(Fixed64::<2>::from_pg_numeric(&b), Err(expected), "{hex}");
+        assert_eq!(Bid64::from_pg_numeric(&b).is_ok(), ok, "{hex}");
+        assert_eq!(Dpd256::from_pg_numeric(&b).is_ok(), ok, "{hex}");
+        #[cfg(feature = "alloc")]
+        assert_eq!(decimal::Decimal::from_pg_numeric(&b).is_ok(), ok, "{hex}");
+    }
+}
+
+/// Ten bytes can ask for 147,452 digits. Every one of them is kept.
+#[cfg(feature = "alloc")]
+#[test]
+fn short_fields_with_many_zeros() {
+    use decimal::Decimal;
+    for (hex, digits, zeros, scale) in [
+        ("00017fff00003fff0001", "1", 131_068 + 16_383, 16_383),
+        ("00017fff000000000001", "1", 131_068, 0),
+        ("00017fff40003fff270f", "9999", 131_068 + 16_383, 16_383),
+        // One to three digits of the last group can lie past the scale.
+        ("0001ffff000000010bb8", "3", 0, 1),
+        ("00020000000000020001044c", "111", 0, 2),
+    ] {
+        let x = Decimal::from_pg_numeric(&bytes(hex)).unwrap();
+        let text = x.coefficient().to_string();
+        let (head, tail) = text.split_at(digits.len());
+        assert_eq!(
+            (head, tail.len(), x.scale()),
+            (digits, zeros, scale),
+            "{hex}"
+        );
+        assert!(tail.bytes().all(|b| b == b'0'), "{hex}");
+        assert_eq!(x.is_sign_negative(), hex.contains("40003fff"), "{hex}");
     }
 }
