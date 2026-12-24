@@ -1,7 +1,7 @@
 //! Ordinary quotes, large offsets and widely separated exponents.
 use std::hint::black_box;
 
-use decimal::{Bid128, Fixed64, Fixed128, Population};
+use decimal::{Bid128, ExactCovariance, ExactVariance, Fixed64, Fixed128, Population};
 
 #[path = "batch/measure.rs"]
 mod measure;
@@ -21,12 +21,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             black_box(Fixed64::variance(black_box(&xs), Population::Sample)?);
             Ok(())
         })?;
+        measure::run("std_dev", n, || {
+            black_box(Fixed64::std_dev(black_box(&xs), Population::Sample)?);
+            Ok(())
+        })?;
         measure::run("covariance", n, || {
             black_box(Fixed64::covariance(
                 black_box(&xs),
                 black_box(&ys),
                 Population::Entire,
             )?);
+            Ok(())
+        })?;
+        measure::run("stream_variance", n, || {
+            let mut state = ExactVariance::<Fixed64<2>>::new();
+            for &x in black_box(&xs) {
+                state.push(x)?;
+            }
+            black_box(state.variance(Population::Sample)?);
+            Ok(())
+        })?;
+        measure::run("merge_covariance_256", n, || {
+            let mut state = ExactCovariance::<Fixed64<2>>::new();
+            for (x, y) in black_box(&xs).chunks(256).zip(black_box(&ys).chunks(256)) {
+                let mut part = ExactCovariance::<Fixed64<2>>::new();
+                for (&a, &b) in x.iter().zip(y) {
+                    part.push(a, b)?;
+                }
+                state.merge(&part)?;
+            }
+            black_box(state.covariance(Population::Entire)?);
             Ok(())
         })?;
         measure::run("variance_high_offset", n, || {

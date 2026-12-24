@@ -67,14 +67,14 @@ const fn larger(a: Value, b: Value) -> Value {
     }
 }
 
-/// Ten full bins supply at least 163 digits, even after division by a
-/// u64 count has consumed two leading bins. The integer root therefore
+/// Ten full bins supply at least 163 digits, even after two divisions by
+/// u64 counts have consumed up to four leading bins. The integer root therefore
 /// has at least 82 digits. Lower nonzero bins can only affect stickiness.
 #[expect(
     clippy::indexing_slicing,
-    reason = "ten root bins and two tail bins in a twelve-bin prefix"
+    reason = "ten root bins followed by tail bins"
 )]
-const fn root(h: Head, preferred: i64) -> Value {
+pub(super) const fn root(h: Head, preferred: i64) -> Value {
     if h.words[0] == 0 {
         return Value::new(false, Wide::ZERO, preferred);
     }
@@ -87,7 +87,11 @@ const fn root(h: Head, preferred: i64) -> Value {
         (q, r) = root_step(q, r, h.words[i]);
         i += 1;
     }
-    let tail = h.tail || h.words[10] != 0 || h.words[11] != 0 || r.bit_len() != 0;
+    let mut tail = h.tail || r.bit_len() != 0;
+    while i < h.words.len() {
+        tail |= h.words[i] != 0;
+        i += 1;
+    }
     trim(
         Value {
             neg: false,
@@ -415,7 +419,7 @@ impl Context {
         // A rounding boundary with p+1 digits has at most 2p+2 digits when
         // squared, and multiplying by the count adds its own.
         let keep = 2 * (self.p + 1) + count.ilog10() as usize + 3;
-        let mut sum = if let Some(x) = largest {
+        let sum = if let Some(x) = largest {
             x.abs()
         } else if self.exact {
             total.finish(self.rounding)
@@ -425,29 +429,43 @@ impl Context {
         if matches!(op, Op::MeanSquare) {
             return ratio(self, sum, Decimal::raw(false, Small(count), 0));
         }
-        let mut sticky = false;
         if op.root() {
-            // A terminating denominator divides 10^64 after removing
-            // common factors. Otherwise request at least one guard digit.
-            let extra = if self.exact {
-                64
-            } else {
-                (2 * (self.p + 1) + count.ilog10() as usize + 1)
-                    .saturating_sub(sum.precision())
-                    .div_ceil(2)
-            };
-            let (n, r) = sum.coeff.scaled_div(&Small(count), 2 * extra);
-            let (mut q, exact) = n.sqrt();
-            sticky = r != Small(0) || !exact;
-            if self.exact && sticky {
-                return Err(ConversionError::Inexact);
-            }
-            let mut e = sum.exp / 2 - extra as i64;
-            if !sticky {
-                e += if q == Small(0) { extra } else { q.strip(extra) } as i64;
-            }
-            sum = Decimal::raw(false, q, e);
+            return self.root_ratio(sum, count);
         }
+        self.finish_vector(sum, false)
+    }
+
+    /// Square root of an exact nonnegative ratio with even numerator exponent.
+    /// For an exact terminating root the reduced denominator divides 10^64:
+    /// its square divides count, which is strictly less than 2^128.
+    pub(super) fn root_ratio(
+        &mut self,
+        sum: Decimal,
+        count: u128,
+    ) -> Result<Decimal, ConversionError> {
+        debug_assert!(count != 0 && sum.exp % 2 == 0);
+        let extra = if self.exact {
+            64
+        } else {
+            (2 * (self.p + 1) + count.ilog10() as usize + 1)
+                .saturating_sub(sum.precision())
+                .div_ceil(2)
+        };
+        let (n, r) = sum.coeff.scaled_div(&Small(count), 2 * extra);
+        let (mut q, exact) = n.sqrt();
+        let sticky = r != Small(0) || !exact;
+        if self.exact && sticky {
+            return Err(ConversionError::Inexact);
+        }
+        let mut e = sum.exp / 2 - extra as i64;
+        if !sticky {
+            e += if q == Small(0) { extra } else { q.strip(extra) } as i64;
+        }
+        self.finish_vector(Decimal::raw(false, q, e), sticky)
+    }
+
+    /// Finish either a direct sum or a rooted result under the caller's policy.
+    fn finish_vector(&mut self, sum: Decimal, sticky: bool) -> Result<Decimal, ConversionError> {
         let z = self.finish(sum, sticky);
         if self.exact && !z.is_finite() {
             Err(ConversionError::Range)
