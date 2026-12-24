@@ -28,6 +28,8 @@ mathematical models.
 | Verus | [Preferred exponents](preferred.rs) | The decimal128 exact shortcut removes only zeros introduced by scaling. Its exponent, coefficient, sign and flags agree with the wide rounding rule on success. |
 | Verus | [Reciprocal division](../src/interchange/reciprocal.rs) | Exact 128 × 128 product and four-limb layout. Both word sizes recover the Euclidean quotient and remainder with one correction given the table and dividend bounds. |
 | Rust const evaluation (unit tests) | [Reciprocal table](../src/interchange/reciprocal.rs) | Each of the 34 wide and 18 narrow multipliers satisfies its defining inequalities. |
+| Verus | [Limb division steps](../src/limbs/steps.rs) | For every limb count N: sums, differences and products with one limb, with their carries. The word inverse for every divisor with its top bit set and the pair inverse for every such u128. The two-by-one and three-by-two quotients and one step of long division, for divisors of any length up to N limbs, return the Euclidean quotient and a proper remainder. |
+| Kani | [Wrapping words](../src/limbs/steps.rs) | The specifications of overflowing_add and overflowing_sub that the limb division proofs assume, for every pair of u64 and u128. |
 | Verus | [Normal shortcuts](../src/interchange/fast.rs) | Given a full-precision quotient and a proper remainder, the reduced paths match the wide result relation, including exponent carry and the entire mask. |
 | Verus | [Value::scaled](../src/bounded/scaled.rs) | Checks the unsigned result and exact Range/Inexact error selection, including overflow on multiplication and rounding under the same cut contract. |
 | Rust const evaluation | [DPD declets](declets.rs) | All 1,000 encodings and 1,024 decodings agree with a separate decoder driven by selector bits. Checks canonicalization of all 24 redundant encodings. |
@@ -164,6 +166,21 @@ quotient bound before low-word extraction. For fixed scales the specification
 uses the full mathematical exponent, even when the requested shift exceeds 2^63.
 It proves that capping the shift at 155 preserves all three cut fields and
 that early range rejection agrees with the unbounded product.
+
+### Limb kernel division
+
+The [limb lemmas](limb_steps.rs) read an array of any length as a
+base-2^64 integer. The inverse starts from a table with nine leading bits.
+Verus checks how the table is computed and bounds the error after each Newton
+step, so the last step corrects at most one unit. The quotient steps
+estimate from an inverse and correct at most twice, as in Möller and
+Granlund, Improved division by invariant integers.
+
+A step of long division estimates a digit from two divisor limbs. The proof
+covers equal leading limbs, a remainder that needs one bit more than two
+words, and adding the divisor back. Each step requires a normalized divisor,
+a matching inverse and a proper remainder. Verus does not yet check the
+[callers](../src/limbs.rs), which shift the operands and loop over the digits.
 
 ### Exact terms and alignment
 
