@@ -1,6 +1,6 @@
 //! Bounded Karatsuba products for promoted components of similar size.
-//! The 16-word base case keeps the inner loop length visible to LLVM.
-//! One or two levels need no intermediate BigUint allocations.
+//! At most three splits, with eight-word product and square
+//! leaves. All intermediate blocks stay on the stack.
 use super::magnitude::Coeff;
 use crate::BigUint;
 
@@ -26,13 +26,13 @@ pub(super) fn multiply(a: &Coeff, b: &Coeff) -> Coeff {
 /// Feed the portable constructor a bounded array of digit pairs.
 /// Avoid allocating a temporary `Vec<u32>` for each product on 64-bit
 /// systems, where BigUint copies pairs into a new native buffer.
-fn pack<const N: usize>(a: &[u64; N]) -> BigUint {
+pub(super) fn pack<const N: usize>(a: &[u64; N]) -> BigUint {
     let pairs = a.map(|x| [x as u32, (x >> 32) as u32]);
     BigUint::from_slice(pairs.as_flattened())
 }
 
 /// Zero-extend the magnitude into an already sized block.
-fn words<const N: usize>(a: &BigUint) -> [u64; N] {
+pub(super) fn words<const N: usize>(a: &BigUint) -> [u64; N] {
     debug_assert!(a.bits() <= 64 * N as u64);
     let mut out = [0u64; N];
     for (v, u) in out.iter_mut().zip(a.iter_u64_digits()) {
@@ -41,36 +41,66 @@ fn words<const N: usize>(a: &BigUint) -> [u64; N] {
     out
 }
 
-/// On ARM, form each partial product independently of the carry.
-/// Only the final low-word addition waits on the preceding limb.
+/// Add a complete product row or the part above a square's diagonal.
+/// First add all the low halves, then the high halves one word to the
+/// left. Each pass has one carry chain. The new top word starts empty
+/// and the previous row and the multiplicand each fit in N-START
+/// words. Adding their scaled values fits in N-START+1 words.
 #[inline(always)]
-const fn mac(x: u64, y: u64, z: u64, c: u64) -> (u64, u64) {
-    let p = x as u128 * y as u128 + z as u128;
-    if cfg!(target_arch = "aarch64") {
-        let (v, k) = (p as u64).overflowing_add(c);
-        (v, ((p >> 64) as u64).wrapping_add(k as u64))
-    } else {
-        let t = p + c as u128;
-        (t as u64, (t >> 64) as u64)
+#[expect(clippy::indexing_slicing, reason = "I,j < N and M = 2*N")]
+const fn accumulate<const I: usize, const START: usize, const N: usize, const M: usize>(
+    x: &[u64; N],
+    y: u64,
+    out: &mut [u64; M],
+) {
+    const {
+        assert!(I < N && START < N && M == 2 * N);
     }
+    let mut high = [0u64; N];
+    let mut carry = false;
+    let mut j = START;
+    while j < N {
+        let p = x[j] as u128 * y as u128;
+        high[j] = (p >> 64) as u64;
+        (out[I + j], carry) = adc(out[I + j], p as u64, carry);
+        j += 1;
+    }
+    out[I + N] = carry as u64;
+    carry = false;
+    j = START;
+    while j < N {
+        (out[I + j + 1], carry) = adc(out[I + j + 1], high[j], carry);
+        j += 1;
+    }
+    debug_assert!(!carry);
 }
 
-/// A row ends one word beyond the previous row, so its carry is a store.
-#[expect(clippy::indexing_slicing, reason = "i,j < 16 and i+16 < 32")]
-const fn base(x: &[u64; 16], y: &[u64; 16]) -> [u64; 32] {
-    let mut out = [0; 32];
-    let mut i = 0;
-    while i < 16 {
-        let mut c = 0u64;
-        let mut j = 0;
-        while j < 16 {
-            (out[i + j], c) = mac(x[j], y[i], out[i + j], c);
-            j += 1;
-        }
-        out[i + 16] = c;
-        i += 1;
+/// A pair of word additions can overflow at most once.
+#[inline(always)]
+const fn adc(a: u64, b: u64, carry: bool) -> (u64, bool) {
+    let (u, c0) = a.overflowing_add(b);
+    let (v, c1) = u.overflowing_add(carry as u64);
+    (v, c0 | c1)
+}
+
+/// Rotate eight rows through one accumulator, writing the new top word
+/// directly because it lies beyond the previous row.
+#[inline(never)]
+const fn leaf(x: &[u64; 8], y: &[u64; 8]) -> [u64; 16] {
+    let mut out = [0; 16];
+    macro_rules! rows {
+        ($($i:literal),+) => {
+            $(accumulate::<$i,0,8,16>(x, y[$i], &mut out);)+
+        };
     }
+    rows!(0, 1, 2, 3, 4, 5, 6, 7);
     out
+}
+
+/// Save 64 word products at the 16-word level.
+#[inline(never)]
+pub(super) fn base(x: &[u64; 16], y: &[u64; 16]) -> [u64; 32] {
+    split::<false, 8, 16, 32>(x, y, leaf)
 }
 
 /// Expose the carry chain to LLVM. These are baseline ADC and SBB,
@@ -101,21 +131,16 @@ use portable as combine;
 #[expect(clippy::indexing_slicing, reason = "all three arrays have N words")]
 const fn portable<const N: usize>(a: &[u64; N], b: &[u64; N], sub: bool) -> ([u64; N], bool) {
     let mut out = [0u64; N];
-    let mut c = false;
+    // Subtraction adds the complement and a carry-in of one.
+    // In that case the outgoing carry means there was no borrow.
+    let mut c = sub;
+    let mask = 0u64.wrapping_sub(sub as u64);
     let mut i = 0;
     while i < N {
-        (out[i], c) = if sub {
-            let (t, c0) = a[i].overflowing_sub(b[i]);
-            let (v, c1) = t.overflowing_sub(c as u64);
-            (v, c0 | c1)
-        } else {
-            let (t, c0) = a[i].overflowing_add(b[i]);
-            let (v, c1) = t.overflowing_add(c as u64);
-            (v, c0 | c1)
-        };
+        (out[i], c) = adc(a[i], b[i] ^ mask, c);
         i += 1;
     }
-    (out, c)
+    (out, c != sub)
 }
 
 /// With B = 2^(64*N), the middle coefficient is
@@ -124,7 +149,7 @@ const fn portable<const N: usize>(a: &[u64; N], b: &[u64; N], sub: bool) -> ([u6
 /// The final product fits M words, including the last propagation.
 #[expect(
     clippy::indexing_slicing,
-    reason = "L = 2*N, M = 2*L for both instantiations"
+    reason = "L = 2*N, M = 2*L for every instantiation"
 )]
 #[inline]
 fn split<const SQUARE: bool, const N: usize, const L: usize, const M: usize>(
@@ -140,12 +165,14 @@ fn split<const SQUARE: bool, const N: usize, const L: usize, const M: usize>(
     let hi = mul(&x[1], &y[1]);
     // Subtractive Karatsuba keeps both differences within the half width.
     let difference = |a: &[u64; N], b: &[u64; N]| {
-        let (v, neg) = combine(a, b, true);
-        if neg {
-            (combine(b, a, true).0, true)
+        // Compare the top words first. Equal prefixes require a full comparison.
+        let neg = if a[N - 1] != b[N - 1] {
+            a[N - 1] < b[N - 1]
         } else {
-            (v, false)
-        }
+            a.iter().rev().cmp(b.iter().rev()).is_lt()
+        };
+        let (larger, smaller) = if neg { (b, a) } else { (a, b) };
+        (combine(larger, smaller, true).0, neg)
     };
     let (dx, sx) = difference(&x[0], &x[1]);
     // With equal operands the signed correction is always -dx².
@@ -207,55 +234,41 @@ fn split<const SQUARE: bool, const N: usize, const L: usize, const M: usize>(
     out
 }
 
-/// One off-diagonal row of a triangular 16-word square. The row
-/// stops one word beyond its predecessor, so the carry is a store.
-#[inline(always)]
-#[expect(clippy::indexing_slicing, reason = "I < j < 16 and I+16 < 32")]
-const fn row<const I: usize>(x: &[u64; 16], t: &mut [u64; 32]) {
-    const {
-        assert!(I < 15);
-    }
-    let mut c = 0u64;
-    let mut j = I + 1;
-    while j < 16 {
-        (t[I + j], c) = mac(x[j], x[I], t[I + j], c);
-        j += 1;
-    }
-    t[I + 16] = c;
-}
-
-/// Double one two-word block of the triangle and add its diagonal.
-/// The incoming carry is at most two. Even (2^64-1)^2 + 2 fits u128.
-#[inline(always)]
-#[expect(clippy::indexing_slicing, reason = "I < 16 and 2*I+1 < 32")]
-const fn diagonal<const I: usize>(x: &[u64; 16], t: &mut [u64; 32], carry: u64) -> u64 {
-    const {
-        assert!(I < 16);
-    }
-    let d = x[I] as u128 * x[I] as u128 + carry as u128;
-    let pair = (t[2 * I + 1] as u128) << 64 | t[2 * I] as u128;
-    let (sum, k) = (pair << 1).overflowing_add(d);
-    t[2 * I] = sum as u64;
-    t[2 * I + 1] = (sum >> 64) as u64;
-    (pair >> 127) as u64 + k as u64
-}
-
-/// Expose fixed row lengths to the optimizer without unrolling the
-/// outer levels. Only one copy of each off-diagonal product is needed.
+/// Accumulate one triangle in the same eight-word rows as multiplication.
+/// Doubling it cannot overflow because the diagonal is nonnegative and
+/// the whole square fits 16 words. Both passes use a single carry bit.
 #[inline(never)]
-const fn square16(x: &[u64; 16]) -> [u64; 32] {
-    let mut t = [0; 32];
-    let mut carry = 0;
+#[expect(clippy::indexing_slicing, reason = "i < 8 and 2*i+1 < 16")]
+const fn square8(x: &[u64; 8]) -> [u64; 16] {
+    let mut t = [0; 16];
     macro_rules! rows {
         ($($i:literal),+) => {
-            $(row::<$i>(x,&mut t);)+
-            $(carry=diagonal::<$i>(x,&mut t,carry);)+
+            $(accumulate::<$i,{$i+1},8,16>(x,x[$i],&mut t);)+
         };
     }
-    rows!(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14);
-    carry = diagonal::<15>(x, &mut t, carry);
-    debug_assert!(carry == 0);
+    rows!(0, 1, 2, 3, 4, 5, 6);
+    let mut carry = false;
+    let mut i = 0;
+    while i < 16 {
+        (t[i], carry) = adc(t[i], t[i], carry);
+        i += 1;
+    }
+    debug_assert!(!carry);
+    i = 0;
+    while i < 8 {
+        let d = x[i] as u128 * x[i] as u128;
+        (t[2 * i], carry) = adc(t[2 * i], d as u64, carry);
+        (t[2 * i + 1], carry) = adc(t[2 * i + 1], (d >> 64) as u64, carry);
+        i += 1;
+    }
+    debug_assert!(!carry);
     t
+}
+
+/// Three 36-product squares replace one 136-product triangle.
+#[inline(never)]
+pub(super) fn square16(x: &[u64; 16]) -> [u64; 32] {
+    split::<true, 8, 16, 32>(x, x, |z, _| square8(z))
 }
 
 /// Split a square once, using just one half-width difference.
@@ -279,12 +292,12 @@ pub(super) fn square(x: &BigUint) -> Option<BigUint> {
     }
 }
 
-/// One split for two 32-word factors.
+/// Two splits for two 32-word factors.
 fn medium(x: &[u64; 32], y: &[u64; 32]) -> [u64; 64] {
     split::<false, 16, 32, 64>(x, y, base)
 }
 
-/// Two splits for two 64-word factors.
+/// Three splits for two 64-word factors.
 fn large(x: &[u64; 64], y: &[u64; 64]) -> [u64; 128] {
     split::<false, 32, 64, 128>(x, y, medium)
 }
@@ -292,6 +305,56 @@ fn large(x: &[u64; 64], y: &[u64; 64]) -> [u64; 128] {
 #[cfg(test)]
 mod tests {
     use super::{BigUint, Coeff, multiply};
+
+    #[test]
+    fn square_leaf_carry_chains() {
+        use super::{pack, square8, square16};
+        for mask in 0u16..256 {
+            let a = core::array::from_fn(|i| if mask & (1 << i) == 0 { 0 } else { u64::MAX });
+            let b = a.map(|v| !v);
+            let mut x = [0; 16];
+            x.copy_from_slice([a, b].as_flattened());
+            assert_eq!(pack(&square8(&a)), pack(&a) * pack(&a));
+            assert_eq!(pack(&square16(&x)), pack(&x) * pack(&x));
+        }
+    }
+
+    #[test]
+    fn row_top_word_and_shifted_carries() {
+        use super::{accumulate, pack};
+        for y in [0, 1, 1 << 63, u64::MAX - 1, u64::MAX] {
+            for x in [[u64::MAX; 8], [1; 8], [y; 8], [0; 8]] {
+                let mut t = core::array::from_fn(|i| if i < 11 { u64::MAX } else { 0 });
+                let expected = pack(&t) + ((pack(&x) * y) << 192usize);
+                accumulate::<3, 0, 8, 16>(&x, y, &mut t);
+                assert_eq!(pack(&t), expected);
+
+                let mut t = core::array::from_fn(|i| if i < 11 { u64::MAX } else { 0 });
+                let tail = (pack(&x) >> 256usize) << 256usize;
+                let expected = pack(&t) + ((tail * y) << 192usize);
+                accumulate::<3, 4, 8, 16>(&x, y, &mut t);
+                assert_eq!(pack(&t), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn equal_prefixes_and_leaf_carries() {
+        use super::{base, leaf, pack};
+        for i in 0..8 {
+            for digit in [0, 1, 1 << 63, u64::MAX - 1, u64::MAX] {
+                let a = core::array::from_fn(|j| if j == i { digit } else { u64::MAX });
+                let b = core::array::from_fn(|j| if j == 7 - i { !digit } else { u64::MAX });
+                assert_eq!(pack(&leaf(&a, &b)), pack(&a) * pack(&b));
+                let x = core::array::from_fn(|j| if j == i { digit } else { u64::MAX });
+                let mut y = x;
+                y.rotate_left(8);
+                for (l, r) in [(&x, &x), (&x, &y), (&y, &x), (&y, &y)] {
+                    assert_eq!(pack(&base(l, r)), pack(l) * pack(r));
+                }
+            }
+        }
+    }
 
     #[test]
     fn overlap_carries_and_borrows() {
@@ -363,7 +426,7 @@ mod tests {
                     .collect(),
             )
         };
-        for len in [32usize, 64] {
+        for len in [16usize, 32, 64] {
             let half = BigUint::from(1u8) << (len * 32);
             let full = &half * &half;
             let values = [

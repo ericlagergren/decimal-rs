@@ -588,6 +588,59 @@ fn shared_components_after_reciprocal() -> Result<(), ConversionError> {
 
 #[cfg(feature = "alloc")]
 #[test]
+fn matched_crosses() -> Result<(), ConversionError> {
+    use decimal::{BigInt, BigUint, Rational};
+    for k in [60usize, 120, 127, 128, 129, 255, 256, 1024, 4096] {
+        let n = BigUint::from(1u8) << k;
+        let d = &n + 1u8;
+        let x = Rational::from_ratio(BigInt::from(n.clone()), d.clone())?;
+        let y = Rational::from_ratio(-BigInt::from(n.clone()), d.clone())?;
+        assert_eq!(x.checked_div(&x.clone())?, Rational::ONE);
+        assert_eq!(x.checked_div(&y)?, -Rational::ONE);
+        assert_eq!(&x * &y.checked_recip()?, -Rational::ONE);
+        // Only one pair matches. The other pair shares a nontrivial factor.
+        let third = Rational::from_ratio(BigInt::from(&d * 3u8), n)?;
+        assert_eq!(&x * &third, Rational::from_integer(3));
+        assert_eq!(&third * &y, Rational::from_integer(-3));
+        let p = Rational::from_ratio(BigInt::from(3u8), d)?;
+        assert_eq!(x.checked_div(&p)?.numerator(), BigInt::from(1u8) << k);
+        assert_eq!(x.checked_div(&p)?.denominator(), BigUint::from(3u8));
+    }
+    assert_eq!(
+        Rational::ZERO.checked_div(&Rational::ZERO),
+        Err(ConversionError::DivisionByZero)
+    );
+    let negative = Rational::new(-1, 7)?;
+    assert_eq!(Rational::ZERO * &negative, Rational::ZERO);
+    assert_eq!(negative * Rational::ZERO, Rational::ZERO);
+    Ok(())
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn inline_shared_products() -> Result<(), ConversionError> {
+    use decimal::{BigInt, BigUint, Rational};
+    let w = 1u128 << 64;
+    for d in [1, w - 1, w, w + 1, u128::MAX] {
+        for a in [0, 1, w - 1, w, w + 1, u128::MAX] {
+            for c in [1, w - 1, w, w + 1, u128::MAX] {
+                let x = Rational::from_ratio(-BigInt::from(a), d.into())?;
+                let y = Rational::from_ratio(BigInt::from(c), d.into())?;
+                let z = Rational::from_ratio(-BigInt::from(a) * c, BigUint::from(d) * d)?;
+                assert_eq!(&x * &y, z);
+                assert_eq!(x.checked_div(&y.checked_recip()?)?, z);
+                assert_eq!(
+                    &x * &x,
+                    Rational::from_ratio(BigInt::from(a) * a, BigUint::from(d) * d)?
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "alloc")]
+#[test]
 fn promoted_common_denominator_products() -> Result<(), ConversionError> {
     use decimal::{BigInt, BigUint, Rational};
     for bits in [960usize, 961, 1024, 1025, 1985, 2048, 3841, 4096, 4097] {
@@ -618,6 +671,71 @@ fn promoted_product_edges() -> Result<(), ConversionError> {
             assert_eq!((&x * &y).numerator(), -BigInt::from(&a * &b));
             assert_eq!((&x * &y).checked_div(&y)?, x);
         }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn paired_product_and_general_constructor_agree() -> Result<(), ConversionError> {
+    use std::collections::HashSet;
+
+    use decimal::{BigInt, BigUint, Rational};
+
+    for bits in [960usize, 961, 992, 993, 1024, 1025] {
+        let d = (BigUint::from(1u8) << bits) - 1u8;
+        let a = Rational::from_ratio(BigInt::from(&d - 1u8), d.clone())?;
+        let b = Rational::from_ratio(-BigInt::from(&d - 2u8), d.clone())?;
+        for rhs in [a.clone(), b] {
+            let product = &a * &rhs;
+            let expected = Rational::from_ratio(a.numerator() * rhs.numerator(), &d * &d)?;
+            assert!(HashSet::from([expected.clone()]).contains(&product));
+            assert_eq!(product.cmp(&expected), core::cmp::Ordering::Equal);
+            assert_eq!(product.numerator(), expected.numerator());
+            assert_eq!(product.denominator(), &d * &d);
+            assert!(!product.is_integer());
+            assert_eq!(product.checked_div(&a)?, rhs);
+            assert_eq!(a.checked_div(&(-a.clone()))?, -Rational::ONE);
+            assert_eq!(a.checked_div(&rhs.checked_recip()?)?, product);
+            assert_eq!(&product * &product.checked_recip()?, Rational::ONE);
+            assert_eq!(product - expected, Rational::ZERO);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn inline_pair_boundaries() -> Result<(), ConversionError> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    use decimal::{BigInt, BigUint, Rational};
+
+    let hash = |v: &Rational| {
+        let mut h = DefaultHasher::new();
+        v.hash(&mut h);
+        h.finish()
+    };
+    for bits in [63usize, 64, 65, 119, 127, 128, 129, 255, 256, 257] {
+        let d = (BigUint::from(1u8) << bits) - 1u8;
+        let a = Rational::from_ratio(-BigInt::from(&d - 1u8), d.clone())?;
+        let b = Rational::from_ratio(BigInt::from(&d - 2u8), d.clone())?;
+        for rhs in [a.clone(), b, a.checked_recip()?.checked_recip()?] {
+            let z = &a * &rhs;
+            let want = Rational::from_ratio(a.numerator() * rhs.numerator(), &d * &d)?;
+            assert_eq!(z, want);
+            assert_eq!(hash(&z), hash(&want));
+            assert_eq!(z.checked_div(&rhs)?, a);
+            assert_eq!(z.checked_recip()?.checked_recip()?, z);
+            let mut t = z.clone();
+            t -= &want;
+            assert_eq!(t, Rational::ZERO);
+            assert_eq!(-t, Rational::ZERO);
+        }
+        let n = Rational::from_ratio(BigInt::from(d.clone()), 1u8.into())?;
+        assert!((&n * &n).is_integer());
+        assert_eq!(&n * &Rational::ZERO, Rational::ZERO);
+        assert_eq!(&n * &n.checked_recip()?, Rational::ONE);
     }
     Ok(())
 }
