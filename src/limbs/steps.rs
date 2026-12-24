@@ -260,6 +260,12 @@ pub(crate) const fn inverse_pair(d: u128) -> u64 {
     #[cfg(verus_keep_ghost)]
     proof_decl! { let ghost before = p; }
     let (p, carry) = p.overflowing_add((t >> 64) as u64);
+    #[cfg(verus_keep_ghost)]
+    proof_decl! {
+        let ghost x = before*base()+t-base()*base();
+        assert(carry == (x >= 0));
+        assert(carry ==> p*base()+(t as u64) == x);
+    }
     if carry {
         v = v.wrapping_sub(1);
         #[cfg(verus_keep_ghost)]
@@ -561,6 +567,13 @@ mod proofs {
         assert!(x as u128 + y as u128 == z as u128 + ((c as u128) << 64));
         let (z, c) = x.overflowing_sub(y);
         assert!(x as u128 + ((c as u128) << 64) == z as u128 + y as u128);
+    }
+
+    /// Long division rounds a bit length up to whole limbs.
+    #[kani::proof]
+    fn rounded_up() {
+        let x: u32 = kani::any();
+        assert!(u64::from(x.div_ceil(64)) == (u64::from(x) + 63) / 64);
     }
 
     #[kani::proof]

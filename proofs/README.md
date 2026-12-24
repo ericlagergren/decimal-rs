@@ -29,7 +29,9 @@ mathematical models.
 | Verus | [Reciprocal division](../src/interchange/reciprocal.rs) | Exact 128 × 128 product and four-limb layout. Both word sizes recover the Euclidean quotient and remainder with one correction given the table and dividend bounds. |
 | Rust const evaluation (unit tests) | [Reciprocal table](../src/interchange/reciprocal.rs) | Each of the 34 wide and 18 narrow multipliers satisfies its defining inequalities. |
 | Verus | [Limb division steps](../src/limbs/steps.rs) | For every limb count N: sums, differences and products with one limb, with their carries. The word inverse for every divisor with its top bit set and the pair inverse for every such u128. The two-by-one and three-by-two quotients and one step of long division, for divisors of any length up to N limbs, return the Euclidean quotient and a proper remainder. |
-| Kani | [Wrapping words](../src/limbs/steps.rs) | The specifications of overflowing_add and overflowing_sub that the limb division proofs assume, for every pair of u64 and u128. |
+| Verus | [Limb products](../src/limbs/product.rs) | For every limb count, the 2N-limb product is exact and the truncated product is the remainder modulo 2^(64 N). |
+| Verus | [Limb division](../src/limbs/long_division.rs) | For every limb count up to 1,024: bit lengths and shifts. Division of 2N limbs returns the floor quotient and the shifted remainder whenever the quotient fits N limbs, through each of the one-limb, two-limb and general paths. Prepared powers of ten hold 10^k, are refused only when 10^k does not fit, and divide exactly. |
+| Kani | [Standard library](../src/limbs/steps.rs) | The specifications that the limb proofs assume: overflowing_add and overflowing_sub for every pair of u64 and u128, and div_ceil by 64 for every u32. |
 | Verus | [Normal shortcuts](../src/interchange/fast.rs) | Given a full-precision quotient and a proper remainder, the reduced paths match the wide result relation, including exponent carry and the entire mask. |
 | Verus | [Value::scaled](../src/bounded/scaled.rs) | Checks the unsigned result and exact Range/Inexact error selection, including overflow on multiplication and rounding under the same cut contract. |
 | Rust const evaluation | [DPD declets](declets.rs) | All 1,000 encodings and 1,024 decodings agree with a separate decoder driven by selector bits. Checks canonicalization of all 24 redundant encodings. |
@@ -179,8 +181,15 @@ Granlund, Improved division by invariant integers.
 A step of long division estimates a digit from two divisor limbs. The proof
 covers equal leading limbs, a remainder that needs one bit more than two
 words, and adding the divisor back. Each step requires a normalized divisor,
-a matching inverse and a proper remainder. Verus does not yet check the
-[callers](../src/limbs.rs), which shift the operands and loop over the digits.
+a matching inverse and a proper remainder.
+
+The [loop lemmas](limb_loops.rs) show that every caller supplies them. The
+shifts split the scaled dividend into a proper remainder and N lower limbs,
+and each step of the loop moves one digit into the quotient. On x86-64 a
+one-limb division uses the native instruction. The choice is opaque to Verus,
+so it checks both paths. The table of powers in `Divisor::table` consists of
+verified entries, but its loop is only checked by the compiler. Digit counts,
+cuts by reciprocals, square roots and the type kernels remain outside.
 
 ### Exact terms and alignment
 
