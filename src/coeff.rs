@@ -1,6 +1,9 @@
 //! Unsigned decimal coefficients and exact integer operations.
 
-use alloc::{string::String, vec::Vec};
+use alloc::{
+    string::{String, ToString},
+    vec::Vec,
+};
 use core::{cmp::Ordering, fmt::Write};
 
 use num_bigint::BigUint;
@@ -25,6 +28,9 @@ pub(crate) enum Coeff {
     /// The magnitude always exceeds u128::MAX.
     Large(Vec<u64>),
 }
+
+/// Square-free screen for nonterminating denominators.
+const WHEEL: u64 = 3 * 7 * 11 * 13 * 17 * 19 * 23 * 29;
 
 /// Compute an exact power of ten for a bounded digit count.
 pub(crate) fn ten(n: usize) -> BigUint {
@@ -214,18 +220,15 @@ impl Coeff {
 
     /// Render exactly 19 digits for every word below the top one.
     pub fn decimal_string(&self) -> String {
+        let w = match self {
+            Small(n) => return n.to_string(),
+            Large(w) => w,
+        };
         let mut s = String::with_capacity(self.digits());
-        match self {
-            Small(n) => {
-                let _ = write!(s, "{n}");
-            }
-            Large(w) => {
-                if let Some((top, rest)) = w.split_last() {
-                    let _ = write!(s, "{top}");
-                    for x in rest.iter().rev() {
-                        let _ = write!(s, "{x:019}");
-                    }
-                }
+        if let Some((top, rest)) = w.split_last() {
+            let _ = write!(s, "{top}");
+            for x in rest.iter().rev() {
+                let _ = write!(s, "{x:019}");
             }
         }
         s
@@ -451,12 +454,38 @@ impl Coeff {
         count
     }
 
+    /// Residue modulo the product of all primes below 30 except 2 and 5.
+    /// The modulus is below 2^30, so the Horner step fits a u64.
+    const fn small_residue(&self) -> u64 {
+        let mut buf = [0; 3];
+        let words = self.words(&mut buf);
+        let mut i = words.len();
+        let mut r = 0;
+        while i != 0 {
+            i -= 1;
+            let Some(&w) = words.split_at(i).1.first() else {
+                break;
+            };
+            r = (r * (BASE % WHEEL) + w % WHEEL) % WHEEL;
+        }
+        r
+    }
+
     /// Return the exact quotient coefficient and required decimal places.
     /// Check the coprime part before applying the precision limit.
     pub(crate) fn exact_ratio(
         &self,
         den: &Self,
     ) -> Result<(Self, usize), crate::ExactDivisionError> {
+        // A terminating ratio has den | self*10^k. Every common factor
+        // of den and WHEEL must therefore divide self. Passing this cheap
+        // screen is only necessary. The exact test still follows.
+        if self < den && (den.last().is_multiple_of(2) || den.last().is_multiple_of(5)) {
+            let g = den.small_residue().gcd(&WHEEL);
+            if g != 1 && !self.small_residue().is_multiple_of(g) {
+                return Err(crate::ExactDivisionError::NonTerminating);
+            }
+        }
         let mut d = den.clone();
         let common = d.strip(usize::MAX);
         let mut twos = common + d.remove_prime(2, usize::MAX);
@@ -620,16 +649,8 @@ impl Coeff {
         };
         let k = (words.len() - 1) / 4;
         if k == 0 {
-            // At most 76 digits. Descend from a power of ten until the
-            // integer Newton step would stop decreasing.
-            let mut s = Small(10u128.pow(self.digits().div_ceil(2) as u32));
-            loop {
-                let d = self.div_rem(&s).0;
-                if d >= s {
-                    return (s.clone(), self.sub(&s.mul(&s)));
-                }
-                s = s.add(&d).div_rem(&Small(2)).0;
-            }
+            let (s, r) = radix::root_leaf(words);
+            return (Small(s), Small(r));
         }
         let (lo, rest) = words.split_at(k);
         let (mid, hi) = rest.split_at(k);

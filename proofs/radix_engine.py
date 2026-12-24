@@ -106,3 +106,27 @@ prove("twice-divisor reduction preserves parity", [m>0],
 # d is the corresponding power of b². Extend the identity by one exponent.
 prove("power of a square induction", [d==c*c],d*(b*b)==(c*b)*(c*b))
 prove("odd power accumulator", [d==c*c],a*(b*c*c)==(a*b)*d)
+
+s,u,p,n,q,r=z.Reals("s unit prefix n q r")
+prove("upper root seed",[s>=0,u>0,p+1<=(s+1)**2,n<(p+1)*u*u],
+      n<((s+1)*u)**2)
+prove("root leaf exact residual",
+      [n==s*q+r,s*s<=n,n<=(s+1)**2-1,s>=B,s<B*B,q>=s,0<=r,r<s],
+      z.And(q<=s+2,(q-s)*s+r==n-s*s,n-s*s<W*W))
+prove("leaf widths",[B<=s,s<=B*B-1,0<=q,q<=s+2],
+      z.And(s+q<W*W,q<B**3))
+wheel=3*7*11*13*17*19*23*29
+a,b,c,d,k=z.Reals("a b c d k")
+prove("small-factor residue bound",[0<=a,a<=wheel-1,0<=b,b<=wheel-1],a*(B%wheel)+b<W)
+# Since 10*inverse is 1 mod wheel, cancel one factor at a time.
+inv=pow(10,-1,wheel)
+prove("cancel one ten modulo any divisor of wheel",
+      [10*a==b*c,b*d==wheel],a==b*(inv*c-a*d*((10*inv-1)//wheel)))
+x,y,d,c,h,l,u,v,e=z.Reals("x y d c h l u v e")
+prove("scalar submul recurrence",
+      [d*y+B-1-x==h*B+l,B-1-l-c==v-e*B],
+      x-d*y-c==v-(h+e)*B)
+prove("three-word leading prefix",
+      [x>=0,0<=y,y<B,0<=u,u<B,0<=v,v<=9,y==10*d+v],
+      z.And(x*B*B+y*B+u>=(x*(B//10)+d)*(10*B),
+            x*B*B+y*B+u<(x*(B//10)+d+1)*(10*B)))

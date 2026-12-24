@@ -37,35 +37,34 @@ fn fingerprint(x: &Decimal) -> u64 {
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     let mut seed = args[2].parse().unwrap();
-    for n in [3usize, 16, 128, 512, 2048] {
-        let digits = text(n, &mut seed);
-        let x: Decimal = format!("{digits}e-{}", n * 9).parse().unwrap();
-        let mut c = Context::new(n * 10).unwrap();
-        let reps = (8000 / n / n).clamp(2, 128);
-        let ((a, b), t) = timed(reps, || black_box(&x).split().unwrap());
-        println!(
-            "split,{n},0,{t:.3},{:x}-{:x}",
-            fingerprint(&a),
-            fingerprint(&b)
-        );
-        let (v, t) = timed(reps, || {
-            c.rotate(black_box(&x), black_box(&Decimal::from(17)))
+    for n in [1usize, 2, 3, 4, 5, 8, 16, 64, 128, 256, 512] {
+        let x: Decimal = text(n, &mut seed).parse().unwrap();
+        let mut c = Context::new((19 * n).div_ceil(2)).unwrap();
+        let (v, t) = timed((16384 / n / n).clamp(2, 256), || c.sqrt(black_box(&x)));
+        println!("sqrt,{n},0,{t:.3},{:x}-{:?}", fingerprint(&v), c.status());
+        let (v, t) = timed((16384 / n).clamp(2, 512), || black_box(&x).to_string());
+        println!("format,{n},0,{t:.3},{}", v.len());
+        let a: Decimal = text(n + 8, &mut seed).parse().unwrap();
+        let mut c = Context::new(200 * n).unwrap();
+        let ((q, r), t) = timed((5000 / n).clamp(2, 256), || {
+            c.div_rem(black_box(&a), black_box(&x))
         });
         println!(
-            "rotate,{n},17,{t:.3},{:x}-{:?}",
-            fingerprint(&v),
+            "submul,{},{n},{t:.3},{:x}-{:x}-{:?}",
+            n + 8,
+            fingerprint(&q),
+            fingerprint(&r),
             c.status()
         );
-        if n <= 512 {
-            let mut full = Context::new(n * 80).unwrap();
-            let (v, t) = timed(reps, || {
-                full.pow(black_box(&x), black_box(&Decimal::from(3)))
+    }
+    for n in [64usize, 1024, 16384, 65536] {
+        for p in [1u8, 7, 13, 31] {
+            let y = Decimal::from((decimal::BigUint::from(1u8) << n) * p);
+            let (v, t) = timed((65536 / n).clamp(2, 128), || {
+                Decimal::ONE.checked_div_exact(black_box(&y))
             });
-            println!(
-                "cube,{n},3,{t:.3},{:x}-{:?}",
-                fingerprint(&v),
-                full.status()
-            );
+            let hash = v.as_ref().map(fingerprint);
+            println!("factor,{n},{p},{t:.3},{hash:?}");
         }
     }
 }
