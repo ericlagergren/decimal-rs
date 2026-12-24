@@ -1,0 +1,31 @@
+"""Local induction steps for the coefficient kernels. Run with Z3 4.15.4."""
+import z3 as z
+
+B, W = 10**19, 2**64
+
+def prove(name, pre, result):
+    s = z.Solver()
+    s.set(timeout=20000)
+    s.add(*pre)
+    if s.check() != z.sat:
+        raise ValueError(name + " inconsistent premises")
+    s.add(z.Not(result))
+    if s.check() != z.unsat:
+        raise ValueError(name + " proof failed")
+    print("PASS", name, flush=True)
+
+# A column with at most m terms and carry < m*B has sum < m*B^2.
+# There are fewer than W/8 words in any slice of u64.
+m,carry,terms,wraps,low = z.Ints("m carry terms wraps low")
+prove("diagonal sum and inductive carry",
+      [1<=m,m<=W//8,0<=carry,carry<m*B,0<=terms,terms<=m*(B-1)**2,
+       0<=low,low<W*W,wraps>=0,wraps*W*W+low==terms+carry],
+      z.And(wraps<B,(terms+carry)/B<m*B,m*B<W*W))
+a,b,h,l,q,r = z.Ints("a b h l q r")
+prove("two reciprocal splits recover the column",
+      [wraps*W+h==a*B+b,b*W+l==q*B+r,0<=r,r<B],
+      wraps*W*W+h*W+l==(a*W+q)*B+r)
+x,y,u,v,d,c,e,f = z.Reals("x y u v d c e f")
+prove("paired multiply-subtract chains the borrow",
+      [u-d*x-c==a-e*B,v-d*y-e==b-f*B],
+      u+B*v-d*(x+B*y)-c==a+B*b-f*B*B)
