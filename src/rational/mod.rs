@@ -1,0 +1,771 @@
+//! Canonical rationals. Use unsigned magnitudes throughout so that even
+//! the most negative input can cancel before the destination range check.
+use core::cmp::Ordering;
+
+use crate::{
+    ConversionError, Fixed256,
+    bounded::{Wide, div_small, greater, product_256},
+    cancel,
+    integer::{divide, extend, short},
+};
+
+/// Dispatch short divisors to limb division. For two large operands,
+/// extract powers of two and subtract odd parts until both fit u128.
+const fn gcd(mut a: Wide, mut b: Wide) -> Wide {
+    if a.bit_len() == 0 {
+        return b;
+    }
+    if b.bit_len() == 0 {
+        return a;
+    }
+    if a.bit_len() <= 128 && b.bit_len() <= 128 {
+        return extend(cancel::gcd(short(a), short(b)));
+    }
+    if a.bit_len() < b.bit_len() {
+        (a, b) = (b, a);
+    }
+    if b.bit_len() <= 64 {
+        let v = short(b) as u64;
+        let r = div_small(a, v).1;
+        return extend(cancel::gcd(v as u128, r as u128));
+    }
+    let (x, y) = (a.trailing_zeros(), b.trailing_zeros());
+    let shift = if x < y { x } else { y };
+    a = a.wrapping_shr(x);
+    b = b.wrapping_shr(y);
+    loop {
+        if a.bit_len() <= 128 && b.bit_len() <= 128 {
+            return extend(cancel::gcd(short(a), short(b))).wrapping_shl(shift);
+        }
+        if greater(b, a) {
+            (a, b) = (b, a);
+        }
+        a = a.wrapping_sub(b);
+        if a.bit_len() == 0 {
+            return b.wrapping_shl(shift);
+        }
+        a = a.wrapping_shr(a.trailing_zeros());
+    }
+}
+
+/// Exact division by a positive common factor.
+const fn exact(a: Wide, g: Wide) -> Wide {
+    if g.bit_len() == 1 {
+        a
+    } else if g.bit_len() <= 64 {
+        div_small(a, short(g) as u64).0
+    } else {
+        divide(a, g).0
+    }
+}
+
+/// Two reduced factors and their positive gcd. At least one input is nonzero.
+const fn split(a: Wide, b: Wide) -> (Wide, Wide, Wide) {
+    if a.bit_len() <= 128 && b.bit_len() <= 128 {
+        let (x, y, g) = cancel::cancel(short(a), short(b));
+        return (extend(x), extend(y), extend(g));
+    }
+    if a.wrapping_sub(b).bit_len() == 0 {
+        return (Wide::ONE, Wide::ONE, a);
+    }
+    let g = gcd(a, b);
+    (exact(a, g), exact(b, g), g)
+}
+
+/// Widened working components. Arithmetic inputs fit a signed numerator
+/// and an unsigned denominator of up to 256 bits each.
+#[derive(Clone, Copy)]
+struct Parts {
+    /// Negative numerator, ignored at zero.
+    neg: bool,
+    /// Unsigned numerator magnitude.
+    n: Wide,
+    /// Positive denominator.
+    d: Wide,
+}
+
+impl Parts {
+    /// Reduce after validating a nonzero denominator.
+    const fn reduced(self) -> Self {
+        let (n, d, _) = split(self.n, self.d);
+        Self { n, d, ..self }
+    }
+
+    /// Henrici addition. Each product is at most 2^255*(2^256-1),
+    /// so even the same-sign sum fits the unsigned 512-bit workspace.
+    const fn sum(self, rhs: Self, sub: bool) -> Self {
+        let (b, d, g) = split(self.d, rhs.d);
+        let x = product_256(self.n, d);
+        let y = product_256(rhs.n, b);
+        let (neg, t) = if self.neg == (rhs.neg ^ sub) {
+            (self.neg, x.wrapping_add(y))
+        } else if greater(y, x) {
+            (!self.neg, y.wrapping_sub(x))
+        } else {
+            (self.neg, x.wrapping_sub(y))
+        };
+        // Only factors of the original denominator gcd can survive.
+        let h = if g.bit_len() == 1 { g } else { gcd(t, g) };
+        Self {
+            neg,
+            n: exact(t, h),
+            d: product_256(b, exact(rhs.d, h)),
+        }
+    }
+
+    /// Cross-cancel before multiplication. Division swaps the right components.
+    const fn product(self, rhs: Self, div: bool) -> Self {
+        let (n, d) = if div { (rhs.d, rhs.n) } else { (rhs.n, rhs.d) };
+        let (a, d, _) = split(self.n, d);
+        let (c, b, _) = split(n, self.d);
+        Self {
+            neg: self.neg ^ rhs.neg,
+            n: product_256(a, c),
+            d: product_256(b, d),
+        }
+    }
+
+    /// Compare exact cross products without subtraction or narrowing.
+    const fn compare(self, other: Self) -> Ordering {
+        if self.neg != other.neg {
+            return if self.neg {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            };
+        }
+        let a = product_256(self.n, other.d);
+        let b = product_256(other.n, self.d);
+        let cmp = if greater(a, b) {
+            Ordering::Greater
+        } else if greater(b, a) {
+            Ordering::Less
+        } else {
+            Ordering::Equal
+        };
+        if self.neg { cmp.reverse() } else { cmp }
+    }
+}
+
+/// Implement the same checked API on each storage format.
+macro_rules! arithmetic {
+    ($name:ident,$i:ty,$u:ty) => {
+        impl $name {
+            /// Simplest value in the closed interval. Minimize denominator,
+            /// then absolute numerator.
+            ///
+            /// # Errors
+            ///
+            /// Rejects reversed endpoints.
+            pub const fn simplest_between(lo: Self, hi: Self) -> Result<Self, ConversionError> {
+                match lo.parts().simplest(hi.parts()) {
+                    Ok(p) => Self::fit(p),
+                    Err(e) => Err(e),
+                }
+            }
+
+            /// Expand exactly using the signed 256-bit term iterator.
+            ///
+            /// # Errors
+            ///
+            /// Rejects denominators exceeding the iterator's signed range.
+            pub const fn continued_fraction(
+                self,
+            ) -> Result<crate::ContinuedFraction, ConversionError> {
+                let x = self.parts();
+                match (Fixed256::narrow(x.n, x.neg), Fixed256::narrow(x.d, false)) {
+                    (Ok(n), Ok(d)) => crate::ContinuedFraction::from_ratio(n, d),
+                    _ => Err(ConversionError::Range),
+                }
+            }
+
+            /// Iterate over reduced convergents.
+            ///
+            /// # Errors
+            ///
+            /// Same component limits as continued_fraction.
+            pub const fn convergents(self) -> Result<crate::Convergents, ConversionError> {
+                match self.continued_fraction() {
+                    Ok(x) => Ok(x.convergents()),
+                    Err(e) => Err(e),
+                }
+            }
+
+            /// Nearest fraction under a denominator cap.
+            ///
+            /// # Errors
+            ///
+            /// Rejects a zero cap.
+            pub const fn limit_denominator(self, max: u64) -> Result<Self, ConversionError> {
+                self.limit_denominator_round(max, RationalRounding::Nearest)
+            }
+
+            /// Directed or nearest approximation with denominator at most max.
+            ///
+            /// # Errors
+            ///
+            /// Rejects zero caps.
+            pub const fn limit_denominator_round(
+                self,
+                max: u64,
+                mode: RationalRounding,
+            ) -> Result<Self, ConversionError> {
+                let p = self.parts();
+                match p.bounded(mask(256), extend(max as u128), mode) {
+                    Ok(x) => Self::fit(x),
+                    Err(e) => Err(e),
+                }
+            }
+
+            /// Limit the bit lengths of the absolute numerator and denominator.
+            ///
+            /// # Errors
+            ///
+            /// Rejects zero bit counts or an impossible direction.
+            pub const fn limit_bits(
+                self,
+                n: u32,
+                d: u32,
+                mode: RationalRounding,
+            ) -> Result<Self, ConversionError> {
+                if n == 0 || d == 0 {
+                    return Err(ConversionError::Invalid);
+                }
+                match self.parts().bounded(mask(n), mask(d), mode) {
+                    Ok(x) => Self::fit(x),
+                    Err(e) => Err(e),
+                }
+            }
+            /// Raise to a signed integer power. The zeroth power is one.
+            ///
+            /// # Errors
+            ///
+            /// Rejects negative powers of zero and overflow.
+            pub const fn checked_powi(self, k: i32) -> Result<Self, ConversionError> {
+                match self.parts().power(k) {
+                    Ok(x) => Self::fit(x),
+                    Err(e) => Err(e),
+                }
+            }
+
+            /// Exact real root of positive degree.
+            ///
+            /// # Errors
+            ///
+            /// Rejects invalid degrees, even roots of negatives and irrational results.
+            pub const fn nth_root_exact(self, k: u32) -> Result<Self, ConversionError> {
+                match self.parts().root(k) {
+                    Ok(x) => Self::fit(x),
+                    Err(e) => Err(e),
+                }
+            }
+
+            /// Exact nonnegative square root.
+            ///
+            /// # Errors
+            ///
+            /// Rejects negative inputs and irrational results.
+            pub const fn sqrt_exact(self) -> Result<Self, ConversionError> {
+                self.nth_root_exact(2)
+            }
+
+            /// Exact signed cube root.
+            ///
+            /// # Errors
+            ///
+            /// Rejects irrational results.
+            pub const fn cbrt_exact(self) -> Result<Self, ConversionError> {
+                self.nth_root_exact(3)
+            }
+
+            /// Remainder after truncating division.
+            ///
+            /// # Errors
+            ///
+            /// Rejects a zero divisor and overflow of the reduced remainder.
+            pub const fn checked_rem(self, rhs: Self) -> Result<Self, ConversionError> {
+                match self.parts().remainder(rhs.parts()) {
+                    Ok(x) => Self::fit(x),
+                    Err(e) => Err(e),
+                }
+            }
+
+            /// Round to an integral rational according to the given mode.
+            pub const fn round(self, mode: crate::Rounding) -> Self {
+                // Rounding cannot exceed the magnitude of the input numerator.
+                let x = self.parts().integer(mode);
+                Self::from_integer(Self::signed(x.n, x.neg))
+            }
+
+            /// Greatest integer at or below the value.
+            pub const fn floor(self) -> Self {
+                self.round(crate::Rounding::Floor)
+            }
+            /// Least integer at or above the value.
+            pub const fn ceil(self) -> Self {
+                self.round(crate::Rounding::Ceiling)
+            }
+            /// Integral part toward zero.
+            pub const fn trunc(self) -> Self {
+                self.round(crate::Rounding::Down)
+            }
+            /// Signed fractional part.
+            pub const fn fract(self) -> Self {
+                let x = self.parts();
+                let r = divide(x.n, x.d).1;
+                if r.bit_len() == 0 {
+                    return Self::ZERO;
+                }
+                // gcd(n % d,d) = gcd(n,d).
+                Self {
+                    n: Self::signed(r, x.neg),
+                    ..self
+                }
+            }
+            /// Signed numerator in lowest terms.
+            pub const fn numerator(self) -> $i {
+                self.n
+            }
+            /// Positive denominator in lowest terms.
+            pub const fn denominator(self) -> $u {
+                self.d
+            }
+            /// Decompose without rounding.
+            pub const fn into_parts(self) -> ($i, $u) {
+                (self.n, self.d)
+            }
+            /// Whether the denominator equals one.
+            pub const fn is_integer(self) -> bool {
+                self.parts().d.bit_len() == 1
+            }
+            /// Apply the approximation policy to the full intermediate.
+            const fn finish(
+                x: Parts,
+                cx: RationalContext,
+            ) -> Result<(Self, crate::Status), ConversionError> {
+                match cx.finish(x, <$u as Width>::BITS) {
+                    Ok((p, status)) => match Self::fit(p) {
+                        Ok(y) => Ok((y, status)),
+                        Err(e) => Err(e),
+                    },
+                    Err(e) => Err(e),
+                }
+            }
+
+            /// Add and round once, even if the exact sum exceeds storage.
+            ///
+            /// # Errors
+            ///
+            /// Rejects an impossible direction.
+            pub const fn add_round(
+                self,
+                rhs: Self,
+                cx: RationalContext,
+            ) -> Result<(Self, crate::Status), ConversionError> {
+                Self::finish(self.sum_parts(rhs, false), cx)
+            }
+            /// Subtract and round once.
+            ///
+            /// # Errors
+            ///
+            /// Rejects an impossible direction.
+            pub const fn sub_round(
+                self,
+                rhs: Self,
+                cx: RationalContext,
+            ) -> Result<(Self, crate::Status), ConversionError> {
+                Self::finish(self.sum_parts(rhs, true), cx)
+            }
+            /// Multiply and round once.
+            ///
+            /// # Errors
+            ///
+            /// Rejects an impossible direction.
+            pub const fn mul_round(
+                self,
+                rhs: Self,
+                cx: RationalContext,
+            ) -> Result<(Self, crate::Status), ConversionError> {
+                Self::finish(self.product_parts(rhs, false), cx)
+            }
+            /// Divide and round once.
+            ///
+            /// # Errors
+            ///
+            /// Rejects a zero divisor or an impossible direction.
+            pub const fn div_round(
+                self,
+                rhs: Self,
+                cx: RationalContext,
+            ) -> Result<(Self, crate::Status), ConversionError> {
+                if rhs.parts().n.bit_len() == 0 {
+                    return Err(ConversionError::DivisionByZero);
+                }
+                Self::finish(self.product_parts(rhs, true), cx)
+            }
+            /// Exact sum after denominator cancellation.
+            ///
+            /// # Errors
+            ///
+            /// Returns Range if the reduced result does not fit.
+            pub const fn checked_add(self, rhs: Self) -> Result<Self, ConversionError> {
+                Self::fit(self.sum_parts(rhs, false))
+            }
+            /// Exact difference, including subtraction of a minimum numerator.
+            ///
+            /// # Errors
+            ///
+            /// Returns Range if the reduced result does not fit.
+            pub const fn checked_sub(self, rhs: Self) -> Result<Self, ConversionError> {
+                Self::fit(self.sum_parts(rhs, true))
+            }
+            /// Exact product after cross-cancellation.
+            ///
+            /// # Errors
+            ///
+            /// Returns Range if the reduced result does not fit.
+            pub const fn checked_mul(self, rhs: Self) -> Result<Self, ConversionError> {
+                Self::fit(self.product_parts(rhs, false))
+            }
+            /// Exact quotient without first storing a reciprocal.
+            ///
+            /// # Errors
+            ///
+            /// Returns DivisionByZero or Range if the reduced result does not fit.
+            pub const fn checked_div(self, rhs: Self) -> Result<Self, ConversionError> {
+                if rhs.parts().n.bit_len() == 0 {
+                    return Err(ConversionError::DivisionByZero);
+                }
+                if self.same(rhs) {
+                    return Ok(Self::ONE);
+                }
+                Self::fit(self.product_parts(rhs, true))
+            }
+            /// Exact multiplicative inverse.
+            ///
+            /// # Errors
+            ///
+            /// Returns DivisionByZero for zero or Range for overflow.
+            pub const fn checked_recip(self) -> Result<Self, ConversionError> {
+                Self::ONE.checked_div(self)
+            }
+        }
+        impl Ord for $name {
+            fn cmp(&self, rhs: &Self) -> Ordering {
+                self.parts().compare(rhs.parts())
+            }
+        }
+        impl PartialOrd for $name {
+            fn partial_cmp(&self, rhs: &Self) -> Option<Ordering> {
+                Some(self.cmp(rhs))
+            }
+        }
+    };
+}
+
+/// Single-word specialization of the same denominator-GCD recurrence.
+/// The sum of magnitudes is at most 2^64 * (2^64 - 1), even when
+/// subtracting the signed minimum. No temporary requires a signed cast.
+const fn word_sum(a: i64, b: u64, c: i64, d: u64, sub: bool) -> Parts {
+    let (u, v, g) = cancel::cancel(b as u128, d as u128);
+    let x = a.unsigned_abs() as u128 * v;
+    let y = c.unsigned_abs() as u128 * u;
+    let sign = a < 0;
+    let (neg, t) = if sign == ((c < 0) ^ sub) {
+        (sign, x + y)
+    } else if x < y {
+        (!sign, y - x)
+    } else {
+        (sign, x - y)
+    };
+    let h = if g == 1 { 1 } else { cancel::gcd(t, g) };
+    Parts {
+        neg,
+        n: extend(cancel::exact(t, h)),
+        d: extend(u * cancel::exact(d as u128, h)),
+    }
+}
+
+/// Primitive signed numerator and unsigned denominator storage.
+macro_rules! native {
+    ($name:ident,$i:ty,$u:ty) => {
+        #[doc=concat!("Reduced rational with an `",stringify!($i),"` numerator and a positive `",stringify!($u),"` denominator.")]
+        #[derive(Debug,Copy,Clone,Eq,PartialEq,Hash)]
+        #[must_use]
+        pub struct $name {
+            /// Signed numerator.
+            n:$i,
+            /// Positive denominator.
+            d:$u,
+        }
+        impl $name {
+            /// Additive identity.
+            pub const ZERO:Self=Self::from_integer(0);
+            /// Multiplicative identity.
+            pub const ONE:Self=Self::from_integer(1);
+            /// Embed an integer exactly.
+            pub const fn from_integer(n:$i)->Self {Self{n,d:1}}
+            /// Reduce a ratio to canonical form.
+            ///
+            /// # Errors
+            ///
+            /// A zero denominator gives DivisionByZero.
+            pub const fn new(n:$i,d:$u)->Result<Self,ConversionError> {
+                if d==0 {return Err(ConversionError::DivisionByZero);}
+                Self::fit(Self{n,d}.parts().reduced())
+            }
+            /// Widen both components exactly before a decimal conversion.
+            pub const fn widen(self) -> Rational256 {
+                let d=self.d as u128;
+                Rational256{n:Fixed256::from_i128(self.n as i128),d:[d as u64,(d>>64) as u64,0,0]}
+            }
+            /// Equality of reduced stored components.
+            const fn same(self,rhs:Self)->bool { self.n==rhs.n && self.d==rhs.d }
+            /// Select the minimum intermediate width at compile time.
+            const fn sum_parts(self,rhs:Self,sub:bool)->Parts {
+                if <$u>::BITS<=64 {
+                    word_sum(self.n as i64,self.d as u64,rhs.n as i64,rhs.d as u64,sub)
+                }else{
+                    self.parts().sum(rhs.parts(),sub)
+                }
+            }
+            /// Cross-cancel native magnitudes before widening the products.
+            const fn product_parts(self,rhs:Self,div:bool)->Parts {
+                let n=rhs.n.unsigned_abs();
+                let (c,d)=if div {(rhs.d,n)} else {(n,rhs.d)};
+                let (a,d,_)=cancel::cancel(self.n.unsigned_abs() as u128,d as u128);
+                let (c,b,_)=cancel::cancel(c as u128,self.d as u128);
+                let neg=(self.n<0) ^ (rhs.n<0);
+                if <$u>::BITS<=64 {
+                    Parts{neg,n:extend(a*c),d:extend(b*d)}
+                } else {
+                    Parts{neg,n:crate::bounded::product_128(a,c),d:crate::bounded::product_128(b,d)}
+                }
+            }
+            /// Widen without negating a signed minimum.
+            const fn parts(self)->Parts {
+                Parts{neg:self.n<0,n:extend(self.n.unsigned_abs() as u128),d:extend(self.d as u128)}
+            }
+            /// Restore a signed numerator already known to fit.
+            const fn signed(x:Wide,neg:bool)->$i {
+                let n=short(x) as $i;
+                if neg {n.wrapping_neg()}else{n}
+            }
+            /// Check the reduced components before narrowing.
+            const fn fit(x:Parts)->Result<Self,ConversionError> {
+                if x.n.bit_len() > <$i>::BITS as usize || x.d.bit_len() > <$u>::BITS as usize {
+                    return Err(ConversionError::Range);
+                }
+                let n=short(x.n);
+                if n > <$i>::MAX as u128 + x.neg as u128 {return Err(ConversionError::Range);}
+                Ok(Self{n:Self::signed(x.n,x.neg),d:short(x.d) as $u})
+            }
+        }
+        arithmetic!($name,$i,$u);
+    };
+}
+
+native!(Rational64, i64, u64);
+native!(Rational128, i128, u128);
+native!(Rational32, i32, u32);
+
+/// Reduced rational with a signed 256-bit numerator and a positive
+/// 256-bit denominator stored least significant word first.
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
+#[must_use]
+pub struct Rational256 {
+    /// Signed integer numerator.
+    n: Fixed256<0>,
+    /// Unsigned little-endian denominator.
+    d: [u64; 4],
+}
+
+impl Rational256 {
+    /// Additive identity.
+    pub const ZERO: Self = Self::from_integer(Fixed256::ZERO);
+    /// Multiplicative identity.
+    pub const ONE: Self = Self::from_integer(Fixed256::from_i128(1));
+    /// Embed a signed 256-bit integer.
+    pub const fn from_integer(n: Fixed256<0>) -> Self {
+        Self { n, d: [1, 0, 0, 0] }
+    }
+    /// Decimal decomposition has already removed all common factors
+    /// and validated the positive denominator.
+    pub(crate) const fn from_reduced_decimal(n: Fixed256<0>, d: Fixed256<0>) -> Self {
+        Self { n, d: d.raw() }
+    }
+    /// Reduce a signed numerator and unsigned little-endian denominator.
+    ///
+    /// # Errors
+    ///
+    /// Rejects zero denominators.
+    pub const fn new(n: Fixed256<0>, d: [u64; 4]) -> Result<Self, ConversionError> {
+        if matches!(d, [0, 0, 0, 0]) {
+            return Err(ConversionError::DivisionByZero);
+        }
+        Self::fit(Self { n, d }.parts().reduced())
+    }
+    /// Equality of reduced stored components.
+    const fn same(self, rhs: Self) -> bool {
+        let [a, b, c, d] = self.n.raw();
+        let [e, f, g, h] = rhs.n.raw();
+        let [i, j, k, l] = self.d;
+        let [m, n, o, p] = rhs.d;
+        (a ^ e) | (b ^ f) | (c ^ g) | (d ^ h) | (i ^ m) | (j ^ n) | (k ^ o) | (l ^ p) == 0
+    }
+    /// The widest format needs the full scratch width after cancellation.
+    const fn product_parts(self, rhs: Self, div: bool) -> Parts {
+        self.parts().product(rhs.parts(), div)
+    }
+
+    /// Use the full intermediate width for both operations.
+    const fn sum_parts(self, rhs: Self, sub: bool) -> Parts {
+        self.parts().sum(rhs.parts(), sub)
+    }
+
+    /// Expand to the shared double-width workspace.
+    const fn parts(self) -> Parts {
+        let [a, b, c, d] = self.d;
+        Parts {
+            neg: self.n.is_sign_negative(),
+            n: self.n.fields().m,
+            d: Wide::from_limbs([a, b, c, d, 0, 0, 0, 0]),
+        }
+    }
+    /// Restore a signed numerator already known to fit.
+    const fn signed(n: Wide, neg: bool) -> Fixed256<0> {
+        let [a, b, c, d, ..] = if neg { n.wrapping_neg() } else { n }.into_limbs();
+        Fixed256::from_raw([a, b, c, d])
+    }
+    /// Narrow only after all reductions.
+    const fn fit(x: Parts) -> Result<Self, ConversionError> {
+        if x.d.bit_len() > 256 {
+            return Err(ConversionError::Range);
+        }
+        let [a, b, c, d, ..] = x.d.into_limbs();
+        match Fixed256::narrow(x.n, x.neg) {
+            Ok(n) => Ok(Self { n, d: [a, b, c, d] }),
+            Err(e) => Err(e),
+        }
+    }
+}
+arithmetic!(Rational256, Fixed256<0>, [u64; 4]);
+
+#[cfg(feature = "alloc")]
+mod big;
+#[cfg(feature = "alloc")]
+mod lehmer;
+#[cfg(feature = "alloc")]
+pub use big::Rational;
+
+impl Rational256 {
+    /// Retain at least one guard digit beyond every bounded precision.
+    pub(crate) const fn quotient(self) -> crate::bounded::Value {
+        use crate::bounded::Value;
+        let p = self.parts();
+        if p.n.bit_len() == 0 {
+            return Value::new(false, Wide::ZERO, 0);
+        }
+        Value::guarded_quotient(Value::new(p.neg, p.n, 0), Value::new(false, p.d, 0), 77)
+    }
+}
+
+mod approx;
+
+impl Parts {
+    /// Reflect a negative interval and handle a zero crossing immediately.
+    const fn simplest(self, hi: Self) -> Result<Self, ConversionError> {
+        if matches!(self.compare(hi), Ordering::Greater) {
+            return Err(ConversionError::Invalid);
+        }
+        if self.neg != hi.neg {
+            return Ok(Self {
+                neg: false,
+                n: Wide::ZERO,
+                d: Wide::ONE,
+            });
+        }
+        let (a, b) = if self.neg { (hi, self) } else { (self, hi) };
+        let (n, d) = approx::interval(a.n, a.d, b.n, b.d);
+        Ok(Self {
+            neg: self.neg,
+            n,
+            d,
+        })
+    }
+}
+
+/// Choice among admissible reduced fractions.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RationalRounding {
+    /// Least absolute error, then smaller denominator, then smaller numerator.
+    #[default]
+    Nearest,
+    /// Greatest admissible value at or below the input.
+    Floor,
+    /// Least admissible value at or above the input.
+    Ceiling,
+}
+
+/// Clamp a bit limit before shifting. Both components are at most 256 bits.
+const fn mask(bits: u32) -> Wide {
+    let k = if bits > 256 { 256 } else { bits };
+    Wide::ONE.wrapping_shl(k as usize).wrapping_sub(Wide::ONE)
+}
+
+impl Parts {
+    /// Apply positive component bounds with the original sign.
+    const fn bounded(
+        self,
+        n: Wide,
+        d: Wide,
+        mode: RationalRounding,
+    ) -> Result<Self, ConversionError> {
+        match approx::bounded(self.n, self.d, n, d, self.neg, mode) {
+            Ok((n, d)) => Ok(Self {
+                neg: self.neg,
+                n,
+                d,
+            }),
+            Err(e) => Err(e),
+        }
+    }
+}
+mod ops;
+mod text;
+
+mod context;
+pub use context::RationalContext;
+
+/// Number of bits in an unsigned storage component.
+trait Width {
+    /// Includes all four limbs of a wide denominator.
+    const BITS: u32;
+}
+impl Width for u32 {
+    const BITS: u32 = u32::BITS;
+}
+impl Width for u64 {
+    const BITS: u32 = u64::BITS;
+}
+impl Width for u128 {
+    const BITS: u32 = u128::BITS;
+}
+impl Width for [u64; 4] {
+    const BITS: u32 = 256;
+}
+
+/// Reduce n / 10^scale for a scale up to 38. Only twos and fives can
+/// cancel. Each remaining denominator divides 10^38 and fits u128.
+pub(crate) const fn decimal_ratio(mut n: u128, scale: u32) -> (u128, u128) {
+    debug_assert!(scale <= 38);
+    let zeros = n.trailing_zeros();
+    let twos = if zeros < scale { zeros } else { scale };
+    n >>= twos;
+    let mut fives = scale;
+    while fives > 0 && n.is_multiple_of(5) {
+        n /= 5;
+        fives -= 1;
+    }
+    (n, 5u128.pow(fives) << (scale - twos))
+}

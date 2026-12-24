@@ -63,6 +63,11 @@ pub(crate) const fn last_digit(m: Wide) -> u8 {
     limbs::divide(m.into_limbs(), 10).1 as u8
 }
 
+/// Reuse the compact decimal multiplier for native rational components.
+pub(crate) const fn product_128(a: u128, b: u128) -> Wide {
+    Wide::from_limbs(accumulate::product(a, b))
+}
+
 /// Exact 256-bit by 256-bit product using four base-2^64 digits.
 /// Each partial product uses the same limb multiply-add as compact inputs.
 pub(crate) const fn product_256(a: Wide, b: Wide) -> Wide {

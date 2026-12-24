@@ -232,37 +232,31 @@ macro_rules! arithmetic {
         pub const fn batch_mul(a: &[Self], b: &[Self], out: &mut [Self], mode: Rounding) -> Result<(), BatchError> {
             blocks!(out; a => x, b => y; Self::mul_block(x, y, mode); x.checked_mul(y, mode))
         }
-        arithmetic!(@quotient checked_div, runtime);
+        arithmetic!(@quotient checked_div);
     };
     (@kernels fixed, Fixed32) => { arithmetic!(@product Fixed32); };
     (@kernels fixed, Fixed64) => { arithmetic!(@product Fixed64); };
     (@kernels fixed, Fixed128) => { arithmetic!(@product Fixed128); };
     (@kernels dotnet, $t:ident) => {
-        arithmetic!(@rounded checked_mul_round, checked_div_round, const);
+        arithmetic!(@rounded checked_mul_round, checked_div_round);
     };
     (@kernels scaled, Scaled256) => {
         fixed_ops!(batch_mul, checked_mul, "Multiply corresponding rows.", const; b => y);
-        arithmetic!(@quotient checked_div, const);
+        arithmetic!(@quotient checked_div);
     };
     (@kernels scaled, $t:ident) => {
-        arithmetic!(@rounded checked_mul, checked_div, const);
+        arithmetic!(@rounded checked_mul, checked_div);
     };
     (@kernels fixed, $t:ident) => {
-        arithmetic!(@rounded checked_mul, checked_div, runtime);
+        arithmetic!(@rounded checked_mul, checked_div);
     };
-    (@rounded $mul:ident, $div:ident, $fused:ident) => {
+    (@rounded $mul:ident, $div:ident) => {
         fixed_ops!(batch_mul, $mul, "Multiply corresponding rows.", const; b => y);
-        arithmetic!(@quotient $div, $fused);
+        arithmetic!(@quotient $div);
     };
-    (@fused const) => {
-        fixed_ops!(batch_mul_add, checked_mul_add, "Fuse a × b + c with one rounding per row.", const; b => y, c => z);
-    };
-    (@fused runtime) => {
-        fixed_ops!(batch_mul_add, checked_mul_add, "Fuse a × b + c with one rounding per row."; b => y, c => z);
-    };
-    (@quotient $div:ident, $fused:ident) => {
+    (@quotient $div:ident) => {
         fixed_ops!(batch_div, $div, "Divide corresponding rows.", const; b => y);
-        arithmetic!(@fused $fused);
+        fixed_ops!(batch_mul_add, checked_mul_add, "Fuse a × b + c with one rounding per row.", const; b => y, c => z);
         fixed_ops!(const_batch_mul, const_mul, "Multiply in constant expressions.", const; b => y);
         fixed_ops!(const_batch_div, const_div, "Divide in constant expressions.", const; b => y);
         fixed_ops!(const_batch_mul_add, const_mul_add, "Fuse a × b + c in constant expressions.", const; b => y, c => z);
