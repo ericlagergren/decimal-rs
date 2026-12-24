@@ -7,6 +7,7 @@ on:
       - src/coeff/recursive.rs
       - src/coeff/words.rs
       - src/coeff/ntt.rs
+      - src/coeff/convolution.rs
       - src/coeff/wide.rs
       - src/coeff/wide/**
       - proofs/coeff_*.py
@@ -89,7 +90,14 @@ jobs:
             echo 'pub use wide::bench as binary_probe;' >> "$dir/src/coeff.rs"
             echo '#[doc(hidden)] pub use coeff::{binary_probe, decimal_probe};' >> "$dir/src/lib.rs"
             (cd "$dir" && cargo build --release --features alloc --locked --example coeff_native --example coeff_kernels)
-            size -A "$dir/target/release/examples/coeff_kernels" > "$dir-size.txt"
+            exe="$dir/target/release/examples/coeff_kernels"
+            size -A "$exe" > "$dir-size.txt"
+            # Record emitted instances, stack adjustments and call sites on each CPU.
+            nm -SC "$exe" | awk '/decimal::coeff::/' > "$dir-symbols.txt"
+            objdump -dC --no-show-raw-insn "$exe" | awk '
+              /^[[:xdigit:]]+ </ {keep = /decimal::coeff::/}
+              keep
+            ' > "$dir-kernels.txt"
           done
           cpu=$(python3 -c 'import os;print(min(os.sched_getaffinity(0)))')
           taskset -c "$cpu" python3 after/tools/coeff-native.py "$SUITE" \
@@ -104,5 +112,7 @@ jobs:
           path: |
             direct/*.csv
             *-size.txt
+            *-symbols.txt
+            *-kernels.txt
             paired.csv
             medians.csv
