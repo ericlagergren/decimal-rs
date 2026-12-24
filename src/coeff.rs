@@ -15,6 +15,7 @@ pub(crate) use bridge::{import, leaf};
 mod radix;
 pub(crate) mod uint;
 pub(crate) mod wide;
+mod words;
 use self::{
     Coeff::{Large, Small},
     radix::BASE,
