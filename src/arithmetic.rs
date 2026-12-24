@@ -416,14 +416,11 @@ impl Context {
             if let Some((q, places)) = x.coeff.terminating(d) {
                 return Ok((Decimal::raw(neg, q, exp - i64::from(places)), false));
             }
-        } else if let (crate::Coeff::Large(a), crate::Coeff::Large(b)) = (&x.coeff, &y.coeff) {
-            // For high precision, try a single unscaled division before
-            // constructing a much larger scaled dividend.
-            if self.p >= 128 && a >= b {
-                let (q, r) = a.div_rem(b);
-                if r == BigUint::ZERO {
-                    return Ok((Decimal::raw(neg, q.into(), exp), false));
-                }
+        } else if self.p >= 128 && x.coeff >= y.coeff {
+            // Probe for an exact quotient before scaling.
+            let (q, r) = x.coeff.div_rem(&y.coeff);
+            if r == Small(0) {
+                return Ok((Decimal::raw(neg, q, exp), false));
             }
         }
         if self.exact {

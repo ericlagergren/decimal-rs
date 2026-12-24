@@ -364,12 +364,12 @@ impl Decimal {
     }
 
     /// Number of coefficient digits, including trailing zeros.
-    pub fn precision(&self) -> usize {
+    pub const fn precision(&self) -> usize {
         self.coeff.digits()
     }
 
     /// Exponent of the most significant digit.
-    pub fn adjusted(&self) -> i64 {
+    pub const fn adjusted(&self) -> i64 {
         self.exp + self.precision() as i64 - 1
     }
 

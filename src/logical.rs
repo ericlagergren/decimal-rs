@@ -2,7 +2,7 @@
 
 use core::cmp::Ordering;
 
-use crate::{BigUint, Coeff, Context, Decimal, Small, Status, coeff::ten};
+use crate::{Context, Decimal, Small, Status, coeff::ten};
 impl Context {
     /// Compares operands, propagating NaNs.
     pub fn compare(&mut self, x: &Decimal, y: &Decimal) -> Decimal {
@@ -199,12 +199,10 @@ impl Context {
 
         // Reuse the left operand's base-ten digits as the result. Align
         // at the units digit and validate both inputs before truncation.
-        let digits = |c: &Coeff| match c {
-            Small(n) => BigUint::from(*n).to_radix_le(10),
-            Coeff::Large(n) => n.to_radix_le(10),
-        };
-        let mut a = digits(&x.coeff);
-        let b = digits(&y.coeff);
+        let mut a = x.coeff.decimal_digits();
+        let mut b = y.coeff.decimal_digits();
+        a.reverse();
+        b.reverse();
         if a.iter().chain(&b).any(|&d| d > 1) {
             return self.invalid();
         }
@@ -218,8 +216,8 @@ impl Context {
             *u = op(*u, v);
         }
         a.reverse();
-        match BigUint::from_radix_be(&a, 10) {
-            Some(n) => n.into(),
+        match crate::coeff::from_digits(&a) {
+            Some(n) => Decimal::raw(false, n, 0),
             None => self.invalid(),
         }
     }

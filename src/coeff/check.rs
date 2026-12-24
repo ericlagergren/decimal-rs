@@ -1,0 +1,107 @@
+//! Regression tests against an independently computed binary integer.
+use alloc::vec;
+
+use num_integer::Integer;
+
+use super::{BASE, BigUint, Coeff, Small, ten};
+use crate::{Context, Decimal, Status};
+
+#[test]
+fn carry_demotion_and_padding() {
+    let edge = BigUint::from(u128::MAX);
+    let x = Coeff::from(&edge + 1u8);
+    assert!(matches!(x,Coeff::Large(ref w) if w.len()==3));
+    assert_eq!(x.sub(&Small(1)), Small(u128::MAX));
+    assert_eq!(Small(u128::MAX).add(&Small(1)), x);
+    let mut n = Small(1);
+    for i in 1..=100 {
+        n = n.scale(19);
+        assert_eq!(n.digits(), 19 * i + 1);
+        assert_eq!(n.trailing(), 19 * i);
+        let z = n.sub(&Small(1));
+        assert_eq!(z.add(&Small(1)), n);
+        assert_eq!(z.decimal_string(), "9".repeat(19 * i));
+        assert_eq!(z.big(), ten(19 * i) - 1u8);
+    }
+    let mut n = Coeff::pack(vec![0, 0, 1, 0, 0]);
+    assert_eq!(n, Small(10u128.pow(38)));
+    assert_eq!(n.strip(19), 19);
+    assert_eq!(n, Small(BASE as u128));
+}
+
+#[test]
+fn direct_radix_arithmetic() {
+    let mut seed = 0x6bc121960u64;
+    let mut operand = |n: usize| {
+        let mut a = BigUint::ZERO;
+        for _ in 0..n {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            a = a * BASE + seed % BASE;
+        }
+        a
+    };
+    for (n, m) in [
+        (3, 1),
+        (4, 2),
+        (5, 3),
+        (33, 32),
+        (65, 33),
+        (129, 64),
+        (192, 96),
+        (397, 160),
+        (513, 257),
+        (1024, 512),
+        (1088, 1024),
+    ] {
+        let a = operand(n);
+        for b in [operand(m), ten(19 * (m - 1)), ten(19 * m) - 1u8] {
+            let x = Coeff::from(a.clone());
+            let y = Coeff::from(b.clone());
+            assert_eq!(x.big(), a);
+            assert_eq!(y.big(), b);
+            assert_eq!(x.add(&y).big(), &a + &b);
+            assert_eq!(x.sub(&y).big(), &a - &b);
+            assert_eq!(x.mul(&y).big(), &a * &b);
+            let (q, r) = x.div_rem(&y);
+            assert_eq!((q.big(), r.big()), a.div_rem(&b));
+            let exact = x.mul(&y);
+            assert_eq!(exact.div_rem(&y), (x.clone(), Small(0)));
+        }
+    }
+}
+
+#[test]
+fn decimal_guard_sticky_and_zero_groups() {
+    let high = ten(51) + 7u8;
+    for n in [1, 18, 19, 20, 37, 38, 39, 57, 58, 96] {
+        let power = ten(n);
+        let half = &power / 2u8;
+        for r in [&half - 1u8, half.clone(), &half + 1u8] {
+            let x = Coeff::from(&high * &power + &r);
+            let (q, lost, side) = x.discard(n as i64, false);
+            assert_eq!((q.big(), lost, side), (high.clone(), true, r.cmp(&half)));
+        }
+    }
+    let text = "100000000000000000000000000000000000000000000000000000001.5000";
+    let x: Decimal = text.parse().unwrap();
+    assert_eq!(x.to_string(), text);
+    assert_eq!(x.trailing_zeros(), 3);
+    assert_eq!(x.digit_at(-1), Some(5));
+    let mut c = Context::new(x.precision() - 4).unwrap();
+    let r = c.round(&x);
+    assert_eq!(r.coefficient(), ten(56) + 2u8);
+    assert_eq!(c.status(), Status::ROUNDED | Status::INEXACT);
+}
+
+/// Inspection of the inline case remains available during const evaluation.
+const INSPECT: (usize, i64, Option<u8>, bool) = {
+    static VALUE: Decimal = Decimal::new(1200, 2);
+    let x = &VALUE;
+    (x.precision(), x.adjusted(), x.digit_at(0), x.is_even())
+};
+#[test]
+fn const_inspection() {
+    assert_eq!(INSPECT, (4, 1, Some(2), true));
+}

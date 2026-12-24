@@ -1,13 +1,18 @@
 //! Unsigned decimal coefficients and exact integer operations.
 
-use alloc::borrow::Cow;
-use core::cmp::Ordering;
+use alloc::{string::String, vec::Vec};
+use core::{cmp::Ordering, fmt::Write};
 
 use num_bigint::BigUint;
 use num_integer::Integer;
 use num_traits::ToPrimitive;
 
-use self::Coeff::{Large, Small};
+mod bridge;
+mod radix;
+use self::{
+    Coeff::{Large, Small},
+    radix::BASE,
+};
 use crate::bounded::compact::{POW10, compact_digits};
 
 /// Keep the common case entirely on the stack. Large always exceeds u128::MAX.
@@ -15,8 +20,9 @@ use crate::bounded::compact::{POW10, compact_digits};
 pub(crate) enum Coeff {
     /// An inline coefficient, including zero.
     Small(u128),
-    /// An allocated coefficient strictly greater than `u128::MAX`.
-    Large(BigUint),
+    /// Canonical little-endian base-10^19 limbs with nonzero top word.
+    /// The magnitude always exceeds u128::MAX.
+    Large(Vec<u64>),
 }
 
 /// Compute an exact power of ten for a bounded digit count.
@@ -29,37 +35,20 @@ pub(crate) fn ten(n: usize) -> BigUint {
     num_traits::Pow::pow(BigUint::from(5u8), n) << n
 }
 
-/// Digits converted directly before splitting repays the multiplications.
-const LEAF: usize = 2048;
-
-/// Convert numeric digits from the most significant. Joining halves with one
-/// multiplication replaces the quadratic work of appending digits.
-pub(crate) fn from_digits(digits: &[u8]) -> Option<BigUint> {
-    if digits.len() <= LEAF {
-        return BigUint::from_radix_be(digits, 10);
-    }
-    // Every split leaves LEAF * 2^k digits on the right, so all splits at
-    // one level share a power.
-    let mut powers = alloc::vec![ten(LEAF)];
-    while LEAF << powers.len() < digits.len() {
-        let next = powers.last().map(|p| p * p)?;
-        powers.push(next);
-    }
-    join_digits(digits, &powers)
-}
-
-/// Convert at most LEAF * 2^k digits given k powers.
-fn join_digits(digits: &[u8], powers: &[BigUint]) -> Option<BigUint> {
-    let Some((power, rest)) = powers.split_last() else {
-        return BigUint::from_radix_be(digits, 10);
-    };
-    match digits.len().checked_sub(LEAF << rest.len()) {
-        Some(mid) if mid > 0 => {
-            let (high, low) = digits.split_at_checked(mid)?;
-            Some(join_digits(high, rest)? * power + join_digits(low, rest)?)
+/// Group numeric digits from the right. A full group fits one u64.
+pub(crate) fn from_digits(digits: &[u8]) -> Option<Coeff> {
+    let mut words = Vec::with_capacity(digits.len().div_ceil(19));
+    for chunk in digits.rchunks(19) {
+        let mut x = 0;
+        for &d in chunk {
+            if d > 9 {
+                return None;
+            }
+            x = x * 10 + u64::from(d);
         }
-        _ => join_digits(digits, rest),
+        words.push(x);
     }
+    Some(Coeff::pack(words))
 }
 
 /// Divide out as many factors of the base as the limit allows. Double the
@@ -95,78 +84,6 @@ pub(crate) fn divide_out(
 /// Remove factors of five and return their number.
 pub(crate) fn fives(n: &mut BigUint, limit: u64) -> u64 {
     divide_out(n, limit, |k| num_traits::Pow::pow(BigUint::from(5u8), k))
-}
-
-/// Leading 128 bits of 10^(2^i), truncated, and the exponent of the unit.
-#[expect(
-    clippy::indexing_slicing,
-    reason = "the compiler evaluates the entire table at build time"
-)]
-const SQUARES: [(u128, u64); 40] = {
-    let mut table = [(0, 0); 40];
-    let mut m = 10u128 << 124;
-    let mut e = 3;
-    let mut i = 0;
-    while i < 40 {
-        // The value is m 2^(e - 127), at least 2^e.
-        table[i] = (m, e);
-        let (z, carry) = normal_product(m, m);
-        m = z;
-        e = 2 * e + carry;
-        i += 1;
-    }
-    table
-};
-
-/// Product of two normalized significands in [1, 2) with 127 fractional
-/// bits, truncated and renormalized, and whether it reached two. The
-/// omitted low product and the shift cost less than six units.
-const fn normal_product(a: u128, b: u128) -> (u128, u64) {
-    const LOW: u128 = u64::MAX as u128;
-    let (a1, a0) = (a >> 64, a & LOW);
-    let (b1, b0) = (b >> 64, b & LOW);
-    let mid = ((a1 * b0) >> 64) + ((a0 * b1) >> 64);
-    let hi = a1 * b1 + mid;
-    if hi >> 127 != 0 {
-        (hi, 1)
-    } else {
-        (hi << 1, 0)
-    }
-}
-
-/// Compare with 10^n using leading bits, unless they are too close.
-///
-/// A relative error of one unit per operand doubles for each square. The
-/// table entry i thus errs by less than 6 * 2^(i+1) units and the product
-/// of all selected entries by less than 16 n + 512 units.
-fn compare_ten(v: &BigUint, n: usize) -> Option<Ordering> {
-    let (bits, n) = (v.bits(), n as u64);
-    if bits < 128 || n >> 40 != 0 {
-        return None;
-    }
-    let mut m = 1u128 << 127;
-    let mut e = 0;
-    for (i, &(z, k)) in SQUARES.iter().enumerate() {
-        if n >> i & 1 != 0 {
-            let (p, carry) = normal_product(m, z);
-            m = p;
-            e += k + carry;
-        }
-    }
-    if bits - 1 != e {
-        return Some((bits - 1).cmp(&e));
-    }
-    let mut words = v.iter_u64_digits().rev();
-    let mut next = || u128::from(words.next().unwrap_or(0));
-    let (a, b, c) = (next(), next(), next());
-    let skip = a.leading_zeros() - 64;
-    let lead = if skip == 0 {
-        a << 64 | b
-    } else {
-        a << (64 + skip) | b << skip | c >> (64 - skip)
-    };
-    let error = 16 * u128::from(n) + 1024;
-    (lead.abs_diff(m) > error).then(|| lead.cmp(&m))
 }
 
 /// Integer square root and whether it is exact, by Zimmermann's recursion.
@@ -217,17 +134,11 @@ pub(crate) fn root(n: &BigUint) -> (BigUint, bool) {
     (root >> (pad / 2), rest == BigUint::ZERO)
 }
 
-/// Each removable decimal zero needs a factor of two. A bit count
-/// can exceed usize even when the limb array fits in memory.
-fn strip_limit(twos: u64, limit: usize) -> usize {
-    usize::try_from(twos).unwrap_or(usize::MAX).min(limit)
-}
-
 impl From<BigUint> for Coeff {
     fn from(n: BigUint) -> Self {
         match n.to_u128() {
             Some(v) => Small(v),
-            None => Large(n),
+            None => Self::pack(bridge::import(&n)),
         }
     }
 }
@@ -236,7 +147,10 @@ impl Ord for Coeff {
     fn cmp(&self, b: &Self) -> Ordering {
         match (self, b) {
             (Small(x), Small(y)) => x.cmp(y),
-            (Large(x), Large(y)) => x.cmp(y),
+            (Large(x), Large(y)) => x
+                .len()
+                .cmp(&y.len())
+                .then_with(|| x.iter().rev().cmp(y.iter().rev())),
             (Small(_), _) => Ordering::Less,
             _ => Ordering::Greater,
         }
@@ -250,51 +164,134 @@ impl PartialOrd for Coeff {
 }
 
 impl Coeff {
-    /// Copy the magnitude into an arbitrary-precision integer.
-    pub fn big(&self) -> BigUint {
+    /// Canonicalize at every arithmetic boundary, including a three-word
+    /// coefficient that fits in 128 bits after cancellation.
+    fn pack(mut words: Vec<u64>) -> Self {
+        while words.last() == Some(&0) {
+            words.pop();
+        }
+        if words.len() <= 3
+            && let Some(x) = words.iter().rev().try_fold(0u128, |x, &y| {
+                x.checked_mul(BASE as u128)?.checked_add(y as u128)
+            })
+        {
+            return Small(x);
+        }
+        if words.capacity() / 4 > words.len() {
+            words.shrink_to_fit();
+        }
+        Large(words)
+    }
+
+    /// Borrow promoted limbs or unpack an inline magnitude into a local buffer.
+    const fn words<'a>(&'a self, buf: &'a mut [u64; 3]) -> &'a [u64] {
         match self {
-            Small(v) => (*v).into(),
-            Large(v) => v.clone(),
+            Large(w) => w.as_slice(),
+            Small(x) => {
+                let mut v = *x;
+                let mut count = 0;
+                while let [slot, ..] = buf.split_at_mut(count).1 {
+                    *slot = (v % BASE as u128) as u64;
+                    count += 1;
+                    v /= BASE as u128;
+                    if v == 0 {
+                        break;
+                    }
+                }
+                buf.split_at(count).0
+            }
         }
     }
 
-    /// Borrow large magnitudes for read-only integer operations. Compact
-    /// coefficients need an owned integer only on the BigUint fallback.
-    pub fn as_big(&self) -> Cow<'_, BigUint> {
+    /// Export only for consumers of a binary integer.
+    pub fn big(&self) -> BigUint {
         match self {
-            Small(n) => Cow::Owned((*n).into()),
-            Large(n) => Cow::Borrowed(n),
+            Small(n) => (*n).into(),
+            Large(w) => bridge::export(w),
         }
+    }
+
+    /// Render exactly 19 digits for every word below the top one.
+    pub fn decimal_string(&self) -> String {
+        let mut s = String::with_capacity(self.digits());
+        match self {
+            Small(n) => {
+                let _ = write!(s, "{n}");
+            }
+            Large(w) => {
+                if let Some((top, rest)) = w.split_last() {
+                    let _ = write!(s, "{top}");
+                    for x in rest.iter().rev() {
+                        let _ = write!(s, "{x:019}");
+                    }
+                }
+            }
+        }
+        s
+    }
+
+    /// Numeric base-ten digits for inspection and logical operations.
+    pub fn decimal_digits(&self) -> Vec<u8> {
+        let mut digits = self.decimal_string().into_bytes();
+        for d in &mut digits {
+            *d -= b'0';
+        }
+        digits
     }
 
     /// Return the decimal length, counting zero as one digit.
     #[inline]
-    pub fn digits(&self) -> usize {
+    pub const fn digits(&self) -> usize {
         match self {
             Small(v) => compact_digits(*v),
-            Large(v) => {
-                // floor(log10(2) * 2^48). The estimate for the top bit is at most one digit low.
-                let d = (((v.bits() - 1) as u128 * 84732411018727) >> 48) as usize + 1;
-                let above = compare_ten(v, d).unwrap_or_else(|| v.cmp(&ten(d)));
-                d + usize::from(above.is_ge())
+            Large(w) => {
+                19 * (w.len() - 1)
+                    + compact_digits(match w.as_slice().last() {
+                        Some(n) => *n as u128,
+                        None => 0,
+                    })
             }
         }
     }
 
     /// Test parity without allocating a copy of the coefficient.
-    pub fn odd(&self) -> bool {
+    pub const fn odd(&self) -> bool {
         match self {
-            Small(n) => n & 1 == 1,
-            Large(n) => n.bit(0),
+            Small(n) => *n & 1 == 1,
+            Large(n) => matches!(n.as_slice().first(),Some(w) if *w&1==1),
         }
     }
 
     /// Return the units digit used for parity and 05UP rounding.
-    pub fn last(&self) -> u8 {
+    pub const fn last(&self) -> u8 {
         match self {
-            Small(n) => (n % 10) as u8,
-            Large(n) => (n % 10u8).to_u8().unwrap_or(0),
+            Small(n) => (*n % 10) as u8,
+            Large(n) => match n.as_slice().first() {
+                Some(w) => (*w % 10) as u8,
+                None => 0,
+            },
         }
+    }
+
+    /// Digit at a zero-based offset from the units digit.
+    pub const fn digit(&self, i: usize) -> u8 {
+        let mut buf = [0; 3];
+        let a = self.words(&mut buf);
+        if i / 19 >= a.len() {
+            return 0;
+        }
+        let [digit, ..] = a.split_at(i / 19).1 else {
+            return 0;
+        };
+        (*digit / 10u64.pow((i % 19) as u32) % 10) as u8
+    }
+
+    /// Count removable zeros without copying the coefficient.
+    pub const fn trailing(&self) -> usize {
+        if matches!(self, Small(0)) {
+            return 0;
+        }
+        radix::trailing(self.words(&mut [0; 3]), usize::MAX)
     }
 
     /// Multiply by ten to the given power, promoting on overflow.
@@ -307,7 +304,7 @@ impl Coeff {
         {
             return Small(z);
         }
-        (self.big() * ten(n)).into()
+        radix::scale(self.words(&mut [0; 3]), n)
     }
 
     /// Add magnitudes without rounding.
@@ -317,11 +314,7 @@ impl Coeff {
         {
             return Small(z);
         }
-        match (self, b) {
-            (Large(n), Small(m)) | (Small(m), Large(n)) => Large(n + *m),
-            (Large(n), Large(m)) => Large(n + m),
-            _ => (self.big() + b.big()).into(),
-        }
+        radix::sum::<false>(self.words(&mut [0; 3]), b.words(&mut [0; 3]))
     }
 
     /// Subtract a magnitude no greater than the receiver.
@@ -329,7 +322,7 @@ impl Coeff {
         if let (Small(x), Small(y)) = (self, b) {
             return Small(x - y);
         }
-        (self.big() - b.as_big().as_ref()).into()
+        radix::sum::<true>(self.words(&mut [0; 3]), b.words(&mut [0; 3]))
     }
 
     /// Multiply exactly, preserving the compact representation of zero.
@@ -339,19 +332,10 @@ impl Coeff {
         {
             return Small(z);
         }
-        match (self, b) {
-            (Large(n), Small(m)) | (Small(m), Large(n)) => {
-                if *m == 0 {
-                    Small(0)
-                } else if let Ok(m) = u64::try_from(*m) {
-                    Large(n * m)
-                } else {
-                    Large(n * *m)
-                }
-            }
-            (Large(n), Large(m)) => Large(n * m),
-            _ => (self.big() * b.big()).into(),
+        if *self == Small(0) || *b == Small(0) {
+            return Small(0);
         }
+        radix::multiply(self.words(&mut [0; 3]), b.words(&mut [0; 3]))
     }
 
     /// Try an exact quotient without allocating the requested precision.
@@ -395,14 +379,12 @@ impl Coeff {
                 let m = (n >> common).checked_mul(5u128.checked_pow(shift)?)?;
                 Some((Small(m), shift))
             }
-            Large(n) => {
-                let common = n.trailing_zeros().unwrap_or(0).min(u64::from(k)) as u32;
-                let shift = k - common;
-                let mut m = n >> common;
-                if shift > 0 {
-                    m *= BigUint::from(5u8).pow(shift);
-                }
-                Some((m.into(), shift))
+            Large(_) => {
+                // 10^k / 2^k is integral. Strip only the extra places.
+                let (mut q, r) = self.scale(k as usize).div_rem(&Small(d));
+                debug_assert_eq!(r, Small(0));
+                let removed = q.strip(k as usize);
+                Some((q, k - removed as u32))
             }
         }
     }
@@ -447,8 +429,8 @@ impl Coeff {
                 let q = n.isqrt();
                 (Small(q), q * q == *n)
             }
-            Large(n) => {
-                let (q, exact) = root(n);
+            Large(_) => {
+                let (q, exact) = root(&self.big());
                 (q.into(), exact)
             }
         }
@@ -459,8 +441,8 @@ impl Coeff {
     /// Return the places cut and whether they were nonzero.
     pub fn leading(&self, keep: usize, step: usize) -> Option<(Self, usize, bool)> {
         // Cutting a few digits would cost more than it saves.
-        let Large(n) = self else { return None };
-        let digits = ((u128::from(n.bits() - 1) * 84_732_411_018_727) >> 48) as usize + 1;
+        let Large(_) = self else { return None };
+        let digits = self.digits();
         if digits < keep.saturating_mul(2) {
             return None;
         }
@@ -474,8 +456,7 @@ impl Coeff {
         if let (Small(x), Small(y)) = (self, b) {
             return (Small(x / y), Small(x % y));
         }
-        let (q, r) = self.as_big().div_rem(&b.as_big());
-        (q.into(), r.into())
+        radix::quotient(self.words(&mut [0; 3]), b.words(&mut [0; 3]))
     }
 
     /// Remove decimal places, retaining just enough information to round once.
@@ -496,38 +477,7 @@ impl Coeff {
                 let r = x % d;
                 (Small(x / d), r != 0, r.cmp(&(d / 2)))
             }
-            _ => {
-                // Divide floor(c / 2^n) by 5^n. With f the discarded bits as
-                // a fraction, the remainder over 10^n is (r + f) / 5^n, and
-                // half of the odd divisor is h + 1/2 for h = floor(5^n / 2).
-                let n = n as u64;
-                let d = num_traits::Pow::pow(BigUint::from(5u8), n);
-                let (m, bits, top) = match self {
-                    Small(c) => {
-                        let low = u64::from(c.trailing_zeros());
-                        let half = n <= 128 && c >> (n - 1) & 1 != 0;
-                        (
-                            BigUint::from(c.checked_shr(n as u32).unwrap_or(0)),
-                            low,
-                            half,
-                        )
-                    }
-                    Large(c) => (c >> n, c.trailing_zeros().unwrap_or(0), c.bit(n - 1)),
-                };
-                // The fraction is zero, below, equal to or above one half.
-                let exact = bits >= n || *self == Small(0);
-                let (q, r) = m.div_rem(&d);
-                let side = r.cmp(&(d >> 1usize)).then_with(|| {
-                    if !top {
-                        Ordering::Less
-                    } else if bits == n - 1 {
-                        Ordering::Equal
-                    } else {
-                        Ordering::Greater
-                    }
-                });
-                (q.into(), !exact || r != BigUint::ZERO, side)
-            }
+            _ => radix::discard(self.words(&mut [0; 3]), n as usize),
         };
         (q, nonzero || sticky, half.then(sticky.cmp(&false)))
     }
@@ -548,12 +498,11 @@ impl Coeff {
                 i
             }
             Large(n) => {
-                let max = strip_limit(n.trailing_zeros().unwrap_or(0), limit);
-                let i = divide_out(n, max as u64, |k| ten(k as usize)) as usize;
-                if let Some(v) = n.to_u128() {
-                    *self = Small(v)
+                let count = radix::trailing(n, limit);
+                if count != 0 {
+                    *self = radix::discard(n, count).0;
                 }
-                i
+                count
             }
         }
     }
@@ -564,9 +513,9 @@ mod tests {
     use alloc::{vec, vec::Vec};
     use core::cmp::Ordering;
 
-    use super::{BigUint, Coeff, Small, compare_ten, fives, from_digits, root, strip_limit, ten};
+    use super::{BigUint, Coeff, Small, fives, from_digits, root, ten};
 
-    /// Leading bits decide unless the numbers nearly coincide.
+    /// Decimal length on either side of a power and after binary conversion.
     #[test]
     fn power_comparison() {
         for n in (39..400).chain([1023, 1024, 4095, 10_007, 65_535]) {
@@ -580,14 +529,9 @@ mod tests {
                 (&t * 9u8, Ordering::Greater),
                 (&t / 9u8, Ordering::Less),
             ] {
-                if let Some(got) = compare_ten(&v, n) {
-                    assert_eq!(got, want, "n={n}");
-                }
                 let digits = n + usize::from(want != Ordering::Less);
                 assert_eq!(Coeff::from(v).digits(), digits);
             }
-            assert!(compare_ten(&(&t + (&t >> 90)), n).is_some());
-            assert!(compare_ten(&t, n).is_none());
         }
     }
 
@@ -613,13 +557,10 @@ mod tests {
     }
 
     #[test]
-    fn binary_zero_count_can_exceed_a_word() {
-        // Simulate the count without constructing a 512 MiB coefficient.
-        for twos in [1u64 << 32, (1u64 << 32) + 1, u64::MAX] {
-            assert_eq!(strip_limit(twos, 73), 73);
-            assert_eq!(strip_limit(twos, 0), 0);
-        }
-        assert_eq!(strip_limit(17, 73), 17);
+    fn maximal_strip_limit() {
+        let mut x = Coeff::from(ten(175));
+        assert_eq!(x.strip(usize::MAX), 175);
+        assert_eq!(x, Small(1));
     }
 
     /// Quotient, inexactness and midpoint against the defining division.
@@ -685,10 +626,17 @@ mod tests {
         let digits: Vec<u8> = (0..40_000u32).map(|i| (i * i / 7 % 10) as u8).collect();
         for n in [1, 2, 2047, 2048, 2049, 4095, 4096, 4097, 6144, 8193, 40_000] {
             for s in [digits.get(..n).unwrap(), &vec![9; n], &vec![0; n]] {
-                assert_eq!(from_digits(s), BigUint::from_radix_be(s, 10), "{n}");
+                assert_eq!(
+                    from_digits(s).map(|x| x.big()),
+                    BigUint::from_radix_be(s, 10),
+                    "{n}"
+                );
             }
         }
-        assert_eq!(from_digits(&[]), BigUint::from_radix_be(&[], 10));
+        assert_eq!(
+            from_digits(&[]).map(|x| x.big()),
+            BigUint::from_radix_be(&[], 10)
+        );
         assert_eq!(from_digits(&[1, 10]), None);
     }
 
@@ -715,3 +663,6 @@ mod tests {
         assert_eq!(n, Small(8));
     }
 }
+
+#[cfg(test)]
+mod check;

@@ -280,13 +280,13 @@ impl Context {
 
     /// Whether a value is finite, nonzero and at least as large as the
     /// smallest normal number of this context.
-    pub fn is_normal(&self, x: &Decimal) -> bool {
+    pub const fn is_normal(&self, x: &Decimal) -> bool {
         x.is_finite() && !x.is_zero() && x.adjusted() >= self.emin
     }
 
     /// Whether a nonzero finite value lies below the smallest normal number
     /// of this context.
-    pub fn is_subnormal(&self, x: &Decimal) -> bool {
+    pub const fn is_subnormal(&self, x: &Decimal) -> bool {
         x.is_finite() && !x.is_zero() && x.adjusted() < self.emin
     }
 
@@ -301,7 +301,7 @@ impl Context {
     }
 
     /// Returns the GDA class in this context.
-    pub fn class(&self, x: &Decimal) -> &'static str {
+    pub const fn class(&self, x: &Decimal) -> &'static str {
         match (x.kind, x.neg) {
             (Kind::Quiet, _) => "NaN",
             (Kind::Signaling, _) => "sNaN",
@@ -415,18 +415,7 @@ impl Context {
             return x;
         }
 
-        // ceil(log10(2) * 2^48) gives an upper bound. If every
-        // possible digit count fits, avoid building a large power of ten.
-        if !sticky
-            && x.exp >= self.emin
-            && x.exp <= self.etop()
-            && let crate::Coeff::Large(n) = &x.coeff
-        {
-            let upper = ((u128::from(n.bits()) * 84_732_411_018_728) >> 48) as i64 + 1;
-            if upper <= self.p as i64 && x.exp + upper - 1 <= self.emax {
-                return x;
-            }
-        }
+        // Stored decimal limbs make the exact digit count constant time.
         let digits = x.precision() as i64;
         let mut adjusted = x.exp + digits - 1;
         // Detect tininess before rounding. A subnormal can

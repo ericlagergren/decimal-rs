@@ -1,0 +1,98 @@
+name: Decimal radix
+on:
+  pull_request:
+    paths:
+      - src/coeff.rs
+      - src/coeff/bridge.rs
+      - src/coeff/radix.rs
+      - src/coeff/radix/**
+      - proofs/radix_*.py
+      - tools/radix-native.*
+      - .github/workflows/radix.yml
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Base revision
+        required: true
+      suite:
+        type: choice
+        options: [storage, large]
+        required: true
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/solver"
+          "$RUNNER_TEMP/solver/bin/python" -m pip install z3-solver==4.15.4.0
+          for f in proofs/radix_*.py; do "$RUNNER_TEMP/solver/bin/python" "$f"; done
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+          - os: ubuntu-24.04
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          path: after
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || inputs.baseline }}
+          persist-credentials: false
+          path: before
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request' && github.base_ref != github.event.repository.default_branch
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          path: original
+      - name: Compare public operations with the PR base
+        env:
+          SUITE: ${{ inputs.suite }}
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          lscpu | head -25
+          rustc -Vv
+          if [[ -z "$SUITE" ]]; then
+            SUITE=storage
+            if [[ -f after/src/coeff/radix/ntt.rs ]]; then SUITE=large; fi
+          fi
+          for dir in before after; do
+            git -C "$dir" rev-parse HEAD
+            cp after/tools/radix-native.rs "$dir/examples/radix_native.rs"
+            (cd "$dir" && cargo build --release --features alloc --locked --example radix_native)
+          done
+          cpu=$(python3 -c 'import os;print(min(os.sched_getaffinity(0)))')
+          taskset -c "$cpu" python3 after/tools/radix-native.py "$SUITE" \
+            before/target/release/examples/radix_native after/target/release/examples/radix_native | tee medians.csv
+          if [[ -d original ]]; then
+            git -C original rev-parse HEAD | tee main-sha.txt
+            cp after/tools/radix-native.rs original/examples/radix_native.rs
+            (cd original && cargo build --release --features alloc --locked --example radix_native)
+            mkdir main-results
+            cd main-results
+            taskset -c "$cpu" python3 ../after/tools/radix-native.py "$SUITE" \
+              ../original/target/release/examples/radix_native ../after/target/release/examples/radix_native | tee medians.csv
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: radix-${{ matrix.arch }}
+          path: |
+            paired.csv
+            medians.csv
+            main-results/*.csv
+            main-sha.txt

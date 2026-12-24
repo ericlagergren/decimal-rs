@@ -150,7 +150,7 @@ impl Context {
     /// The leading correction is smaller than |x|^order here. A signed
     /// tail is safe only below the input quantum, even when the input
     /// has many more digits than the destination.
-    fn negligible(&self, x: &Decimal, order: i64) -> bool {
+    const fn negligible(&self, x: &Decimal, order: i64) -> bool {
         let adj = x.adjusted();
         adj < -(self.p as i64 + 8) && order * (adj + 1) <= x.exp
     }
