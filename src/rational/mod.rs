@@ -558,6 +558,23 @@ const fn join([lo, hi]: [u64; 2]) -> u128 {
     lo as u128 | (hi as u128) << 64
 }
 
+/// Cross-cancel two unsigned 128-bit pairs before widening. A shared
+/// denominator is already coprime to both numerators.
+const fn product128(neg: bool, a: u128, b: u128, c: u128, d: u128) -> Parts {
+    let (a, b, c, d) = if b == d {
+        (a, b, c, d)
+    } else {
+        let (a, d, _) = cancel::cancel(a, d);
+        let (c, b, _) = cancel::cancel(c, b);
+        (a, b, c, d)
+    };
+    Parts {
+        neg,
+        n: product_128(a, c),
+        d: product_128(b, d),
+    }
+}
+
 /// An exact 128-bit sum t/h over x × y before the final divisions. Checked
 /// sums narrow it at once. Rounded sums need every digit.
 struct Sum {
@@ -576,24 +593,36 @@ struct Sum {
 impl Sum {
     /// Henrici addition of magnitudes. The flag reverses the second sign.
     const fn new(neg: bool, a: u128, b: u128, c: u128, d: u128, subtract: bool) -> Self {
+        Self::carrying(neg, a, b, c, d, subtract).0
+    }
+
+    /// A signed fixed-width numerator is bounded by 2^127. Inline
+    /// arbitrary numerators may use the full word, requiring a carry.
+    const fn carrying(
+        neg: bool,
+        a: u128,
+        b: u128,
+        c: u128,
+        d: u128,
+        subtract: bool,
+    ) -> (Self, bool) {
         let (u, v, g) = if b == d {
             (1, 1, b)
         } else {
             cancel::cancel(b, d)
         };
-        let (t, flip) = if (a | c | u | v) >> 63 == 0 {
+        let (t, flip, carry) = if (a | c | u | v) >> 63 == 0 {
             // Both products and their sum fit a signed integer.
             let (x, y) = ((a * v) as i128, (c * u) as i128);
             let t = if subtract { x - y } else { x + y };
-            ((t.unsigned_abs(), 0), t < 0)
+            ((t.unsigned_abs(), 0), t < 0, false)
         } else {
-            // A numerator is at most 2^127, so each product is below 2^255.
-            let (lo, hi, flip) = limbs::accumulate(
-                limbs::mul(words(a), words(v)),
-                limbs::mul(words(c), words(u)),
-                subtract,
-            );
-            ((join(lo), join(hi)), flip)
+            let x = limbs::mul(words(a), words(v));
+            let y = limbs::mul(words(c), words(u));
+            let (lo, hi, flip) = limbs::accumulate(x, y, subtract);
+            let carry = !subtract && limbs::less((lo, hi), &x);
+            debug_assert!(!carry || g == 1);
+            ((join(lo), join(hi)), flip, carry)
         };
         // Only factors of the original denominator gcd can survive.
         let h = if g == 1 {
@@ -603,13 +632,16 @@ impl Sum {
         } else {
             cancel::gcd(remainder((t.0, t.1 % g), g).1, g)
         };
-        Self {
-            neg: neg ^ flip,
-            t,
-            h,
-            x: u,
-            y: cancel::exact(d, h),
-        }
+        (
+            Self {
+                neg: neg ^ flip,
+                t,
+                h,
+                x: u,
+                y: cancel::exact(d, h),
+            },
+            carry,
+        )
     }
 
     /// Numerator and denominator, or None if either exceeds 128 bits.
@@ -752,9 +784,7 @@ macro_rules! native {
                     let (n,d)=product64(self.n.unsigned_abs() as u64,self.d as u64,c as u64,d as u64);
                     Parts{neg,n:extend(n),d:extend(d)}
                 } else {
-                    let (a,d,_)=cancel::cancel(self.n.unsigned_abs() as u128,d as u128);
-                    let (c,b,_)=cancel::cancel(c as u128,self.d as u128);
-                    Parts{neg,n:product_128(a,c),d:product_128(b,d)}
+                    product128(neg,self.n.unsigned_abs() as u128,self.d as u128,c as u128,d as u128)
                 }
             }
             /// Widen without negating a signed minimum.
