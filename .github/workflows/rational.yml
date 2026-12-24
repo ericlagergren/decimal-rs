@@ -17,8 +17,22 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: |
+      - name: Check out the PR base for performance comparisons
+        if: startsWith(github.head_ref, 'perf/rational-')
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: baseline
+          persist-credentials: false
+      - name: Measure identical inputs on the base and candidate
+        run: |
           uname -sm
           lscpu
           rustc -Vv
+          if [[ -f baseline/benches/rational.rs ]]; then
+            cp benches/rational.rs baseline/benches/rational.rs
+            echo "Base"
+            (cd baseline && cargo bench --locked --features alloc --bench rational)
+          fi
+          echo "Candidate"
           cargo bench --locked --features alloc --bench rational

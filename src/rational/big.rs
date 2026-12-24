@@ -52,6 +52,15 @@ fn split(a: &Coeff, b: &Coeff) -> (Coeff, Coeff, Coeff) {
     (exact(a, &g), exact(b, &g), g)
 }
 
+/// Equal nonzero factors cancel without copying either magnitude.
+fn cross(a: &Coeff, b: &Coeff) -> (Coeff, Coeff) {
+    if a == b {
+        return (Small(1), Small(1));
+    }
+    let (x, y, _) = split(a, b);
+    (x, y)
+}
+
 impl Rational {
     /// Additive identity.
     pub const ZERO: Self = Self::from_integer(0);
@@ -155,8 +164,8 @@ impl Rational {
         } else {
             (&rhs.n, &rhs.d)
         };
-        let (a, d, _) = split(&self.n, d);
-        let (c, b, _) = split(n, &self.d);
+        let (a, d) = cross(&self.n, d);
+        let (c, b) = cross(n, &self.d);
         Self::reduced(self.neg ^ rhs.neg, a.mul(&c), b.mul(&d))
     }
 

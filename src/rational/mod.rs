@@ -4,25 +4,59 @@ use core::cmp::Ordering;
 
 use crate::{
     ConversionError, Fixed256,
-    bounded::{Wide, greater, product_256},
+    bounded::{Wide, div_small, greater, product_256},
     cancel,
     integer::{divide, extend, short},
 };
 
-/// Unsigned Euclidean algorithm, dropping to the machine kernel once possible.
+/// Dispatch short divisors to limb division. For two large operands,
+/// extract powers of two and subtract odd parts until both fit u128.
 const fn gcd(mut a: Wide, mut b: Wide) -> Wide {
-    while b.bit_len() != 0 {
-        if a.bit_len() <= 128 && b.bit_len() <= 128 {
-            return extend(cancel::gcd(short(a), short(b)));
-        }
-        (a, b) = (b, divide(a, b).1);
+    if a.bit_len() == 0 {
+        return b;
     }
-    a
+    if b.bit_len() == 0 {
+        return a;
+    }
+    if a.bit_len() <= 128 && b.bit_len() <= 128 {
+        return extend(cancel::gcd(short(a), short(b)));
+    }
+    if a.bit_len() < b.bit_len() {
+        (a, b) = (b, a);
+    }
+    if b.bit_len() <= 64 {
+        let v = short(b) as u64;
+        let r = div_small(a, v).1;
+        return extend(cancel::gcd(v as u128, r as u128));
+    }
+    let (x, y) = (a.trailing_zeros(), b.trailing_zeros());
+    let shift = if x < y { x } else { y };
+    a = a.wrapping_shr(x);
+    b = b.wrapping_shr(y);
+    loop {
+        if a.bit_len() <= 128 && b.bit_len() <= 128 {
+            return extend(cancel::gcd(short(a), short(b))).wrapping_shl(shift);
+        }
+        if greater(b, a) {
+            (a, b) = (b, a);
+        }
+        a = a.wrapping_sub(b);
+        if a.bit_len() == 0 {
+            return b.wrapping_shl(shift);
+        }
+        a = a.wrapping_shr(a.trailing_zeros());
+    }
 }
 
 /// Exact division by a positive common factor.
 const fn exact(a: Wide, g: Wide) -> Wide {
-    if g.bit_len() == 1 { a } else { divide(a, g).0 }
+    if g.bit_len() == 1 {
+        a
+    } else if g.bit_len() <= 64 {
+        div_small(a, short(g) as u64).0
+    } else {
+        divide(a, g).0
+    }
 }
 
 /// Two reduced factors and their positive gcd. At least one input is nonzero.
@@ -30,6 +64,9 @@ const fn split(a: Wide, b: Wide) -> (Wide, Wide, Wide) {
     if a.bit_len() <= 128 && b.bit_len() <= 128 {
         let (x, y, g) = cancel::cancel(short(a), short(b));
         return (extend(x), extend(y), extend(g));
+    }
+    if a.wrapping_sub(b).bit_len() == 0 {
+        return (Wide::ONE, Wide::ONE, a);
     }
     let g = gcd(a, b);
     (exact(a, g), exact(b, g), g)

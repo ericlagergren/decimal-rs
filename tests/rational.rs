@@ -377,3 +377,50 @@ fn full_context() -> Result<(), ConversionError> {
     }
     Ok(())
 }
+
+#[cfg(feature = "alloc")]
+#[test]
+fn wide_gcd_oracle() -> Result<(), ConversionError> {
+    use decimal::{BigInt, BigUint, Rational};
+    let mut seed = 8312u64;
+    let mut word = || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        seed
+    };
+    for i in 0..2048 {
+        let n = Fixed256::from_raw([word(), word(), word(), word()]);
+        let d = match i % 4 {
+            0 => [word() | 1, 0, 0, 0],
+            1 => [0, 0, word(), word() | 1],
+            2 => [0, word() | 1, 0, 0],
+            _ => [word(), word(), word(), word() | 1],
+        };
+        let mut b = BigUint::ZERO;
+        for x in d.into_iter().rev() {
+            b = (b << 64usize) + x;
+        }
+        let a = n
+            .to_string()
+            .parse::<BigInt>()
+            .map_err(|_| ConversionError::Invalid)?;
+        assert_eq!(
+            Rational256::new(n, d)?.to_string(),
+            Rational::from_ratio(a, b)?.to_string()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn wide_common_power() -> Result<(), ConversionError> {
+    let a = Fixed256::from_raw([0, 0, 0, 3 << 50]);
+    assert_eq!(
+        Rational256::new(a, [0, 0, 0, 5 << 50])?,
+        Rational32::new(3, 5)?.widen()
+    );
+    assert_eq!(
+        Rational256::new(Fixed256::ZERO, [u64::MAX; 4])?,
+        Rational256::ZERO
+    );
+    Ok(())
+}
