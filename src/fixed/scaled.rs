@@ -478,11 +478,13 @@ macro_rules! scaled {
                 (c < 0, magnitude(c), self.scale() as i64)
             }
 
-            /// Pack a magnitude below 2^BITS at a scale in range.
+            /// Pack a magnitude below 2^BITS, or the most negative integer, at
+            /// a scale in range.
             const fn fitted(neg: bool, z: Option<fit::Fitted<$n>>) -> Option<Self> {
                 let Some((m, scale)) = z else { return None };
                 let m = join(m) as i128;
-                match Self::$construct(if neg { -m } else { m }, scale as i32) {
+                let n = if neg { m.wrapping_neg() } else { m };
+                match Self::$construct(n, scale as i32) {
                     Ok(z) => Some(z),
                     Err(_) => None,
                 }
