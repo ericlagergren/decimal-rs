@@ -15,7 +15,7 @@ theorem pointwise {A R : Type} (forward : A → Nat → R)
 -- All ordered pairs for a wrapped coefficient come from the suffix.
 -- This includes the central term and both orders of each mirrored pair.
 theorem suffix (n t h i x y : Nat) (length : 2*n = t+h)
-    (fits : h ≤ n) (index : i < h) (left : x < n) (right : y < n) :
+    (fits : h ≤ n) (left : x < n) (right : y < n) :
     x+y = t+i ↔ n-h ≤ x ∧ n-h ≤ y ∧ (x-(n-h))+(y-(n-h)) = h+i := by
   omega
 
