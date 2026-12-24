@@ -105,7 +105,7 @@ const fn portable<const N: usize>(a: &[u64; N], b: &[u64; N], sub: bool) -> ([u6
     reason = "L = 2*N, M = 2*L for both instantiations"
 )]
 #[inline]
-fn split<const N: usize, const L: usize, const M: usize>(
+fn split<const SQUARE: bool, const N: usize, const L: usize, const M: usize>(
     x: &[u64; L],
     y: &[u64; L],
     mul: impl Fn(&[u64; N], &[u64; N]) -> [u64; L],
@@ -126,13 +126,17 @@ fn split<const N: usize, const L: usize, const M: usize>(
         }
     };
     let (dx, sx) = difference(&x[0], &x[1]);
-    let (dy, sy) = difference(&y[1], &y[0]);
-    let t = mul(&dx, &dy);
+    // With equal operands the signed correction is always -dx².
+    let (t, sub) = if SQUARE {
+        (mul(&dx, &dx), true)
+    } else {
+        let (dy, sy) = difference(&y[1], &y[0]);
+        (mul(&dx, &dy), sx != sy)
+    };
     let mut out = [0u64; M];
     out[..L].copy_from_slice(&lo);
     out[L..].copy_from_slice(&hi);
     let (sum, top) = combine(&lo, &hi, false);
-    let sub = sx != sy;
     let (middle, adjust) = combine(&sum, &t, sub);
     debug_assert!(!adjust || top == sub);
     let mut carry = false;
@@ -154,14 +158,90 @@ fn split<const N: usize, const L: usize, const M: usize>(
     out
 }
 
+/// One off-diagonal row of a triangular 16-word square. The row
+/// stops one word beyond its predecessor, so the carry is a store.
+#[inline(always)]
+#[expect(clippy::indexing_slicing, reason = "I < j < 16 and I+16 < 32")]
+const fn row<const I: usize>(x: &[u64; 16], t: &mut [u64; 32]) {
+    const {
+        assert!(I < 15);
+    }
+    let mut c = 0u64;
+    let mut j = I + 1;
+    while j < 16 {
+        let p = x[j] as u128 * x[I] as u128 + t[I + j] as u128 + c as u128;
+        t[I + j] = p as u64;
+        c = (p >> 64) as u64;
+        j += 1;
+    }
+    t[I + 16] = c;
+}
+
+/// Double one two-word block of the triangle and add its diagonal.
+/// The incoming carry is at most two. Even (2^64-1)^2 + 2 fits u128.
+#[inline(always)]
+#[expect(clippy::indexing_slicing, reason = "I < 16 and 2*I+1 < 32")]
+const fn diagonal<const I: usize>(x: &[u64; 16], t: &mut [u64; 32], carry: u64) -> u64 {
+    const {
+        assert!(I < 16);
+    }
+    let d = x[I] as u128 * x[I] as u128 + carry as u128;
+    let pair = (t[2 * I + 1] as u128) << 64 | t[2 * I] as u128;
+    let (sum, k) = (pair << 1).overflowing_add(d);
+    t[2 * I] = sum as u64;
+    t[2 * I + 1] = (sum >> 64) as u64;
+    (pair >> 127) as u64 + k as u64
+}
+
+/// Expose fixed row lengths to the optimizer without unrolling the
+/// outer levels. Only one copy of each off-diagonal product is needed.
+#[inline(never)]
+const fn square16(x: &[u64; 16]) -> [u64; 32] {
+    let mut t = [0; 32];
+    let mut carry = 0;
+    macro_rules! rows {
+        ($($i:literal),+) => {
+            $(row::<$i>(x,&mut t);)+
+            $(carry=diagonal::<$i>(x,&mut t,carry);)+
+        };
+    }
+    rows!(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14);
+    carry = diagonal::<15>(x, &mut t, carry);
+    debug_assert!(carry == 0);
+    t
+}
+
+/// Split a square once, using just one half-width difference.
+fn square32(x: &[u64; 32]) -> [u64; 64] {
+    split::<true, 16, 32, 64>(x, x, |z, _| square16(z))
+}
+
+/// Use the smallest nearly full square block, with no intermediate
+/// allocations. The caller handles other widths and repeated halves.
+pub(super) fn square(x: &BigUint) -> Option<BigUint> {
+    match x.bits() {
+        961..=1024 => Some(super::lehmer::pack(&square16(&words(x)))),
+        1985..=2048 => Some(super::lehmer::pack(&square32(&words(x)))),
+        3841..=4096 => {
+            let a = words(x);
+            Some(super::lehmer::pack(&split::<true, 32, 64, 128>(
+                &a,
+                &a,
+                |z, _| square32(z),
+            )))
+        }
+        _ => None,
+    }
+}
+
 /// One split for two 32-word factors.
 fn medium(x: &[u64; 32], y: &[u64; 32]) -> [u64; 64] {
-    split(x, y, base)
+    split::<false, 16, 32, 64>(x, y, base)
 }
 
 /// Two splits for two 64-word factors.
 fn large(x: &[u64; 64], y: &[u64; 64]) -> [u64; 128] {
-    split(x, y, medium)
+    split::<false, 32, 64, 128>(x, y, medium)
 }
 
 #[cfg(test)]

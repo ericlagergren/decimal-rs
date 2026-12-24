@@ -64,6 +64,14 @@ fn main() -> Result<(), decimal::ConversionError> {
                 black_box(&a) * black_box(&b)
             });
         }
+        for bits in [960usize, 961, 1024, 1984, 1985, 2048, 3840, 3841, 4096] {
+            let p = BigUint::from(1u8) << bits;
+            let a = Rational::from_ratio(BigInt::from(&p - &p / 7919u32), 1u8.into())?;
+            let b = a.clone();
+            measure(&format!("{bits}/dense-square"), || {
+                black_box(&a) * black_box(&b)
+            });
+        }
         for bits in [1024usize, 1536, 2048, 4096, 6144, 8192] {
             let a = Rational::from_ratio((BigInt::from(1u8) << bits) - 1u8, 1u8.into())?;
             measure(&format!("{bits}/integer-square"), || {
