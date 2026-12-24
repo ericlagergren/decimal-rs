@@ -78,7 +78,6 @@ macro_rules! layout {
     }};
 }
 
-mod coefficient;
 mod divide;
 mod encoding;
 mod fast;
@@ -326,6 +325,12 @@ macro_rules! numeric {
             const fn rare_quotient(self, b: ($storage, bool), mode: Rounding) -> (Self, Status) {
                 let b = Self::unpack_word(b.0, b.1);
                 Self::result(Self::FORMAT.const_divide(self.fields(), b, mode))
+            }
+            /// Square roots of infinities, NaNs and negative numbers.
+            #[cold]
+            #[inline(never)]
+            const fn rare_sqrt(self, mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.sqrt(self.fields(), mode))
             }
             /// Remainders that the shared kernel leaves to the general one,
             /// invalid results included.
@@ -821,7 +826,10 @@ macro_rules! numeric {
             /// Square root in the requested rounding direction, with conditions.
             #[inline]
             pub const fn sqrt_round(self, mode: Rounding) -> (Self, Status) {
-                Self::result(Self::FORMAT.sqrt(self.fields(), mode))
+                if let Some(z) = kernel::sqrt::<layout!($storage), _>(self.tagged(), mode) {
+                    return Self::native(z);
+                }
+                self.rare_sqrt(mode)
             }
 
             /// Truncating remainder, including invalid quotient diagnostics.

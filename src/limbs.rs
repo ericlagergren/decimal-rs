@@ -172,7 +172,7 @@ pub(crate) const fn mul<const N: usize>(a: [u64; N], b: [u64; N]) -> ([u64; N], 
 
 /// Product modulo 2^(64 N).
 #[cfg_attr(not(debug_assertions), inline(always))]
-const fn mul_low<const N: usize>(a: [u64; N], b: [u64; N]) -> [u64; N] {
+pub(crate) const fn mul_low<const N: usize>(a: [u64; N], b: [u64; N]) -> [u64; N] {
     let (mut z, mut i) = ([0; N], 0);
     while i < N {
         let (mut c, mut j) = (0u64, 0);
@@ -675,11 +675,189 @@ pub(crate) const fn divide<const N: usize>(
     }
 }
 
+/// Root of a perfect square. The residues modulo 64 and 63 reject 95% of
+/// the other numbers.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(crate) const fn square_root(m: u64) -> Option<u64> {
+    const fn squares(modulus: u64) -> u64 {
+        let (mut mask, mut i) = (0, 0);
+        while i < modulus {
+            mask |= 1 << (i * i % modulus);
+            i += 1;
+        }
+        mask
+    }
+    if (const { squares(64) } >> (m % 64)) & 1 == 0 || (const { squares(63) } >> (m % 63)) & 1 == 0
+    {
+        return None;
+    }
+    let q = m.isqrt();
+    if q * q == m { Some(q) } else { None }
+}
+
+/// Eight-bit roots, indexed by the top byte of a 16-bit number of at least
+/// 2^14.
+const ROOTS: [u8; 192] = {
+    let mut t = [0; 192];
+    let mut i = 0;
+    while i < 192 {
+        t[i] = ((i as u32 + 64) << 8 | 255).isqrt() as u8;
+        i += 1;
+    }
+    t
+};
+
+/// Square root and remainder of a number of at least 2^126. The remainder
+/// can need 65 bits.
+///
+/// Each step doubles the bits of the root with one short division. If s is
+/// within one of the root of the leading half, the next estimate is the root
+/// or one more.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn root_pair(m: u128) -> (u64, u128) {
+    let (high, low) = ((m >> 64) as u64, m as u64);
+    let top = (high >> 32) as u32;
+    let s = ROOTS[(high >> 56) as usize - 64] as u32;
+    let s = (s << 7) + (top >> 9) / s;
+    let s = (s - (s as u64 * s as u64 > top as u64) as u32) as u64;
+    let s = (s << 15) + (high >> 17) / s;
+    let s = s - (s as u128 * s as u128 > high as u128) as u64;
+    // Divide the remainder and half of the lower word by 2 s.
+    let u = (high - s * s) << 31 | low >> 33;
+    let (q, left) = (u / s, u % s);
+    let square = q as u128 * q as u128;
+    let mut root = ((s as u128) << 32) + q as u128;
+    let mut rem = (left as u128) << 33 | (low & ((1 << 33) - 1)) as u128;
+    let below = rem < square;
+    rem = rem.wrapping_sub(square);
+    if below {
+        root -= 1;
+        rem = rem.wrapping_add(2 * root + 1);
+    }
+    (root as u64, rem)
+}
+
+/// Integer square root of a positive number of 2N limbs, rounded down.
+///
+/// This is long division whose divisor is twice the root so far. The square
+/// of each digit is subtracted after the digit is known.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(crate) const fn root<const N: usize>((lo, hi): ([u64; N], [u64; N])) -> [u64; N] {
+    let half = 64 * N as u32;
+    let len = if is_zero(&hi) {
+        bits(&lo)
+    } else {
+        half + bits(&hi)
+    };
+    // An even shift halves in the root.
+    let shift = (2 * half - len) & !1;
+    let (lo, hi) = if shift >= half {
+        ([0; N], shift_left(lo, shift - half))
+    } else if shift == 0 {
+        (lo, hi)
+    } else {
+        let carried = shift_right(lo, hi, half - shift);
+        (shift_left(lo, shift), carried)
+    };
+    let second = if N == 1 { lo[0] } else { hi[N - 2] };
+    let (first, r) = root_pair((hi[N - 1] as u128) << 64 | second as u128);
+    // The leading k limbs of the root and its remainder fill the tops of
+    // both arrays. The remainder has one more bit.
+    let (mut s, mut rem, mut over) = ([0; N], [0; N], r >> 64 != 0);
+    (s[N - 1], rem[N - 1]) = (first, r as u64);
+    if N == 1 {
+        return shift_right(s, [0; N], shift / 2);
+    }
+    let (mut v, mut k) = (inverse(first), 1);
+    while k < N {
+        let base = N - k;
+        let (i1, i0) = (2 * base - 1, 2 * base - 2);
+        let n1 = if i1 >= N { hi[i1 - N] } else { lo[i1] };
+        let n0 = if i0 >= N { hi[i0 - N] } else { lo[i0] };
+        // Divide half of the remainder and one more limb by the root. The
+        // half is h followed by low.
+        let (mut h, mut i) = ([0; N], base);
+        while i < N {
+            let above = if i + 1 < N { rem[i + 1] } else { over as u64 };
+            h[i] = rem[i] >> 1 | above << 63;
+            i += 1;
+        }
+        let low = n1 >> 1 | rem[base] << 63;
+        // Equal leading limbs select the largest digit.
+        let (mut q, mut z, mut extra) = (u64::MAX, [0; N], false);
+        if k == 1 {
+            if h[N - 1] < first {
+                (q, z[N - 1]) = two_by_one(h[N - 1], low, first, v);
+            } else {
+                (z[N - 1], extra) = low.overflowing_add(first);
+            }
+        } else {
+            let d = (s[N - 1] as u128) << 64 | s[N - 2] as u128;
+            if k == 2 {
+                v = inverse_pair(d);
+            }
+            let u = (h[N - 1] as u128) << 64 | h[N - 2] as u128;
+            let third = if k > 2 { h[N - 3] } else { low };
+            let r;
+            if u < d {
+                (q, r) = three_by_two(u, third, d, v);
+            } else {
+                (r, extra) = d.overflowing_add(third as u128);
+            }
+            let (mut borrow, mut i) = (0u64, base);
+            while i + 2 < N {
+                let limb = if i == base { low } else { h[i - 1] };
+                let t = q as u128 * s[i] as u128 + borrow as u128;
+                let (x, b) = limb.overflowing_sub(t as u64);
+                z[i] = x;
+                borrow = (t >> 64) as u64 + b as u64;
+                i += 1;
+            }
+            let (r, under) = r.overflowing_sub(borrow as u128);
+            z[N - 2] = r as u64;
+            z[N - 1] = (r >> 64) as u64;
+            if under && !extra {
+                q -= 1;
+                // Both numbers are zero below the base.
+                z = add(z, s, false).0;
+            }
+            extra &= !under;
+        }
+        // Double what is left, append the halved bit and the last limb, and
+        // subtract the square of the digit.
+        let (mut next, carry) = double(z, false);
+        next[base] |= n1 & 1;
+        next[base - 1] = n0;
+        let (square, mut b) = (q as u128 * q as u128, [0; N]);
+        b[base - 1] = square as u64;
+        b[base] = (square >> 64) as u64;
+        let (mut next, borrow) = sub(next, b, false);
+        let mut top = carry as i32 + 2 * extra as i32 - borrow as i32;
+        s[base - 1] = q;
+        while top < 0 {
+            // Take one from the root s and add 2 s + 1.
+            let mut one = [0; N];
+            one[base - 1] = 1;
+            s = sub(s, one, false).0;
+            let (mut step, high) = double(s, false);
+            step[base - 1] |= 1;
+            let (sum, carry) = add(next, step, false);
+            next = sum;
+            top += high as i32 + carry as i32;
+        }
+        (rem, over) = (next, top != 0);
+        k += 1;
+    }
+    shift_right(s, [0; N], shift / 2)
+}
+
 #[cfg(test)]
 mod tests {
     use ruint::Uint;
 
-    use super::{accumulate, digits, divide, far, mul, powers, reciprocals, split, split_far, sub};
+    use super::{
+        accumulate, digits, divide, far, mul, powers, reciprocals, root, split, split_far, sub,
+    };
 
     /// Fewer random cases without optimization, where each takes far longer.
     const fn cases(n: usize) -> usize {
@@ -783,6 +961,54 @@ mod tests {
                 assert_eq!(wide(z.rem), rem << z.shift, "{m} % {y}");
             }
         }
+    }
+
+    /// Roots next to squares, where an estimate needs its correction.
+    fn check_root<const N: usize, const B: usize, const L: usize>() {
+        let mut state = 11 * N as u64;
+        for i in 0..cases(400_000) {
+            let mut next = || core::array::from_fn::<u64, N, _>(|_| limb(&mut state));
+            let (x, y) = (next(), next());
+            // Half of the roots keep all their bits, and many of those start
+            // with ones, which makes the largest digits.
+            let mut x = x;
+            if i % 4 == 0 {
+                x.iter_mut()
+                    .rev()
+                    .take(i / 4 % N)
+                    .for_each(|l| *l = u64::MAX);
+            }
+            let q = join::<N, B, L>((x, [0; N])) >> (i % 2 * (i % (64 * N)));
+            let square = q * q;
+            let one = Uint::from(1);
+            for (m, want) in [
+                (square, Some(q)),
+                (square + q, Some(q)),
+                (square + (q << 1), Some(q)),
+                (square.saturating_sub(one), q.checked_sub(one)),
+                (join::<N, B, L>((x, y)) >> (i % (128 * N)), None),
+            ] {
+                if m.is_zero() {
+                    continue;
+                }
+                let l = m.as_limbs();
+                let half = |i: usize| core::array::from_fn(|j| l[i + j]);
+                let z = join::<N, B, L>((root((half(0), half(N))), [0; N]));
+                if let Some(q) = want {
+                    assert_eq!(z, q, "{m}");
+                }
+                assert!(z * z <= m && m - z * z <= z << 1, "{m}");
+            }
+        }
+    }
+
+    #[test]
+    fn roots_match_squares() {
+        check_root::<1, 128, 2>();
+        check_root::<2, 256, 4>();
+        check_root::<3, 384, 6>();
+        check_root::<4, 512, 8>();
+        check_root::<8, 1024, 16>();
     }
 
     #[test]

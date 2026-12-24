@@ -1088,6 +1088,66 @@ pub(super) const fn remainder<T: Layout<N>, const N: usize>(
     exact_result::<T, N>(z, dpd)
 }
 
+/// Square root, rounding once.
+///
+/// The radicand gets 2 P - 1 or 2 P digits, so that the integer root has P.
+/// No root is halfway between two integers, because q² + q + 1/4 is not an
+/// integer. Every root is a normal number.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn sqrt<T: Layout<N>, const N: usize>(
+    a: Tagged<N>,
+    r: Rounding,
+) -> Option<([u64; N], Status)> {
+    let dpd = a.1;
+    let Some(mut x) = decode::<T, N>(a) else {
+        return None;
+    };
+    // The arithmetic shift rounds an odd negative exponent down.
+    let unbiased = x.exp - T::BIAS;
+    let ideal = (unbiased >> 1) + T::BIAS;
+    if is_zero(&x.coeff) {
+        x.exp = ideal;
+        return Some((encode::<T, N>(x, dpd), Status::EMPTY));
+    }
+    if x.neg {
+        return None;
+    }
+    // A short square needs no zeros. An odd exponent lends one digit.
+    let (m, high) = scale(x.coeff, if unbiased & 1 == 0 { 1 } else { 10 }, 0);
+    if high == 0
+        && limbs::is_word(&m)
+        && let Some(q) = limbs::square_root(m[0])
+    {
+        x.exp = ideal;
+        x.coeff = word(q);
+        return Some((encode::<T, N>(x, dpd), Status::EMPTY));
+    }
+    let len = digits((x.coeff, [0; N]), T::TEN) as i64;
+    let places = 2 * T::P as i64 - len;
+    let places = places - ((unbiased - places) & 1);
+    let m = mul_wide(x.coeff, &T::TEN[places as usize]);
+    let mut q = limbs::root(m);
+    x.exp = ((unbiased - places) >> 1) + T::BIAS;
+    // The remainder is at most 2 q, which fits.
+    let rem = sub(m.0, limbs::mul_low(q, q), false).0;
+    let mut flags = Status::EMPTY;
+    if is_zero(&rem) {
+        let (z, zeros) = strip::<T, N>(q, ideal - x.exp);
+        q = z;
+        x.exp += zeros;
+    } else {
+        flags = Status(Status::ROUNDED.0 | Status::INEXACT.0);
+        let above = sub(q, rem, false).1;
+        q = add(q, [0; N], increments(false, &q, !above, false, r)).0;
+        if is_zero(&sub(q, T::LIMIT, false).0) {
+            q = T::DECADE;
+            x.exp += 1;
+        }
+    }
+    x.coeff = q;
+    Some((encode::<T, N>(x, dpd), flags))
+}
+
 /// Encode an exact result unless it can be subnormal.
 #[cfg_attr(not(debug_assertions), inline(always))]
 const fn exact_result<T: Layout<N>, const N: usize>(
@@ -1107,7 +1167,7 @@ mod tests {
     use super::{
         Far, Finite, K32, K64, K96, K128, K256, Layout, Ordering, Pair, Reciprocal, Rounding,
         Status, compare, compare_products, encode, far, fused, limbs, powers, product, products,
-        quantize, quotient, reciprocals, remainder, scaled, sub, sum, total_order,
+        quantize, quotient, reciprocals, remainder, scaled, sqrt, sub, sum, total_order,
     };
     use crate::{Bid32, Bid64, Bid96, Bid128, Bid256, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256};
 
@@ -1136,7 +1196,7 @@ mod tests {
         ($($test:ident $layout:ident $a:ident $b:ident $p:literal $emax:literal;)+) => {$(
             #[test]
             fn $test() {
-                let (p, mut hits) = ($p as i64, [0; 8]);
+                let (p, mut hits) = ($p as i64, [0; 9]);
                 let mut exps: Vec<i64> = Vec::new();
                 for base in [0, 1 - $emax, 2 - $emax - p, $emax + 1 - p, -$emax / 2] {
                     exps.extend([-p - 3, -p - 2, -p - 1, -p, -20, -19, -2, -1, 0, 1, 2, p + 1, p + 2]
@@ -1171,6 +1231,10 @@ mod tests {
                         same!(1, product::<$layout, _>(a.tagged(), c.tagged(), mode), a.rare_product(general, mode));
                         same!(6, quotient::<$layout, _>(a.tagged(), c.tagged(), mode), a.rare_quotient(general, mode));
                         same!(7, remainder::<$layout, _>(a.tagged(), c.tagged()), a.rare_remainder(general, mode));
+                        let square = b.mul_round(b, mode).0;
+                        for x in [a.abs(), $a::from(square)] {
+                            same!(8, sqrt::<$layout, _>(x.tagged(), mode), x.rare_sqrt(mode));
+                        }
                         same!(3, scaled::<$layout, _>(a.tagged(), e - d), a.rare_scaleb((e - d) as i32, mode));
                         same!(4, quantize::<$layout, _>(a.tagged(), -e, mode), a.rare_quantize(-e, mode));
                         if let Some(z) = compare::<$layout, _>(a.tagged(), c.tagged()) {
@@ -1355,7 +1419,9 @@ mod tests {
             let most = sub(T::LIMIT, limbs::word(1), false).0;
             // (10^P - 1)² = 10^2P - 2 × 10^P + 1 rounds to 99…98 × 10^P.
             let (z, f) = apart(|| {
-                product::<T, N>(word(one(0, most)), word(one(0, most)), Rounding::HalfEven)
+                apart(|| {
+                    product::<T, N>(word(one(0, most)), word(one(0, most)), Rounding::HalfEven)
+                })
             })
             .unwrap();
             assert_eq!(
@@ -1411,6 +1477,30 @@ mod tests {
                 apart(|| product::<T, N>((z, dpd), digit(3), Rounding::Up)),
                 Some((word(one(-(T::P as i64), most)).0, Status::EMPTY))
             );
+            // A short square, both neighbors of the root of two, and an odd
+            // exponent, which is halved downward.
+            let ten = word(one(-1, limbs::word(10)));
+            assert_eq!(
+                apart(|| sqrt::<T, N>(digit(144), Rounding::Up)),
+                Some((digit(12).0, Status::EMPTY))
+            );
+            for (mode, order) in [
+                (Rounding::Down, Ordering::Less),
+                (Rounding::Up, Ordering::Greater),
+            ] {
+                let (z, f) = apart(|| sqrt::<T, N>(digit(2), mode)).unwrap();
+                assert!(f.contains(Status::INEXACT));
+                let z = (z, dpd);
+                assert_eq!(
+                    apart(|| compare_products::<T, N>([z, z, digit(2), b])),
+                    Some(order)
+                );
+            }
+            assert_eq!(
+                apart(|| sqrt::<T, N>(ten, Rounding::Up)),
+                Some((ten.0, Status::EMPTY))
+            );
+            assert_eq!(apart(|| sqrt::<T, N>(minus, Rounding::Up)), None);
             // 10^P leaves one when divided by 10^P - 1.
             let power = word(one(1, T::DECADE));
             assert_eq!(
@@ -1438,12 +1528,14 @@ mod tests {
             );
             // Exact cancellation, and a distant tail below one unit.
             let (z, f) = apart(|| {
-                sum::<T, N>(
-                    word(one(3, most)),
-                    word(one(3, most)),
-                    true,
-                    Rounding::HalfEven,
-                )
+                apart(|| {
+                    sum::<T, N>(
+                        word(one(3, most)),
+                        word(one(3, most)),
+                        true,
+                        Rounding::HalfEven,
+                    )
+                })
             })
             .unwrap();
             assert_eq!((z, f), (word(one(3, [0; N])).0, Status::EMPTY));
