@@ -121,3 +121,36 @@ fn scaled128_storage() {
     assert_eq!(y.scale, scale);
     assert_eq!(x.raw(), i128::from_ne_bytes(coefficient));
 }
+
+/// The shortcut either returns the exact signed sum at the original
+/// scale or delegates. Check both encodings of narrow signed ranges.
+#[kani::proof]
+fn direct_signed_sums() {
+    use super::Compact64;
+    let (a, b, s, sub): (i128, i128, i32, bool) = kani::any();
+    let exact = if sub {
+        a.checked_sub(b)
+    } else {
+        a.checked_add(b)
+    };
+    let x = Scaled128::new(a, s);
+    let y = Scaled128::new(b, s);
+    assert_eq!(
+        x.direct_sum(y, sub).map(|z| (z.raw(), z.scale())),
+        exact.map(|m| (m, s))
+    );
+    macro_rules! narrow {
+        ($ty:ident,$bits:literal) => {
+            if let (Ok(x), Ok(y)) = ($ty::new(a, s), $ty::new(b, s)) {
+                let limit = 1i128 << ($bits - 1);
+                let want = exact.filter(|n| (-limit..limit).contains(n));
+                assert_eq!(
+                    x.direct_sum(y, sub).map(|z| (z.raw(), z.scale())),
+                    want.map(|m| (m, s))
+                );
+            }
+        };
+    }
+    narrow!(Scaled96, 96);
+    narrow!(Compact64, 56);
+}

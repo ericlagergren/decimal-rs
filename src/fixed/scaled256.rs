@@ -131,6 +131,20 @@ impl Scaled256 {
             Err(e) => Err(e),
         }
     }
+    /// Reuse the checked signed four-limb operations at a common scale.
+    #[inline]
+    const fn direct_sum(self, b: Self, subtract: bool) -> Option<Self> {
+        let (x, y) = (self.fixed(), b.fixed());
+        let n = if subtract {
+            x.checked_sub(y)
+        } else {
+            x.checked_add(y)
+        };
+        match n {
+            Ok(z) => Some(Self::new(z.raw(), self.scale)),
+            Err(_) => None,
+        }
+    }
     /// Input to generic operations.
     pub(crate) const fn fields(self) -> Value {
         let mut v = self.fixed().fields();
@@ -478,4 +492,23 @@ fn scaled256_storage() {
     let y = Scaled256::new(x.fixed().raw(), x.scale());
     assert_eq!(y.coefficient, x.coefficient);
     assert_eq!(y.scale, x.scale);
+}
+
+/// The signed add/sub contracts for Fixed256 apply unchanged to stored limbs.
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(33)]
+fn direct_sum_preserves_scale() {
+    let (a, b, s, sub): ([u64; 4], [u64; 4], i32, bool) = kani::any();
+    let (x, y) = (Fixed256::<0>::from_raw(a), Fixed256::<0>::from_raw(b));
+    let want = if sub {
+        x.checked_sub(y)
+    } else {
+        x.checked_add(y)
+    };
+    let got = Scaled256::new(a, s).direct_sum(Scaled256::new(b, s), sub);
+    assert_eq!(
+        got.map(|z| (z.raw(), z.scale())),
+        want.ok().map(|z| (z.raw(), s))
+    );
 }
