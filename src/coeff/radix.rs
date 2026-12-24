@@ -121,13 +121,25 @@ pub(super) const fn trailing(words: &[u64], limit: usize) -> usize {
     places
 }
 
+/// A cyclic transform can recover the overhang with at most a half-size
+/// second transform. Keep scratch monotone even when the length jumps.
+const fn transform_len(n: usize) -> usize {
+    let full = (2 * n).next_power_of_two();
+    let half = full / 2;
+    if half >= 2 * NTT && 2 * n - half <= half / 4 {
+        half
+    } else {
+        full
+    }
+}
+
 /// Scratch in words. Above the transform limit, Toom children may still
 /// use transforms, so reserve the full worst-case transform bound.
 const fn space(n: usize) -> usize {
     if n > ntt::LIMIT {
         16 * n
     } else if n >= NTT {
-        4 * n + 3 * (2 * n).next_power_of_two()
+        4 * n + 3 * transform_len(n)
     } else if n >= TOOM {
         8 * n
     } else if n >= KAR {
@@ -141,20 +153,8 @@ const fn space(n: usize) -> usize {
 const fn product(out: &mut [u64], a: &[u64], b: &[u64], s: &mut [u64]) {
     let n = a.len();
     if n >= NTT && n <= ntt::LIMIT {
-        let length = (2 * n).next_power_of_two();
-        let floor = length / 4;
-        if floor >= NTT && n - floor <= 4 {
-            extended(out, a, b, floor, s);
-            return;
-        }
-        // Avoid doubling the transform size just past 512 words.
-        let gap = n > 512
-            && n < if cfg!(target_arch = "aarch64") {
-                576
-            } else {
-                704
-            };
-        if !gap && s.len() >= 4 * n + 3 * length {
+        let length = transform_len(n);
+        if s.len() >= 4 * n + 3 * length {
             ntt::multiply(out, a, b, s, length);
             return;
         }
@@ -863,5 +863,60 @@ mod tests {
         assert!(use_inverse(5 * 2048, 2048));
         assert!(!use_inverse(5 * 2053, 2053));
         assert!(use_inverse(13 * 2100, 2100));
+    }
+}
+
+#[cfg(test)]
+mod cyclic_tests {
+    use alloc::vec;
+
+    use super::{BASE, ntt, space, transform_len};
+
+    const REPAIRED: [u64; 36] = {
+        let x = [BASE - 1; 18];
+        let mut out = [0; 36];
+        ntt::multiply(&mut out, &x, &x, &mut [0; 168], 32);
+        out
+    };
+
+    #[test]
+    fn wrap_before_carry() {
+        assert_eq!(REPAIRED[0], 1);
+        assert!(REPAIRED[1..18].iter().all(|&v| v == 0));
+        assert_eq!(REPAIRED[18], BASE - 2);
+        assert!(REPAIRED[19..].iter().all(|&v| v == BASE - 1));
+    }
+
+    #[test]
+    fn cyclic_and_linear_agree() {
+        let mut seed = 8217712u64;
+        for n in [
+            512usize, 513, 516, 517, 536, 575, 576, 577, 640, 641, 1025, 1153, 1280, 4154, 8307,
+        ] {
+            let mut a = vec![0; n];
+            let mut b = vec![0; n];
+            for x in a.iter_mut().chain(b.iter_mut()) {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                *x = seed % BASE;
+            }
+            let mut want = vec![0; 2 * n];
+            let mut got = vec![0; 2 * n];
+            let full = (2 * n).next_power_of_two();
+            ntt::multiply(&mut want, &a, &b, &mut vec![0; 4 * n + 3 * full], full);
+            let mut scratch = vec![u64::MAX; space(n)];
+            let length = transform_len(n);
+            assert_eq!(
+                length,
+                if n.is_power_of_two() || n == 641 {
+                    full
+                } else {
+                    full / 2
+                }
+            );
+            ntt::multiply(&mut got, &a, &b, &mut scratch, length);
+            assert_eq!(got, want, "width {n}");
+        }
     }
 }
