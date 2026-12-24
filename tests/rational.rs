@@ -590,7 +590,7 @@ fn shared_components_after_reciprocal() -> Result<(), ConversionError> {
 #[test]
 fn matched_crosses() -> Result<(), ConversionError> {
     use decimal::{BigInt, BigUint, Rational};
-    for k in [60usize, 120, 128, 129, 1024, 4096] {
+    for k in [60usize, 120, 127, 128, 129, 255, 256, 1024, 4096] {
         let n = BigUint::from(1u8) << k;
         let d = &n + 1u8;
         let x = Rational::from_ratio(BigInt::from(n.clone()), d.clone())?;

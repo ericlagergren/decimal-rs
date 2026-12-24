@@ -350,6 +350,11 @@ impl Rational {
     fn product(&self, rhs: &Self, div: bool) -> Self {
         if let (Repr::Native(s, a, b), Repr::Native(t, c, d)) = (&self.0, &rhs.0) {
             let (c, d) = if div { (*d, *c) } else { (*c, *d) };
+            // Preserve the signed-unit shortcut before materializing components.
+            // The caller has already excluded a zero divisor.
+            if *a == d && *b == c {
+                return Self(Repr::Native(s ^ t, 1, 1));
+            }
             if *b == d {
                 let neg = s ^ t;
                 if (*a | *b | c) >> 64 == 0 {
@@ -378,6 +383,12 @@ impl Rational {
         if let (Repr::General(a), Repr::General(b)) = (&self.0, &rhs.0) {
             let (n, d) = if div { (&b.d, &b.n) } else { (&b.n, &b.d) };
             return a.product_components(n, d, a.neg ^ b.neg);
+        }
+        if let (Repr::Double(s, a, b), Repr::Double(t, c, d)) = (&self.0, &rhs.0) {
+            let (c, d) = if div { (d, c) } else { (c, d) };
+            if a == d && b == c {
+                return Self(Repr::Native(s ^ t, 1, 1));
+            }
         }
         let (a, b) = (self.parts(), rhs.parts());
         let (n, d) = if div { (&b.d, &b.n) } else { (&b.n, &b.d) };
