@@ -67,6 +67,21 @@ fn main() -> Result<(), decimal::ConversionError> {
             black_box(&acc);
         });
     }
+    let price = decimal::Fixed64::<4>::from_raw(-125625);
+    measure("fixed/decimal-denominator", || {
+        black_box(price).to_rational()
+    });
+    let wide = decimal::Fixed256::<62>::from_i128(125625);
+    measure("fixed/wide-decimal-denominator", || {
+        black_box(wide).to_rational()
+    });
+    #[cfg(feature = "alloc")]
+    {
+        let price = decimal::Decimal::new(-125625, 4);
+        measure("arbitrary/decimal-denominator", || {
+            black_box(&price).to_rational()
+        });
+    }
     let third = decimal::Rational64::new(1, 3)?.widen();
     measure("fixed/round-third", || {
         decimal::Fixed64::<2>::from_rational_round(black_box(third), decimal::Rounding::HalfEven)

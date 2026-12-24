@@ -95,30 +95,38 @@ const fn ratio(v: Value) -> Result<(Fixed256<0>, Fixed256<0>), ConversionError> 
         if v.e < -153 {
             return Err(ConversionError::Range);
         }
-        let mut factor = 2;
-        while factor <= 5 {
-            let mut left = -v.e;
-            while left > 0 {
-                let (q, r) = div_small(m, factor);
+        let scale = (-v.e) as u32;
+        if scale <= 38 && m.bit_len() <= 128 {
+            let (n, den) = crate::rational::decimal_ratio(crate::integer::short(m), scale);
+            m = crate::integer::extend(n);
+            d = crate::integer::extend(den);
+        } else {
+            let z = m.trailing_zeros();
+            let twos = if z < scale as usize {
+                z
+            } else {
+                scale as usize
+            };
+            m = m.wrapping_shr(twos);
+            d = d.wrapping_shl(scale as usize - twos);
+            let mut fives = scale;
+            while fives > 0 {
+                let (q, r) = div_small(m, 5);
                 if r != 0 {
                     break;
                 }
                 m = q;
-                left -= 1;
+                fives -= 1;
             }
-            while left > 0 {
-                let twice = d.wrapping_add(d);
-                d = if factor == 2 {
-                    twice
-                } else {
-                    twice.wrapping_add(twice).wrapping_add(d)
-                };
+            // 5^27 fits a limb. Each step starts with at most 255 bits.
+            while fives > 0 {
+                let step = if fives > 27 { 27 } else { fives };
+                d = crate::bounded::mul_digit(d, 5u64.pow(step));
                 if d.bit_len() > 255 {
                     return Err(ConversionError::Range);
                 }
-                left -= 1;
+                fives -= step;
             }
-            factor += 3;
         }
     }
     let n = match Fixed256::fit(Value::new(v.neg, m, 0), None) {
@@ -232,7 +240,7 @@ macro_rules! bounded {
             /// Uses the same finite expansion limits as to_ratio.
             pub const fn to_rational(&self)->Result<crate::Rational256,ConversionError>{
                 match self.to_ratio(){
-                    Ok((n,d))=>crate::Rational256::new(n,d.raw()),
+                    Ok((n,d))=>Ok(crate::Rational256::from_reduced_decimal(n,d)),
                     Err(e)=>Err(e)
                 }
             }

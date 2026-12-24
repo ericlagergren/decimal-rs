@@ -365,8 +365,24 @@ impl crate::Decimal {
         if !self.is_finite() {
             return Err(ConversionError::NonFinite);
         }
-        if self.exp == 0 || self.is_zero() {
-            return Ok(Rational::reduced(self.neg, self.coeff.clone(), Small(1)));
+        if self.is_zero() {
+            return Ok(Rational::ZERO);
+        }
+        if self.exp >= 0 {
+            if self.exp > crate::MAX_PRECISION as i64 {
+                return Err(ConversionError::Range);
+            }
+            return Ok(Rational::reduced(
+                self.neg,
+                self.coeff.scale(self.exp as usize),
+                Small(1),
+            ));
+        }
+        if self.exp >= -38
+            && let Small(n) = self.coeff
+        {
+            let (num, den) = super::decimal_ratio(n, (-self.exp) as u32);
+            return Ok(Rational::reduced(self.neg, Small(num), Small(den)));
         }
         let (n, d) = self.to_ratio()?;
         let (sign, n) = n.into_parts();
