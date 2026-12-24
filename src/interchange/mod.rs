@@ -788,6 +788,7 @@ macro_rules! interchange {
         #[cfg_attr(feature = "bytemuck", derive(bytemuck::Pod, bytemuck::Zeroable))]
         #[derive(Debug, Clone, Copy)]
         #[must_use]
+        #[cfg_attr(feature = "diesel", derive(diesel::expression::AsExpression, diesel::deserialize::FromSqlRow), diesel(sql_type = diesel::sql_types::Numeric))]
         pub struct $name(Bits256);
         impl Sealed for $name {
             const DPD: bool = $dpd;
@@ -946,6 +947,7 @@ macro_rules! interchange {
         #[cfg_attr(feature = "bytemuck", derive(bytemuck::Pod, bytemuck::Zeroable))]
         #[derive(Copy, Clone, Debug)]
         #[must_use]
+        #[cfg_attr(feature = "diesel", derive(diesel::expression::AsExpression, diesel::deserialize::FromSqlRow), diesel(sql_type = diesel::sql_types::Numeric))]
         pub struct $name($storage);
 
         const _: () = assert!(size_of::<$name>() == size_of::<$storage>());

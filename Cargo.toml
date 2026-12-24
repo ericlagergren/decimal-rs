@@ -82,6 +82,16 @@ postgres-types = [
 	"std",
 ]
 
+# Map NUMERIC columns in the PostgreSQL backends. Both crates require std.
+diesel = [
+	"dep:diesel",
+	"std",
+]
+sqlx = [
+	"dep:sqlx",
+	"std",
+]
+
 # Generate numbers with difficult digits, exponents and encodings.
 arbitrary = ["dep:arbitrary"]
 proptest = ["dep:proptest"]
@@ -130,6 +140,7 @@ arbitrary = { version = "1.4", optional = true }
 bytemuck = { version = "1.13.1", optional = true, default-features = false, features = ["derive"] }
 bytes = { version = "1", optional = true }
 ctutils = { version = "0.4.2", optional = true, default-features = false }
+diesel = { version = "2.4", optional = true, default-features = false, features = ["postgres_backend"] }
 hybrid-array = { version = "0.4.16", default-features = false }
 num-bigint = { version = "0.5.1", optional = true, default-features = false }
 num-integer = { version = "0.1.47", optional = true, default-features = false }
@@ -142,10 +153,11 @@ proptest = { version = "1.5", optional = true, default-features = false, feature
 rand = { version = "0.10", optional = true, default-features = false }
 ruint = { version = "1.21.1", default-features = false }
 serde = { version = "1.0.230", optional = true, default-features = false }
-serde_json = { version = "1.0.127", optional = true, default-features = false, features = [
+serde_json = { version = "1", optional = true, default-features = false, features = [
 	"alloc",
 	"raw_value",
 ] }
+sqlx = { version = "0.9", optional = true, default-features = false, features = ["postgres"] }
 zeroize = { version = "1.8", optional = true, default-features = false }
 
 [dev-dependencies]
@@ -284,12 +296,24 @@ name = "ctutils_traits"
 required-features = ["ctutils"]
 
 [[test]]
+name = "sqlx"
+required-features = ["sqlx"]
+
+[[test]]
 name = "zeroize_traits"
 required-features = ["zeroize"]
 
 [[test]]
 name = "num_traits"
 required-features = ["num-traits"]
+
+[[test]]
+name = "diesel"
+required-features = ["diesel"]
+
+[[test]]
+name = "json_number"
+required-features = ["serde_json"]
 
 [[test]]
 name = "postgres_types"

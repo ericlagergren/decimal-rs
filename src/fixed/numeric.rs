@@ -107,6 +107,7 @@ precisions!(
 /// ```
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 #[repr(transparent)]
+#[cfg_attr(feature = "diesel", derive(diesel::expression::AsExpression, diesel::deserialize::FromSqlRow), diesel(sql_type = diesel::sql_types::Numeric))]
 pub struct Numeric<const P: i16, const S: i16>(
     pub(crate) Array<u8, <() as NumericPrecision<P>>::Width>,
 )

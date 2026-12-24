@@ -31,6 +31,7 @@ use crate::{
 /// # Ok::<(), decimal::ConversionError>(())
 /// ```
 #[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(feature = "diesel", derive(diesel::expression::AsExpression, diesel::deserialize::FromSqlRow), diesel(sql_type = diesel::sql_types::Numeric))]
 pub struct Scaled96 {
     /// The scale is stored separately, so use a scale-zero integer here.
     pub(crate) coefficient: Fixed96<0>,
@@ -529,6 +530,7 @@ scaled!(Scaled96, 29, new, i32);
 /// Arithmetic follows [`Scaled96`]. Every `i128` is a valid coefficient.
 /// Each value occupies 20 bytes, including its scale.
 #[derive(Clone, Copy, Default)]
+#[cfg_attr(feature = "diesel", derive(diesel::expression::AsExpression, diesel::deserialize::FromSqlRow), diesel(sql_type = diesel::sql_types::Numeric))]
 pub struct Scaled128 {
     /// Native bytes avoid i128 alignment padding in arrays. This is private
     /// storage, so the byte order never crosses a serialization boundary.
@@ -596,6 +598,7 @@ scaled!(Scaled128, 39, narrow, i32);
 #[derive(Clone, Copy, Debug, Default)]
 #[repr(transparent)]
 #[cfg_attr(feature = "bytemuck", derive(bytemuck::Pod, bytemuck::Zeroable))]
+#[cfg_attr(feature = "diesel", derive(diesel::expression::AsExpression, diesel::deserialize::FromSqlRow), diesel(sql_type = diesel::sql_types::Numeric))]
 pub struct Compact64(u64);
 const _: () = assert!(size_of::<Compact64>() == 8);
 

@@ -52,7 +52,7 @@ jobs:
       - name: Test each integration alone
         if: matrix.tables == ''
         run: |
-          for feature in arbitrary bytemuck ctutils postgres-types proptest rand zeroize; do
+          for feature in arbitrary bytemuck ctutils diesel postgres-types proptest rand serde_json sqlx zeroize; do
             cargo test --locked --features "$feature"
           done
   # Keep the exhaustive feature and MSRV matrix on x86-64 Linux.
