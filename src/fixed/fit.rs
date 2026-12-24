@@ -162,6 +162,14 @@ where
     (q, zeros)
 }
 
+/// Append one zero unless it needs more than 2N limbs.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn tenfold<const N: usize>(m: Pair<N>) -> Option<Pair<N>> {
+    let (lo, c) = scale(m.0, 10, 0);
+    let (hi, c) = scale(m.1, 10, c);
+    if c == 0 { Some((lo, hi)) } else { None }
+}
+
 /// Divide nonzero magnitudes whose quotient has the given preferred scale.
 ///
 /// An exact quotient keeps no zeros beyond that scale. Any other has as many
@@ -190,16 +198,26 @@ where
     }
     let Some(power) = ten(t) else { return None };
     let mut m = mul_wide(a, power);
-    if t < max - preferred {
-        let (lo, c) = scale(m.0, 10, 0);
-        let (hi, c) = scale(m.1, 10, c);
-        let bound = (
-            shift_left(b, F::BITS),
-            shift_right(b, [0; N], 64 * N as u32 - F::BITS),
-        );
-        if c == 0 && limbs::sub_pair((lo, hi), &bound).1 {
-            m = (lo, hi);
-            t += 1;
+    let bound = (
+        shift_left(b, F::BITS),
+        shift_right(b, [0; N], 64 * N as u32 - F::BITS),
+    );
+    if t < max - preferred
+        && let Some(next) = tenfold(m)
+        && limbs::sub_pair(next, &bound).1
+    {
+        m = next;
+        t += 1;
+    }
+    if F::SIGNED
+        && neg
+        && t < max - preferred
+        && let Some(next) = tenfold(m)
+    {
+        // One more digit can leave 2^BITS, the most negative integer.
+        let (gap, below) = limbs::sub_pair(next, &bound);
+        if !below && is_zero(&gap.1) && sub(gap.0, b, false).1 {
+            return None;
         }
     }
     let z = divide(m, b);
@@ -474,6 +492,18 @@ mod tests {
         let z = c(1, 120).checked_div(c(3, 0), even).map(bits);
         assert_eq!(z, Ok((3_333_333, 127)));
         assert!(c(max, -128).checked_mul(c(10, 0), even).is_err());
+        // The negative limit also survives a division, both exactly and when
+        // rounding down from -36028797018963968.6 reaches it.
+        let div = |a, b, mode| c(a, 0).checked_div(b, mode).map(bits);
+        for k in 0..17 {
+            let ten = c(10i128.pow(k as u32), k);
+            assert_eq!(div(min, ten, Rounding::Up), Ok((min, 0)), "{k}");
+            assert_eq!(c(min, 0).checked_div_exact(ten).map(bits), Ok((min, 0)));
+        }
+        let b = c(9_999_999_999_999_999, 16);
+        assert_eq!(div(min + 3, b, Rounding::Down), Ok((min, 0)));
+        let z = div(max - 2, b, Rounding::Down);
+        assert_eq!(z, Ok((3_602_879_701_896_396, -1)));
         // Aligning the addend takes 34 places, which leaves a sum of 2^122.
         let z = c(-274_576, 26).checked_mul_add(c(1_336_275, 25), c(266, 17), even);
         assert_eq!(z.map(bits), Ok((26_600_000_000_000_000, 31)));
