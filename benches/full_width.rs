@@ -3,8 +3,8 @@
 use std::{hint::black_box, time::Instant};
 
 use decimal::{
-    Compact64, ConversionError, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
-    Rounding, Scaled96, Scaled128, Scaled256,
+    Bid256, Compact64, ConversionError, DotNetDecimal, ExactVariance, Fixed32, Fixed64, Fixed96,
+    Fixed128, Fixed256, Population, Rounding, Scaled96, Scaled128, Scaled256,
 };
 
 const MODE: Rounding = Rounding::HalfEven;
@@ -75,6 +75,32 @@ fn main() -> Result<(), ConversionError> {
             })?;
         }};
     }
+    // A full-width block times another. Scale 10 also admits MIN × MIN.
+    type Row = Fixed32<10>;
+    let mut rows =
+        || core::array::from_fn::<_, COUNT, _>(|_| Row::from_raw(signed(&mut seed, 32) as i32));
+    let (mut a, mut b) = (rows(), rows());
+    let mut out = [Row::ZERO; COUNT];
+    for name in ["batch32/full", "batch32/min"] {
+        if name == "batch32/min" {
+            for (x, y) in a.iter_mut().zip(&mut b).step_by(8) {
+                *x = Row::MIN;
+                *y = Row::MIN;
+            }
+        }
+        let mut times = [0u128; 11];
+        for time in &mut times {
+            let start = Instant::now();
+            for _ in 0..128 {
+                Row::batch_mul(black_box(&a), black_box(&b), black_box(&mut out), MODE)
+                    .map_err(|_| ConversionError::Range)?;
+                black_box(&out);
+            }
+            *time = start.elapsed().as_nanos();
+        }
+        times.sort_unstable();
+        println!("{name} {:.3}", times[5] as f64 / (128 * COUNT) as f64);
+    }
     both!(
         "fixed32s9",
         Fixed32::<9>::from_raw(signed(&mut seed, 32) as i32)
@@ -94,6 +120,30 @@ fn main() -> Result<(), ConversionError> {
     measure("dotnet/mul", &net, DotNetDecimal::checked_mul)?;
     measure("dotnet/div", &net, DotNetDecimal::checked_div)?;
 
+    // Time repeated finalization of a sparse summary separately
+    // from constructing it. Counts are per query, not per row.
+    for (name, gap) in [("variance/dense", 0), ("variance/sparse", 300)] {
+        let mut state = ExactVariance::<Bid256, 64>::new();
+        for i in -2..=2 {
+            let value = format!(
+                "{}{}e{}",
+                if i < 0 { "-" } else { "" },
+                "1234567890".repeat(7),
+                i * gap
+            );
+            state.push(Bid256::parse_exact(&value)?)?;
+        }
+        let mut times = [0u128; 11];
+        for time in &mut times {
+            let start = Instant::now();
+            for _ in 0..64 {
+                let _ = black_box(black_box(&state).variance(Population::Sample)?);
+            }
+            *time = start.elapsed().as_nanos();
+        }
+        times.sort_unstable();
+        println!("{name} {:.3}", times[5] as f64 / 64.0);
+    }
     // Same-scale full × full exceeds the output at small scales. Time
     // full × fraction, full / full and full × full separately.
     macro_rules! fixed {
