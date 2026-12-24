@@ -10,8 +10,8 @@ use crate::{
 
 /// Same radix as the streaming ExactSum and ExactDot accumulators.
 const BASE: i128 = 1_000_000_000_000_000_000;
-/// Twelve bins keep at least 199 significant digits before division.
-const KEEP: usize = 12;
+/// Fourteen bins leave at least ten full bins after two u64 divisions.
+const KEEP: usize = 14;
 /// Number of consecutive bins accumulated in one pass.
 const WINDOW: usize = 32;
 
@@ -64,7 +64,7 @@ impl Head {
     /// unit, so it cannot carry across a nonzero integer divisor.
     #[expect(
         clippy::indexing_slicing,
-        reason = "indices are in the twelve-word prefix"
+        reason = "indices are in the retained prefix"
     )]
     pub(super) const fn divide(self, count: u64) -> Self {
         if count == 1 || self.words[0] == 0 {
