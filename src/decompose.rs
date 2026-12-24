@@ -251,7 +251,7 @@ macro_rules! bounded {
             ///
             /// Rejects fixed-point overflow.
             pub const fn from_rational_round(x:crate::Rational256,mode:crate::Rounding)->Result<(Self,crate::Status),ConversionError>{
-                Self::finish_reduction(x.quotient(),mode)
+                Self::finish_reduction(x.quotient(bounded!(@places $kind $(, $($s),+)?),bounded!(@digits $kind,$t)),mode)
             }
 
             /// Require an exactly representable rational value.
@@ -284,6 +284,16 @@ macro_rules! bounded {
     (@top scaled) => { -(Self::MIN_SCALE as i64) };
     (@top ieee) => { Self::EMAX - Self::DIGITS as i64 + 1 };
     (@top dotnet) => { 0 };
+    // Division stops one place past the scale, or one digit past the
+    // coefficient, whichever comes first.
+    (@places fixed,$p:ident,$s:ident) => { $s as i64 + 1 };
+    (@places fixed,$s:ident) => { $s as i64 + 1 };
+    (@places $kind:ident) => { i64::MAX };
+    (@digits ieee,$t:ident) => { Self::DIGITS as i64 + 1 };
+    (@digits $kind:ident,Fixed256) => { 78 };
+    (@digits $kind:ident,Scaled256) => { 78 };
+    (@digits $kind:ident,Numeric) => { 78 };
+    (@digits $kind:ident,$t:ident) => { 40 };
     (@out ieee, $v:ident) => { Self::exact_finite($v) };
     (@out $kind:ident, $v:ident) => { Self::fit($v,None) };
 }

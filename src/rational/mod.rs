@@ -4,9 +4,10 @@ use core::cmp::Ordering;
 
 use crate::{
     ConversionError, Fixed256,
-    bounded::{Wide, div_small, greater, product_256},
+    bounded::{Wide, div_small, greater, product_128, product_256},
     cancel,
     integer::{divide, extend, short},
+    limbs,
 };
 
 /// Dispatch short divisors to limb division. For two large operands,
@@ -409,7 +410,7 @@ macro_rules! arithmetic {
             ///
             /// Returns Range if the reduced result does not fit.
             pub const fn checked_add(self, rhs: Self) -> Result<Self, ConversionError> {
-                Self::fit(self.sum_parts(rhs, false))
+                self.sum_exact(rhs, false)
             }
             /// Exact difference, including subtraction of a minimum numerator.
             ///
@@ -417,7 +418,7 @@ macro_rules! arithmetic {
             ///
             /// Returns Range if the reduced result does not fit.
             pub const fn checked_sub(self, rhs: Self) -> Result<Self, ConversionError> {
-                Self::fit(self.sum_parts(rhs, true))
+                self.sum_exact(rhs, true)
             }
             /// Exact product after cross-cancellation.
             ///
@@ -452,7 +453,7 @@ macro_rules! arithmetic {
         }
         impl Ord for $name {
             fn cmp(&self, rhs: &Self) -> Ordering {
-                self.parts().compare(rhs.parts())
+                self.order(*rhs)
             }
         }
         impl PartialOrd for $name {
@@ -484,6 +485,112 @@ const fn word_sum(a: i64, b: u64, c: i64, d: u64, sub: bool) -> Parts {
         n: extend(cancel::exact(t, h)),
         d: extend(u * cancel::exact(d as u128, h)),
     }
+}
+
+/// Little-endian words of a native integer.
+const fn words(n: u128) -> [u64; 2] {
+    [n as u64, (n >> 64) as u64]
+}
+
+/// Native integer from its little-endian words.
+const fn join([lo, hi]: [u64; 2]) -> u128 {
+    lo as u128 | (hi as u128) << 64
+}
+
+/// An exact 128-bit sum t/h over x × y before the final divisions. Checked
+/// sums narrow it at once. Rounded sums need every digit.
+struct Sum {
+    /// Sign of a nonzero sum.
+    neg: bool,
+    /// Low and high half of the unreduced numerator.
+    t: (u128, u128),
+    /// Factor that still divides the numerator.
+    h: u128,
+    /// First cofactor of the denominator.
+    x: u128,
+    /// Second cofactor, with h already removed.
+    y: u128,
+}
+
+impl Sum {
+    /// Henrici addition of magnitudes. The flag reverses the second sign.
+    const fn new(neg: bool, a: u128, b: u128, c: u128, d: u128, subtract: bool) -> Self {
+        let (u, v, g) = if b == d {
+            (1, 1, b)
+        } else {
+            cancel::cancel(b, d)
+        };
+        let (t, flip) = if (a | c | u | v) >> 63 == 0 {
+            // Both products and their sum fit a signed integer.
+            let (x, y) = ((a * v) as i128, (c * u) as i128);
+            let t = if subtract { x - y } else { x + y };
+            ((t.unsigned_abs(), 0), t < 0)
+        } else {
+            // A numerator is at most 2^127, so each product is below 2^255.
+            let (lo, hi, flip) = limbs::accumulate(
+                limbs::mul(words(a), words(v)),
+                limbs::mul(words(c), words(u)),
+                subtract,
+            );
+            ((join(lo), join(hi)), flip)
+        };
+        // Only factors of the original denominator gcd can survive.
+        let h = if g == 1 {
+            1
+        } else if t.1 == 0 {
+            cancel::gcd(t.0, g)
+        } else {
+            cancel::gcd(remainder((t.0, t.1 % g), g).1, g)
+        };
+        Self {
+            neg: neg ^ flip,
+            t,
+            h,
+            x: u,
+            y: cancel::exact(d, h),
+        }
+    }
+
+    /// Numerator and denominator, or None if either exceeds 128 bits.
+    const fn native(&self) -> Option<(u128, u128)> {
+        if self.t.1 >= self.h {
+            return None;
+        }
+        let n = if self.t.1 == 0 {
+            cancel::exact(self.t.0, self.h)
+        } else {
+            remainder(self.t, self.h).0
+        };
+        match self.x.checked_mul(self.y) {
+            Some(d) => Some((n, d)),
+            None => None,
+        }
+    }
+
+    /// Keep all digits for a rounded result.
+    const fn parts(&self) -> Parts {
+        let n = if self.t.1 == 0 {
+            extend(cancel::exact(self.t.0, self.h))
+        } else {
+            let ([a, b], [c, d]) = (words(self.t.0), words(self.t.1));
+            let t = Wide::from_limbs([a, b, c, d, 0, 0, 0, 0]);
+            exact(t, extend(self.h))
+        };
+        Parts {
+            neg: self.neg,
+            n,
+            d: match self.x.checked_mul(self.y) {
+                Some(d) => extend(d),
+                None => product_128(self.x, self.y),
+            },
+        }
+    }
+}
+
+/// Quotient and remainder of a 256-bit value by a divisor above its high half.
+const fn remainder((lo, hi): (u128, u128), d: u128) -> (u128, u128) {
+    let z = limbs::divide((words(lo), words(hi)), words(d));
+    (join(z.quotient), join(z.rem) >> z.shift)
 }
 
 /// Primitive signed numerator and unsigned denominator storage.
@@ -521,13 +628,59 @@ macro_rules! native {
             }
             /// Equality of reduced stored components.
             const fn same(self,rhs:Self)->bool { self.n==rhs.n && self.d==rhs.d }
+            /// Add 128-bit magnitudes.
+            const fn sum(self,rhs:Self,sub:bool)->Sum {
+                let (a,c)=(self.n.unsigned_abs() as u128,rhs.n.unsigned_abs() as u128);
+                let sub=sub ^ ((self.n<0) != (rhs.n<0));
+                Sum::new(self.n<0,a,self.d as u128,c,rhs.d as u128,sub)
+            }
             /// Select the minimum intermediate width at compile time.
             const fn sum_parts(self,rhs:Self,sub:bool)->Parts {
                 if <$u>::BITS<=64 {
                     word_sum(self.n as i64,self.d as u64,rhs.n as i64,rhs.d as u64,sub)
                 }else{
-                    self.parts().sum(rhs.parts(),sub)
+                    self.sum(rhs,sub).parts()
                 }
+            }
+            /// Narrow a 128-bit sum without widening it first.
+            const fn sum_exact(self,rhs:Self,sub:bool)->Result<Self,ConversionError> {
+                if <$u>::BITS<=64 {
+                    return Self::fit(self.sum_parts(rhs,sub));
+                }
+                let x=self.sum(rhs,sub);
+                match x.native() {
+                    Some((n,d))=>Self::narrow(x.neg,n,d),
+                    None=>Err(ConversionError::Range),
+                }
+            }
+            /// Compare cross products in the narrowest sufficient width.
+            const fn order(self,rhs:Self)->Ordering {
+                let (less,equal)=if <$u>::BITS<=64 {
+                    // Each product is below 2^127.
+                    let (x,y)=(self.n as i128*rhs.d as i128,rhs.n as i128*self.d as i128);
+                    (x<y,x==y)
+                } else if (self.n<0) != (rhs.n<0) || self.d==rhs.d {
+                    (self.n<rhs.n,self.n==rhs.n)
+                } else {
+                    // Unequal denominators in lowest terms exclude equality.
+                    let (a,c)=(self.n.unsigned_abs() as u128,rhs.n.unsigned_abs() as u128);
+                    let (b,d)=(self.d as u128,rhs.d as u128);
+                    let less=if (a|b|c|d)>>64==0 {
+                        a*d<c*b
+                    } else {
+                        limbs::less(limbs::mul(words(a),words(d)),&limbs::mul(words(c),words(b)))
+                    };
+                    (less != (self.n<0),false)
+                };
+                if less {Ordering::Less} else if equal {Ordering::Equal} else {Ordering::Greater}
+            }
+            /// Check reduced magnitudes against the storage limits.
+            const fn narrow(neg:bool,n:u128,d:u128)->Result<Self,ConversionError> {
+                if n > <$i>::MAX as u128 + neg as u128 || d > <$u>::MAX as u128 {
+                    return Err(ConversionError::Range);
+                }
+                let n=n as $i;
+                Ok(Self{n:if neg {n.wrapping_neg()} else {n},d:d as $u})
             }
             /// Cross-cancel native magnitudes before widening the products.
             const fn product_parts(self,rhs:Self,div:bool)->Parts {
@@ -539,7 +692,7 @@ macro_rules! native {
                 if <$u>::BITS<=64 {
                     Parts{neg,n:extend(a*c),d:extend(b*d)}
                 } else {
-                    Parts{neg,n:crate::bounded::product_128(a,c),d:crate::bounded::product_128(b,d)}
+                    Parts{neg,n:product_128(a,c),d:product_128(b,d)}
                 }
             }
             /// Widen without negating a signed minimum.
@@ -622,6 +775,14 @@ impl Rational256 {
     const fn sum_parts(self, rhs: Self, sub: bool) -> Parts {
         self.parts().sum(rhs.parts(), sub)
     }
+    /// Narrow the exact sum.
+    const fn sum_exact(self, rhs: Self, sub: bool) -> Result<Self, ConversionError> {
+        Self::fit(self.sum_parts(rhs, sub))
+    }
+    /// Compare exact cross products.
+    const fn order(self, rhs: Self) -> Ordering {
+        self.parts().compare(rhs.parts())
+    }
 
     /// Expand to the shared double-width workspace.
     const fn parts(self) -> Parts {
@@ -665,16 +826,14 @@ mod square;
 pub use big::Rational;
 
 impl Rational256 {
-    /// Retain at least one guard digit beyond every bounded precision.
-    pub(crate) const fn quotient(self) -> crate::bounded::Value {
-        use crate::bounded::Value;
-        let p = self.parts();
-        if p.n.bit_len() == 0 {
-            return Value::new(false, Wide::ZERO, 0);
-        }
-        Value::guarded_quotient(Value::new(p.neg, p.n, 0), Value::new(false, p.d, 0), 77)
+    /// Divide for a destination with this many places and digits, each
+    /// including a guard digit.
+    pub(crate) const fn quotient(self, places: i64, digits: i64) -> crate::bounded::Value {
+        self.parts().quotient(places, digits)
     }
 }
+
+mod decimal;
 
 mod approx;
 

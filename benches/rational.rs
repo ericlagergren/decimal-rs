@@ -132,6 +132,28 @@ fn main() -> Result<(), decimal::ConversionError> {
     measure("128/context-mul", || {
         black_box(x).mul_round(black_box(x), cx)
     });
+    let price = decimal::Rational128::new(9950, 91)?;
+    let share = decimal::Rational128::new(-17, 360)?;
+    measure("128/short-add", || {
+        black_box(price).checked_add(black_box(share))
+    });
+    measure("128/short-cmp", || black_box(price).cmp(&black_box(share)));
+    let long = decimal::Rational128::new((1 << 116) + 7, 3 << 118)?;
+    let near = decimal::Rational128::new((1 << 116) + 9, 5 << 118)?;
+    measure("128/long-add", || {
+        black_box(long).checked_add(black_box(near))
+    });
+    measure("128/long-cmp", || black_box(long).cmp(&black_box(near)));
+    measure("64/cmp", || black_box(a).cmp(&black_box(b)));
+    measure("fixed/round-long", || {
+        decimal::Fixed64::<2>::from_rational_round(
+            black_box(long.widen()),
+            decimal::Rounding::HalfEven,
+        )
+    });
+    measure("d128/round-wide", || {
+        decimal::d128::from_rational_round(black_box(w), decimal::Rounding::HalfEven)
+    });
     let mixed = decimal::Fixed256::from_raw([
         0x9128301782,
         0xb01948729283,
