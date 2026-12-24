@@ -74,6 +74,7 @@ representation. `try_powi` takes an `i32` and `try_sin_cos` returns a pair.
 | `DecimalFraction` | `try_continued_fraction`, `try_convergents`, `try_limit_denominator` |
 | `DecimalPolynomial` | `try_polyval`, `try_polyval_with_derivative` and both methods with a `_round` suffix |
 | `DecimalMean` | `try_mean`, `try_mean_round`, `try_mean_exact` |
+| `DecimalMoments` | `try_variance` and `try_covariance`, with `_round` and `_exact` variants |
 | `DecimalWeightedMean` | `try_weighted_mean`, `try_weighted_mean_round`, `try_weighted_mean_exact` |
 | `DecimalPolynomialRoot` | `try_polyroot` |
 | `DecimalQuadrature` | `try_integrate`, `try_integrate_round`, `try_integrate_exact` |
@@ -765,3 +766,22 @@ the number of rows. A successful call returns the byte count. On a short
 buffer `batch::FormatError::Capacity` gives the first uncommitted row and
 the number of usable bytes. The unused part of each buffer stays unchanged.
 Formatting uses runtime `core::fmt` and a fixed 128-byte staging buffer.
+
+## Centered statistics
+
+Choose `Population::Entire` for division by n or `Population::Sample` for
+division by n − 1. The slice methods `variance` and `covariance` require
+at least one finite observation for the entire population and two for a sample.
+Covariance requires matching lengths. The default is half-even rounding.
+Use `_round` for an explicit mode and final flags, or `_exact` to reject
+inexact results. Variance and covariance have squared or product units.
+Fixed-point results use the input type's scale.
+
+The bounded methods are const and use no allocator. They subtract the first
+pair when each column has a common exponent and the differences and partial
+sums fit i128. Otherwise they convolve signed blocks of the two sums and
+subtract them from n times the exact dot product. On mixed scales this can
+reread the slices for each pair of occupied blocks and each output window.
+The workspace size is independent of input length and exponent spread.
+With `alloc`, `Decimal` uses exact intermediate sums subject to the existing
+expansion limits. Use `Context` to set the final precision.

@@ -185,6 +185,12 @@ pub extern "C" fn exercise_decimals() {
     let mut bytes = [0; 32];
     let mut offsets = [0; 4];
     let lanes = black_box([Fixed64::<3>::from_raw(1255); 3]);
+    let _ = black_box(Fixed64::variance(&lanes, decimal::Population::Sample));
+    let _ = black_box(Fixed64::covariance(
+        &lanes,
+        &lanes,
+        decimal::Population::Entire,
+    ));
     let _ = black_box(decimal::batch::format(&lanes, &mut bytes, &mut offsets));
     black_box((bytes, offsets));
     let mut cents = [Fixed64::<2>::ZERO; 3];

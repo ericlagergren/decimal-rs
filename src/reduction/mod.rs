@@ -179,3 +179,6 @@ pub use quadrature::{DecimalQuadrature, Quadrature};
 
 mod interpolate;
 pub use interpolate::{DecimalInterpolate, LinearTable};
+
+mod moments;
+pub use moments::{DecimalMoments, Population};
