@@ -110,7 +110,7 @@ fn prefix(v: &[u64], len: usize, shift: u32) -> u128 {
 }
 
 /// Convert little-endian scratch limbs to the portable BigUint constructor.
-fn pack(words: &[u64]) -> BigUint {
+pub(super) fn pack(words: &[u64]) -> BigUint {
     BigUint::new(
         words
             .iter()

@@ -164,9 +164,9 @@ fn main() {
         let wide = parse::<Rational256>(&rs, k <= 120);
         let ops: &[usize] = match kind {
             "independent" => &[0, 1, 2, 3],
-            "common" => &[0],
+            "common" => &[0, 2],
             "inverse" => &[2],
-            "identical" => &[3],
+            "identical" => &[2, 3],
             _ => unreachable!(),
         };
         for &op in ops {

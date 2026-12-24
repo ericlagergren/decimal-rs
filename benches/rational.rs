@@ -56,6 +56,12 @@ fn main() -> Result<(), decimal::ConversionError> {
     #[cfg(feature = "alloc")]
     {
         use decimal::{BigInt, BigUint, Rational};
+        for bits in [1024usize, 1536, 2048, 4096, 6144, 8192] {
+            let a = Rational::from_ratio((BigInt::from(1u8) << bits) - 1u8, 1u8.into())?;
+            measure(&format!("{bits}/integer-square"), || {
+                black_box(&a) * black_box(&a)
+            });
+        }
         for (name, factor) in [
             ("4096/exact-odd", 3u64),
             ("4096/exact-even", 42),

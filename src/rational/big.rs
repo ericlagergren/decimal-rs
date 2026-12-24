@@ -252,6 +252,19 @@ impl Rational {
         } else {
             (&rhs.n, &rhs.d)
         };
+        // A shared row component is already coprime to both opposite
+        // components. This applies after reciprocal selection too.
+        if self.d == *d {
+            let top = if self.n == *n {
+                super::square::square(n)
+            } else {
+                self.n.mul(n)
+            };
+            return Self::reduced(self.neg ^ rhs.neg, top, super::square::square(d));
+        }
+        if self.n == *n {
+            return Self::reduced(self.neg ^ rhs.neg, super::square::square(n), self.d.mul(d));
+        }
         let (a, d) = cross(&self.n, d);
         let (c, b) = cross(n, &self.d);
         Self::reduced(self.neg ^ rhs.neg, a.mul(&c), b.mul(&d))

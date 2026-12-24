@@ -658,6 +658,8 @@ mod cofactor;
 #[cfg(feature = "alloc")]
 mod lehmer;
 #[cfg(feature = "alloc")]
+mod square;
+#[cfg(feature = "alloc")]
 pub use big::Rational;
 
 impl Rational256 {
