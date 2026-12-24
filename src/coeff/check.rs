@@ -459,6 +459,41 @@ fn known_squares() {
     }
 }
 
+#[test]
+fn shifted_residue_reuses_scratch() {
+    // Start with a wide coefficient. Both a sparse and a dense exponent
+    // reach repeated full-width products, including transform squares.
+    for n in [1, 2, 3, 24, 48, 128, 385, 961] {
+        let d = ten(19 * n) - 37u8;
+        let modulus = &d * 2u8;
+        let x = &d - 137u8;
+        let a = Coeff::from(x.clone());
+        let b = Coeff::from(d);
+        for shift in [2_097_153u64, 2_097_151] {
+            let power = BigUint::from(10u8).modpow(&shift.into(), &modulus);
+            assert_eq!(a.shifted_residue(&b, shift).big(), &x * power % &modulus);
+        }
+    }
+}
+
+#[test]
+fn reduce_owned_products() {
+    let mut scratch = super::Scratch::default();
+    for n in [129, 1, 65, 3, 16, 2] {
+        // The remaining divisor can be just one word after the shift.
+        for skip in [0, 7, 51] {
+            let m = (ten(19 * n) - 1u8) * ten(19 * skip);
+            let d = Coeff::from(m.clone());
+            for r in [BigUint::ZERO, &m - 1u8, BigUint::from(1u8)] {
+                for q in [BigUint::ZERO, BigUint::from(1u8), ten(19 * n) - 1u8] {
+                    let a = Coeff::from(&m * q + &r);
+                    assert_eq!(scratch.reduce(a, &d), Coeff::from(r.clone()));
+                }
+            }
+        }
+    }
+}
+
 /// Compare the word shifts used for alignment and rounding against
 /// independently scaled binary integers, including exact word cuts.
 #[test]
