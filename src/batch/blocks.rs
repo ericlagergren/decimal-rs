@@ -123,9 +123,10 @@ macro_rules! scales {
                 {
                     while i < N {
                         let x = a[i].raw();
-                        // The quotient is no larger than the input.
+                        // The quotient is no larger than the input. At equal
+                        // scales MIN keeps its magnitude, which wraps to MIN.
                         let q = offset.divide(x.unsigned_abs() as u64, d, x < 0) as $n;
-                        out[i] = $t::from_raw(if x < 0 { -q } else { q });
+                        out[i] = $t::from_raw(if x < 0 { q.wrapping_neg() } else { q });
                         i += 1;
                     }
                 } else if factor != 0 && bits + u64::BITS - factor.leading_zeros() < <$n>::BITS {
