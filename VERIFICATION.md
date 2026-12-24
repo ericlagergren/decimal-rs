@@ -150,25 +150,29 @@ worst-case error bound. Use care near rounding boundaries and singularities.
 ## Performance
 
 [Raw benchmark output](benchmarks.txt) is from a shared Linux x86-64 host
-reporting AMD EPYC 9V74. `cargo bench --features alloc --bench decimal` calibrates the loop
-count to at least 10 ms, then reports the median of nine batches divided by
-the loop count. The harness uses `black_box` on operands and results. It
+reporting an Intel Xeon at 2.10 GHz, with Rust 1.101.
+`cargo bench --features alloc --bench decimal` calibrates the loop count to
+at least 10 ms, then reports the median of nine batches divided by the loop
+count. The harness uses `black_box` on operands and results. It
 parses arithmetic operands outside the timed loops. Results include loop
 overhead and can fluctuate with host load.
 
 | Operation | Median ns/op |
 | --- | ---: |
-| Decimal add, 16-digit context | 37.39 |
-| Decimal multiply, 16-digit context | 21.88 |
-| Decimal divide, 16-digit context | 86.86 |
-| Bid64 divide | 140.59 |
-| Bid128 divide | 169.83 |
-| Fixed64<2> checked add | 1.18 |
-| Fixed64<2> checked divide | 6.45 |
-| Fixed96<2> checked divide | 7.39 |
-| Fixed128<2> checked divide | 11.26 |
-| DotNetDecimal checked divide | 52.06 |
-| Decimal divide, 1,024-digit numerator and 16-digit divisor | 3,736.47 |
+| Decimal add, 16-digit context | 16.77 |
+| Decimal multiply, 16-digit context | 18.59 |
+| Decimal divide, 16-digit context | 72.22 |
+| Decimal parse, 34 digits | 31.72 |
+| Decimal display, 34 digits | 49.65 |
+| Decimal sine and cosine, 34-digit context | 215.70 |
+| Bid64 divide | 9.51 |
+| Bid128 divide | 37.83 |
+| Fixed64<2> checked add | 0.93 |
+| Fixed64<2> checked divide | 4.58 |
+| Fixed96<2> checked divide | 7.68 |
+| Fixed128<2> checked divide | 12.12 |
+| DotNetDecimal checked divide | 27.21 |
+| Decimal divide, 1,024-digit numerator and 16-digit divisor | 584.26 |
 
 These are historical single-crate results. See the updated [comparison with
 Go, rust_decimal and bigdecimal](comparison/README.md) for common workloads. Re-run on the intended target before drawing workload-level

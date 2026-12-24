@@ -35,6 +35,61 @@ fn bench<T>(name: &str, mut f: impl FnMut() -> T) {
     println!("{name:<26} {:>10.2} ns/op   (median of 9 × {n})", ns[4]);
 }
 
+/// Coefficients around the limits of one word, two words and the inline form.
+fn widths() {
+    for n in [14, 19, 34, 39, 1000] {
+        let text = "9081726354".chars().cycle().take(n).collect::<String>();
+        let x = text.parse::<Decimal>().unwrap();
+        bench(&format!("parse {n} digits"), || {
+            black_box(&text).parse::<Decimal>().unwrap()
+        });
+        bench(&format!("display {n} digits"), || black_box(&x).to_string());
+    }
+    let mut c = Context::new(34).unwrap();
+    let a = "7".repeat(34).parse::<Decimal>().unwrap();
+    bench("34 × 34 digits mul", || {
+        c.mul(black_box(&a), black_box(&a))
+    });
+    for zeros in [0, 3, 30] {
+        let x = Decimal::from(7 * 10u128.pow(zeros));
+        bench(&format!("reduce {zeros} zeros"), || c.reduce(black_box(&x)));
+    }
+}
+
+/// Functions at the precision of a word kernel and of the general one.
+fn functions() {
+    for p in [16, 34, 100] {
+        let mut c = Context::new(p).unwrap();
+        let x = "1.2345678901234567".parse::<Decimal>().unwrap();
+        let tail = Decimal::from(40);
+        bench(&format!("sin p{p}"), || c.sin(black_box(&x)));
+        bench(&format!("sin_cos p{p}"), || c.sin_cos(black_box(&x)));
+        bench(&format!("gamma p{p}"), || c.gamma(black_box(&x)));
+        bench(&format!("erfc(40) p{p}"), || c.erfc(black_box(&tail)));
+    }
+}
+
+/// Binary messages of a small and of a full-width value.
+fn postgres() {
+    use decimal::PostgresNumeric;
+
+    macro_rules! numeric {
+        ($t:ty, $raw:expr) => {
+            let x = <$t>::from_raw($raw);
+            let mut out = [0; 48];
+            bench(concat!(stringify!($t), " to pg"), || {
+                black_box(x).write_pg_numeric(&mut out).unwrap().len()
+            });
+            let message = x.write_pg_numeric(&mut out).unwrap();
+            bench(concat!(stringify!($t), " from pg"), || {
+                <$t>::from_pg_numeric(black_box(message)).unwrap()
+            });
+        };
+    }
+    numeric!(Fixed64<2>, 123_456_789);
+    numeric!(Fixed128<18>, i128::MAX / 7);
+}
+
 fn main() {
     let mut wide = Context::new(10_000).unwrap();
     let a = Decimal::from(10101);
@@ -202,4 +257,24 @@ fn main() {
             .checked_div(black_box(b))
             .unwrap()
     });
+    let half = "0.5".parse().unwrap();
+    bench("DotNetDecimal mul", || {
+        black_box(a).checked_mul(black_box(b)).unwrap()
+    });
+    bench("DotNetDecimal mul exact", || {
+        black_box(a).checked_mul_exact(black_box(half)).unwrap()
+    });
+    let third = format!("7.{}", "3".repeat(60)).parse::<Decimal>().unwrap();
+    bench("DotNetDecimal round_from", || {
+        DotNetDecimal::round_from(black_box(&third), Rounding::HalfEven).unwrap()
+    });
+    let a = "1234567890.123456789".parse::<Fixed96<9>>().unwrap();
+    bench("Fixed96<9> mul wide", || {
+        black_box(a)
+            .checked_mul(black_box(a), Rounding::HalfEven)
+            .unwrap()
+    });
+    widths();
+    functions();
+    postgres();
 }
