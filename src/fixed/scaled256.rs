@@ -10,7 +10,7 @@ use ruint::{Uint, aliases::U256};
 
 use super::{
     Fixed256, Scaled128,
-    mixed::product,
+    products::product,
     scaled::{candidate, compare_coefficients, remainder, runtime},
 };
 #[cfg(feature = "alloc")]
@@ -262,7 +262,7 @@ impl Scaled256 {
     /// # Errors
     ///
     /// Rejects overflow of the result.
-    pub fn checked_mul_add(
+    pub const fn checked_mul_add(
         self,
         b: Self,
         c: Self,

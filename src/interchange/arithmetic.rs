@@ -334,10 +334,8 @@ impl Format {
         )
     }
 
-    /// A nonzero interchange square root is always normal. For the
-    /// smaller formats the scaled radicand fits in 128 bits. For an
-    /// integer root q, the midpoint is q² + q + 1/4, so no tie occurs.
-    #[inline(always)]
+    /// Square root from the general root, for operands that the limb kernel
+    /// leaves.
     pub(super) const fn sqrt(self, x: Word, r: Rounding) -> (Word, Status) {
         if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
             return (
@@ -362,42 +360,7 @@ impl Format {
         if matches!(x.kind, Kind::Infinite) {
             return (x, Status::EMPTY);
         }
-        let m = x.coeff * if x.exp % 2 != 0 { 10 } else { 1 };
-        let root = m.isqrt();
-        if root * root == m {
-            return (Word::finite(false, root, e), Status::EMPTY);
-        }
-        // The specialized 128-bit root requires a 67- or 68-digit radicand.
-        if self.p == 25 {
-            return self.round(x.wide().sqrt(25), r);
-        }
-        let shift = self.p as u32 - 1 - root.ilog10();
-        let (q, rem) = if self.p <= 16 {
-            let scaled = m * 10u128.pow(shift * 2);
-            let q = scaled.isqrt();
-            (q, scaled - q * q)
-        } else {
-            super::coefficient::sqrt128(m, shift as usize)
-        };
-        // At the top of the decade the radicand is at most
-        // 10^(2p) - 10^p, just below the final midpoint squared.
-        // Only directed rounding can carry into the next decade.
-        let mut exp = e - shift as i64;
-        let flags = Status(Status::ROUNDED.0 | Status::INEXACT.0);
-        if matches!(r, Rounding::HalfEven) {
-            return (Word::finite(false, q + (rem > q) as u128, exp), flags);
-        }
-        let half = if rem > q {
-            Ordering::Greater
-        } else {
-            Ordering::Less
-        };
-        let mut z = q + r.increment(false, (q % 10) as u8, half) as u128;
-        if z == 10u128.pow(self.p as u32) {
-            z /= 10;
-            exp += 1;
-        }
-        (Word::finite(false, z, exp), flags)
+        self.round(x.wide().sqrt(self.p as i64), r)
     }
 
     /// Set a quantum without double rounding. Quantize can signal

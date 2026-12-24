@@ -353,27 +353,6 @@ const fn split128(lo: u128, hi: u128, t: Reciprocal) -> (u128, u128) {
     if r >= d { (q + 1, r - d) } else { (q, r) }
 }
 
-/// Return the product in the little-endian limb order of U256.
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_spec(z =>
-    ensures math::value(z) == a as int*b,
-))]
-pub(super) const fn product_words(a: u128, b: u128) -> [u64; 4] {
-    let w = 18_446_744_073_709_551_616u128;
-    let (lo, hi) = full_mul(a, b);
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(lo as int,w as int);
-        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(hi as int,w as int);
-    }
-    [
-        (lo % w) as u64,
-        (lo / w) as u64,
-        (hi % w) as u64,
-        (hi / w) as u64,
-    ]
-}
-
 /// Reconstruct the dividend from the same four limbs.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_spec(z =>
@@ -481,6 +460,162 @@ fn narrow_seed_residual() {
             let seed = narrow_seed(b);
             let product = U256::from(seed) * U256::from(b);
             assert!(product <= scale && scale - product < bound, "{b}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ruint::aliases::U256;
+
+    use super::{full_division, power, scaled_division, split, split_words};
+    use crate::bounded::compact::compact_digits;
+
+    /// Compare every pair of digit lengths against independent U256
+    /// division. The endpoint pairs include shifts zero and 67.
+    #[test]
+    fn shorter_division() {
+        let low = U256::from(10u128.pow(33));
+        let ten = U256::from(10);
+        let mut shifts = 0u128;
+        for da in 1..=34 {
+            for db in 1..=34 {
+                let x = 10u128.pow(da - 1);
+                let y = 10u128.pow(db - 1);
+                for a in [x, x + 1, 7 * x - 1, 10 * x - 1] {
+                    for b in [y, y + 1, 3 * y, 10 * y - 1] {
+                        let (q, r, k) = scaled_division(
+                            a,
+                            b,
+                            compact_digits(a),
+                            compact_digits(b),
+                            &crate::bounded::compact::POW10,
+                        );
+                        let mut m = U256::from(a);
+                        let d = U256::from(b);
+                        let mut places = 0;
+                        while m < low * d {
+                            m *= ten;
+                            places += 1;
+                        }
+                        assert_eq!(k, places, "{a}/{b}");
+                        assert_eq!((U256::from(q), U256::from(r)), m.div_rem(d), "{a}/{b}");
+                        shifts |= 1u128 << k;
+                    }
+                }
+            }
+        }
+        assert_eq!(shifts, (1u128 << 68) - 1);
+    }
+
+    /// Check all 34-digit boundary pairs and a deterministic spread
+    /// of interior pairs against exact four-limb division. Include both
+    /// sides of the seed rounding boundary and both decimal shifts.
+    #[test]
+    fn reciprocal_division() {
+        let check = |a: u128, b: u128| {
+            let (q, rem, k) = full_division(a, b, false);
+            assert_eq!(full_division(a, b, true), (q, rem, k), "{a}/{b}");
+            assert_eq!(k, if a < b { 34 } else { 33 });
+            let m = U256::from(a) * U256::from(10u128.pow(k as u32));
+            assert_eq!(
+                (U256::from(q), U256::from(rem)),
+                m.div_rem(U256::from(b)),
+                "{a}/{b}"
+            );
+        };
+        let low = 10u128.pow(33);
+        let max = low * 10 - 1;
+        let step = 1u128 << 50;
+        let boundary = (low / step + 1) * step;
+        let narrow = ((low >> 80) + 1) << 80;
+        let last = (max >> 80) << 80;
+        let edges = [
+            narrow - 1,
+            narrow,
+            narrow + 1,
+            last - 1,
+            last,
+            last + 1,
+            low,
+            low + 1,
+            boundary - 1,
+            boundary,
+            boundary + 1,
+            1 << 110,
+            1 << 111,
+            1 << 112,
+            max - 1,
+            max,
+        ];
+        for a in edges {
+            for b in edges {
+                check(a, b);
+            }
+        }
+        let mut state = 0x4816d10288a517b9u128;
+        let mut next = || {
+            state ^= state << 23;
+            state ^= state >> 17;
+            state ^= state << 26;
+            low + state % (9 * low)
+        };
+        for _ in 0..4096 {
+            check(next(), next());
+            let boundary = (next() >> 80) << 80;
+            if boundary > low + 1 && boundary < max - 1 {
+                for b in [boundary - 1, boundary, boundary + 1] {
+                    check(b - 1, b);
+                    check(b + 1, b);
+                }
+            }
+        }
+    }
+
+    /// An odd factor in the denominator makes the reciprocal inexact.
+    /// Both scaled dividends have zero low words. The estimate is one
+    /// low, so subtracting its product wraps and leaves exactly b.
+    #[test]
+    fn division_correction_across_word_boundary() {
+        let a = 3u128 << 109;
+        assert_eq!(full_division(a, 2 * a, false), (5 * 10u128.pow(33), 0, 34));
+        assert_eq!(full_division(2 * a, a, false), (2 * 10u128.pow(33), 0, 33));
+    }
+
+    /// A dividend exactly at the word boundary has a zero low word.
+    /// Subtracting the estimated product must wrap to a small residual.
+    #[test]
+    fn residual_across_word_boundary() {
+        let small = 1u128 << 64;
+        for k in 4..=18 {
+            let d = 10u128.pow(k);
+            assert_eq!(
+                split(small, k as usize),
+                ((small / d) as u64, (small % d) as u64)
+            );
+        }
+        let large = U256::from_limbs([0, 0, 1, 0]);
+        for k in 5..=34 {
+            let d = U256::from(10u128.pow(k));
+            let (q, r) = split_words(large.into_limbs(), power(k as usize));
+            assert_eq!((U256::from(q), U256::from(r)), large.div_rem(d));
+        }
+    }
+
+    /// Check the estimate and exact correction against integer division.
+    #[test]
+    fn each_decimal_cut() {
+        for k in 1..=34 {
+            let d = 10u128.pow(k);
+            for r in [0, 1, d / 2 - 1, d / 2, d / 2 + 1, d - 1] {
+                for q in [0, 1, 10u128.pow(16) - 1, 10u128.pow(33), 10u128.pow(34) - 1] {
+                    let m = U256::from(q) * U256::from(d) + U256::from(r);
+                    assert_eq!(split_words(m.into_limbs(), power(k as usize)), (q, r));
+                    if k <= 18 && q < 10u128.pow(16) {
+                        assert_eq!(split(q * d + r, k as usize), (q as u64, r as u64));
+                    }
+                }
+            }
         }
     }
 }
