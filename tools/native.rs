@@ -158,6 +158,44 @@ macro_rules! width {
     }};
 }
 
+/// Use the same operands on both revisions. Compare raw encodings
+/// before timing so signed zero and exponent changes are observable.
+fn boundary_additions() {
+    macro_rules! cases {
+        ($ty:ident, $bits:literal) => {{
+            type A = base::$ty;
+            type B = trial::$ty;
+            let tiny = A::MIN_POSITIVE_SUBNORMAL;
+            for (case, x, y) in [
+                ("subnormal", tiny, tiny),
+                ("normal_edge", A::MIN_POSITIVE, tiny),
+                ("overflow", A::MAX, A::MAX),
+                ("ordinary", A::ONE, A::ONE),
+            ] {
+                let left = vec![(x, y); N];
+                let right = vec![
+                    (
+                        B::from_le_bytes(x.to_le_bytes()),
+                        B::from_le_bytes(y.to_le_bytes())
+                    );
+                    N
+                ];
+                fixed_pair(
+                    &format!("{},{case},{},add", $bits, stringify!($ty)),
+                    &left,
+                    &right,
+                    |&(a, b)| (a + b).to_le_bytes(),
+                    |&(a, b)| (a + b).to_le_bytes(),
+                );
+            }
+        }};
+    }
+    cases!(Bid64, 64);
+    cases!(Bid128, 128);
+    cases!(Dpd128, 128);
+    cases!(Bid256, 256);
+}
+
 /// Keep the full 34-digit case separate from exact quotients, mixed
 /// widths and short controls. The two scale choices are timed separately.
 fn division128() {
@@ -251,10 +289,10 @@ fn division128() {
 }
 
 fn main() {
-    boundary_additions();
     const_products();
     numeric();
     scaled256();
+    boundary_additions();
     division128();
     width!(Bid32, Dpd32, 7, 32);
     width!(Bid64, Dpd64, 16, 64);
@@ -586,42 +624,4 @@ fn const_products() {
     bench!(19, 2, "compact");
     bench!(38, 38, "dense");
     bench!(76, 76, "dense");
-}
-
-/// Use the same operands on both revisions. Compare raw encodings
-/// before timing so signed zero and exponent changes are observable.
-fn boundary_additions() {
-    macro_rules! cases {
-        ($ty:ident, $bits:literal) => {{
-            type A = base::$ty;
-            type B = trial::$ty;
-            let tiny = A::MIN_POSITIVE_SUBNORMAL;
-            for (case, x, y) in [
-                ("subnormal", tiny, tiny),
-                ("normal_edge", A::MIN_POSITIVE, tiny),
-                ("overflow", A::MAX, A::MAX),
-                ("ordinary", A::ONE, A::ONE),
-            ] {
-                let left = vec![(x, y); N];
-                let right = vec![
-                    (
-                        B::from_le_bytes(x.to_le_bytes()),
-                        B::from_le_bytes(y.to_le_bytes())
-                    );
-                    N
-                ];
-                fixed_pair(
-                    &format!("{},{case},{},add", $bits, stringify!($ty)),
-                    &left,
-                    &right,
-                    |&(a, b)| (a + b).to_le_bytes(),
-                    |&(a, b)| (a + b).to_le_bytes(),
-                );
-            }
-        }};
-    }
-    cases!(Bid64, 64);
-    cases!(Bid128, 128);
-    cases!(Dpd128, 128);
-    cases!(Bid256, 256);
 }
