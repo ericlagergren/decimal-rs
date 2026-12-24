@@ -67,6 +67,23 @@ borrowed!(
 borrowed!(
     /// An exact decimal256 dot product over caller-supplied bins.
     /// Both [Bid256] and [Dpd256] use the same capacity.
+    ///
+    /// ```
+    /// use std::sync::Mutex;
+    ///
+    /// use decimal::{Bid256, BorrowedDot, Rounding};
+    ///
+    /// const WORDS: usize = BorrowedDot::<Bid256>::WORDS;
+    /// static BINS: Mutex<[i64; WORDS]> = Mutex::new([0; WORDS]);
+    ///
+    /// let mut storage = BINS.lock().unwrap();
+    /// let mut dot = BorrowedDot::<Bid256>::new(storage.as_mut())?;
+    /// dot.add_product(Bid256::MAX, Bid256::MAX)?;
+    /// dot.add_product(Bid256::ONE, Bid256::ONE)?;
+    /// dot.add_product(Bid256::MIN, Bid256::MAX)?;
+    /// assert_eq!(dot.finish_round(Rounding::HalfEven).0, Bid256::ONE);
+    /// # Ok::<(), decimal::ConversionError>(())
+    /// ```
     BorrowedDot,349535
 );
 

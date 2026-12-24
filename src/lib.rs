@@ -1,26 +1,47 @@
-//! Fixed-point and IEEE decimal arithmetic without a heap dependency.
+//! Decimal arithmetic for money, databases and measurements.
 //!
-//! The default build uses only `core`. [`DecimalMath`] works
-//! on [`Bid32`], [`Bid64`], [`Bid96`], [`Bid128`], [`Bid256`],
-//! [`Dpd32`], [`Dpd64`], [`Dpd96`], [`Dpd128`], [`Dpd256`],
-//! [`Fixed32`], [`Fixed64`], [`Fixed96`], [`Fixed128`], [`Fixed256`], [`Numeric`],
-//! [`Scaled96`], [`Scaled128`], [`Compact64`], [`Scaled256`] and [`DotNetDecimal`]. Use [`Dpd`] to preserve raw densely packed encodings.
-//! Enable `alloc` for arbitrary precision, contexts and adaptive storage in
-//! [`ExactSum`] and [`ExactDot`] for decimal96, decimal128 and decimal256.
-//! With `alloc`, radian functions on
-//! decimal256 and runtime-scaled formats can use heap storage for arguments
-//! beyond the built-in reduction table. Enable `std` for the standard library
-//! and all `alloc` functionality. Enable `serde` to serialize
-//! all numeric types as strings or, in binary formats, as bytes. Enable `num-traits` for numeric identities, signs,
-//! bounds, primitive conversions and fused multiply-add where supported.
-//! Enable `postgres-types`, `sqlx` or `diesel` to use decimals as NUMERIC
-//! parameters and columns. Enable `serde_json` for exact JSON numbers.
-//! The `arbitrary` and `proptest` features generate difficult inputs for all
-//! numeric types.
-//! Enable `rand` for uniform random numbers.
-//! The `bytemuck`, `ctutils` and `zeroize` features implement the traits of
-//! those packages for the fixed-width types.
+//! # Choosing a type
 //!
+//! | For | Use |
+//! | --- | --- |
+//! | Money, with a fixed number of decimal places | [`Fixed64`] or [`Fixed128`] |
+//! | A SQL `NUMERIC(P, S)` column | [`Numeric`] |
+//! | Rates and measurements, with ordinary operators | [`d128`] or [`d64`] |
+//! | Any number of digits | `Decimal`, with the `alloc` feature |
+//! | Values of different scales, or .NET interoperability | [`DotNetDecimal`] |
+//!
+//! [`Fixed32`], [`Fixed96`], [`Fixed256`], [`d32`], [`d96`] and [`d256`] are
+//! other sizes of the same types. [`Compact64`], [`Scaled96`], [`Scaled128`]
+//! and [`Scaled256`] store the scale with each value. [`Dpd32`], [`Dpd64`],
+//! [`Dpd96`], [`Dpd128`] and [`Dpd256`] use the other IEEE 754 encoding.
+//!
+//! # Example
+//!
+//! ```
+//! use decimal::{Fixed64, Rounding, dec};
+//!
+//! type Cents = Fixed64<2>;
+//! const TAX: Fixed64<4> = dec!(0.0825 as Fixed64<4>);
+//!
+//! let price: Cents = "59.97".parse()?;
+//! let tax: Cents = price.checked_mul_to(TAX, Rounding::HalfUp)?;
+//! assert_eq!(price.checked_add(tax)?.to_string(), "64.92");
+//! # Ok::<(), decimal::ConversionError>(())
+//! ```
+//!
+//! # Finding your way around
+//!
+//! - Convert between types with [`DecimalConvert`].
+//! - Write generic code with [`DecimalMath`] or one of the smaller traits.
+//! - Total many values without rounding each one with [`ExactSum`] and
+//!   [`ExactDot`].
+//! - Hold exact fractions such as 1/3 with [`Rational64`].
+//! - Process slices with [`batch`].
+//!
+//! The default build uses only `core` and never allocates. The [reference]
+//! lists the Cargo features, data formats, accuracy and limits.
+//!
+//! [reference]: https://github.com/ericlagergren/decimal-rs/blob/main/SUPPORT.md
 #![cfg_attr(feature = "alloc", doc = include_str!("arbitrary.md"))]
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![deny(
