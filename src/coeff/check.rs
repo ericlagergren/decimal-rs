@@ -379,3 +379,15 @@ fn stack_root_boundaries() {
         }
     }
 }
+
+#[test]
+fn medium_product_transitions() {
+    for n in [39, 40, 41, 447, 448, 511, 512, 576, 577, 640, 641, 832, 833] {
+        let x = Coeff::pack(vec![BASE - 1; n]);
+        let mut y = vec![BASE - 1; n];
+        y.split_at_mut(n / 3).1.fill(0);
+        y.split_at_mut(n - 2).1.fill(1);
+        let y = Coeff::pack(y);
+        assert_eq!(x.mul(&y).big(), x.big() * y.big(), "width {n}");
+    }
+}

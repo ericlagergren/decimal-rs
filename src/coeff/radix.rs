@@ -30,7 +30,7 @@ pub(super) const BASE: u64 = 10_000_000_000_000_000_000;
 /// Widened radix.
 const B: u128 = BASE as u128;
 /// Karatsuba entry in equal-sized words.
-const KAR: usize = 48;
+const KAR: usize = if cfg!(target_arch = "x86_64") { 40 } else { 48 };
 /// Recursive division entry in quotient words.
 const RECURSIVE: usize = if cfg!(target_arch = "aarch64") {
     128
@@ -152,7 +152,10 @@ const fn space(n: usize) -> usize {
 /// Fill a double-width product from equal-width factors.
 const fn product(out: &mut [u64], a: &[u64], b: &[u64], s: &mut [u64]) {
     let n = a.len();
-    if n >= NTT && n <= ntt::LIMIT {
+    // On x86 the first transform and the first full transform after the
+    // cyclic range are more expensive than Toom for these widths.
+    let prefer_toom = cfg!(target_arch = "x86_64") && (n < 512 || (n > 576 && n <= 832));
+    if n >= NTT && n <= ntt::LIMIT && !prefer_toom {
         let length = transform_len(n);
         if s.len() >= 4 * n + 3 * length {
             ntt::multiply(out, a, b, s, length);
@@ -303,9 +306,28 @@ const fn difference(dst: &mut [u64], lo: &[u64], hi: &[u64]) -> bool {
     }
     neg
 }
+/// Divide a wide sum S = wraps*W² + hi*W + lo by B, W = 2^64.
+/// INV and NEXT are the fractional words of W/B. Keeping two for
+/// wraps and one for hi and lo gives an underestimate. Even after
+/// flooring, S - qB is below W (see radix_engine.py). Its low word
+/// therefore suffices, with just one possible correction.
+#[inline(always)]
+const fn column_split(wraps: u64, low: u128) -> (u128, u64) {
+    const INV: u64 = inverse(BASE);
+    const NEXT: u64 = (((u128::MAX % B + 1) << 64) / B) as u64;
+    let hi = (low >> 64) as u64;
+    let lo = low as u64;
+    let extra = mul(wraps, NEXT);
+    let mid = mul(hi, INV) + lo as u128 + (mul(lo, INV) >> 64) + extra as u64 as u128;
+    let q = ((wraps as u128) << 64) + mul(wraps, INV) + hi as u128 + (extra >> 64) + (mid >> 64);
+    let r = lo.wrapping_sub((q as u64).wrapping_mul(BASE));
+    let correct = r >= BASE;
+    (q + correct as u128, if correct { r - BASE } else { r })
+}
+
 /// Sum one diagonal before normalizing. Each partial sum is a pair
 /// (wraps, low) in radix 2^128. There are at most min(a.len(),b.len())
-/// products per column. Two reciprocal divisions recover the carry and digit.
+/// products per column, so wraps is bounded by the shorter slice length.
 const fn diagonal(z: &mut [u64], a: &[u64], b: &[u64]) {
     let mut carry = 0u128;
     let mut k = 0;
@@ -321,14 +343,7 @@ const fn diagonal(z: &mut [u64], a: &[u64], b: &[u64]) {
             low = v;
             i += 1;
         }
-        let (qh, rh) = divide(((wraps as u128) << 64) | (low >> 64), BASE, inverse(BASE));
-        let (ql, r) = divide(
-            ((rh as u128) << 64) | low as u64 as u128,
-            BASE,
-            inverse(BASE),
-        );
-        carry = ((qh as u128) << 64) | ql as u128;
-        z[k] = r;
+        (carry, z[k]) = column_split(wraps, low);
         k += 1;
     }
     debug_assert!(carry < B);
@@ -917,6 +932,31 @@ mod cyclic_tests {
             );
             ntt::multiply(&mut got, &a, &b, &mut scratch, length);
             assert_eq!(got, want, "width {n}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod column_tests {
+    use num_bigint::BigUint;
+    use num_integer::Integer;
+
+    use super::{BASE, column_split};
+
+    #[test]
+    fn wide_column_correction() {
+        const EXACT: (u128, u64) = column_split(0, BASE as u128);
+        assert_eq!(EXACT, (1, 0));
+        let base = BigUint::from(BASE);
+        for wraps in [0, 1, 2, 3, 13, 47, 128, 4096, u64::MAX / 8] {
+            for hi in [0, 1, BASE - 1, BASE, u64::MAX] {
+                for lo in [0, 1, BASE - 1, BASE, BASE + 1, u64::MAX] {
+                    let low = ((hi as u128) << 64) | lo as u128;
+                    let value = (BigUint::from(wraps) << 128usize) + low;
+                    let (q, r) = column_split(wraps, low);
+                    assert_eq!((BigUint::from(q), BigUint::from(r)), value.div_rem(&base));
+                }
+            }
         }
     }
 }

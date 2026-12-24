@@ -144,3 +144,24 @@ p,l,r=z.Ints("prime low_residue high_residue")
 v=z.If(l+r>=p,l+r-p,l+r)-r
 prove("subtract wrapped coefficient before reconstruction",
       [p>0,0<=l,l<p,0<=r,r<p],z.If(v<0,v+p,v)==l)
+
+# For S = u W^2 + x W + y, approximate W*S/B without forming S.
+# I and D are the next two words of W/B after the implicit leading 1.
+I = W**2//B - W
+D = W**3//B % W
+u,x,y,t,s0,s1,q,r = z.Ints("wraps upper lower fractional ext_lo ext_hi qhat residue")
+dom=[0<=u,u<W//8,0<=x,x<W,0<=y,y<W,t*W<=y*I,y*I<(t+1)*W,
+     u*D==s1*W+s0,0<=s0,s0<W]
+mid=x*I+y+t+s0
+whole=u*(W+I)+x+s1
+S=u*W*W+x*W+y
+A=whole*W+mid
+prove("column reciprocal intermediate widths",dom,
+      z.And(0<=mid,mid<W*W,u*D<W*W,0<=whole,whole+W+1<W*W))
+prove("column estimate loses less than one word of residual headroom",dom,
+      z.And(A*B<=S*W,S*W-A*B<(W-B)*W))
+prove("floor estimate needs at most one increment",
+      [A*B<=S*W,S*W-A*B<(W-B)*W,q*W<=A,A<(q+1)*W,r==S-q*B],
+      z.And(0<=r,r<W,r<2*B,q+z.If(r>=B,1,0)==S/B))
+prove("wrapping subtraction recovers the full column residue",
+      [0<=r,r<W,r==S-q*B],(y-(q%W)*B)%W==r)
