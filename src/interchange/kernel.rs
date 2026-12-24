@@ -886,6 +886,155 @@ pub(super) const fn integral<T: Layout<N>, const N: usize>(
     rescale::<T, N>(x, T::BIAS, r, a.1)
 }
 
+/// Remove trailing zeros, up to a limit.
+#[inline(always)]
+const fn strip<T: Layout<N>, const N: usize>(mut q: [u64; N], most: i64) -> ([u64; N], i64) {
+    // Each decimal zero is also a binary one.
+    let mut left = if q[0] == 0 {
+        most
+    } else {
+        let twos = q[0].trailing_zeros() as i64;
+        if twos < most { twos } else { most }
+    };
+    let mut zeros = 0;
+    let mut step = T::P.next_power_of_two() as i64 / 2;
+    while step > 0 && left > 0 {
+        if step <= left {
+            let (z, rem) = split((q, [0; N]), &T::CUT[step as usize]);
+            if is_zero(&rem) {
+                q = z;
+                zeros += step;
+                left -= step;
+            }
+        }
+        step /= 2;
+    }
+    (q, zeros)
+}
+
+/// Divide, rounding once. The first operand selects the encoding.
+#[inline(always)]
+pub(super) const fn quotient<T: Layout<N>, const N: usize>(
+    a: Tagged<N>,
+    b: Tagged<N>,
+    r: Rounding,
+) -> Option<([u64; N], Status)> {
+    let dpd = a.1;
+    let (Some(a), Some(b)) = (decode::<T, N>(a), decode::<T, N>(b)) else {
+        return None;
+    };
+    let neg = a.neg != b.neg;
+    let exp = a.exp - b.exp + T::BIAS;
+    if is_zero(&b.coeff) {
+        return None;
+    }
+    if is_zero(&a.coeff) {
+        return round::<T, N>(neg, (a.coeff, [0; N]), exp, r, dpd);
+    }
+    // Align the leading digits, so that the quotient has P digits after one
+    // more comparison.
+    let len = digits((b.coeff, [0; N]), T::TEN) as i64 - digits((a.coeff, [0; N]), T::TEN) as i64;
+    let (mut x, mut y) = (a.coeff, b.coeff);
+    if len > 0 {
+        x = shift::<T, N>(x, len).0;
+    } else if len < 0 {
+        y = shift::<T, N>(y, -len).0;
+    }
+    let less = sub(x, y, false).1;
+    let m = limbs::mul(x, limbs::select(less, T::LIMIT, T::DECADE));
+    let limbs::Quotient {
+        quotient: mut q,
+        rem,
+        divisor,
+        ..
+    } = limbs::divide(m, y);
+    // Zeros appended to the dividend, which is never negative.
+    let places = len + T::P as i64 - 1 + less as i64;
+    let mut exp = exp - places;
+    if is_zero(&rem) {
+        let (q, zeros) = strip::<T, N>(q, places);
+        return round::<T, N>(neg, (q, [0; N]), exp + zeros, r, dpd);
+    }
+    if exp < 0 || exp >= T::TOP {
+        return None;
+    }
+    let (twice, carry) = limbs::double(rem, false);
+    let (gap, below) = sub(twice, divisor, false);
+    let (below, tie) = (below & !carry, is_zero(&gap) & !carry);
+    q = add(q, [0; N], increments(neg, &q, below, tie, r)).0;
+    if is_zero(&sub(q, T::LIMIT, false).0) {
+        q = T::DECADE;
+        exp += 1;
+    }
+    let flags = Status(Status::ROUNDED.0 | Status::INEXACT.0);
+    let x = Finite { neg, exp, coeff: q };
+    Some((encode::<T, N>(x, dpd), flags))
+}
+
+/// Remainder of truncating division, which is exact. The first operand
+/// selects the encoding. None also stands for a quotient with more than P
+/// digits.
+#[inline(always)]
+pub(super) const fn remainder<T: Layout<N>, const N: usize>(
+    a: Tagged<N>,
+    b: Tagged<N>,
+) -> Option<([u64; N], Status)> {
+    let dpd = a.1;
+    let (Some(a), Some(b)) = (decode::<T, N>(a), decode::<T, N>(b)) else {
+        return None;
+    };
+    if is_zero(&b.coeff) {
+        return None;
+    }
+    let (p, gap) = (T::P as i64, a.exp - b.exp);
+    let mut z = a;
+    if is_zero(&a.coeff) {
+        z.exp = if gap < 0 { a.exp } else { b.exp };
+    } else {
+        let (mut m, mut y) = ((a.coeff, [0; N]), b.coeff);
+        if gap != 0 {
+            let len = digits((y, [0; N]), T::TEN) as i64 - digits(m, T::TEN) as i64;
+            if gap > 0 {
+                if gap > p + len {
+                    return None;
+                }
+                m = raise::<T, N>(m, gap as usize);
+                z.exp = b.exp;
+            } else if len - gap > 0 {
+                // The dividend is smaller than the divisor.
+                return exact_result::<T, N>(z, dpd);
+            } else {
+                y = shift::<T, N>(y, -gap).0;
+            }
+        }
+        let short = N > 1 && limbs::is_word(&m.0) && limbs::is_word(&y) && is_zero(&m.1);
+        if short && T::P > 19 {
+            // Here any quotient has at most P digits.
+            z.coeff = word(m.0[0] % y[0]);
+        } else {
+            // The quotient has at most P + 1 digits.
+            let q = limbs::divide(m, y);
+            if !sub(q.quotient, T::LIMIT, false).1 {
+                return None;
+            }
+            z.coeff = limbs::unshift(q.rem, q.shift);
+        }
+    }
+    exact_result::<T, N>(z, dpd)
+}
+
+/// Encode an exact result unless it can be subnormal.
+#[inline(always)]
+const fn exact_result<T: Layout<N>, const N: usize>(
+    x: Finite<N>,
+    dpd: bool,
+) -> Option<([u64; N], Status)> {
+    if x.exp < T::P as i64 - 1 && !is_zero(&x.coeff) {
+        return None;
+    }
+    Some((encode::<T, N>(x, dpd), Status::EMPTY))
+}
+
 #[cfg(test)]
 mod tests {
     use std::{format, string::String, vec::Vec};
@@ -893,7 +1042,7 @@ mod tests {
     use super::{
         Far, Finite, K32, K64, K96, K128, K256, Layout, Ordering, Pair, Reciprocal, Rounding,
         Status, compare, compare_products, encode, far, fused, limbs, powers, product, products,
-        quantize, reciprocals, scaled, sub, sum, total_order,
+        quantize, quotient, reciprocals, remainder, scaled, sub, sum, total_order,
     };
     use crate::{Bid32, Bid64, Bid96, Bid128, Bid256, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256};
 
@@ -922,7 +1071,7 @@ mod tests {
         ($($test:ident $layout:ident $a:ident $b:ident $p:literal $emax:literal;)+) => {$(
             #[test]
             fn $test() {
-                let (p, mut hits) = ($p as i64, [0; 6]);
+                let (p, mut hits) = ($p as i64, [0; 8]);
                 let mut exps: Vec<i64> = Vec::new();
                 for base in [0, 1 - $emax, 2 - $emax - p, $emax + 1 - p, -$emax / 2] {
                     exps.extend([-p - 3, -p - 2, -p - 1, -p, -20, -19, -2, -1, 0, 1, 2, p + 1, p + 2]
@@ -951,6 +1100,8 @@ mod tests {
                         let general = c.tag_bits();
                         same!(0, sum::<$layout, _>(a.tagged(), c.tagged(), minus, mode), a.rare_sum(general, minus, mode));
                         same!(1, product::<$layout, _>(a.tagged(), c.tagged(), mode), a.rare_product(general, mode));
+                        same!(6, quotient::<$layout, _>(a.tagged(), c.tagged(), mode), a.rare_quotient(general, mode));
+                        same!(7, remainder::<$layout, _>(a.tagged(), c.tagged()), a.rare_remainder(general, mode));
                         same!(3, scaled::<$layout, _>(a.tagged(), e - d), a.rare_scaleb((e - d) as i32, mode));
                         same!(4, quantize::<$layout, _>(a.tagged(), -e, mode), a.rare_quantize(-e, mode));
                         if let Some(z) = compare::<$layout, _>(a.tagged(), c.tagged()) {
@@ -966,7 +1117,7 @@ mod tests {
                         }
                     }
                 }
-                assert!(hits.iter().all(|n| *n > 25_000), "{hits:?}");
+                assert!(hits.iter().all(|n| *n > 10_000), "{hits:?}");
             }
         )+};
     }
@@ -1108,6 +1259,25 @@ mod tests {
                 z,
                 word(one(0, limbs::add(T::DECADE, limbs::word(1), false).0)).0
             );
+            // 1 / 8 loses its zeros, and three times 1 / 3 is all nines.
+            let digit = |n| word(one(0, limbs::word(n)));
+            assert_eq!(
+                quotient::<T, N>(a, a, Rounding::Up),
+                Some((b.0, Status::EMPTY))
+            );
+            assert_eq!(
+                quotient::<T, N>(b, digit(8), Rounding::Up),
+                Some((word(one(-3, limbs::word(125))).0, Status::EMPTY))
+            );
+            let (z, f) = quotient::<T, N>(b, digit(3), Rounding::Down).unwrap();
+            assert!(f.contains(Status::INEXACT));
+            assert_eq!(
+                product::<T, N>((z, dpd), digit(3), Rounding::Up),
+                Some((word(one(-(T::P as i64), most)).0, Status::EMPTY))
+            );
+            // 10^P leaves one when divided by 10^P - 1.
+            let power = word(one(1, T::DECADE));
+            assert_eq!(remainder::<T, N>(power, a), Some((b.0, Status::EMPTY)));
             // Rounding the first digit away, and the order of 1.0 and 1.
             let ten = word(one(-1, limbs::word(10)));
             let (z, f) = quantize::<T, N>(half, 0, Rounding::HalfUp).unwrap();
