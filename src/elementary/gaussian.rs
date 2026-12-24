@@ -52,11 +52,31 @@ macro_rules! fraction {
     }};
 }
 
+/// Identical adjacent results certify the full-depth denominator.
+/// Share the decision and fallback while statically selecting the divider.
+macro_rules! certified {
+    ($a:ident, $trial:expr, $evaluate:path) => {{
+        if let Some(k) = $trial {
+            debug_assert!(k != 0 && k <= full_depth($a));
+            let left = $evaluate($a, k - 1);
+            if left.const_eq(&$evaluate($a, k)) {
+                return left;
+            }
+        }
+        $evaluate($a, full_depth($a))
+    }};
+}
+
+/// Portable division also supports actual constant evaluation.
+const fn const_fraction(a: Int, levels: u64) -> Int {
+    fraction!(a, levels, super::arith::tail_quotient)
+}
+
 /// Laplace's denominator is x + (1/2)/(x + 1/(x + ...)).
 /// For x >= 8 the product of relative contraction bounds through
 /// 512 levels is 1 / binomial(640,128).
 const fn const_denominator(a: Int) -> Int {
-    fraction!(a, full_depth(a), super::arith::tail_quotient)
+    certified!(a, trial_depth(a), const_fraction)
 }
 
 /// The quotient fits in seven limbs. The divisor is at least 16 * ONE.
@@ -111,14 +131,7 @@ fn runtime_denominator(a: Int) -> Int {
 /// Use the full depth if the adjacent denominators differ, even by one unit.
 #[inline]
 fn denominator(a: Int, trial: Option<u64>) -> Int {
-    if let Some(k) = trial {
-        debug_assert!(k != 0 && k <= full_depth(a));
-        let left = fraction(a, k - 1);
-        if left == fraction(a, k) {
-            return left;
-        }
-    }
-    fraction(a, full_depth(a))
+    certified!(a, trial, fraction)
 }
 
 /// Share the reduction while returning special values directly. Packing
@@ -243,8 +256,8 @@ const fn finish(neg: bool, complement: bool, square: Int, d: Int) -> Output {
 #[cfg(test)]
 mod tests {
     use super::{
-        Int, ONE, const_denominator, denominator, fraction, full_depth, runtime_denominator,
-        trial_depth,
+        Int, ONE, const_denominator, const_fraction, denominator, fraction, full_depth,
+        runtime_denominator, trial_depth,
     };
 
     #[test]
@@ -254,13 +267,17 @@ mod tests {
             assert_eq!(trial_depth(a), Some(next));
             assert_eq!(fraction(a, next - 1), fraction(a, next));
             for value in [a - Int::ONE, a, a + Int::ONE] {
-                assert_eq!(runtime_denominator(value), const_denominator(value));
+                let full = const_fraction(value, full_depth(value));
+                assert_eq!(runtime_denominator(value), full);
+                assert_eq!(const_denominator(value), full);
             }
         }
         for x in [8, 9, 64, 99999] {
             let a = Int::from(x) * ONE;
             assert_eq!(trial_depth(a), None);
-            assert_eq!(runtime_denominator(a), const_denominator(a));
+            let full = const_fraction(a, full_depth(a));
+            assert_eq!(runtime_denominator(a), full);
+            assert_eq!(const_denominator(a), full);
         }
     }
 
@@ -272,5 +289,9 @@ mod tests {
         let full = fraction(a, full_depth(a));
         assert_ne!(full, fraction(a, 1));
         assert_eq!(denominator(a, Some(2)), full);
+        const fn forced(a: Int) -> Int {
+            certified!(a, Some(2), const_fraction)
+        }
+        assert_eq!(forced(a), full);
     }
 }
