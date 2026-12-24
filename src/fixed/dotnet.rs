@@ -298,7 +298,16 @@ impl DotNetDecimal {
         // Try the finest scale first. Each attempt starts
         // with the original value. Rounding a previous attempt
         // could turn an inexact result into a false midpoint.
-        let start = x.scale().clamp(0, 28) as u8;
+        let mut start = x.scale().clamp(0, 28);
+        // With rounding, a scale that leaves 30 or more digits can only be
+        // out of range, which one step can skip. Exact conversions report
+        // the first scale that loses a digit, so they have to try each one.
+        if r.is_some() && x.precision() > 29 {
+            start = start.min(28 - x.adjusted());
+        }
+        let Ok(start) = u8::try_from(start) else {
+            return Err(ConversionError::Range);
+        };
         for s in (0..=start).rev() {
             match rescale(x, i32::from(s), r) {
                 Ok(m) if m <= Self::MAX_COEFFICIENT => return Self::new(x.neg, m, s),
@@ -462,14 +471,24 @@ impl DotNetDecimal {
         self.mul_general(b, mode)
     }
 
-    /// Round a product of any size.
-    const fn mul_general(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
+    /// A product that needs neither rounding nor another scale.
+    #[inline]
+    const fn whole_product(self, b: Self) -> Option<Self> {
         let scale = self.scale() + b.scale();
         if scale <= 28
             && let Some(m) = self.coefficient().checked_mul(b.coefficient())
             && m <= Self::MAX_COEFFICIENT
         {
-            return Self::new(self.is_sign_negative() ^ b.is_sign_negative(), m, scale);
+            let neg = self.is_sign_negative() ^ b.is_sign_negative();
+            return Some(Self::pack(neg, m, scale));
+        }
+        None
+    }
+
+    /// Round a product of any size.
+    const fn mul_general(self, b: Self, mode: Rounding) -> Result<Self, ConversionError> {
+        if let Some(z) = self.whole_product(b) {
+            return Ok(z);
         }
         if let Some(z) = self.fitted_product(b, Some(mode)) {
             return Ok(z);
@@ -517,12 +536,9 @@ impl DotNetDecimal {
             Ok(q) => q,
             Err(e) => return Err(e),
         };
-        let (mut m, mut s) = (q.coefficient(), q.scale());
-        while s > preferred && m % 10 == 0 {
-            m /= 10;
-            s -= 1;
-        }
-        Self::new(neg, m, s)
+        let most = q.scale().saturating_sub(preferred) as i64;
+        let (m, zeros) = fit::strip::<2>(limbs::unpair(q.coefficient()), most);
+        Self::new(neg, limbs::pair(m), q.scale() - zeros as u8)
     }
 
     /// Divide with explicit rounding.
@@ -559,6 +575,9 @@ impl DotNetDecimal {
     ///
     /// Rejects an inexact product or overflow.
     pub const fn checked_mul_exact(self, b: Self) -> Result<Self, ConversionError> {
+        if let Some(z) = self.whole_product(b) {
+            return Ok(z);
+        }
         Self::fit(Value::product(self.fields(), b.fields()), None)
     }
 
@@ -706,11 +725,11 @@ impl ops::Neg for &DotNetDecimal {
 impl core::hash::Hash for DotNetDecimal {
     fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
         // Numerical equality ignores both zero signs and redundant scale.
-        let mut m = self.coefficient();
-        let mut scale = self.scale();
-        while scale != 0 && m.is_multiple_of(10) {
-            m /= 10;
-            scale -= 1;
+        let (mut m, mut scale) = (self.coefficient(), self.scale());
+        // Most values have nothing to remove.
+        if scale != 0 && m.is_multiple_of(10) {
+            let (q, zeros) = fit::strip::<2>(limbs::unpair(m), i64::from(scale));
+            (m, scale) = (limbs::pair(q), scale - zeros as u8);
         }
         (self.is_sign_negative() && m != 0, m, scale).hash(state);
     }
