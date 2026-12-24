@@ -98,3 +98,87 @@ fn extended_reduction() -> Result<(), ConversionError> {
     assert!(x.try_sin_round(Floor)? <= x.try_sin_round(Ceiling)?);
     Ok(())
 }
+
+/// One reduction for both functions leaves every result unchanged.
+#[test]
+fn pair_matches_components() -> Result<(), Box<dyn std::error::Error>> {
+    for s in [
+        "0",
+        "1",
+        "-0.7",
+        "1.570796",
+        "3.1415927",
+        "-355",
+        "1e-9",
+        "12345.6789",
+        "-0.0001",
+    ] {
+        macro_rules! check {
+            ($($t:ty),*) => {$(
+                if let Ok(x) = s.parse::<$t>() {
+                    for mode in [HalfEven, Floor, Ceiling] {
+                        assert_eq!(
+                            x.try_sin_cos_round(mode)?,
+                            (x.try_sin_round(mode)?, x.try_cos_round(mode)?),
+                            "{s} {mode:?}"
+                        );
+                    }
+                }
+            )*};
+        }
+        check!(
+            Fixed64<9>,
+            decimal::Fixed128<18>,
+            decimal::Fixed256<40>,
+            Scaled128,
+            decimal::DotNetDecimal
+        );
+    }
+    Ok(())
+}
+
+/// A context rounds the pair like separate calls, with the same conditions.
+#[cfg(feature = "alloc")]
+#[test]
+fn context_pair_matches_components() -> Result<(), Box<dyn std::error::Error>> {
+    use decimal::{Context, Decimal};
+    // Close to a zero of the cosine, the sine and neither.
+    let quarter = "1.5707963267948966192313216916397514420985846996875529104874722961";
+    let half = "3.14159265358979323846264338327950288419716939937510582097494459230781640628";
+    for s in [
+        quarter,
+        half,
+        "1",
+        "-0.7",
+        "1e-30",
+        "1e-200",
+        "-7e60",
+        "3e1030",
+        "0",
+        "-0e4",
+        "inf",
+        "nan3",
+        "123456789.987654321",
+    ] {
+        let x: Decimal = s.parse()?;
+        for p in [1, 16, 17, 34, 35, 70, 71, 150] {
+            for mode in [HalfEven, Floor, Ceiling] {
+                for bounds in [None, Some((-20, 20))] {
+                    let mut c = Context::new(p)?.with_rounding(mode);
+                    if let Some((low, high)) = bounds {
+                        c = c.with_exponents(low, high)?;
+                    }
+                    let mut separate = c;
+                    let (sin, cos) = c.sin_cos(&x);
+                    let want = (separate.sin(&x), separate.cos(&x));
+                    assert_eq!(
+                        (sin.to_string(), cos.to_string(), c.status()),
+                        (want.0.to_string(), want.1.to_string(), separate.status()),
+                        "{s} {p} {mode:?}"
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}

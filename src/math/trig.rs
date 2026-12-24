@@ -125,6 +125,15 @@ impl Work {
     }
 }
 
+/// Extra decimal places of the first evaluation and the most that can help.
+#[derive(Copy, Clone, Debug)]
+struct Places {
+    /// Places of the first evaluation.
+    first: u64,
+    /// Enough places for every input digit.
+    full: u64,
+}
+
 /// Dispatch shared argument checks and reduction by function.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub(super) enum Trig {
@@ -178,10 +187,48 @@ impl Context {
                 pair.round(self, Component::Cos),
             );
         }
+        if let Some(pair) = self.shared_angle(&x) {
+            return pair;
+        }
         (
             self.trig::<true>(&x, Trig::Sin),
             self.trig::<true>(&x, Trig::Cos),
         )
+    }
+
+    /// Evaluate both functions once and round them separately. None leaves
+    /// special values, tiny and long operands to [`Self::trig`].
+    fn shared_angle(&mut self, x: &Decimal) -> Option<(Decimal, Decimal)> {
+        if self.exact || !x.is_finite() || x.is_zero() || x.adjusted() < -(self.p as i64) - 4 {
+            return None;
+        }
+        if self.p <= 70 {
+            return self.quick_pair(Arg::new(x)?);
+        }
+        if self.is_long(x) {
+            return None;
+        }
+        let places = Self::angle_places(x);
+        let w = self.math_work(places.first.min(100_001) as usize)?;
+        let (s, c) = w.sin_cos(&w.fixed(x));
+        let (s, c) = (w.decimal(&s), w.decimal(&c));
+        Some((
+            self.finish_trig::<true>(x, Trig::Sin, places, s),
+            self.finish_trig::<true>(x, Trig::Cos, places, c),
+        ))
+    }
+
+    /// Extra places to reduce an angle in radians.
+    fn angle_places(x: &Decimal) -> Places {
+        let adj = x.adjusted();
+        let full = adj.unsigned_abs().saturating_add(x.precision() as u64);
+        // A small argument loses its leading zeros, and its correction lies
+        // twice as many digits further down.
+        let zeros = 3 * (-adj).max(0) as u64;
+        Places {
+            first: (adj.max(0) as u64 + zeros).min(full),
+            full,
+        }
     }
 
     /// Avoid carrying all the integer digits through Machin and Taylor.
@@ -282,34 +329,45 @@ impl Context {
         if let Some(z) = self.long_trig(x, kind) {
             return z;
         }
-        // A small argument loses its leading zeros, and its correction lies
-        // twice as many digits further down.
+        // The inverse functions lose the leading zeros in the same way.
         let zeros = 3 * (-adj).max(0) as u64;
-        let full = match kind {
-            Trig::Sin | Trig::Cos | Trig::Tan => {
-                adj.unsigned_abs().saturating_add(x.precision() as u64)
-            }
+        let places = match kind {
+            Trig::Sin | Trig::Cos | Trig::Tan => Self::angle_places(x),
             Trig::Asin | Trig::Acos => {
-                x.precision() as u64 + (-adj).max(0).min(self.p as i64 + 5) as u64
+                let full = x.precision() as u64 + (-adj).max(0).min(self.p as i64 + 5) as u64;
+                Places {
+                    first: (zeros + Self::near_one(x) as u64).min(full),
+                    full,
+                }
             }
             Trig::Atan => {
-                (-adj).max(0) as u64
+                let full = (-adj).max(0) as u64
                     + if below_quantum {
                         0
                     } else {
                         x.precision() as u64
-                    }
+                    };
+                Places {
+                    first: zeros.min(full),
+                    full,
+                }
             }
         };
-        let extra = match kind {
-            Trig::Sin | Trig::Cos | Trig::Tan => adj.max(0) as u64 + zeros,
-            Trig::Asin | Trig::Acos => zeros + Self::near_one(x) as u64,
-            Trig::Atan => zeros,
-        }
-        .min(full);
-        let Some(v) = self.trig_value(x, kind, extra) else {
+        let Some(v) = self.trig_value(x, kind, places.first) else {
             return Decimal::NAN;
         };
+        self.finish_trig::<DIRECT>(x, kind, places, v)
+    }
+
+    /// Repeat an evaluation that lost too many digits, and round it.
+    fn finish_trig<const DIRECT: bool>(
+        &mut self,
+        x: &Decimal,
+        kind: Trig,
+        Places { first: extra, full }: Places,
+        v: Decimal,
+    ) -> Decimal {
+        let adj = x.adjusted();
         // Near a multiple of pi/2 the result loses more digits, or for the
         // tangent its reciprocal does. Estimate how many from the first
         // evaluation and repeat it once.

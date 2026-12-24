@@ -27,6 +27,12 @@ pub(crate) struct Arg {
     pub(crate) exp: i64,
 }
 
+/// Sign, coefficient and exponent of a rounded result.
+pub(crate) type Rounded = (bool, [u64; 4], i64);
+
+/// Lower and upper end of an interval.
+pub(crate) type Ends = (Value, Value);
+
 /// Signed approximation v 10^exp.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Approx<const N: usize> {
@@ -537,11 +543,30 @@ impl<const N: usize> Turns<N> {
     }
 }
 
+/// Sine and cosine of an angle, rounded separately after one reduction.
+#[cfg(feature = "alloc")]
+#[inline(never)]
+pub(crate) fn angle<const N: usize>(
+    x: Arg,
+    p: usize,
+    mode: Rounding,
+) -> Option<(Rounded, Rounded)> {
+    let (s, c) = Turns::<N>::radians(x)?.pair();
+    Some((s.round(p, mode)?, c.round(p, mode)?))
+}
+
+/// Intervals around the sine and cosine of an angle after one reduction.
+#[inline(never)]
+pub(crate) const fn angle_intervals<const N: usize>(x: Arg) -> Option<(Ends, Ends)> {
+    let (s, c) = some!(Turns::<N>::radians(x)).pair();
+    Some((some!(s.interval()), some!(c.interval())))
+}
+
 impl<const N: usize> Approx<N> {
     /// Round to p digits if the interval has a single answer. The result
     /// is always inexact, since intervals around p-digit values fail.
     #[inline(never)]
-    pub(crate) const fn round(self, p: usize, mode: Rounding) -> Option<(bool, [u64; 4], i64)> {
+    pub(crate) const fn round(self, p: usize, mode: Rounding) -> Option<Rounded> {
         let d = some!(self.v.digits(p as i64));
         let err = d.err;
         // Reject a neighborhood of both integers and of the midpoint.

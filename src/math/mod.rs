@@ -3,7 +3,7 @@
 use self::work::Work;
 use crate::{
     BigUint, Coeff, Context, Decimal, DecimalOperand, MAX_EXPONENT, Rounding, Small, Status,
-    elementary::approx::{Arg, Exp, Log, Op},
+    elementary::approx::{Arg, Exp, Log, Op, Rounded, angle},
 };
 
 mod extended;
@@ -150,12 +150,31 @@ impl Context {
             self.rounding
         };
         let op = op?;
-        let (neg, c, exp) = match self.p {
+        let z = self.accept(match self.p {
             ..=16 => op.eval::<2>()?.round(self.p, mode)?,
             17..=34 => op.eval::<3>()?.round(self.p, mode)?,
             35..=70 => op.eval::<5>()?.round(self.p, mode)?,
             _ => return None,
+        })?;
+        self.flags |= Status::INEXACT | Status::ROUNDED;
+        Some(z)
+    }
+
+    /// Like [`Self::quick`] for the sine and cosine after one reduction.
+    fn quick_pair(&mut self, x: Arg) -> Option<(Decimal, Decimal)> {
+        let (sin, cos) = match self.p {
+            ..=16 => angle::<2>(x, self.p, self.rounding)?,
+            17..=34 => angle::<3>(x, self.p, self.rounding)?,
+            35..=70 => angle::<5>(x, self.p, self.rounding)?,
+            _ => return None,
         };
+        let pair = (self.accept(sin)?, self.accept(cos)?);
+        self.flags |= Status::INEXACT | Status::ROUNDED;
+        Some(pair)
+    }
+
+    /// Accept an inexact result of a word kernel inside the normal range.
+    fn accept(&self, (neg, c, exp): Rounded) -> Option<Decimal> {
         // Tininess is decided before rounding, and a value below the least
         // normal number can round up to it.
         let adjusted = exp + self.p as i64 - 1;
@@ -170,7 +189,6 @@ impl Context {
             n <<= 128;
             Coeff::from(n + (u128::from(b) << 64 | u128::from(a)))
         };
-        self.flags |= Status::INEXACT | Status::ROUNDED;
         Some(Decimal::raw(neg, coeff, exp))
     }
 

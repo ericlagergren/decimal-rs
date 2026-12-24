@@ -921,6 +921,31 @@ macro_rules! fixed {
                     9..=20 => crate::elementary::kernel::some!(op.eval::<3>()).interval(),
                     _ => crate::elementary::kernel::some!(op.eval::<5>()).interval(),
                 });
+                Self::within(lo, hi, mode)
+            }
+
+            /// Like [`Self::quick`] for the sine and cosine after one
+            /// reduction.
+            #[inline(never)]
+            pub(crate) const fn quick_pair(x: Option<elementary::approx::Arg>, mode: Rounding) -> Option<(Self, Self)> {
+                let x = crate::elementary::kernel::some!(x);
+                let ((a, b), (c, d)) = crate::elementary::kernel::some!(match size_of::<Self>() {
+                    ..=8 => elementary::approx::angle_intervals::<2>(x),
+                    9..=20 => elementary::approx::angle_intervals::<3>(x),
+                    _ => elementary::approx::angle_intervals::<5>(x),
+                });
+                Some((
+                    crate::elementary::kernel::some!(Self::within(a, b, mode)),
+                    crate::elementary::kernel::some!(Self::within(c, d, mode)),
+                ))
+            }
+
+            /// Round an interval if every value in it has the same result.
+            const fn within(
+                lo: crate::bounded::Value,
+                hi: crate::bounded::Value,
+                mode: Rounding,
+            ) -> Option<Self> {
                 if !fixed!(@constant $(<$($scale),+>)?) {
                     crate::elementary::kernel::some!(Self::same(lo, hi, Rounding::Down));
                 }
