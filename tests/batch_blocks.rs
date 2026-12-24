@@ -265,3 +265,30 @@ fn product_limit() {
         }
     }
 }
+
+/// The magnitude of the minimum does not fit the signed type. At equal
+/// scales it still passes through the block unchanged.
+#[test]
+fn minimum_at_equal_scales() -> Result<(), BatchError> {
+    const fn copy() -> Result<[Fixed32<2>; 9], BatchError> {
+        let mut out = [Fixed32::ZERO; 9];
+        match Fixed32::batch_rescale(&[Fixed32::<2>::MIN; 9], &mut out, Rounding::HalfEven) {
+            Ok(()) => Ok(out),
+            Err(e) => Err(e),
+        }
+    }
+    const COPY: Result<[Fixed32<2>; 9], BatchError> = copy();
+    assert_eq!(COPY?, [Fixed32::MIN; 9]);
+    for mode in MODES {
+        let mut out = [Fixed32::<2>::ZERO; 3];
+        Fixed32::batch_rescale(&[Fixed32::<2>::MIN; 3], &mut out, mode)?;
+        assert_eq!(out, [Fixed32::MIN; 3]);
+        let mut out = [Fixed64::<2>::ZERO; 3];
+        Fixed64::batch_rescale(&[Fixed64::<2>::MIN; 3], &mut out, mode)?;
+        assert_eq!(out, [Fixed64::MIN; 3]);
+        let mut out = [Fixed128::<2>::ZERO; 3];
+        Fixed128::batch_rescale(&[Fixed128::<2>::MIN; 3], &mut out, mode)?;
+        assert_eq!(out, [Fixed128::MIN; 3]);
+    }
+    Ok(())
+}
