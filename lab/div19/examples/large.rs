@@ -120,7 +120,11 @@ fn tune() -> Plan {
     }
     let toom = plans[choice];
     println!("PICK toom {}", toom.toom);
-    let ntt = Plan { ntt: 2, ..toom };
+    let ntt = Plan {
+        ntt: 2,
+        adjust_padding: false,
+        ..toom
+    };
     let mut pairs = vec![];
     for n in [
         512, 768, 1024, 1025, 1536, 2048, 2049, 3072, 4096, 4097, 6144, 8192, 8193, 12288, 16384,
@@ -169,7 +173,11 @@ fn divide_case(m: usize, blocks: usize, rng: &mut Rng, trials: usize, final_run:
     let mut storage = vec![0; m + 2];
     let mut s = vec![0; reciprocal_scratch_len(m) + m + 2];
     let mut costs = vec![vec![]; 5];
-    let newton = Plan { newton: 2, ..PLAN };
+    let newton = Plan {
+        newton: 2,
+        newton_blocks: 1,
+        ..PLAN
+    };
     let bz = Plan {
         newton: usize::MAX,
         ..PLAN
@@ -265,7 +273,11 @@ fn large(final_run: bool) {
         ntt: usize::MAX,
         ..PLAN
     };
-    let ntt = Plan { ntt: 2, ..PLAN };
+    let ntt = Plan {
+        ntt: 2,
+        adjust_padding: false,
+        ..PLAN
+    };
     for n in [
         128, 160, 192, 256, 257, 320, 384, 448, 500, 512, 513, 576, 640, 704, 768, 1000, 1024,
         1025, 1152, 1536, 2000, 2048, 2049, 4096, 4097, 8192, 16384,

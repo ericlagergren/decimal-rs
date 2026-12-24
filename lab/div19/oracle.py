@@ -29,7 +29,7 @@ def cases():
         q = rng.choice([0, 1, B**n-1, B**n, rng.randrange(B**n)])
         r = rng.choice([0, 1%d, d-1, rng.randrange(d)])
         yield q*d+r, d
-    for m in (128,256,512,1024):
+    for m in (128,256,512,513,1024,1025,2049):
         for _ in range(4):
             yield rng.randrange(B**(2*m)), rng.randrange(B**(m-1), B**m)
 

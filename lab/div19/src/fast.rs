@@ -29,7 +29,7 @@ pub const DEFAULT: Tuning = Tuning {
     truncated: 40,
 };
 
-/// Sufficient workspace in u64s for two n-limb factors, even with custom tuning.
+/// Sufficient workspace in u64s for two n-limb factors, using the default plan.
 /// Returns usize::MAX if the bound cannot be represented.
 pub const fn mul_scratch_len(n: usize) -> usize {
     PLAN.mul_space(n)
@@ -88,7 +88,7 @@ pub const fn div_rem_tuned(
 
 /// Multiply equal-width arrays, writing their entire double-width product.
 /// Returns false without writing for invalid digits or lengths. If scratch is
-/// small the operation falls back to schoolbook multiplication.
+/// small the operation falls back to smaller algorithms.
 pub const fn mul_into(a: &[u64], b: &[u64], out: &mut [u64], scratch: &mut [u64]) -> bool {
     crate::mul_with_plan(a, b, out, scratch, PLAN)
 }
@@ -340,7 +340,7 @@ pub(super) const fn divide(
     let (inverse, s) = if k >= m && s.len() >= crate::reciprocal_scratch_len(m) {
         if let Some(mu) = prepared {
             (Some(mu), s)
-        } else if m >= cfg.newton
+        } else if cfg.use_inverse(k, m)
             && s.len() >= crate::reciprocal_scratch_len(m).saturating_add(m + 2)
         {
             let (mu, work) = s.split_at_mut(m + 2);

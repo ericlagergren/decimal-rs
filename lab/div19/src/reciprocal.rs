@@ -19,7 +19,7 @@ pub struct Reciprocal<'a> {
 /// Temporary u64s for building or using a reciprocal of an n-limb divisor.
 /// An additional n+2 words hold the persistent reciprocal. Saturates on overflow.
 pub const fn reciprocal_scratch_len(n: usize) -> usize {
-    n.saturating_mul(22).saturating_add(16)
+    n.saturating_mul(20).saturating_add(4)
 }
 
 impl<'a> Reciprocal<'a> {
@@ -89,7 +89,14 @@ const fn row(out: &mut [u64], x: &[u64], digit: u64) {
 
 /// Product of two numbers with small overhangs. Keeping the main product at
 /// width n avoids doubling the NTT length at a power-of-two boundary.
-const fn extended(out: &mut [u64], x: &[u64], y: &[u64], n: usize, s: &mut [u64], plan: Plan) {
+pub(super) const fn extended(
+    out: &mut [u64],
+    x: &[u64],
+    y: &[u64],
+    n: usize,
+    s: &mut [u64],
+    plan: Plan,
+) {
     let (lo, hi) = out.split_at_mut(2 * n);
     let a = x.split_at(n).0;
     product(lo, a, y.split_at(n).0, s, plan);
@@ -133,14 +140,13 @@ pub(super) const fn invert(d: &[u64], mu: &mut [u64], s: &mut [u64], p: Plan) {
     clear(corr);
     corr[n + h] = 1;
     let negative = less(corr, error);
-    let magnitude = if negative {
+    if negative {
         update::<true>(error, corr);
-        error
     } else {
         update::<true>(corr, error);
         error.copy_from_slice(corr);
-        error
-    };
+    }
+    let magnitude = error;
     debug_assert!(crate::len(magnitude) <= n + 1);
     extended(corr, mu.split_at(n).0, magnitude.split_at(n + 1).0, n, s, p);
     let mut i = h + 2;

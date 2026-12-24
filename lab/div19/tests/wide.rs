@@ -166,3 +166,65 @@ fn exact_inverse_and_barrett() {
         }
     }
 }
+
+#[test]
+fn auto_padding_and_short_scratch() {
+    let mut seed = 8256;
+    for n in [
+        159, 160, 319, 320, 383, 384, 447, 448, 500, 512, 513, 514, 515, 516, 517, 575, 576, 703,
+        704, 1025, 1028, 4097,
+    ] {
+        let a = words(&mut seed, n);
+        let b = words(&mut seed, n);
+        check(&a, &b, div19::PLAN);
+        check(&vec![BASE - 1; n], &vec![BASE - 1; n], div19::PLAN);
+    }
+    let n = 513;
+    let a = words(&mut seed, n);
+    let mut expected = vec![0; 2 * n];
+    let mut got = vec![0; 2 * n];
+    assert!(mul_tuned(&a, &a, &mut expected, &mut [], DEFAULT));
+    for space in [0, 1, 700, 1500, 4095, div19::PLAN.mul_space(n) - 1] {
+        assert!(mul_with_plan(
+            &a,
+            &a,
+            &mut got,
+            &mut vec![BASE; space],
+            div19::PLAN
+        ));
+        assert_eq!(expected, got);
+    }
+}
+
+#[test]
+fn long_dividend_dispatch_and_workspace_fallback() {
+    let mut seed = 139277;
+    let m = 2048;
+    let n = 13 * m + 17;
+    let d = words(&mut seed, m);
+    let a = words(&mut seed, n);
+    let mut q = vec![BASE; n - m + 1];
+    let mut r = a.clone();
+    let bz = Plan {
+        newton: usize::MAX,
+        ..div19::PLAN
+    };
+    let size = div19::PLAN.div_space(n, m);
+    assert_eq!(size, reciprocal_scratch_len(m) + m + 2);
+    assert_eq!(
+        div19::PLAN.div_space(13 * m - 1, m),
+        bz.div_space(13 * m - 1, m)
+    );
+    let mut s = vec![BASE; size];
+    let result = div_rem_with_plan(&mut r, &d, &mut q, &mut s, bz).unwrap();
+    for space in [size, size - 1] {
+        let mut u = a.clone();
+        let mut out = vec![BASE; q.len()];
+        assert_eq!(
+            div19::div_rem_with_scratch(&mut u, &d, &mut out, &mut s[..space]),
+            Ok(result)
+        );
+        assert_eq!(u, r);
+        assert_eq!(out, q);
+    }
+}
