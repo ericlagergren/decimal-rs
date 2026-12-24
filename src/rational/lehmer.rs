@@ -87,6 +87,26 @@ pub(super) const fn batch(x: u128, y: u128) -> (Row, Row) {
     )
 }
 
+/// Largest quotient leaving a residual of at least 2^63. For the
+/// usual short residuals drop 32 bits from both operands. The trial
+/// quotient is below 2^32, so the omitted low divisor bits contribute
+/// less than 2^64, at most one divisor. Reuse the checked product.
+#[inline]
+const fn guarded_step(u: u128, v: u128) -> (u128, u128) {
+    debug_assert!(u >= v && v >= 1 << 64);
+    let limit = u - (1 << 63);
+    if u < 1 << 96 {
+        let q = ((limit >> 32) as u64 / (v >> 32) as u64) as u128;
+        let p = q * v;
+        if p > limit {
+            return (q - 1, u - (p - v));
+        }
+        return (q, u - p);
+    }
+    let q = limit / v;
+    (q, u - q * v)
+}
+
 /// For long inputs, amortize the next full sweep by spending the
 /// remaining coefficient headroom on exact 128-bit prefix steps.
 /// Each omitted suffix is in [0,1) prefix units. Opposite signs and
@@ -106,17 +126,9 @@ const fn extend(x: u128, y: u128, mut f: Row, mut s: Row) -> (Row, Row) {
     }
 
     while v >= 1 << 64 {
-        let mut q = u / v;
-        let mut r = u % v;
-
-        // If the full quotient violates the guard, one less leaves
-        // v+r. This partial quotient must be the last step.
-        if r < 1 << 63 {
-            if q == 1 {
-                break;
-            }
-            q -= 1;
-            r += v;
+        let (q, r) = guarded_step(u, v);
+        if q == 0 {
+            break;
         }
         let next = Row(f.0 - q as i128 * s.0, f.1 - q as i128 * s.1);
         if next.0.unsigned_abs() >= 1 << 63 || next.1.unsigned_abs() >= 1 << 63 {
@@ -356,6 +368,38 @@ mod tests {
                 check(&a, &b);
             }
         }
+    }
+
+    #[test]
+    fn guarded_quotient_correction_and_fallback() {
+        use super::guarded_step;
+        let guard = 1u128 << 63;
+        let cutoff = 1u128 << 96;
+        for v in [
+            1u128 << 64,
+            (1 << 64) + 1,
+            (1 << 64) + u32::MAX as u128,
+            cutoff - 1,
+            cutoff,
+            u128::MAX,
+        ] {
+            for q in [1u128, 2, 17, u32::MAX as u128, u64::MAX as u128] {
+                for tail in [0, 1, guard - 1, guard, guard + 1, v - 1] {
+                    let u = v.saturating_mul(q).saturating_add(tail);
+                    let want = (u - guard) / v;
+                    assert_eq!(guarded_step(u, v), (want, u - want * v));
+                }
+            }
+            for u in [cutoff - 1, cutoff, cutoff + 1, u128::MAX] {
+                if u >= v {
+                    let want = (u - guard) / v;
+                    assert_eq!(guarded_step(u, v), (want, u - want * v));
+                }
+            }
+        }
+        // Rounding down the divisor makes the estimate one too high.
+        let v = (1u128 << 64) + 1;
+        assert_eq!(guarded_step(v + guard - 1, v), (0, v + guard - 1));
     }
 
     #[test]
