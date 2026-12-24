@@ -1,4 +1,4 @@
-//! Allocation-backed rationals with independently promoted components.
+//! Allocation-backed rationals with inline pairs through 256 bits.
 use alloc::borrow::Cow;
 use core::{
     cmp::Ordering,
@@ -10,7 +10,7 @@ use num_bigint::Sign;
 use super::karatsuba::multiply;
 use crate::{BigInt, BigUint, Coeff, ConversionError, Small, cancel};
 
-/// Canonical finite fraction. Both magnitudes up to 128 bits stay inline.
+/// Canonical finite fraction. Both magnitudes up to 256 bits stay inline.
 /// Use checked division to handle a zero divisor without panicking.
 ///
 /// ```
@@ -22,7 +22,23 @@ use crate::{BigInt, BigUint, Coeff, ConversionError, Small, cancel};
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[must_use]
-pub struct Rational {
+pub struct Rational(Repr);
+
+/// Choose the smallest pair that fits, including on every non-product
+/// construction path. This keeps derived equality and hashing canonical.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Repr {
+    /// Both components fit in two words.
+    Native(bool, u128, u128),
+    /// One or both components need three or four words.
+    Double(bool, [u64; 4], [u64; 4]),
+    /// At least one component needs more than four words.
+    General(Components),
+}
+
+/// Borrow this pair for unbounded arithmetic or materialize it from inline storage.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Components {
     /// False for zero.
     neg: bool,
     /// Unsigned numerator.
@@ -116,11 +132,7 @@ impl Rational {
 
     /// Embed a machine integer.
     pub const fn from_integer(n: i128) -> Self {
-        Self {
-            neg: n < 0,
-            n: Small(n.unsigned_abs()),
-            d: Small(1),
-        }
+        Self(Repr::Native(n < 0, n.unsigned_abs(), 1))
     }
 
     /// Construct from machine components without allocation.
@@ -133,11 +145,7 @@ impl Rational {
             return Err(ConversionError::DivisionByZero);
         }
         let (a, b, _) = cancel::cancel(n.unsigned_abs(), d);
-        Ok(Self {
-            neg: n < 0,
-            n: Small(a),
-            d: Small(b),
-        })
+        Ok(Self(Repr::Native(n < 0, a, b)))
     }
 
     /// Reduce an arbitrary numerator and denominator.
@@ -151,49 +159,135 @@ impl Rational {
         }
         let (sign, n) = n.into_parts();
         let (n, d) = reduce(n.into(), d.into());
-        Ok(Self {
-            neg: sign == Sign::Minus,
-            n,
-            d,
-        })
+        Ok(Rational::reduced(sign == Sign::Minus, n, d))
+    }
+
+    /// Sign of a nonzero value.
+    const fn negative(&self) -> bool {
+        match &self.0 {
+            Repr::Native(s, ..) | Repr::Double(s, ..) => *s,
+            Repr::General(p) => p.neg,
+        }
+    }
+
+    /// Zero always has native components and denominator one.
+    const fn zero(&self) -> bool {
+        matches!(self.0, Repr::Native(_, 0, _))
     }
 
     /// Signed numerator in lowest terms.
     pub fn numerator(&self) -> BigInt {
+        let n = self.magnitude();
         BigInt::from_biguint(
-            if self.neg { Sign::Minus } else { Sign::Plus },
-            self.n.big(),
+            if self.negative() {
+                Sign::Minus
+            } else {
+                Sign::Plus
+            },
+            n,
         )
+    }
+
+    /// Unsigned numerator without constructing a signed temporary.
+    fn magnitude(&self) -> BigUint {
+        match &self.0 {
+            Repr::Native(_, n, _) => (*n).into(),
+            Repr::Double(_, n, _) => super::karatsuba::pack(n),
+            Repr::General(p) => p.n.big(),
+        }
     }
 
     /// Positive denominator.
     pub fn denominator(&self) -> BigUint {
-        self.d.big()
+        match &self.0 {
+            Repr::Native(_, _, d) => (*d).into(),
+            Repr::Double(_, _, d) => super::karatsuba::pack(d),
+            Repr::General(p) => p.d.big(),
+        }
     }
 
     /// Whether the value is an integer.
     pub const fn is_integer(&self) -> bool {
-        matches!(self.d, Small(1))
+        match &self.0 {
+            Repr::Native(_, _, d) => *d == 1,
+            Repr::Double(_, _, d) => matches!(d, [1, 0, 0, 0]),
+            Repr::General(p) => matches!(p.d, Small(1)),
+        }
     }
 
     /// Accept already-coprime components, clearing negative zero.
     fn reduced(neg: bool, n: Coeff, d: Coeff) -> Self {
-        Self {
-            neg: neg && n != Small(0),
-            n,
-            d,
+        if let (Small(a), Small(b)) = (&n, &d) {
+            return Self(Repr::Native(neg && *a != 0, *a, *b));
+        }
+        let fits = |x: &Coeff| match x {
+            Small(_) => true,
+            Coeff::Large(v) => v.bits() <= 256,
+        };
+        if fits(&n) && fits(&d) {
+            let words = |x: &Coeff| match x {
+                Small(a) => [*a as u64, (*a >> 64) as u64, 0, 0],
+                Coeff::Large(v) => super::karatsuba::words(v),
+            };
+            return Self(Repr::Double(neg, words(&n), words(&d)));
+        }
+        Self(Repr::General(Components { neg, n, d }))
+    }
+
+    /// Unbounded operations can borrow promoted components without copying.
+    fn parts(&self) -> Cow<'_, Components> {
+        match &self.0 {
+            Repr::General(p) => Cow::Borrowed(p),
+            Repr::Native(s, a, b) => Cow::Owned(Components {
+                neg: *s,
+                n: Small(*a),
+                d: Small(*b),
+            }),
+            Repr::Double(s, a, b) => Cow::Owned(Components {
+                neg: *s,
+                n: unpack(*a),
+                d: unpack(*b),
+            }),
         }
     }
 
-    /// Assign a sum directly when no denominator scaling is necessary.
+    /// Add using a borrowed right operand.
+    fn sum(&self, rhs: &Self, sub: bool) -> Self {
+        self.parts().sum(&rhs.parts(), sub)
+    }
+
+    /// Recover the owned left buffer for a common denominator.
     fn assign_sum(&mut self, rhs: &Self, sub: bool) {
-        if self.d != rhs.d {
-            *self = self.sum(rhs, sub);
-            return;
+        let r = rhs.parts();
+        if let Repr::General(p) = &mut self.0
+            && p.d == r.d
+        {
+            p.accumulate(&r, sub);
+            let Components { neg, n, d } = core::mem::replace(
+                p,
+                Components {
+                    neg: false,
+                    n: Small(0),
+                    d: Small(1),
+                },
+            );
+            *self = Rational::reduced(neg, n, d);
+        } else {
+            *self = self.parts().sum(&r, sub);
         }
-        self.accumulate(rhs, sub);
     }
+}
 
+/// Restore the coefficient invariant when only one component was wide.
+fn unpack([a, b, c, d]: [u64; 4]) -> Coeff {
+    if c | d == 0 {
+        Small(super::join([a, b]))
+    } else {
+        Coeff::Large(super::karatsuba::pack(&[a, b, c, d]))
+    }
+}
+
+impl Components {
     /// Update a numerator in place with a shared denominator.
     fn accumulate(&mut self, rhs: &Self, sub: bool) {
         let x = core::mem::replace(&mut self.n, Small(0));
@@ -210,11 +304,11 @@ impl Rational {
     }
 
     /// Scale to the least common denominator. Only factors of g can cancel.
-    fn sum(&self, rhs: &Self, sub: bool) -> Self {
+    fn sum(&self, rhs: &Self, sub: bool) -> Rational {
         if self.d == rhs.d {
             let mut out = self.clone();
             out.accumulate(rhs, sub);
-            return out;
+            return Rational::reduced(out.neg, out.n, out.d);
         }
         let g = common(&self.d, &rhs.d);
         let scaled;
@@ -234,45 +328,61 @@ impl Rational {
             (self.neg, combine(x, &y, true))
         };
         if g == Small(1) {
-            return Self::reduced(neg, t, multiply(b, d));
+            return Rational::reduced(neg, t, multiply(b, d));
         }
         let h = common(&t, &g);
         if h == Small(1) {
-            return Self::reduced(neg, t, multiply(b, &rhs.d));
+            return Rational::reduced(neg, t, multiply(b, &rhs.d));
         }
-        Self::reduced(neg, quotient(&t, &h), multiply(b, &quotient(&rhs.d, &h)))
+        Rational::reduced(neg, quotient(&t, &h), multiply(b, &quotient(&rhs.d, &h)))
     }
+}
 
-    /// A shared denominator makes both cross-cancellations trivial.
-    /// Inline the common word-sized case without pulling the general
-    /// cancellation path into each caller.
+impl Rational {
+    /// Equal denominators make both cross-cancellations trivial. The
+    /// product of two native pairs always fits the double-width layout.
     #[inline]
     fn product(&self, rhs: &Self, div: bool) -> Self {
-        let (n, d) = if div {
-            (&rhs.d, &rhs.n)
-        } else {
-            (&rhs.n, &rhs.d)
-        };
-        let neg = self.neg ^ rhs.neg;
-        if let (Small(a), Small(b), Small(c), Small(e)) = (&self.n, &self.d, n, d)
-            && b == e
-        {
-            if (*a | *b | *c) >> 64 == 0 {
-                let top = (*a as u64 as u128) * (*c as u64 as u128);
-                let bottom = (*b as u64 as u128) * (*b as u64 as u128);
-                return Self::reduced(neg, Small(top), Small(bottom));
+        if let (Repr::Native(s, a, b), Repr::Native(t, c, d)) = (&self.0, &rhs.0) {
+            let (c, d) = if div { (*d, *c) } else { (*c, *d) };
+            if *b == d {
+                let neg = s ^ t;
+                if (*a | *b | c) >> 64 == 0 {
+                    let n = (*a as u64 as u128) * (c as u64 as u128);
+                    let d = (*b as u64 as u128) * (*b as u64 as u128);
+                    return Self(Repr::Native(neg && n != 0, n, d));
+                }
+                let [l, h, i, j, ..] = super::product_128(*a, c).into_limbs();
+                let [u, v, k, m, ..] = super::product_128(*b, *b).into_limbs();
+                if i | j | k | m == 0 {
+                    return Self(Repr::Native(
+                        neg && (l | h) != 0,
+                        super::join([l, h]),
+                        super::join([u, v]),
+                    ));
+                }
+                return Self(Repr::Double(neg, [l, h, i, j], [u, v, k, m]));
             }
-            return Self::reduced(
-                neg,
-                super::karatsuba::promote(*a, *c),
-                super::karatsuba::promote(*b, *b),
-            );
         }
-        self.product_components(n, d, neg)
+        self.general_product(rhs, div)
     }
 
+    /// Keep unbounded arithmetic out of the native caller.
+    #[inline(never)]
+    fn general_product(&self, rhs: &Self, div: bool) -> Self {
+        if let (Repr::General(a), Repr::General(b)) = (&self.0, &rhs.0) {
+            let (n, d) = if div { (&b.d, &b.n) } else { (&b.n, &b.d) };
+            return a.product_components(n, d, a.neg ^ b.neg);
+        }
+        let (a, b) = (self.parts(), rhs.parts());
+        let (n, d) = if div { (&b.d, &b.n) } else { (&b.n, &b.d) };
+        a.product_components(n, d, a.neg ^ b.neg)
+    }
+}
+
+impl Components {
     /// Cancel both cross pairs unless a component is shared.
-    fn product_components(&self, n: &Coeff, d: &Coeff, neg: bool) -> Self {
+    fn product_components(&self, n: &Coeff, d: &Coeff, neg: bool) -> Rational {
         // A shared row component is already coprime to both opposite
         // components. This applies after reciprocal selection too.
         if self.d == *d {
@@ -281,10 +391,10 @@ impl Rational {
             } else {
                 multiply(&self.n, n)
             };
-            return Self::reduced(neg, top, super::square::square(d));
+            return Rational::reduced(neg, top, super::square::square(d));
         }
         if self.n == *n {
-            return Self::reduced(neg, super::square::square(n), multiply(&self.d, d));
+            return Rational::reduced(neg, super::square::square(n), multiply(&self.d, d));
         }
         // After reciprocal selection, each matched pair cancels to one.
         // Both matches give a signed unit, including x / (-x). Neither
@@ -292,27 +402,28 @@ impl Rational {
         let first = self.n == *d;
         let second = self.d == *n;
         if first && second {
-            return Self::reduced(neg, Small(1), Small(1));
+            return Rational::reduced(neg, Small(1), Small(1));
         }
         if first {
             let (c, b) = cross(n, &self.d);
-            return Self::reduced(neg, c.into_owned(), b.into_owned());
+            return Rational::reduced(neg, c.into_owned(), b.into_owned());
         }
         let (a, d) = cross(&self.n, d);
         if second {
-            return Self::reduced(neg, a.into_owned(), d.into_owned());
+            return Rational::reduced(neg, a.into_owned(), d.into_owned());
         }
         let (c, b) = cross(n, &self.d);
-        Self::reduced(neg, multiply(&a, &c), multiply(&b, &d))
+        Rational::reduced(neg, multiply(&a, &c), multiply(&b, &d))
     }
-
+}
+impl Rational {
     /// Exact quotient.
     ///
     /// # Errors
     ///
     /// Rejects a zero divisor.
     pub fn checked_div(&self, rhs: &Self) -> Result<Self, ConversionError> {
-        if rhs.n == Small(0) {
+        if rhs.zero() {
             return Err(ConversionError::DivisionByZero);
         }
         Ok(self.product(rhs, true))
@@ -324,24 +435,29 @@ impl Rational {
     ///
     /// Rejects zero.
     pub fn checked_recip(&self) -> Result<Self, ConversionError> {
-        if self.n == Small(0) {
+        if self.zero() {
             return Err(ConversionError::DivisionByZero);
         }
-        Ok(Self {
-            neg: self.neg,
-            n: self.d.clone(),
-            d: self.n.clone(),
-        })
+        Ok(Self(match &self.0 {
+            Repr::Native(s, a, b) => Repr::Native(*s, *b, *a),
+            Repr::Double(s, a, b) => Repr::Double(*s, *b, *a),
+            Repr::General(p) => Repr::General(Components {
+                neg: p.neg,
+                n: p.d.clone(),
+                d: p.n.clone(),
+            }),
+        }))
     }
 }
 
 impl Ord for Rational {
     fn cmp(&self, rhs: &Self) -> Ordering {
-        if self.neg != rhs.neg {
-            return rhs.neg.cmp(&self.neg);
+        if self.negative() != rhs.negative() {
+            return rhs.negative().cmp(&self.negative());
         }
-        let cmp = self.n.mul(&rhs.d).cmp(&rhs.n.mul(&self.d));
-        if self.neg { cmp.reverse() } else { cmp }
+        let (a, b) = (self.parts(), rhs.parts());
+        let cmp = a.n.mul(&b.d).cmp(&a.d.mul(&b.n));
+        if a.neg { cmp.reverse() } else { cmp }
     }
 }
 impl PartialOrd for Rational {
@@ -352,7 +468,11 @@ impl PartialOrd for Rational {
 impl Neg for Rational {
     type Output = Self;
     fn neg(mut self) -> Self {
-        self.neg = !self.neg && self.n != Small(0);
+        match &mut self.0 {
+            Repr::Native(s, a, _) => *s = !*s && *a != 0,
+            Repr::Double(s, ..) => *s = !*s,
+            Repr::General(p) => p.neg = !p.neg,
+        }
         self
     }
 }
@@ -462,9 +582,10 @@ impl crate::Decimal {
 impl Rational {
     /// Integers for direct division, retaining inline magnitudes.
     fn operands(&self) -> (crate::Decimal, crate::Decimal) {
+        let Components { neg, n, d } = self.parts().into_owned();
         (
-            crate::Decimal::raw(self.neg, self.n.clone(), 0),
-            crate::Decimal::raw(false, self.d.clone(), 0),
+            crate::Decimal::raw(neg, n, 0),
+            crate::Decimal::raw(false, d, 0),
         )
     }
 
@@ -495,12 +616,17 @@ impl Rational {
         if lo > hi {
             return Err(ConversionError::Invalid);
         }
-        if lo.neg != hi.neg {
+        if lo.negative() != hi.negative() {
             return Ok(Self::ZERO);
         }
-        let (a, b) = if lo.neg { (hi, lo) } else { (lo, hi) };
-        let (n, d) = super::approx::big_interval(a.n.big(), a.d.big(), b.n.big(), b.d.big());
-        Ok(Self::reduced(lo.neg, n.into(), d.into()))
+        let (a, b) = if lo.negative() { (hi, lo) } else { (lo, hi) };
+        let (n, d) = super::approx::big_interval(
+            a.magnitude(),
+            a.denominator(),
+            b.magnitude(),
+            b.denominator(),
+        );
+        Ok(Rational::reduced(lo.negative(), n.into(), d.into()))
     }
 
     /// Exact expansion, starting at the mathematical floor.
@@ -557,10 +683,10 @@ impl Rational {
         if n == 0 || d == 0 {
             return Err(ConversionError::Invalid);
         }
-        let (a, b) = (self.n.big(), self.d.big());
+        let (a, b) = (self.magnitude(), self.denominator());
         let (p, q) = (cap(&a, n), cap(&b, d));
-        let (x, y) = super::approx::big_bounded(a, b, p, q, self.neg, mode)?;
-        Ok(Self::reduced(self.neg, x.into(), y.into()))
+        let (x, y) = super::approx::big_bounded(a, b, p, q, self.negative(), mode)?;
+        Ok(Rational::reduced(self.negative(), x.into(), y.into()))
     }
 
     /// Directed or nearest approximation under a denominator cap.
@@ -574,14 +700,14 @@ impl Rational {
         mode: crate::RationalRounding,
     ) -> Result<Self, ConversionError> {
         let (x, y) = super::approx::big_bounded(
-            self.n.big(),
-            self.d.big(),
-            self.n.big(),
+            self.magnitude(),
+            self.denominator(),
+            self.magnitude(),
             max.into(),
-            self.neg,
+            self.negative(),
             mode,
         )?;
-        Ok(Self::reduced(self.neg, x.into(), y.into()))
+        Ok(Rational::reduced(self.negative(), x.into(), y.into()))
     }
 }
 
@@ -626,7 +752,7 @@ impl Rational {
             }
             e >>= 1;
             if e != 0 {
-                x = Self::reduced(false, x.n.mul(&x.n), x.d.mul(&x.d));
+                x = &x * &x;
             }
         }
         Ok(y)
@@ -638,13 +764,14 @@ impl Rational {
     ///
     /// Rejects zero degrees, even roots of negatives and irrational results.
     pub fn nth_root_exact(&self, k: u32) -> Result<Self, ConversionError> {
-        if k == 0 || (self.neg && k.is_multiple_of(2)) {
+        if k == 0 || (self.negative() && k.is_multiple_of(2)) {
             return Err(ConversionError::Invalid);
         }
-        Ok(Self::reduced(
-            self.neg,
-            root(&self.n, k)?,
-            root(&self.d, k)?,
+        let p = self.parts();
+        Ok(Rational::reduced(
+            self.negative(),
+            root(&p.n, k)?,
+            root(&p.d, k)?,
         ))
     }
 
@@ -678,11 +805,12 @@ impl Rational {
 
     /// Round to an integer with an exact midpoint comparison.
     pub fn round(&self, mode: crate::Rounding) -> Self {
-        let (mut n, r) = self.n.div_rem(&self.d);
-        if r != Small(0) && mode.increment(self.neg, n.last(), r.add(&r).cmp(&self.d)) {
+        let p = self.parts();
+        let (mut n, r) = p.n.div_rem(&p.d);
+        if r != Small(0) && mode.increment(self.negative(), n.last(), r.add(&r).cmp(&p.d)) {
             n = n.add(&Small(1));
         }
-        Self::reduced(self.neg, n, Small(1))
+        Rational::reduced(self.negative(), n, Small(1))
     }
     /// Greatest integer at or below this value.
     pub fn floor(&self) -> Self {
