@@ -46,6 +46,7 @@ pub use crate::interchange::{Dpd32, Dpd64, Dpd96, Dpd128, Dpd256};
 /// ```
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[repr(transparent)]
+#[cfg_attr(feature = "bytemuck", derive(bytemuck::Pod, bytemuck::Zeroable))]
 pub struct Dpd<T>(pub T);
 
 /// Implement raw interchange operations at one word width.

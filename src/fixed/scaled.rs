@@ -33,9 +33,9 @@ use crate::{
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Scaled96 {
     /// The scale is stored separately, so use a scale-zero integer here.
-    coefficient: Fixed96<0>,
+    pub(crate) coefficient: Fixed96<0>,
     /// Decimal places, including negative scales.
-    scale: i32,
+    pub(crate) scale: i32,
 }
 
 const _: () = assert!(size_of::<Scaled96>() == 16);
@@ -595,6 +595,7 @@ scaled!(Scaled128, 39, narrow, i32);
 /// ```
 #[derive(Clone, Copy, Debug, Default)]
 #[repr(transparent)]
+#[cfg_attr(feature = "bytemuck", derive(bytemuck::Pod, bytemuck::Zeroable))]
 pub struct Compact64(u64);
 const _: () = assert!(size_of::<Compact64>() == 8);
 

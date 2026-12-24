@@ -10,9 +10,15 @@
 //! With `alloc`, radian functions on
 //! decimal256 and runtime-scaled formats can use heap storage for arguments
 //! beyond the built-in reduction table. Enable `std` for the standard library
-//! and all `alloc` functionality. Enable `serde` for string serialization
-//! of all numeric types. Enable `num-traits` for numeric identities, bounds
-//! and fused multiply-add where supported.
+//! and all `alloc` functionality. Enable `serde` to serialize
+//! all numeric types as strings or, in binary formats, as bytes. Enable `num-traits` for numeric identities, signs,
+//! bounds, primitive conversions and fused multiply-add where supported.
+//! Enable `postgres-types` to use decimals as NUMERIC parameters and columns.
+//! The `arbitrary` and `proptest` features generate difficult inputs for all
+//! numeric types.
+//! Enable `rand` for uniform random numbers.
+//! The `bytemuck`, `ctutils` and `zeroize` features implement the traits of
+//! those packages for the fixed-width types.
 //!
 #![cfg_attr(feature = "alloc", doc = include_str!("arbitrary.md"))]
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
@@ -42,6 +48,7 @@ mod gda;
 mod inherent;
 mod inspect;
 mod integer;
+mod integrations;
 mod interchange;
 mod interchange_context;
 mod interval;

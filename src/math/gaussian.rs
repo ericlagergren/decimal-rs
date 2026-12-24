@@ -7,7 +7,7 @@ use crate::{BigInt, Context, Decimal, DecimalOperand};
 impl Work {
     /// Evaluate erf(x)/x directly. Factoring out x preserves tiny inputs.
     fn erf_factor(&self, z: &BigInt) -> BigInt {
-        let mut term = self.unit.clone();
+        let mut term = self.one();
         let mut sum = term.clone();
         for n in 1u64.. {
             term = -self.mul(&term, z) / n;
@@ -25,14 +25,15 @@ impl Work {
     /// width factor is at most 1/binomial(10m,2m) <= 5^(-2m).
     fn positive_tail(&self, x: &BigInt, z: &BigInt) -> Decimal {
         let mut d = x.clone();
-        let unit2 = &self.unit * &self.unit;
+        let unit = self.one();
         for k in (1..=8 * self.places).rev() {
-            d = x + (&unit2 * k) / (d * 2);
+            d = x + self.div(&(&unit * k), &(d * 2));
         }
-        let exp = self.exp(&-z, &self.ln10());
-        let scale = self.div(&self.unit, &self.mul(&self.sqrt(&self.pi()), &d));
-        let mut value = self.decimal(self.mul(&BigInt::from(exp.coefficient()), &scale));
-        value.exp += exp.exp + self.places as i64;
+        let exp = self.exp(&-z);
+        let scale = self.div(&unit, &self.mul(&self.sqrt(&self.pi()), &d));
+        // An integer times a fraction keeps the exponent of the integer.
+        let mut value = Decimal::from(self.mul(&BigInt::from(exp.coefficient()), &scale));
+        value.exp = exp.exp;
         value
     }
 }
@@ -89,7 +90,7 @@ impl Context {
         };
         let mut a = w.fixed(x).abs();
         let mut z = w.mul(&a, &a);
-        let square = (&z / &w.unit).to_u64().unwrap_or(u64::MAX);
+        let square = (&z / w.one()).to_u64().unwrap_or(u64::MAX);
         if !direct_tail && square > 3 * (self.p as u64 + 8) {
             return self.near(&limit, complement || !x.neg);
         }
@@ -113,10 +114,10 @@ impl Context {
         let factor = w.erf_factor(&z);
         if complement {
             let v = w.mul(&a, &factor);
-            let y = if x.neg { &w.unit + v } else { &w.unit - v };
-            self.approximate(w.decimal(y), false)
+            let y = if x.neg { w.one() + v } else { w.one() - v };
+            self.approximate(w.decimal(&y), false)
         } else {
-            let k = w.decimal(factor);
+            let k = w.decimal(&factor);
             let y = Decimal::raw(x.neg, x.coeff.mul(&k.coeff), x.exp + k.exp);
             self.approximate(y, false)
         }

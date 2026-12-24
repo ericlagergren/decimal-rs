@@ -89,17 +89,28 @@ macro_rules! concrete {
 
 /// Special functions use the common guarded approximation on bounded types.
 macro_rules! special {
-    ($($name:ident => $kernel:ident;)+)=>{$(
+    ($($name:ident => $kernel:ident, $const_name:ident => $const_kernel:ident;)+)=>{$(
+        #[doc=concat!("See [`crate::DecimalSpecial::",stringify!($name),"`]. For constant evaluation use [`Self::",stringify!($const_name),"`].")]
+        ///
+        /// # Errors
+        ///
+        /// Rejects nonfinite and out-of-range fixed-point results.
+        pub fn $name(&self)->Result<Self,ConversionError>{
+            Self::finish_math(elementary::$kernel(self.fields().elementary()),Rounding::HalfEven)
+        }
+        special!(@constant $const_name => $const_kernel, $name);
+    )+};
+    (@constant $entry:ident => $kernel:ident, $name:ident)=>{
         #[doc=concat!("See [`crate::DecimalSpecial::",stringify!($name),"`].")]
         /// The result uses guard digits without a correct-rounding guarantee.
         ///
         /// # Errors
         ///
         /// Rejects nonfinite and out-of-range fixed-point results.
-        pub const fn $name(&self)->Result<Self,ConversionError>{
+        pub const fn $entry(&self)->Result<Self,ConversionError>{
             Self::finish_math(elementary::$kernel(self.fields().elementary()),Rounding::HalfEven)
         }
-    )+};
+    };
 }
 
 /// Inherent entry points for bounded and arbitrary precision.
@@ -112,7 +123,11 @@ macro_rules! elementary_methods {
         elementary_methods!(@other);
     };
     (bounded $t:ident $kind:ident) => {
-        special!(try_erf=>erf;try_erfc=>erfc;try_gamma=>gamma;);
+        special!(
+            try_erf => erf, const_try_erf => const_erf;
+            try_erfc => erfc, const_try_erfc => const_erfc;
+        );
+        special!(@constant try_gamma => gamma, try_gamma);
         powers!(try_pow(exponent:&Self)=>try_pow_round; try_powi(exponent:i32)=>try_powi_round; try_log(base:&Self)=>try_log_round;);
         checked!($kind;
             try_exp => exp_round, try_exp_round;
