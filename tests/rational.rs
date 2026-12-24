@@ -588,6 +588,25 @@ fn shared_components_after_reciprocal() -> Result<(), ConversionError> {
 
 #[cfg(feature = "alloc")]
 #[test]
+fn promoted_common_denominator_products() -> Result<(), ConversionError> {
+    use decimal::{BigInt, BigUint, Rational};
+    for bits in [960usize, 961, 1024, 1025, 1985, 2048, 3841, 4096, 4097] {
+        let d = (BigUint::from(1u8) << bits) - 1u8;
+        let a = &d - 1u8;
+        let b = &d - 2u8;
+        let x = Rational::from_ratio(-BigInt::from(a.clone()), d.clone())?;
+        let y = Rational::from_ratio(BigInt::from(b.clone()), d.clone())?;
+        let z = &x * &y;
+        assert_eq!(z.numerator(), -BigInt::from(a * b));
+        assert_eq!(z.denominator(), &d * &d);
+        assert_eq!(z, &y * &x);
+        assert_eq!(z, x.checked_div(&y.checked_recip()?)?);
+    }
+    Ok(())
+}
+
+#[cfg(feature = "alloc")]
+#[test]
 fn promoted_product_edges() -> Result<(), ConversionError> {
     use decimal::{BigInt, BigUint, Rational};
     for k in [1856usize, 1857, 2048, 2049, 3712, 3713, 3840, 4096, 4097] {
