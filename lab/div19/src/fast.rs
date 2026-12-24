@@ -1,5 +1,6 @@
 //! Variable-size quotient blocks. A guard limb replaces whole-array normalization.
 use super::{B, BASE as RADIX, Error, long, split};
+use crate::{PLAN, Plan, wide::product};
 
 /// Crossover sizes in decimal limbs. Small values are clamped for termination.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,7 +31,10 @@ pub const DEFAULT: Tuning = Tuning {
 
 /// Sufficient workspace in u64s for two n-limb factors, even with custom tuning.
 /// Returns usize::MAX if the bound cannot be represented.
-pub const fn mul_scratch_len(mut n: usize) -> usize {
+pub const fn mul_scratch_len(n: usize) -> usize {
+    PLAN.mul_space(n)
+}
+pub(super) const fn kar_space(mut n: usize) -> usize {
     let mut w = 0usize;
     while n >= 8 {
         n = n.div_ceil(2);
@@ -43,18 +47,14 @@ pub const fn mul_scratch_len(mut n: usize) -> usize {
 /// usize::MAX on overflow. For significant lengths the bound scales with the
 /// smaller of divisor and quotient. Trim the divisor before sizing for full speed.
 pub const fn div_scratch_len(n: usize, m: usize) -> usize {
-    if m < 2 || n <= m {
-        return 0;
-    }
-    let w = if n - m < m { n - m } else { m };
-    workspace(w, m)
+    PLAN.div_space(n, m)
 }
-const fn workspace(w: usize, m: usize) -> usize {
+pub(super) const fn workspace(w: usize, m: usize, p: Plan) -> usize {
     if w < 8 {
         0
     } else {
         let w = if w < m.div_ceil(2) { w } else { m.div_ceil(2) };
-        w.saturating_mul(3).saturating_add(mul_scratch_len(w))
+        w.saturating_mul(3).saturating_add(p.mul_space(w))
     }
 }
 
@@ -69,7 +69,7 @@ pub const fn div_rem_with_scratch(
     q: &mut [u64],
     scratch: &mut [u64],
 ) -> Result<(usize, usize), Error> {
-    div_rem_tuned(u, v, q, scratch, DEFAULT)
+    super::dispatch(u, v, q, scratch, PLAN)
 }
 
 /// Divide with explicit algorithm thresholds. See [div_rem_with_scratch].
@@ -83,14 +83,14 @@ pub const fn div_rem_tuned(
     scratch: &mut [u64],
     cfg: Tuning,
 ) -> Result<(usize, usize), Error> {
-    super::dispatch(u, v, q, scratch, cfg)
+    super::dispatch(u, v, q, scratch, Plan::base(cfg))
 }
 
 /// Multiply equal-width arrays, writing their entire double-width product.
 /// Returns false without writing for invalid digits or lengths. If scratch is
 /// small the operation falls back to schoolbook multiplication.
 pub const fn mul_into(a: &[u64], b: &[u64], out: &mut [u64], scratch: &mut [u64]) -> bool {
-    mul_tuned(a, b, out, scratch, DEFAULT)
+    crate::mul_with_plan(a, b, out, scratch, PLAN)
 }
 /// [mul_into] with a custom Karatsuba threshold.
 pub const fn mul_tuned(
@@ -100,25 +100,17 @@ pub const fn mul_tuned(
     scratch: &mut [u64],
     cfg: Tuning,
 ) -> bool {
-    if a.len() != b.len() || out.len() != 2 * a.len() || !super::valid(a) || !super::valid(b) {
-        return false;
-    }
-    if scratch.len() < mul_scratch_len(a.len()) {
-        school(out, a, b);
-    } else {
-        kar(out, a, b, scratch, cfg.karatsuba);
-    }
-    true
+    crate::mul_with_plan(a, b, out, scratch, Plan::base(cfg))
 }
 
-const fn clear(a: &mut [u64]) {
+pub(super) const fn clear(a: &mut [u64]) {
     let mut i = 0;
     while i < a.len() {
         a[i] = 0;
         i += 1;
     }
 }
-const fn less(a: &[u64], b: &[u64]) -> bool {
+pub(super) const fn less(a: &[u64], b: &[u64]) -> bool {
     let mut i = a.len();
     while i > 0 {
         i -= 1;
@@ -130,7 +122,7 @@ const fn less(a: &[u64], b: &[u64]) -> bool {
 }
 /// Add or subtract with propagation beyond the shorter argument.
 #[inline]
-const fn update<const SUB: bool>(a: &mut [u64], b: &[u64]) -> bool {
+pub(super) const fn update<const SUB: bool>(a: &mut [u64], b: &[u64]) -> bool {
     update_in::<SUB>(a, b, false)
 }
 #[inline]
@@ -181,7 +173,7 @@ const fn difference(dst: &mut [u64], lo: &[u64], hi: &[u64]) -> bool {
     neg
 }
 /// Split x*y+slot independently of the previous limb's carry.
-const fn school(z: &mut [u64], a: &[u64], b: &[u64]) {
+pub(super) const fn school(z: &mut [u64], a: &[u64], b: &[u64]) {
     let n = b.len();
     clear(z.split_at_mut(n).0);
     let mut i = 0;
@@ -204,7 +196,7 @@ const fn school(z: &mut [u64], a: &[u64], b: &[u64]) {
 }
 
 /// Difference-form Karatsuba. Low and high products go straight into output.
-const fn kar(z: &mut [u64], a: &[u64], b: &[u64], s: &mut [u64], cut: usize) {
+pub(super) const fn kar(z: &mut [u64], a: &[u64], b: &[u64], s: &mut [u64], cut: usize) {
     let n = a.len();
     if n < cut || n < 8 {
         school(z, a, b);
@@ -234,7 +226,7 @@ const fn kar(z: &mut [u64], a: &[u64], b: &[u64], s: &mut [u64], cut: usize) {
 }
 
 /// Subtract q times the omitted tail in chunks, retaining one signed guard digit.
-const fn subtract_tail(u: &mut [u64], tail: &[u64], q: &[u64], s: &mut [u64], cut: usize) {
+const fn subtract_tail(u: &mut [u64], tail: &[u64], q: &[u64], s: &mut [u64], cfg: Plan) {
     let k = q.len();
     let (prod, s) = s.split_at_mut(2 * k);
     let (pad, s) = s.split_at_mut(k);
@@ -248,14 +240,14 @@ const fn subtract_tail(u: &mut [u64], tail: &[u64], q: &[u64], s: &mut [u64], cu
             let rest = tail.split_at(j).1;
             let t = if rest.len() < k { rest.len() } else { k };
             if t == k {
-                kar(prod, q, rest.split_at(k).0, s, cut);
-            } else if t < cut || t < 8 {
+                product(prod, q, rest.split_at(k).0, s, cfg);
+            } else if t < cfg.small.karatsuba || t < 8 {
                 school(prod.split_at_mut(k + t).0, rest, q);
             } else {
                 let (lo, hi) = pad.split_at_mut(t);
                 lo.copy_from_slice(rest);
                 clear(hi);
-                kar(prod, q, pad, s, cut);
+                product(prod, q, pad, s, cfg);
             }
             let last = tail.len() - j <= 2 * k;
             let dst = u.split_at_mut(j).1;
@@ -269,7 +261,7 @@ const fn subtract_tail(u: &mut [u64], tail: &[u64], q: &[u64], s: &mut [u64], cu
 
 /// Consume k digits when the high m digits of u are below v. The high prefix
 /// D has k+1 digits, so q < B^k <= D. At most one full correction is needed.
-const fn block(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64], cfg: Tuning) {
+const fn block(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64], cfg: Plan) {
     let m = v.len();
     let k = q.len();
     if k < 2 || m <= k + 1 {
@@ -296,7 +288,7 @@ const fn block(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64], cfg: Tuni
         u[m] = carry as u64;
     }
     let signed = u.split_at_mut(m + 1).0;
-    subtract_tail(signed, tail, q, s, cfg.karatsuba);
+    subtract_tail(signed, tail, q, s, cfg);
     if signed[m] == RADIX - 1 {
         update::<true>(q, &[1]);
         update::<false>(signed, v);
@@ -306,7 +298,7 @@ const fn block(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64], cfg: Tuni
 
 /// Divide a window of m+k limbs by m, k <= m. Split the quotient, including
 /// odd widths, with no rounding up to a multiple of the recursion depth.
-const fn fit(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64], cfg: Tuning) {
+const fn fit(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64], cfg: Plan) {
     let k = q.len();
     let m = v.len();
     if k < 8 {
@@ -314,12 +306,12 @@ const fn fit(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64], cfg: Tuning
         return;
     }
     if k <= m / 2 {
-        if k >= cfg.truncated {
+        if k >= cfg.small.truncated {
             block(u, v, q, s, cfg);
         } else {
             long(u, v, q);
         }
-    } else if k >= cfg.recursive {
+    } else if k >= cfg.small.recursive {
         let h = k / 2;
         let (q0, q1) = q.split_at_mut(h);
         block(u.split_at_mut(h).1, v, q1, s, cfg);
@@ -329,16 +321,16 @@ const fn fit(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64], cfg: Tuning
     }
 }
 
-pub(super) const fn divide(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64], cfg: Tuning) {
+pub(super) const fn divide(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64], cfg: Plan) {
     let m = v.len();
     let mut k = q.len() - 1;
     let w = if k < m { k } else { m };
     let threshold = if w <= m / 2 {
-        cfg.truncated
+        cfg.small.truncated
     } else {
-        cfg.recursive
+        cfg.small.recursive
     };
-    if w < 8 || w < threshold || s.len() < workspace(w, m) {
+    if w < 8 || w < threshold || s.len() < workspace(w, m, cfg) {
         long(u, v, q);
         return;
     }

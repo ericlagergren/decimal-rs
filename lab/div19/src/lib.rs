@@ -7,10 +7,14 @@
 #![deny(missing_docs)]
 
 mod fast;
+mod ntt;
+mod toom;
+mod wide;
 pub use fast::{
     DEFAULT, Tuning, div_rem_tuned, div_rem_with_scratch, div_scratch_len, mul_into,
     mul_scratch_len, mul_tuned,
 };
+pub use wide::{PLAN, Plan, div_rem_with_plan, mul_with_plan};
 
 /// Exclusive upper bound on a digit.
 pub const BASE: u64 = 10_000_000_000_000_000_000;
@@ -87,7 +91,7 @@ pub const fn div_word(u: &[u64], d: u64, q: &mut [u64]) -> Result<u64, Error> {
 /// assert_eq!(u, [2, 0, 0]);
 /// ```
 pub const fn div_rem(u: &mut [u64], v: &[u64], q: &mut [u64]) -> Result<(usize, usize), Error> {
-    dispatch(u, v, q, &mut [], DEFAULT)
+    dispatch(u, v, q, &mut [], PLAN)
 }
 
 const fn dispatch(
@@ -95,7 +99,7 @@ const fn dispatch(
     v: &[u64],
     q: &mut [u64],
     scratch: &mut [u64],
-    cfg: Tuning,
+    cfg: Plan,
 ) -> Result<(usize, usize), Error> {
     let n = len(u);
     let m = len(v);

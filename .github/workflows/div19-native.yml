@@ -33,10 +33,10 @@ jobs:
         run: cargo test --offline --locked --release
       - name: Calibrate
         run: |
-          cargo build --offline --locked --release --example calibrate
+          cargo build --offline --locked --release --example large
           cpu=$(python3 -c 'import os;print(min(os.sched_getaffinity(0)))')
-          VERIFY_DEFAULT=1 taskset -c "$cpu" target/release/examples/calibrate >native.log 2>medians.csv
-          grep -E '^(ARCH|PICK|TUNED|EVALUATED|CHECK|SCORE)' native.log
+          VERIFY_DEFAULT=1 taskset -c "$cpu" target/release/examples/large >native.log 2>medians.csv
+          grep -E '^(ARCH|PICK|TUNED|EVALUATED|CHECK|SCORE|NTT|DIV|MUL)' native.log
       - uses: actions/upload-artifact@v4
         with:
           name: div19-${{ matrix.arch }}
