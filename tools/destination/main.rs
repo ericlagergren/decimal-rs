@@ -229,9 +229,22 @@ fn main() {
             "ns_per_op"
         }
     );
+    let wide_only = std::env::var_os("WIDE_ONLY").is_some_and(|v| v == "1");
+    let mut wide = Generator(152389);
     let mut mixed = Generator(72947);
     let mut controls = Generator(837833);
     for p in [16, 34, 100, 1000, 4096] {
+        if p >= 34 {
+            // Use the same signed p-digit integers for both assignments.
+            let inputs: Vec<_> = (0..N)
+                .map(|_| (wide.value(p, Some(0)), wide.value(p, Some(0))))
+                .collect();
+            bench("assign-wide", p, 10_000_000, 2, &inputs);
+            bench("assign-wide", p, 16, 3, &inputs);
+        }
+        if wide_only {
+            continue;
+        }
         let pairs: Vec<_> = (0..N)
             .map(|_| (mixed.value(p, None), mixed.value(p, None)))
             .collect();
