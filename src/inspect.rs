@@ -260,7 +260,12 @@ macro_rules! bounded {
     };
     (@get ieee,$x:ident) => { if $x.is_finite() { Some($x.fields().wide()) } else { None } };
     (@get wide,$x:ident) => { Some($x.fields()) };
-    (@get compact,$x:ident) => { Some($x.fields().wide()) };
+    // Generic types compile in the caller's crate, which would call wide.
+    (@get compact,$x:ident) => {{
+        let d = $x.fields();
+        let m = [d.coeff as u64, (d.coeff >> 64) as u64, 0, 0, 0, 0, 0, 0];
+        Some(Value::new(d.neg, Wide::from_limbs(m), d.exp))
+    }};
 }
 bounded!(Bid32, ieee);
 bounded!(Bid64, ieee);

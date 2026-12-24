@@ -8,13 +8,17 @@ mod bins;
 
 use bins::Bins;
 pub(crate) use bins::stream_mean;
+use total::{Total, ratio};
 
 #[cfg(feature = "alloc")]
 use crate::Decimal;
 use crate::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64,
     Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext,
-    Numeric, Rounding, Scaled96, Scaled128, Scaled256, Status, bounded::Value, decompose::formats,
+    Numeric, Rounding, Scaled96, Scaled128, Scaled256, Status,
+    bounded::{Value, Wide},
+    decompose::formats,
+    limbs::is_zero,
 };
 
 /// Result with conditions from only the final rounding.
@@ -91,6 +95,28 @@ macro_rules! bounded {
             pub const fn mean_exact(xs:&[Self])->Result<Self,ConversionError>{
                 exact!(Self::mean_round(xs,Rounding::HalfEven))
             }
+            /// One pass over exponents that are close together. None if the
+            /// exact sum needs more than L limbs.
+            const fn mean_near<const L: usize>(xs:&[Self],mode:Rounding)->Option<Rounded<Self>>{
+                let mut sum=Total::<L>::ZERO;
+                let (mut low,mut signs)=(i64::MAX,0);
+                let mut rest=xs;
+                while let [x,tail @ ..]=rest {
+                    rest=tail;
+                    let Some(x)=x.finite_value() else {return Some(Err(ConversionError::NonFinite))};
+                    if x.e<low {low=x.e;}
+                    signs |= if x.neg {2}else{1};
+                    if !sum.add(&x) {return None;}
+                }
+                let (m,neg)=sum.finish();
+                let v=if is_zero(&m) {
+                    let neg=signs==2 || (signs==3 && matches!(mode,Rounding::Floor));
+                    Value::new(neg,Wide::ZERO,low)
+                } else {
+                    ratio(&m,&[xs.len() as u64],sum.exponent(),neg,low)
+                };
+                Some(Self::finish_reduction(v,mode))
+            }
             /// Divide the unrounded sum by the count and round once.
             ///
             /// # Errors
@@ -98,6 +124,18 @@ macro_rules! bounded {
             /// Rejects empty or nonfinite samples.
             pub const fn mean_round(xs:&[Self],mode:Rounding)->Rounded<Self>{
                 if xs.is_empty(){return Err(ConversionError::Invalid);}
+                let z=if size_of::<Self>()<=20 {
+                    Self::mean_near::<8>(xs,mode)
+                } else {
+                    Self::mean_near::<16>(xs,mode)
+                };
+                match z {
+                    Some(z)=>z,
+                    None=>Self::mean_far(xs,mode),
+                }
+            }
+            /// Replay the inputs in windows, whatever their exponents.
+            const fn mean_far(xs:&[Self],mode:Rounding)->Rounded<Self>{
                 let mut low=i64::MAX;
                 let mut signs=0;
                 let mut rest=xs;
@@ -167,6 +205,7 @@ impl InterchangeContext {
     }
 }
 
+mod total;
 mod weighted;
 pub use weighted::DecimalWeightedMean;
 
