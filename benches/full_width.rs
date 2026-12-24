@@ -3,8 +3,8 @@
 use std::{hint::black_box, time::Instant};
 
 use decimal::{
-    Compact64, ConversionError, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
-    Rounding, Scaled96, Scaled128, Scaled256,
+    Bid32, Bid64, Compact64, ConversionError, DotNetDecimal, Dpd64, Fixed32, Fixed64, Fixed96,
+    Fixed128, Fixed256, Rounding, Scaled96, Scaled128, Scaled256,
 };
 
 const MODE: Rounding = Rounding::HalfEven;
@@ -83,6 +83,20 @@ fn main() -> Result<(), ConversionError> {
         "fixed128s38",
         Fixed128::<38>::from_raw(signed(&mut seed, 128))
     );
+    // Every interchange operand has its full decimal precision.
+    macro_rules! interchange {
+        ($name:literal,$ty:ty,$decade:literal) => {{
+            let mut number = || {
+                let coefficient = $decade + next(&mut seed) % (9 * $decade);
+                <$ty>::parse_exact(&coefficient.to_string())
+            };
+            let inputs = pairs!(number()?, number()?);
+            measure($name, &inputs, |a, b| Ok(a.div_round(b, MODE)))?;
+        }};
+    }
+    interchange!("bid32/div", Bid32, 1_000_000);
+    interchange!("bid64/div", Bid64, 1_000_000_000_000_000);
+    interchange!("dpd64/div", Dpd64, 1_000_000_000_000_000);
     both!("compact64", Compact64::new(signed(&mut seed, 56), 8)?);
     both!("scaled96", Scaled96::new(signed(&mut seed, 96), 9)?);
     both!("scaled128", Scaled128::new(signed(&mut seed, 128), 19));

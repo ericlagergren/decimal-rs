@@ -758,10 +758,19 @@ pub(crate) struct Quotient<const N: usize> {
     pub(crate) quotient: [u64; N],
     /// The shifted remainder.
     pub(crate) rem: [u64; N],
-    /// The shifted divisor. The top bit of its last or its second limb is set.
+    /// The divisor in the same units as the remainder.
     pub(crate) divisor: [u64; N],
     /// The shift.
     pub(crate) shift: u32,
+}
+
+/// Divide two words by one when hi < d. The quotient fits one word,
+/// and so does the exact remainder. Recover it modulo the word radix.
+#[inline]
+pub(crate) const fn divide_word(lo: u64, hi: u64, d: u64) -> (u64, u64) {
+    let n = (hi as u128) << 64 | lo as u128;
+    let q = (n / d as u128) as u64;
+    (q, lo.wrapping_sub(q.wrapping_mul(d)))
 }
 
 /// Long division of 2N limbs by a nonzero divisor above the high half.
@@ -770,6 +779,18 @@ pub(crate) const fn divide<const N: usize>(
     (lo, hi): ([u64; N], [u64; N]),
     divisor: [u64; N],
 ) -> Quotient<N> {
+    // A one-off divisor cannot amortize building a reciprocal. Let
+    // the x86-64 compiler lower the native quotient. Constant powers
+    // still use their precomputed reciprocals in divide_power.
+    if N == 1 && cfg!(target_arch = "x86_64") {
+        let (q, r) = divide_word(lo[0], hi[0], divisor[0]);
+        return Quotient {
+            quotient: word(q),
+            rem: word(r),
+            divisor,
+            shift: 0,
+        };
+    }
     if N > 2 && bits(&divisor) <= 128 {
         return divide_pair((lo, hi), divisor);
     }
@@ -1261,6 +1282,22 @@ mod tests {
         check_root::<3, 384, 6>();
         check_root::<4, 512, 8>();
         check_root::<8, 1024, 16>();
+    }
+
+    #[test]
+    fn native_quotient_and_wrapped_remainder() {
+        const TOP: (u64, u64) = super::divide_word(u64::MAX, u64::MAX - 1, u64::MAX);
+        assert_eq!(TOP, (u64::MAX, u64::MAX - 1));
+        for d in [1, 3, 10, 1 << 53, (1 << 53) + 1, 1 << 63, u64::MAX] {
+            for hi in [0, d / 2, d - 1] {
+                for lo in [0, 1, u64::MAX / 2, u64::MAX] {
+                    let (q, r) = super::divide_word(lo, hi, d);
+                    let n = (hi as u128) << 64 | lo as u128;
+                    assert!(r < d);
+                    assert_eq!(q as u128 * d as u128 + r as u128, n);
+                }
+            }
+        }
     }
 
     #[test]
