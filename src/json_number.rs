@@ -37,7 +37,9 @@
 //! one can change the number first. Serde does the same to fields inside
 //! `#[serde(flatten)]` or an untagged enum. Strings and integers are still
 //! exact there, but a number with a fraction or exponent is an error. Use
-//! [`shortest`] to accept it. Other text formats are not supported. Binary
+//! [`shortest`] to accept it. `serde_json` also reads an object whose first
+//! key is `$serde_json::private::RawValue` into a `Value` as the JSON text
+//! that it holds, so a number can arrive in that form. Other text formats are not supported. Binary
 //! formats use the ordinary representation.
 
 use alloc::string::{String, ToString};
@@ -93,7 +95,7 @@ where
     D: Deserializer<'de>,
 {
     if d.is_human_readable() {
-        d.deserialize_newtype_struct(TOKEN, Number::<T, false>(PhantomData))
+        d.deserialize_newtype_struct(TOKEN, Number::<T, false>::STREAMED)
     } else {
         T::deserialize(d)
     }
@@ -108,7 +110,21 @@ const TOKEN: &str = "$serde_json::private::RawValue";
 /// enums and flattened fields.
 ///
 /// `SHORTEST` also accepts a buffered float.
-struct Number<T, const SHORTEST: bool>(PhantomData<T>);
+struct Number<T, const SHORTEST: bool> {
+    /// Whether the value comes from a buffer. A map there is an object in
+    /// the input, not raw text, even if it has the right key.
+    buffered: bool,
+    /// Result of the conversion.
+    value: PhantomData<T>,
+}
+
+impl<T, const SHORTEST: bool> Number<T, SHORTEST> {
+    /// Visitor for the original deserializer.
+    const STREAMED: Self = Self {
+        buffered: false,
+        value: PhantomData,
+    };
+}
 
 impl<'de, T: FromStr<Err: fmt::Display>, const SHORTEST: bool> de::Visitor<'de>
     for Number<T, SHORTEST>
@@ -120,10 +136,13 @@ impl<'de, T: FromStr<Err: fmt::Display>, const SHORTEST: bool> de::Visitor<'de>
     }
 
     fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<T, A::Error> {
-        if map.next_key::<String>()?.as_deref() != Some(TOKEN) {
+        if self.buffered || map.next_key::<String>()?.as_deref() != Some(TOKEN) {
             return Err(de::Error::invalid_type(de::Unexpected::Map, &self));
         }
         let raw = map.next_value::<String>()?;
+        if map.next_key::<de::IgnoredAny>()?.is_some() {
+            return Err(de::Error::invalid_type(de::Unexpected::Map, &self));
+        }
         // Only numbers start with a digit or minus sign.
         match raw.as_bytes().first() {
             Some(b'-' | b'0'..=b'9') => self.visit_str(&raw),
@@ -138,7 +157,10 @@ impl<'de, T: FromStr<Err: fmt::Display>, const SHORTEST: bool> de::Visitor<'de>
     }
 
     fn visit_newtype_struct<D: Deserializer<'de>>(self, d: D) -> Result<T, D::Error> {
-        d.deserialize_any(self)
+        d.deserialize_any(Self {
+            buffered: true,
+            ..self
+        })
     }
 
     fn visit_str<E: de::Error>(self, s: &str) -> Result<T, E> {
@@ -170,7 +192,7 @@ impl<'de, T: FromStr<Err: fmt::Display>, const SHORTEST: bool> de::Visitor<'de>
 /// [`json_number`](self).
 pub mod shortest {
     pub use super::serialize;
-    use super::{Deserialize, Deserializer, FromStr, Number, PhantomData, TOKEN, fmt};
+    use super::{Deserialize, Deserializer, FromStr, Number, TOKEN, fmt};
 
     /// Read a JSON number or a decimal string.
     ///
@@ -183,7 +205,7 @@ pub mod shortest {
         D: Deserializer<'de>,
     {
         if d.is_human_readable() {
-            d.deserialize_newtype_struct(TOKEN, Number::<T, true>(PhantomData))
+            d.deserialize_newtype_struct(TOKEN, Number::<T, true>::STREAMED)
         } else {
             T::deserialize(d)
         }

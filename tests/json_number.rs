@@ -152,3 +152,39 @@ fn untagged_enums() {
     assert_eq!(strict("0.05"), None);
     assert_eq!(shortest("0.05").as_deref(), Some("0.05"));
 }
+
+/// The key that `serde_json` uses internally is not a number in the input.
+#[test]
+fn objects_are_not_numbers() {
+    #[derive(Debug, Deserialize)]
+    #[expect(dead_code, reason = "only the error is of interest")]
+    struct Outer {
+        #[serde(flatten)]
+        row: Row,
+    }
+    #[derive(Debug, Deserialize)]
+    #[serde(untagged)]
+    #[expect(dead_code, reason = "only the error is of interest")]
+    enum Untagged {
+        Strict(JsonNumber<Decimal>),
+        Shortest(#[serde(with = "json_number::shortest")] Decimal),
+    }
+    for object in [
+        r#"{"$serde_json::private::RawValue":"1.25"}"#,
+        r#"{"$serde_json::private::RawValue":"\"1.25\""}"#,
+        r#"{"$serde_json::private::RawValue":"1.25","extra":1}"#,
+    ] {
+        assert_eq!(read::<Decimal>(object), None, "{object}");
+        assert!(
+            serde_json::from_str::<Untagged>(object).is_err(),
+            "{object}"
+        );
+        let row = format!(r#"{{"a":{object},"c":[]}}"#);
+        assert!(serde_json::from_str::<Row>(&row).is_err(), "{object}");
+        assert!(serde_json::from_str::<Outer>(&row).is_err(), "{object}");
+    }
+    // The text itself still arrives through a buffered number or string.
+    assert!(serde_json::from_str::<Untagged>(r#""1.25""#).is_ok());
+    let value = serde_json::json!("1.25");
+    assert!(serde_json::from_value::<JsonNumber<Decimal>>(value).is_ok());
+}
