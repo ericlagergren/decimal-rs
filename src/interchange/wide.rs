@@ -7,11 +7,15 @@ use Bits256 as U;
 /// Raw 256-bit interchange word. Limb zero is least significant.
 pub use ruint::aliases::U256 as Bits256;
 
-use super::{Decoded, Format};
+use super::{
+    Decoded, Format,
+    encoding::{declets, pack},
+    kernel::{field, place, place_groups},
+};
 use crate::{
     ConversionError, Kind, Rounding, Status,
-    bounded::{POWERS, Value, Wide, digits, product_256, scale_256, ten},
-    dpd::{DECODE, ENCODE},
+    bounded::{POWERS, Value, Wide, digits, greater, product_256, scale_256, ten},
+    limbs::{pair, scale, split_half},
 };
 
 /// Stored exponent bias, including gradual underflow.
@@ -21,44 +25,12 @@ const SHIFT: u32 = 38;
 /// Mask covering the tail in the most significant limb.
 const TAIL: u64 = (1 << SHIFT) - 1;
 
-/// Multiply an accumulated prefix by a thousand and append three digits.
-#[expect(
-    clippy::indexing_slicing,
-    reason = "the loop traverses exactly the four limbs"
-)]
-const fn append(mut a: [u64; 4], d: u16) -> [u64; 4] {
-    let mut carry = d as u128;
-    let mut i = 0;
-    while i < 4 {
-        carry += a[i] as u128 * 1000;
-        a[i] = carry as u64;
-        carry >>= 64;
-        i += 1;
-    }
-    a
-}
-/// Remove one group by long division, starting at the high limb.
-#[expect(
-    clippy::indexing_slicing,
-    reason = "the loop traverses exactly the four limbs"
-)]
-const fn pop(mut a: [u64; 4]) -> ([u64; 4], usize) {
-    let mut rem = 0u128;
-    let mut i = 4;
-    while i > 0 {
-        i -= 1;
-        let n = (rem << 64) | a[i] as u128;
-        a[i] = (n / 1000) as u64;
-        rem = n % 1000;
-    }
-    (a, rem as usize)
-}
 /// Largest coefficient with a given leading digit and 23 groups of nines.
 pub(super) const fn maximum(lead: u64) -> U {
     let mut a = [lead, 0, 0, 0];
     let mut i = 0;
     while i < 23 {
-        a = append(a, 999);
+        a = scale(a, 1000, 999).0;
         i += 1;
     }
     U::from_limbs(a)
@@ -150,17 +122,14 @@ impl Fields {
             } else {
                 (comb >> 3, comb & 7)
             };
-            let mut a = [first, 0, 0, 0];
-            let mut i = 23;
+            // Five declets follow the leading digit, then three full groups.
+            let bits = bits.as_limbs();
+            let mut a = [declets(first, field(bits, 180), 50), 0, 0, 0];
+            let mut i = 3;
             while i > 0 {
                 i -= 1;
-                let group = bits.wrapping_shr(i * 10).as_limbs()[0] & 1023;
-                #[expect(
-                    clippy::indexing_slicing,
-                    reason = "a ten-bit group indexes 1024 entries"
-                )]
-                let declet = DECODE[group as usize];
-                a = append(a, declet);
+                let low = declets(0, field(bits, i * 60), 60);
+                a = scale(a, 1_000_000_000_000_000_000, low).0;
             }
             (U::from_limbs(a), (top << 20) | ((h >> SHIFT) & 0xfffff))
         } else if nan {
@@ -195,21 +164,10 @@ impl Fields {
             let h = if special == 0 { biased << 41 } else { special };
             return header(self.coeff, sign | h | high(self.coeff));
         }
-        let mut a = self.coeff.into_limbs();
-        let mut bits = U::ZERO;
-        let mut i = 0;
-        while i < 23 {
-            let (q, r) = pop(a);
-            a = q;
-            #[expect(
-                clippy::indexing_slicing,
-                reason = "pop returns a remainder modulo 1000"
-            )]
-            let group = U::from_limbs([ENCODE[r] as u64, 0, 0, 0]);
-            bits = bits.wrapping_add(group.wrapping_shl(i * 10));
-            i += 1;
-        }
-        let msd = a[0];
+        let (q, low) = split_half(self.coeff.into_limbs());
+        let mut bits = [0; 4];
+        let (msd, first) = pack(place_groups(&mut bits, pair(q), low), 50);
+        place(&mut bits, 180, first);
         let top = biased >> 20;
         let comb = if msd < 8 {
             (top << 3) | msd
@@ -221,6 +179,7 @@ impl Fields {
         } else {
             (comb << 58) | ((biased & 0xfffff) << SHIFT)
         };
+        let bits = U::from_limbs(bits);
         header(bits, sign | h | high(bits))
     }
     /// Exact term for the common arithmetic kernels.
@@ -628,6 +587,12 @@ impl Format256 {
     pub(super) const fn round(self, v: Value, r: Rounding) -> (Fields, Status) {
         use super::rounding::conditions;
         let (low, top) = (self.etiny(), self.etop());
+        if !v.tail && v.e >= 1 - SPEC.emax && v.e <= top && greater(POWERS[70], v.m) {
+            // The coefficient fits, and nothing is subnormal or clamped.
+            let [a, b, c, d, ..] = v.m.into_limbs();
+            let z = Fields::new(v.neg, U::from_limbs([a, b, c, d]), v.e);
+            return (z, Status::EMPTY);
+        }
         if v.exact_zero() {
             let e = if v.e < low {
                 low
@@ -675,5 +640,62 @@ impl Format256 {
             ),
             conditions(clamped, cut > 0, lost, tiny, false),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::cmp::Ordering;
+
+    use super::{Fields, Kind, U};
+    use crate::{
+        Dpd256, Rounding,
+        dpd::{DECODE, ENCODE},
+    };
+
+    /// Check each declet, then every encoder and decoder of the format.
+    #[test]
+    fn dpd_groups_match_ruint() {
+        let mut values = std::vec![U::ZERO, Fields::MAX];
+        for k in 0..70 {
+            let ten = U::from(10).pow(U::from(k));
+            values.extend([ten - U::ONE, ten, ten + U::ONE, Fields::MAX / ten]);
+            values.push(Fields::MAX / U::from(7) / ten);
+        }
+        for m in values {
+            for kind in [Kind::Finite, Kind::Quiet] {
+                let (mut rest, lead) = (m, m / U::from(10).pow(U::from(69)));
+                if kind != Kind::Finite && !lead.is_zero() {
+                    continue;
+                }
+                let x = Fields {
+                    kind,
+                    ..Fields::new(true, m, 0)
+                };
+                let bits = x.encode(true);
+                for i in 0..23 {
+                    let group = (rest % U::from(1000)).to::<usize>();
+                    let declet: U = (bits >> (10 * i)) & U::from(1023);
+                    assert_eq!(declet, U::from(*ENCODE.get(group).unwrap()), "{m} {i}");
+                    let back = *DECODE.get(declet.to::<usize>()).unwrap();
+                    assert_eq!(usize::from(back), group);
+                    rest /= U::from(1000);
+                }
+                assert_eq!(rest, lead, "{m}");
+                let y = Fields::decode(bits, true);
+                assert_eq!((y.neg, y.kind, y.coeff), (true, kind, m));
+                if kind != Kind::Finite {
+                    continue;
+                }
+                assert_eq!(y.exp, 0);
+                // Multiplication by one uses the encoder of the kernel.
+                let x = Dpd256::from_le_bytes(bits.to_le_bytes());
+                let one = "1".parse::<Dpd256>().unwrap();
+                let (z, flags) = x.mul_round(one, Rounding::HalfEven);
+                assert!(flags.is_empty());
+                assert_eq!(U::from_le_bytes(z.to_le_bytes()), bits, "{m}");
+                assert_eq!(x.total_cmp(&z), Ordering::Equal);
+            }
+        }
     }
 }

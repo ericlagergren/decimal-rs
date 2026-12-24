@@ -62,6 +62,69 @@ tables!(1, 39, 20);
 tables!(2, 78, 39);
 tables!(4, 155, 78);
 
+/// Odd divisors and their inverses modulo 2^64, for cuts of 1, 2, 4,
+/// 8 and 16 decimal places. Multiplying by 5 cancels one inverse.
+const FIVES: [(u64, u64); 5] = {
+    let mut table = [(0, 0); 5];
+    let (mut d, mut v) = (5u64, 0xcccc_cccc_cccc_cccdu64);
+    let mut i = 0;
+    while i < table.len() {
+        assert!(d.wrapping_mul(v) == 1);
+        table[i] = (d, v);
+        d = d.wrapping_mul(d);
+        v = v.wrapping_mul(v);
+        i += 1;
+    }
+    table
+};
+
+/// Solve d*q = a modulo the full width, from low words to high.
+/// The final carry is zero precisely when this is an integer quotient.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn exact_odd<const N: usize>(a: [u64; N], d: u64, v: u64) -> Option<[u64; N]> {
+    let (mut q, mut carry, mut i) = ([0; N], 0u64, 0);
+    while i < N {
+        let x = a[i].wrapping_sub(carry).wrapping_mul(v);
+        q[i] = x;
+        carry = ((x as u128 * d as u128 + carry as u128) >> 64) as u64;
+        i += 1;
+    }
+    if carry == 0 { Some(q) } else { None }
+}
+
+/// Remove up to most trailing zeros, preserving a preferred exponent.
+/// A successful largest cut can repeat. Each failed cut halves the step.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(crate) const fn strip_by_inverse<const N: usize>(
+    mut q: [u64; N],
+    most: i64,
+) -> ([u64; N], i64) {
+    if most <= 0 || q[0] & 1 != 0 {
+        return (q, 0);
+    }
+    // A rounded .NET quotient can be zero. Strip to the preferred scale.
+    if is_zero(&q) {
+        return (q, most);
+    }
+    let (mut zeros, mut i) = (0, FIVES.len());
+    while i > 0 && zeros < most {
+        i -= 1;
+        let step = 1u32 << i;
+        let (d, v) = FIVES[i];
+        while (step as i64) <= most - zeros && q[0].trailing_zeros() >= step {
+            let Some(z) = exact_odd(unshift(q, step), d, v) else {
+                break;
+            };
+            zeros += step as i64;
+            q = z;
+            if i < FIVES.len() - 1 {
+                break;
+            }
+        }
+    }
+    (q, zeros)
+}
+
 /// Whether all limbs are zero.
 #[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn is_zero<const N: usize>(a: &[u64; N]) -> bool {
@@ -198,8 +261,11 @@ pub(crate) const fn increments<const N: usize>(
     tie: bool,
     r: Rounding,
 ) -> bool {
-    if matches!(r, Rounding::HalfEven) {
-        return (!below & !tie) | (tie & (q[0] & 1 == 1));
+    match r {
+        Rounding::HalfEven => return (!below & !tie) | (tie & (q[0] & 1 == 1)),
+        Rounding::HalfUp => return !below,
+        Rounding::HalfDown => return !below & !tie,
+        _ => {}
     }
     let half = if below {
         Ordering::Less
@@ -758,10 +824,19 @@ pub(crate) struct Quotient<const N: usize> {
     pub(crate) quotient: [u64; N],
     /// The shifted remainder.
     pub(crate) rem: [u64; N],
-    /// The shifted divisor. The top bit of its last or its second limb is set.
+    /// The divisor in the same units as the remainder.
     pub(crate) divisor: [u64; N],
     /// The shift.
     pub(crate) shift: u32,
+}
+
+/// Divide two words by one when hi < d. The quotient fits one word,
+/// and so does the exact remainder. Recover it modulo the word radix.
+#[inline]
+pub(crate) const fn divide_word(lo: u64, hi: u64, d: u64) -> (u64, u64) {
+    let n = (hi as u128) << 64 | lo as u128;
+    let q = (n / d as u128) as u64;
+    (q, lo.wrapping_sub(q.wrapping_mul(d)))
 }
 
 /// Long division of 2N limbs by a nonzero divisor above the high half.
@@ -770,6 +845,21 @@ pub(crate) const fn divide<const N: usize>(
     (lo, hi): ([u64; N], [u64; N]),
     divisor: [u64; N],
 ) -> Quotient<N> {
+    // A one-off divisor cannot amortize building a reciprocal. Let
+    // the x86-64 compiler lower the native quotient. Constant powers
+    // still use their precomputed reciprocals in divide_power.
+    if N == 1 && cfg!(target_arch = "x86_64") {
+        let (q, r) = divide_word(lo[0], hi[0], divisor[0]);
+        return Quotient {
+            quotient: word(q),
+            rem: word(r),
+            divisor,
+            shift: 0,
+        };
+    }
+    if N > 2 && is_word(&divisor) {
+        return divide_by_word((lo, hi), divisor[0]);
+    }
     if N > 2 && bits(&divisor) <= 128 {
         return divide_pair((lo, hi), divisor);
     }
@@ -975,6 +1065,35 @@ pub(crate) const fn root<const N: usize>((lo, hi): ([u64; N], [u64; N])) -> [u64
     shift_right(s, [0; N], shift / 2)
 }
 
+/// [`divide`] for a nonzero divisor of one limb.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(crate) const fn divide_by_word<const N: usize>(
+    (lo, hi): ([u64; N], [u64; N]),
+    d: u64,
+) -> Quotient<N> {
+    let shift = d.leading_zeros();
+    let d = d << shift;
+    let v = inverse(d);
+    let low = shift_left_bits(lo, 0, shift);
+    // The high half is below the divisor.
+    let mut rem = hi[0] << shift | (lo[N - 1] >> 1) >> (63 - shift);
+    let (mut quotient, mut j) = ([0; N], N);
+    while j > 0 {
+        j -= 1;
+        if N > 2 && rem == 0 && low[j] < d {
+            rem = low[j];
+        } else {
+            (quotient[j], rem) = two_by_one(rem, low[j], d, v);
+        }
+    }
+    Quotient {
+        quotient,
+        rem: word(rem),
+        divisor: word(d),
+        shift,
+    }
+}
+
 /// [`divide`] for a nonzero divisor of at most two limbs. Each digit then
 /// takes the same time at every width.
 #[cfg_attr(not(debug_assertions), inline(always))]
@@ -1078,6 +1197,26 @@ impl<const N: usize> Divisor<N> {
     }
 }
 
+/// Fixed scales know at compile time if normalization has supplied
+/// a whole zero word. Dividing by (d,0) after saving the low word
+/// uses two 2/1 steps and the same reciprocal. Keep runtime divisors
+/// on the regular path to avoid an additional data-dependent branch.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(crate) const fn divide_fixed_power<const N: usize>(m: Pair<N>, t: &Divisor<N>) -> Pair<N> {
+    if N != 2 || t.scaled[0] != 0 {
+        return divide_power(m, t);
+    }
+    let low = shift_left_bits(m.0, 0, t.shift);
+    let high = shift_left_bits(m.1, m.0[1], t.shift);
+    let d = t.scaled[1];
+    let (hi, r) = two_by_one(high[1], high[0], d, t.inverse);
+    let (lo, r) = two_by_one(r, low[1], d, t.inverse);
+    (
+        unpair((hi as u128) << 64 | lo as u128),
+        unpair((r as u128) << 64 | low[0] as u128),
+    )
+}
+
 /// Quotient and shifted remainder. The high half must be below the power.
 #[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn divide_power<const N: usize>(
@@ -1100,6 +1239,13 @@ pub(crate) const fn divide_power<const N: usize>(
         (q[j], rem) = digit(rem, low[j], &t.scaled, t.inverse, t.len);
     }
     (q, rem)
+}
+
+/// Split off the low 36 digits.
+pub(crate) const fn split_half(m: [u64; 4]) -> ([u64; 4], u128) {
+    const HALF: &Divisor<4> = &<Limbs as Tables<4>>::DIVISORS[36];
+    let (q, rem) = divide_power((m, [0; 4]), HALF);
+    (q, pair(unshift(rem, HALF.shift)))
 }
 
 #[cfg(test)]
@@ -1264,6 +1410,22 @@ mod tests {
     }
 
     #[test]
+    fn native_quotient_and_wrapped_remainder() {
+        const TOP: (u64, u64) = super::divide_word(u64::MAX, u64::MAX - 1, u64::MAX);
+        assert_eq!(TOP, (u64::MAX, u64::MAX - 1));
+        for d in [1, 3, 10, 1 << 53, (1 << 53) + 1, 1 << 63, u64::MAX] {
+            for hi in [0, d / 2, d - 1] {
+                for lo in [0, 1, u64::MAX / 2, u64::MAX] {
+                    let (q, r) = super::divide_word(lo, hi, d);
+                    let n = (hi as u128) << 64 | lo as u128;
+                    assert!(r < d);
+                    assert_eq!(q as u128 * d as u128 + r as u128, n);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn long_division_matches_ruint() {
         check_divide::<1, 128, 2>();
         check_divide::<2, 256, 4>();
@@ -1283,11 +1445,20 @@ mod tests {
                 let y = wide(t.power);
                 assert_eq!(y, Uint::from(10).pow(Uint::from(k)));
                 let (q, x) = (wide(next()), wide(next()));
-                for rem in [Uint::ZERO, y - Uint::from(1), y >> 1, x % y] {
+                let mid = y >> 1;
+                for rem in [
+                    Uint::ZERO,
+                    y - Uint::from(1),
+                    mid,
+                    mid.saturating_sub(Uint::from(1)),
+                    (mid + Uint::from(1)) % y,
+                    x % y,
+                ] {
                     let m = q * y + rem;
                     let l = m.as_limbs();
                     let half = |i: usize| core::array::from_fn(|j| l[i + j]);
                     let z = divide_power((half(0), half(N)), &t);
+                    assert_eq!(super::divide_fixed_power((half(0), half(N)), &t), z);
                     assert_eq!(wide(z.0), q, "{m} / 10^{k}");
                     assert_eq!(wide(z.1), rem << t.shift, "{m} % 10^{k}");
                 }
@@ -1303,6 +1474,37 @@ mod tests {
         check_power::<1, 128, 2>();
         check_power::<2, 256, 4>();
         check_power::<4, 512, 8>();
+    }
+
+    #[test]
+    fn inverse_cuts_preserve_the_preferred_scale() {
+        use ruint::aliases::U256;
+        let ten = U256::from(10);
+        let mut seed = 12345;
+        for zeros in 0..=77 {
+            let factor = ten.pow(U256::from(zeros));
+            for _ in 0..64 {
+                let m = U256::from_limbs(core::array::from_fn(|_| limb(&mut seed)));
+                let mut m = m % (U256::MAX / factor) + U256::from(1);
+                if m % ten == U256::ZERO {
+                    m -= U256::from(1);
+                }
+                let a = m * factor;
+                for most in [0, 1, 15, 16, 17, 32, 64, 77, 100] {
+                    let k = most.min(zeros);
+                    let want = a / ten.pow(U256::from(k));
+                    assert_eq!(
+                        super::strip_by_inverse(a.into_limbs(), most),
+                        (want.into_limbs(), k)
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            super::strip_by_inverse([0; 4], i64::MAX),
+            ([0; 4], i64::MAX)
+        );
+        assert_eq!(super::strip_by_inverse([1 << 63], 64), ([1 << 63], 0));
     }
 
     /// The inverse of one word at the ends of every seed interval.

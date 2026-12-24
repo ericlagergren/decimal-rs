@@ -359,6 +359,14 @@ impl DotNetDecimal {
         {
             return Self::new(z < 0, z.unsigned_abs(), s);
         }
+        let ((n, x, s), (m, y, t)) = (self.parts(), b.parts());
+        let half = Some(Rounding::HalfEven);
+        if let Some((neg, m, scale)) =
+            fit::fused::<Self, 2>((n, (x, [0; 2]), s), (m != sub, y, t), half)
+            && let Some(z) = Self::fitted(neg, Some((m, scale)))
+        {
+            return Ok(z);
+        }
         let mut y = b.fields();
         y.neg ^= sub;
         Self::fit(
@@ -373,6 +381,7 @@ impl DotNetDecimal {
     ///
     /// Returns [`ConversionError::Range`] if the rounded sum exceeds the
     /// coefficient range.
+    #[inline]
     pub const fn checked_add(self, b: Self) -> Result<Self, ConversionError> {
         self.add_sub(b, false)
     }
@@ -383,6 +392,7 @@ impl DotNetDecimal {
     ///
     /// Returns [`ConversionError::Range`] if the rounded difference exceeds
     /// the coefficient range.
+    #[inline]
     pub const fn checked_sub(self, b: Self) -> Result<Self, ConversionError> {
         self.add_sub(b, true)
     }
@@ -393,6 +403,7 @@ impl DotNetDecimal {
     ///
     /// Returns [`ConversionError::Range`] if the rounded product exceeds the
     /// coefficient range.
+    #[inline]
     pub const fn checked_mul(self, b: Self) -> Result<Self, ConversionError> {
         self.checked_mul_round(b, Rounding::HalfEven)
     }

@@ -16,8 +16,8 @@ use crate::{
     ConversionError, Rounding,
     bounded::{Value, Wide, power},
     limbs::{
-        self, Divisor, Limbs, Tables, add, divide, divide_power, is_word, is_zero, mul, pair, sub,
-        unpair, word,
+        self, Divisor, Limbs, Tables, add, divide, divide_fixed_power, divide_power, is_word,
+        is_zero, mul, pair, sub, unpair, word,
     },
 };
 
@@ -86,9 +86,10 @@ const fn half(a: [u64; 8], at: usize) -> [u64; 4] {
 const fn side<const N: usize>(rem: [u64; N], divisor: &[u64; N]) -> Ordering {
     let (twice, carry) = limbs::double(rem, false);
     let (gap, below) = sub(twice, *divisor, false);
-    if !carry && below {
+    let (below, equal) = (!carry & below, !carry & is_zero(&gap));
+    if below {
         Ordering::Less
-    } else if !carry && is_zero(&gap) {
+    } else if equal {
         Ordering::Equal
     } else {
         Ordering::Greater
@@ -104,7 +105,12 @@ const fn finish<const N: usize>(
     half: Ordering,
     mode: Rounding,
 ) -> Result<[u64; N], ConversionError> {
-    let up = lost && mode.increment(neg, limbs::last_digit(&q), half);
+    // Random digits make the direction unpredictable, so avoid a branch.
+    let (below, tie) = (
+        matches!(half, Ordering::Less),
+        matches!(half, Ordering::Equal),
+    );
+    let up = lost & limbs::increments(neg, &q, below, tie, mode);
     match add(q, [0; N], up) {
         (q, false) => Ok(q),
         _ => Err(ConversionError::Range),
@@ -118,6 +124,27 @@ const fn whole<const N: usize>(m: ([u64; N], [u64; N])) -> Result<[u64; N], Conv
         Ok(m.0)
     } else {
         Err(ConversionError::Range)
+    }
+}
+
+/// Use a native product if the destination and divisor prove that a
+/// wider product cannot fit. The caller checks the final signed range.
+/// For a destination with maximum magnitude L and divisor d, any
+/// representable result requires |a b| < (L + 1) d.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn compact_product(
+    a: i128,
+    b: i128,
+    d: u128,
+    mode: Rounding,
+) -> Result<i128, ConversionError> {
+    let neg = (a < 0) ^ (b < 0);
+    let Some(m) = a.unsigned_abs().checked_mul(b.unsigned_abs()) else {
+        return Err(ConversionError::Range);
+    };
+    match crate::midpoint::rounded_div(m, d, neg, mode) {
+        Some(q) => super::signed(q, neg),
+        None => Err(ConversionError::Range),
     }
 }
 
@@ -145,7 +172,7 @@ pub(super) const fn product<const N: usize>(
                 let half = side([rem], &[d]);
                 return finish(neg, word(q), rem != 0, half, mode);
             }
-            let (q, rem) = divide_power(m, d);
+            let (q, rem) = divide_fixed_power(m, d);
             finish(neg, q, !is_zero(&rem), side(rem, &d.scaled), mode)
         }
         Shift::Raise(f) => match whole(m) {
@@ -398,7 +425,41 @@ pub(super) const fn root<const N: usize>(
     Some(finish(false, q, !is_zero(&rem), half, mode))
 }
 
-/// Divide 2N limbs by N, using machine division where it is faster.
+/// Divide 2N limbs by N, using machine division where it is faster. Return
+/// the quotient, whether it is inexact, and the discarded part relative to
+/// half a unit. The quotient must fit N limbs.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn quotient_parts<const N: usize>(
+    m: ([u64; N], [u64; N]),
+    d: [u64; N],
+) -> Option<([u64; N], bool, Ordering)> {
+    if N == 1 {
+        let d = d[0];
+        if m.1[0] >= d {
+            return None;
+        }
+        let (q, rem) = limbs::divide_word(m.0[0], m.1[0], d);
+        return Some((word(q), rem != 0, side([rem], &[d])));
+    }
+    if N == 2 && is_zero(&m.1) {
+        let (n, b) = (pair(m.0), pair(d));
+        let q = n / b;
+        let rem = n - q * b;
+        return Some((unpair(q), rem != 0, crate::midpoint::compare_half(rem, b)));
+    }
+    if !sub(m.1, d, false).1 {
+        return None;
+    }
+    // Quantities are short. Wider types make this distinction in divide.
+    let z = if N == 2 && is_word(&d) {
+        limbs::divide_by_word(m, d[0])
+    } else {
+        divide(m, d)
+    };
+    Some((z.quotient, !is_zero(&z.rem), side(z.rem, &z.divisor)))
+}
+
+/// Divide 2N limbs by N and round.
 #[cfg_attr(not(debug_assertions), inline(always))]
 const fn native<const N: usize>(
     neg: bool,
@@ -406,33 +467,10 @@ const fn native<const N: usize>(
     d: [u64; N],
     mode: Rounding,
 ) -> Result<[u64; N], ConversionError> {
-    if N == 1 {
-        let (n, d) = ((m.1[0] as u128) << 64 | m.0[0] as u128, d[0]);
-        if m.1[0] >= d {
-            return Err(ConversionError::Range);
-        }
-        let q = (n / d as u128) as u64;
-        let rem = m.0[0].wrapping_sub(q.wrapping_mul(d));
-        return finish(neg, word(q), rem != 0, side([rem], &[d]), mode);
+    match quotient_parts(m, d) {
+        Some((q, lost, half)) => finish(neg, q, lost, half, mode),
+        None => Err(ConversionError::Range),
     }
-    if N == 2 && is_zero(&m.1) {
-        let (n, b) = (pair(m.0), pair(d));
-        let q = n / b;
-        let rem = n - q * b;
-        let half = crate::midpoint::compare_half(rem, b);
-        return finish(neg, unpair(q), rem != 0, half, mode);
-    }
-    if !sub(m.1, d, false).1 {
-        return Err(ConversionError::Range);
-    }
-    let z = divide(m, d);
-    finish(
-        neg,
-        z.quotient,
-        !is_zero(&z.rem),
-        side(z.rem, &z.divisor),
-        mode,
-    )
 }
 
 /// Append more places than the power of ten for N limbs. The quotient can
