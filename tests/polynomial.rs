@@ -97,3 +97,45 @@ fn context_rounds_constants_but_keeps_unrounded_lead_for_fma() -> Result {
     assert!(cx.status().contains(Status::INEXACT));
     Ok(())
 }
+
+/// The degree must not decide whether a NaN argument is noticed.
+#[test]
+fn nan_arguments_of_constants() -> Result {
+    for (s, flags) in [
+        ("NaN7", Status::EMPTY),
+        ("sNaN7", Status::INVALID_OPERATION),
+    ] {
+        for c in ["", "1", "0 1", "0 0 1"] {
+            let context = format!("x={s} c=[{c}]");
+            macro_rules! check {
+                ($cx:expr, $t:ty, $x:expr) => {{
+                    let c = c.split_whitespace().map(str::parse);
+                    let c = c.collect::<core::result::Result<Vec<$t>, _>>()?;
+                    let mut cx = $cx;
+                    assert_eq!(cx.polyval($x, &c).to_string(), "NaN7", "{context}");
+                    assert_eq!(cx.clear_status(), flags, "{context}");
+                    let (v, d) = cx.polyval_with_derivative($x, &c);
+                    assert_eq!(
+                        (v.to_string(), d.to_string()),
+                        ("NaN7".into(), "NaN7".into())
+                    );
+                    assert_eq!(cx.status(), flags, "{context}");
+                }};
+            }
+            check!(InterchangeContext::default(), Bid64, s.parse::<Bid64>()?);
+            check!(InterchangeContext::default(), Dpd64, s.parse::<Dpd64>()?);
+            #[cfg(feature = "alloc")]
+            check!(
+                decimal::Context::DEFAULT,
+                decimal::Decimal,
+                &s.parse::<decimal::Decimal>()?
+            );
+        }
+    }
+    // A constant does not depend on an infinite argument.
+    let mut cx = InterchangeContext::default();
+    assert_eq!(cx.polyval(Bid64::INFINITY, &[Bid64::ONE]), Bid64::ONE);
+    assert_eq!(cx.polyval(Bid64::INFINITY, &[]), Bid64::ZERO);
+    assert_eq!(cx.status(), Status::EMPTY);
+    Ok(())
+}
