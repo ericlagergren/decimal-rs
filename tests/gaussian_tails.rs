@@ -41,7 +41,7 @@ fn tails() {
 
 #[test]
 fn const_tail() {
-    const ARG: Bid128 = match Bid128::parse_quantum("32") {
+    const ARG: Bid128 = match Bid128::const_parse_quantum("32") {
         Ok(x) => x,
         Err(_) => unreachable!(),
     };

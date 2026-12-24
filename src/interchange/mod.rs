@@ -650,23 +650,55 @@ macro_rules! numeric {
             ///
             /// Rejects invalid syntax and oversized NaN payloads. An exponent of
             /// any length is valid and can overflow or underflow.
-            pub const fn parse_round(
+            pub fn parse_round(s: &str, mode: Rounding) -> Result<(Self, Status), ParseError> {
+                Self::read(s, false, mode)
+            }
+
+            /// [`Self::parse_round`] in a constant expression.
+            ///
+            /// # Errors
+            ///
+            /// Rejects invalid syntax and oversized NaN payloads.
+            pub const fn const_parse_round(
                 s: &str,
                 mode: Rounding,
             ) -> Result<(Self, Status), ParseError> {
-                Self::read(s, false, mode)
+                Self::const_read(s, false, mode)
             }
 
             /// Round text once. The exact parsers are strict and reject
             /// exponents outside every format.
-            const fn read(
+            fn read(s: &str, strict: bool, mode: Rounding) -> Result<(Self, Status), ParseError> {
+                match literal::short_runtime(s) {
+                    Some(z) => Ok(Self::scanned(z, mode)),
+                    None => Self::read_general(s, strict, mode),
+                }
+            }
+
+            /// [`Self::read`] in a constant expression.
+            const fn const_read(
                 s: &str,
                 strict: bool,
                 mode: Rounding,
             ) -> Result<(Self, Status), ParseError> {
-                if let Some((neg, m, e)) = literal::short(s) {
-                    return Ok(Self::result(Self::FORMAT.scanned(neg, m, e, mode)));
+                match literal::short(s) {
+                    Some(z) => Ok(Self::scanned(z, mode)),
+                    None => Self::read_general(s, strict, mode),
                 }
+            }
+
+            /// Round a short number.
+            #[inline]
+            const fn scanned((neg, m, e): (bool, u128, i64), mode: Rounding) -> (Self, Status) {
+                Self::result(Self::FORMAT.scanned(neg, m, e, mode))
+            }
+
+            /// Round text that the short scanners decline.
+            const fn read_general(
+                s: &str,
+                strict: bool,
+                mode: Rounding,
+            ) -> Result<(Self, Status), ParseError> {
                 let Ok((kind, v)) = literal::general(s, strict) else {
                     return Err(ParseError);
                 };
@@ -692,11 +724,17 @@ macro_rules! numeric {
             /// # Errors
             ///
             /// Rejects invalid input, overflow and any numerical rounding.
-            pub const fn parse_exact(s: &str) -> Result<Self, ConversionError> {
-                let Ok(result) = Self::read(s, true, Rounding::HalfEven) else {
-                    return Err(ConversionError::Invalid);
-                };
-                Self::exact_result(result, false)
+            pub fn parse_exact(s: &str) -> Result<Self, ConversionError> {
+                Self::strict_result(Self::read(s, true, Rounding::HalfEven), false)
+            }
+
+            /// [`Self::parse_exact`] in a constant expression.
+            ///
+            /// # Errors
+            ///
+            /// Rejects invalid input, overflow and any numerical rounding.
+            pub const fn const_parse_exact(s: &str) -> Result<Self, ConversionError> {
+                Self::strict_result(Self::const_read(s, true, Rounding::HalfEven), false)
             }
 
             /// Parse without changing either the value or its exponent.
@@ -705,11 +743,28 @@ macro_rules! numeric {
             /// # Errors
             ///
             /// Also rejects exact clamping and discarded trailing zeros.
-            pub const fn parse_quantum(s: &str) -> Result<Self, ConversionError> {
-                let Ok(result) = Self::read(s, true, Rounding::HalfEven) else {
-                    return Err(ConversionError::Invalid);
-                };
-                Self::exact_result(result, true)
+            pub fn parse_quantum(s: &str) -> Result<Self, ConversionError> {
+                Self::strict_result(Self::read(s, true, Rounding::HalfEven), true)
+            }
+
+            /// [`Self::parse_quantum`] in a constant expression.
+            ///
+            /// # Errors
+            ///
+            /// Also rejects exact clamping and discarded trailing zeros.
+            pub const fn const_parse_quantum(s: &str) -> Result<Self, ConversionError> {
+                Self::strict_result(Self::const_read(s, true, Rounding::HalfEven), true)
+            }
+
+            /// Reject text and any change that the strict parsers forbid.
+            const fn strict_result(
+                result: Result<(Self, Status), ParseError>,
+                quantum: bool,
+            ) -> Result<Self, ConversionError> {
+                match result {
+                    Ok(pair) => Self::exact_result(pair, quantum),
+                    Err(ParseError) => Err(ConversionError::Invalid),
+                }
             }
 
             /// Fused multiply-add with explicit rounding and flags.

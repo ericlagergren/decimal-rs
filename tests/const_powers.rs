@@ -25,7 +25,7 @@ fn exact_and_irrational() -> Result<(), ConversionError> {
 fn boundaries() -> Result<(), ConversionError> {
     type N = Numeric<76, 60>;
     const LN: Result<N, ConversionError> =
-        match N::parse_exact("1.99999999999999999999999999999999999999999999") {
+        match N::const_parse_exact("1.99999999999999999999999999999999999999999999") {
             Ok(x) => x.try_ln(),
             Err(e) => Err(e),
         };

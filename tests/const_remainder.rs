@@ -19,11 +19,11 @@ macro_rules! check {
         #[test]
         fn $name() {
             type D = $ty;
-            const X: D = match D::parse_quantum("-15.00") {
+            const X: D = match D::const_parse_quantum("-15.00") {
                 Ok(x) => x,
                 Err(_) => unreachable!(),
             };
-            const Y: D = match D::parse_quantum("3.0") {
+            const Y: D = match D::const_parse_quantum("3.0") {
                 Ok(y) => y,
                 Err(_) => unreachable!(),
             };

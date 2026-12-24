@@ -10,7 +10,7 @@ fn constexpr_and_failure_boundaries() {
     type T = Fixed64<2>;
     const VALUES: [T; 3] = {
         let mut out = [T::ZERO; 3];
-        assert!(T::batch_parse_exact(&["12.340", "-5e-2", "0"], &mut out).is_ok());
+        assert!(T::const_batch_parse_exact(&["12.340", "-5e-2", "0"], &mut out).is_ok());
         out
     };
     assert_eq!(VALUES.map(T::raw), [1234, -5, 0]);

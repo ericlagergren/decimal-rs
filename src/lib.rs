@@ -99,6 +99,8 @@ mod reduction;
 mod round;
 #[cfg(feature = "alloc")]
 mod series;
+#[cfg(target_arch = "x86_64")]
+mod simd;
 #[cfg(feature = "alloc")]
 mod simplified;
 mod spacing;

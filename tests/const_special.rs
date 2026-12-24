@@ -7,11 +7,12 @@ use decimal::{
 
 #[test]
 fn gaussian() -> Result<(), Box<dyn std::error::Error>> {
-    const CENTER: Result<Bid128, ConversionError> = match Bid128::parse_exact("7.999969482421875") {
-        Ok(x) => x.const_try_erfc(),
-        Err(e) => Err(e),
-    };
-    const TAIL: Result<Bid128, ConversionError> = match Bid128::parse_exact("8") {
+    const CENTER: Result<Bid128, ConversionError> =
+        match Bid128::const_parse_exact("7.999969482421875") {
+            Ok(x) => x.const_try_erfc(),
+            Err(e) => Err(e),
+        };
+    const TAIL: Result<Bid128, ConversionError> = match Bid128::const_parse_exact("8") {
         Ok(x) => x.const_try_erfc(),
         Err(e) => Err(e),
     };
@@ -24,7 +25,7 @@ fn gaussian() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn real_gamma() -> Result<(), Box<dyn std::error::Error>> {
-    const REFLECT: Result<Bid128, ConversionError> = match Bid128::parse_exact("-1.5") {
+    const REFLECT: Result<Bid128, ConversionError> = match Bid128::const_parse_exact("-1.5") {
         Ok(x) => x.try_gamma(),
         Err(e) => Err(e),
     };
