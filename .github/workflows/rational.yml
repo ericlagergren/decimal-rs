@@ -1,0 +1,24 @@
+name: Rational benchmarks
+on:
+  pull_request:
+    paths: ['src/cancel.rs', 'src/rational/**', 'benches/rational.rs', '.github/workflows/rational.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          uname -sm
+          lscpu
+          rustc -Vv
+          cargo bench --locked --features alloc --bench rational
