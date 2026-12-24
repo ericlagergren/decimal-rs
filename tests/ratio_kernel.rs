@@ -36,8 +36,8 @@ fn odd_differences_and_exact_division() {
                 }
                 assert_eq!(kernel::gcd(a, b), r);
                 assert_eq!(kernel::gcd(b, a), r);
-                if r != 0 {
-                    assert_eq!(kernel::cancel(a, b), (a / r, b / r, r));
+                if let (Some(x), Some(y)) = (a.checked_div(r), b.checked_div(r)) {
+                    assert_eq!(kernel::cancel(a, b), (x, y, r));
                 }
             }
         }
