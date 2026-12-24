@@ -790,3 +790,21 @@ expansion limits. Use `Context` to set the final precision.
 the unrounded variance. They share the root kernel with RMS. For example,
 the population standard deviation of 0.00 and 0.02 is exactly 0.01, even
 though the variance 0.0001 rounds to zero at two fractional places.
+
+For one-pass inputs use `ExactVariance<T, N>` (also computes standard
+deviation) or `ExactCovariance<T, N>` (paired observations). Both are
+const and allocation-free for every bounded type. Use `push` per row,
+then `merge` partial states in any order. Query the same state repeatedly
+with different population choices or rounding modes. Only the final
+result is rounded.
+
+Each sum and product column can store N distinct base-10^18 positions.
+Each position costs 24 bytes per column, plus fixed metadata and padding.
+There are two columns for variance and three for covariance. Positions
+stay reserved after cancellation. The default N = 16 covers every
+fixed-scale type. For inputs with varying scales, increasing N allows
+more distinct positions. Gaps between occupied positions cost no space.
+A count above u64::MAX or insufficient capacity returns
+`ConversionError::Range` before changing the state. A partial state
+can be merged into a larger one before retrying. Use the slice methods
+when keeping the inputs is cheaper or the required capacity is unknown.

@@ -514,3 +514,6 @@ fn centered_decimal(
     }
     Ok((sum, n as u128 * d as u128))
 }
+
+mod stream;
+pub use stream::{ExactCovariance, ExactVariance};
