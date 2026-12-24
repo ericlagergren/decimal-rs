@@ -223,6 +223,22 @@ impl<const S: i16> Fixed256<S> {
         }
     }
 
+    /// At scale S the coefficient of the root is sqrt(raw × 10^S).
+    pub(crate) const fn rounded_root(self, mode: Rounding) -> Result<Self, ConversionError> {
+        if self.is_sign_negative() {
+            return Err(ConversionError::NonFinite);
+        }
+        let a = self.0.into_limbs();
+        if self.0.bit_len() == 0 {
+            return Ok(self);
+        }
+        let shift = const { &Shift::new(-(S as i32)) };
+        match kernel::root(a, shift, mode) {
+            Some(m) => Self::close(m, false),
+            None => Self::fit(self.fields().sqrt(77), Some(mode)),
+        }
+    }
+
     /// Multiply and round once.
     ///
     /// # Errors

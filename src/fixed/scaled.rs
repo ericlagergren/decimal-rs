@@ -173,6 +173,30 @@ macro_rules! runtime {
                 Self::fitted(neg, fit::remainder((x, s), (y, t)))
             }
 
+            /// Root at the finest scale that fits, unless exact.
+            pub(crate) const fn rounded_root(
+                self,
+                mode: Rounding,
+            ) -> Result<Self, ConversionError> {
+                let (neg, a, _) = self.parts();
+                if !limbs::is_zero(&a) {
+                    if neg {
+                        return Err(ConversionError::NonFinite);
+                    }
+                    if let Some(z) = self.fitted_root(mode) {
+                        return Ok(z);
+                    }
+                }
+                Self::fit(self.term().sqrt(77), Some(mode))
+            }
+
+            /// Take the root of a positive number unless the general code has
+            /// to decide the result.
+            pub(super) const fn fitted_root(self, mode: Rounding) -> Option<Self> {
+                let (_, a, s) = self.parts();
+                Self::fitted(false, fit::root::<Self, $n>(a, s, mode))
+            }
+
             /// Fuse multiplication and addition unless the general code has
             /// to decide the result.
             pub(super) const fn fitted_fma(self, b: Self, c: Self, mode: Rounding) -> Option<Self> {

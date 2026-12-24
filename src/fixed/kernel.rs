@@ -239,6 +239,62 @@ pub(super) const fn quotient<const N: usize>(
     }
 }
 
+/// Square root of a coefficient, where the shift appends as many places as
+/// the scale has. None if the radicand is not an integer of 2N limbs.
+///
+/// No root is halfway between two integers, because q² + q + 1/4 is not an
+/// integer.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn root<const N: usize>(
+    a: [u64; N],
+    shift: &Shift<N>,
+    mode: Rounding,
+) -> Option<Result<[u64; N], ConversionError>> {
+    let m = match shift {
+        Shift::None => (a, [0; N]),
+        Shift::Raise(f) => mul(a, *f),
+        _ => return None,
+    };
+    if is_zero(&m.1) && is_word(&m.0) {
+        // The machine root of one word is the fastest.
+        let m = m.0[0];
+        let q = if m <= u32::MAX as u64 {
+            (m as u32).isqrt() as u64
+        } else {
+            m.isqrt()
+        };
+        let rem = m - q * q;
+        let half = if rem > q {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        };
+        return Some(finish(false, word(q), rem != 0, half, mode));
+    }
+    // Each limb of the root takes a step, so skip the leading zeros.
+    let two = N == 2 || (N == 4 && m.0[N - 2] | m.0[N - 1] == 0);
+    let q = if two && is_zero(&m.1) {
+        let [q] = limbs::root(([m.0[0]], [m.0[1]]));
+        word(q)
+    } else if N == 4 && is_zero(&m.1) {
+        let [a, b] = limbs::root(([m.0[0], m.0[1]], [m.0[2], m.0[3]]));
+        let mut q = word(a);
+        q[1] = b;
+        q
+    } else {
+        limbs::root(m)
+    };
+    // The remainder is at most 2 q. It fits unless the root exceeds the
+    // signed range, which no rounding can change.
+    let rem = sub(m.0, limbs::mul_low(q, q), false).0;
+    let half = if sub(q, rem, false).1 {
+        Ordering::Greater
+    } else {
+        Ordering::Less
+    };
+    Some(finish(false, q, !is_zero(&rem), half, mode))
+}
+
 /// Divide 2N limbs by N, using machine division where it is faster.
 #[cfg_attr(not(debug_assertions), inline(always))]
 const fn native<const N: usize>(
@@ -385,7 +441,7 @@ mod tests {
 
     use ruint::aliases::U1024;
 
-    use super::{Shift, product, quotient};
+    use super::{Shift, product, quotient, root};
     use crate::{ConversionError, Rounding};
 
     const MODES: [Rounding; 8] = [
@@ -477,6 +533,50 @@ mod tests {
         check::<1>();
         check::<2>();
         check::<4>();
+    }
+
+    /// The rounded root r of m satisfies (r - 1)² < m < (r + 1)², and the
+    /// direction decides which of its neighbors remain.
+    fn check_root<const N: usize>() {
+        let mut state = 5 * N as u64;
+        let one = U1024::from(1);
+        for places in [0, 1, 2, 5, 18, 19 * N as i32] {
+            let shift = Shift::<N>::new(-places);
+            let ten = U1024::from(10).pow(U1024::from(places));
+            for i in 0..4_000 {
+                let mut a = magnitude::<N>(&mut state);
+                if i % 3 == 0 {
+                    // The square of a number of half the length.
+                    let q = wide(a) >> (32 * N);
+                    a.copy_from_slice(&(q * q).as_limbs()[..N]);
+                }
+                if wide(a).is_zero() {
+                    continue;
+                }
+                let m = wide(a) * ten;
+                let z = |mode| root(a, &shift, mode).unwrap().map(wide);
+                let q = z(Rounding::Down).unwrap();
+                if q.bit_len() == 64 * N {
+                    // Out of range for every signed type.
+                    continue;
+                }
+                assert!(q * q <= m && m < (q + one) * (q + one), "{m}");
+                let up = if q * q == m { q } else { q + one };
+                assert_eq!(z(Rounding::Up).unwrap(), up, "{m}");
+                // No root is a tie, since 4 m is not an odd square.
+                let above = U1024::from(4) * m > (q + q + one) * (q + q + one);
+                let near = if above { q + one } else { q };
+                assert_eq!(z(Rounding::HalfEven).unwrap(), near, "{m}");
+                assert_eq!(z(Rounding::HalfUp).unwrap(), near, "{m}");
+            }
+        }
+    }
+
+    #[test]
+    fn roots_match_ruint() {
+        check_root::<1>();
+        check_root::<2>();
+        check_root::<4>();
     }
 
     /// Exact halves at both parities, which random operands rarely reach.
