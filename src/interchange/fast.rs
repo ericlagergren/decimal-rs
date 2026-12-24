@@ -37,7 +37,7 @@ impl Format {
         ensures z.is_some() == (contract::bottom(self) <= e < contract::top(self)),
             z.is_some() ==> math::result(self,neg,e,q,rem,d,mode,z.unwrap()),
     ))]
-    pub(super) fn round_reduced(
+    pub(super) const fn round_reduced(
         self,
         neg: bool,
         e: i64,
@@ -52,7 +52,9 @@ impl Format {
         #[cfg(verus_keep_ghost)]
         proof! { math::masks(); }
         let limit = self.precision_limit();
-        let mut coeff = round_parts(q, rem, d, neg, mode)?;
+        let Some(mut coeff) = round_parts(q, rem, d, neg, mode) else {
+            return None;
+        };
         let mut exp = e;
         if coeff == limit {
             coeff /= 10;
@@ -118,7 +120,7 @@ impl Format {
             parts.1 > 0 ==> newton::input(parts.0 as int),
         ensures newton::finished(self,a,b,parts,mode,z),
     ))]
-    pub(super) fn finish_division128(
+    pub(super) const fn finish_division128(
         self,
         a: Word,
         b: Word,

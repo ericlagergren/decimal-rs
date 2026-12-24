@@ -18,7 +18,7 @@ impl Format {
             dispatch::valid(a), dispatch::valid(b), short_division::table(powers),
         ensures dispatch::direct(self,a,b,mode,z),
     ))]
-    pub(super) fn divide128(
+    pub(super) const fn divide128(
         self,
         a: Word,
         b: Word,
@@ -110,7 +110,7 @@ impl Format {
             short_division::table(powers),
         ensures dispatch::selected(self,a,b,mode,z),
     ))]
-    pub(super) fn division_dispatch(
+    pub(super) const fn division_dispatch(
         self,
         a: Word,
         b: Word,

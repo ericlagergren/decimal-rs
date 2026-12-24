@@ -247,7 +247,7 @@ impl Format {
     /// Divide decimal128 numbers with the preferred exponent of an exact
     /// quotient. The other widths use the limb kernel.
     #[inline(always)]
-    pub(super) fn divide(self, a: Word, b: Word, r: Rounding) -> (Word, Status) {
+    pub(super) const fn divide(self, a: Word, b: Word, r: Rounding) -> (Word, Status) {
         self.division_dispatch(
             a,
             b,
