@@ -677,6 +677,11 @@ mod tests {
 
     use super::{accumulate, digits, divide, far, mul, powers, reciprocals, split, split_far, sub};
 
+    /// Fewer random cases without optimization, where each takes far longer.
+    const fn cases(n: usize) -> usize {
+        if cfg!(debug_assertions) { n / 50 } else { n }
+    }
+
     /// Edge limbs and a simple mixing generator.
     fn limb(state: &mut u64) -> u64 {
         *state = state.wrapping_mul(0xd134_2543_de82_ef95).wrapping_add(1);
@@ -699,7 +704,7 @@ mod tests {
         let (tens, cuts) = (powers::<N, T>(), reciprocals::<N, C>(p));
         let ten = Uint::<B, L>::from(10);
         let mut state = N as u64;
-        for _ in 0..20_000 {
+        for _ in 0..cases(20_000) {
             let mut next = || core::array::from_fn::<u64, N, _>(|_| limb(&mut state));
             let (a, b, c) = (next(), next(), next());
             let (x, y) = (join::<N, B, L>((a, [0; N])), join::<N, B, L>((b, [0; N])));
@@ -750,7 +755,7 @@ mod tests {
     /// Divisors and digits next to every correction step.
     fn check_divide<const N: usize, const B: usize, const L: usize>() {
         let mut state = 7 * N as u64;
-        for i in 0..400_000 {
+        for i in 0..cases(400_000) {
             let mut next = || core::array::from_fn::<u64, N, _>(|_| limb(&mut state));
             let (mut d, q, x) = (next(), next(), next());
             let mut skip = i % (64 * N);
@@ -811,7 +816,7 @@ mod tests {
         let cuts = far::<N, C>(p, first, &tens);
         let ten = Uint::<B, L>::from(10);
         let mut state = N as u64;
-        for _ in 0..20_000 {
+        for _ in 0..cases(20_000) {
             let mut next = || core::array::from_fn::<u64, N, _>(|_| limb(&mut state));
             let x = join::<N, B, L>((next(), next()));
             for (i, t) in cuts.iter().enumerate() {
