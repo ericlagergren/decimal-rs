@@ -248,12 +248,11 @@ const fn native<const N: usize>(
     mode: Rounding,
 ) -> Result<[u64; N], ConversionError> {
     if N == 1 {
-        let (n, d) = ((m.1[0] as u128) << 64 | m.0[0] as u128, d[0]);
+        let d = d[0];
         if m.1[0] >= d {
             return Err(ConversionError::Range);
         }
-        let q = (n / d as u128) as u64;
-        let rem = m.0[0].wrapping_sub(q.wrapping_mul(d));
+        let (q, rem) = limbs::divide_word(m.0[0], m.1[0], d);
         return finish(neg, word(q), rem != 0, side([rem], &[d]), mode);
     }
     if N == 2 && is_zero(&m.1) {
