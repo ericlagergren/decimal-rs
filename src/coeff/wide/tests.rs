@@ -229,3 +229,16 @@ fn shared_inverse_handles_a_partial_leading_window() {
     assert_eq!((quotient.coefficient(), remainder.coefficient()), (q, rem));
     assert!(ctx.status().is_empty());
 }
+
+#[test]
+fn binary_square_windows() {
+    let mut seed = 0x1247_0123;
+    for n in [
+        31, 128, 4095, 4096, 4097, 4100, 4101, 5120, 6144, 8192, 8193,
+    ] {
+        let x = integer(&words(n, &mut seed));
+        assert_eq!(super::square(&x), &x * &x);
+    }
+    let sparse = BigUint::from(19u8) << (4095 * 64usize);
+    assert_eq!(super::square(&sparse), &sparse * &sparse);
+}

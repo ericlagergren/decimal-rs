@@ -11,33 +11,31 @@ const fn reduce_word<const M: u64>(v: u64) -> u64 {
 /// For a product with n+h output words, the first h cyclic coefficients
 /// contain one extra term C[n+i]. Only the top h words of each factor
 /// can contribute there. Recover that high window before CRT and carries.
-const fn convolution<const M: u64, const G: u64>(
+const fn windows<const M: u64, const SQUARE: bool>(
     out: &mut [u64],
     a: &[u64],
     b: &[u64],
-    s: &mut [u64],
-    n: usize,
+    x: &mut [u64],
+    y: &mut [u64],
+    w: &[u64],
 ) {
-    let (x, s) = s.split_at_mut(n);
-    let (y, s) = s.split_at_mut(n);
-    let w = s.split_at_mut(n).0;
-    table::<M, G>(w);
+    let n = x.len();
     if out.len() <= n {
-        window::<M>(out, 0, a, b, x, y, w);
+        window::<M, SQUARE>(out, 0, a, b, x, y, w);
         return;
     }
     let (low, high) = out.split_at_mut(n);
-    window::<M>(low, 0, a, b, x, y, w);
+    window::<M, SQUARE>(low, 0, a, b, x, y, w);
     let h = high.len();
     let t = (2 * h).next_power_of_two();
     debug_assert!(t <= n / 2);
-    window::<M>(
+    window::<M, SQUARE>(
         high,
         h,
         a.split_at(a.len() - h).1,
         b.split_at(b.len() - h).1,
         x.split_at_mut(t).0,
-        y.split_at_mut(t).0,
+        if SQUARE { y } else { y.split_at_mut(t).0 },
         w,
     );
     let mut i = 0;

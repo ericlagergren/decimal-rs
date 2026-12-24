@@ -20,7 +20,7 @@ fn powers(width: usize) -> Vec<BigUint> {
             let Some(last) = powers.last() else {
                 break;
             };
-            powers.push(super::wide::multiply(last, last));
+            powers.push(super::wide::square(last));
         }
     }
     powers

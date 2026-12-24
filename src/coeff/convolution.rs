@@ -1,12 +1,14 @@
 // Bind reduce_word, convolution and split to the local backend.
 // Prime-specific transform code has a single definition for both bases.
 pub(super) use super::super::ntt::LIMIT;
-use super::super::ntt::{P, Q, R, mont, pow, red, scaled, sub, table, transform};
-use super::split;
+use super::{
+    super::ntt::{P, Q, R, mont, pow, red, scaled, sub, table, transform},
+    split,
+};
 
 /// Compute a slice of the cyclic product, starting at coefficient `first`.
 /// The prefix of a larger root table is the table for the shorter length.
-const fn window<const M: u64>(
+const fn window<const M: u64, const SQUARE: bool>(
     out: &mut [u64],
     first: usize,
     a: &[u64],
@@ -19,19 +21,26 @@ const fn window<const M: u64>(
     let mut i = 0;
     while i < a.len() {
         x[i] = reduce_word::<M>(a[i]);
-        y[i] = reduce_word::<M>(b[i]);
+        if !SQUARE {
+            y[i] = reduce_word::<M>(b[i]);
+        }
         i += 1;
     }
     while i < n {
         x[i] = 0;
-        y[i] = 0;
+        if !SQUARE {
+            y[i] = 0;
+        }
         i += 1;
     }
     transform::<M, false>(x, w);
-    transform::<M, false>(y, w);
+    if !SQUARE {
+        transform::<M, false>(y, w);
+    }
     i = 0;
     while i < n {
-        x[i] = mont::<M>(x[i], y[i]);
+        let rhs = if SQUARE { x[i] } else { y[i] };
+        x[i] = mont::<M>(x[i], rhs);
         i += 1;
     }
     transform::<M, true>(x, w);
@@ -43,6 +52,22 @@ const fn window<const M: u64>(
         out[i] = mont::<M>(x[(first + i).wrapping_neg() & (n - 1)], factor);
         i += 1;
     }
+}
+
+/// Reuse the first spectrum for a square. The two saved regions are
+/// one input transform in time and one transform-length buffer in space.
+const fn convolution<const M: u64, const G: u64, const SQUARE: bool>(
+    out: &mut [u64],
+    a: &[u64],
+    b: &[u64],
+    s: &mut [u64],
+    n: usize,
+) {
+    let (x, s) = s.split_at_mut(n);
+    let (y, s) = s.split_at_mut(if SQUARE { 0 } else { n });
+    let w = s.split_at_mut(n).0;
+    table::<M, G>(w);
+    windows::<M, SQUARE>(out, a, b, x, y, w);
 }
 
 /// Mixed-radix reconstruction folded into the local carry pass.
@@ -72,11 +97,22 @@ const fn reconstruct(z: &mut [u64], b: &[u64], c: &[u64]) {
 
 /// Compute the three residues and reconstruct a double-width product.
 pub(super) const fn multiply(z: &mut [u64], a: &[u64], b: &[u64], s: &mut [u64], n: usize) {
+    apply::<false>(z, a, b, s, n);
+}
+
+/// Two retained residue vectors, followed by the reusable transform buffers.
+pub(super) const fn apply<const SQUARE: bool>(
+    z: &mut [u64],
+    a: &[u64],
+    b: &[u64],
+    s: &mut [u64],
+    n: usize,
+) {
     let (second, s) = s.split_at_mut(z.len());
     let (third, s) = s.split_at_mut(z.len());
-    convolution::<P, 3>(z, a, b, s, n);
-    convolution::<Q, 19>(second, a, b, s, n);
-    convolution::<R, 3>(third, a, b, s, n);
+    convolution::<P, 3, SQUARE>(z, a, b, s, n);
+    convolution::<Q, 19, SQUARE>(second, a, b, s, n);
+    convolution::<R, 3, SQUARE>(third, a, b, s, n);
     reconstruct(z, second, third);
 }
 
@@ -100,7 +136,7 @@ fn transform_and_reconstruction() {
             }
         }
         let mut out = [0; 64];
-        convolution::<M, G>(&mut out, a, b, &mut [u64::MAX; 192], 64);
+        convolution::<M, G, false>(&mut out, a, b, &mut [u64::MAX; 192], 64);
         assert_eq!(out, expected);
     }
 
@@ -126,5 +162,8 @@ fn transform_and_reconstruction() {
         multiply(&mut z, x, &b, &mut [max; 320], 64);
         assert_eq!(value(&z), value(x) * value(&b));
         assert!(z.iter().all(|&d| d <= max));
+        z.fill(max);
+        apply::<true>(&mut z, x, x, &mut [max; 256], 64);
+        assert_eq!(value(&z), value(x).pow(2));
     }
 }
