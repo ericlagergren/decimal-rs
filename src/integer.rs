@@ -93,6 +93,11 @@ pub(crate) const fn divide(n: Wide, d: Wide) -> (Wide, Wide) {
         let (a, b) = (short(n), short(d));
         return (extend(a / b), extend(a % b));
     }
+    // After the n < d check, equal widths imply d <= n < 2d.
+    let gap = n.bit_len() - d.bit_len();
+    if gap == 0 {
+        return (Wide::ONE, n.wrapping_sub(d));
+    }
     let [a, b, c, e, f, g, h, i] = n.into_limbs();
     if let [w, x, y, z, 0, 0, 0, 0] = d.into_limbs() {
         // Reduce the high half first, then divide by the same four limbs.
@@ -110,15 +115,30 @@ pub(crate) const fn divide(n: Wide, d: Wide) -> (Wide, Wide) {
         let [a, b, c, e] = limbs::unshift(z.rem, z.shift);
         return (q, Wide::from_limbs([a, b, c, e, 0, 0, 0, 0]));
     }
-    subtract(n, d)
+    // A few shift/subtract steps cost less than normalizing an
+    // eight-word divisor. Cap the loop for longer quotients.
+    if gap < 12 {
+        return subtract(n, d, gap + 1);
+    }
+    divide_large(n, d)
+}
+
+/// A zero high half is strictly below the nonzero divisor. Keep the
+/// larger normalization workspace out of the common four-word frame.
+#[inline(never)]
+const fn divide_large(n: Wide, d: Wide) -> (Wide, Wide) {
+    let z = limbs::divide((n.into_limbs(), [0; 8]), d.into_limbs());
+    (
+        Wide::from_limbs(z.quotient),
+        Wide::from_limbs(limbs::unshift(z.rem, z.shift)),
+    )
 }
 
 /// Divide by more than four limbs, for a quotient below 2^256. Subtract the
 /// divisor starting at the most significant quotient bit. Before each step
 /// the residual is less than twice the shifted divisor.
-const fn subtract(mut n: Wide, d: Wide) -> (Wide, Wide) {
+const fn subtract(mut n: Wide, d: Wide, mut i: usize) -> (Wide, Wide) {
     let mut q = Wide::ZERO;
-    let mut i = n.bit_len() - d.bit_len() + 1;
     while i > 0 {
         i -= 1;
         if let Some(rest) = n.checked_sub(d.wrapping_shl(i)) {
@@ -810,6 +830,40 @@ mod tests {
         check::<1>();
         check::<2>();
         check::<4>();
+    }
+
+    #[test]
+    fn wide_quotient_boundaries() {
+        for width in [
+            128, 129, 192, 255, 256, 257, 258, 319, 320, 321, 384, 448, 499, 500, 501, 511, 512,
+        ] {
+            let top = Wide::ONE.wrapping_shl(width - 1);
+            for d in [
+                top,
+                top.wrapping_add(Wide::ONE),
+                top.wrapping_mul(Wide::from(2u64)).wrapping_sub(Wide::ONE),
+            ] {
+                for gap in [
+                    0, 1, 2, 10, 11, 12, 13, 63, 64, 127, 128, 191, 192, 254, 255,
+                ] {
+                    if width + gap > 512 {
+                        continue;
+                    }
+                    let exact = d.wrapping_shl(gap);
+                    for n in [
+                        exact.wrapping_sub(Wide::ONE),
+                        exact,
+                        exact.wrapping_add(Wide::ONE),
+                        Wide::MAX,
+                    ] {
+                        let (q, r) = divide(n, d);
+                        assert_eq!((q, r), n.div_rem(d));
+                        assert!(r < d);
+                        assert_eq!(q.checked_mul(d).and_then(|v| v.checked_add(r)), Some(n));
+                    }
+                }
+            }
+        }
     }
 
     #[test]

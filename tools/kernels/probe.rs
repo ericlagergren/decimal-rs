@@ -184,7 +184,9 @@ fn wide() {
     // x=n/d, y=m/d. The quotient is n/m and the remainder always fits.
     let d = [0, 0, 0, 1 << 63];
     let a = Rational256::new(Fixed256::MAX, d).unwrap();
-    for bits in [1, 2, 64, 128, 192, 224, 248, 254, 255] {
+    for bits in [
+        1, 2, 64, 128, 192, 224, 239, 242, 243, 244, 245, 248, 254, 255,
+    ] {
         let mut words = [1, 0, 0, 0];
         words[(bits - 1) / 64] |= 1 << ((bits - 1) % 64);
         let b = Rational256::new(Fixed256::from_raw(words), d).unwrap();
