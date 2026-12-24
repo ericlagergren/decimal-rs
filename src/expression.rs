@@ -179,3 +179,97 @@ binary!(Sub, sub);
 binary!(Mul, mul);
 binary!(Div, div);
 binary!(Rem, rem);
+
+impl Context {
+    /// Bind the inputs to one [`Self::eval`] scope before calling `f`.
+    ///
+    /// Pass a tuple of one to twelve borrowed operands, an array of
+    /// references of any length, or a type implementing [`EvalInputs`].
+    /// A tuple can mix operand types.
+    ///
+    /// # Errors
+    ///
+    /// Reports trapped conditions raised during the evaluation, as in [`Self::eval`].
+    ///
+    /// ```
+    /// use decimal::{Context, Decimal, Fixed64};
+    ///
+    /// let mut cx = Context::new(8)?;
+    /// let price = Fixed64::<2>::from_raw(125);
+    /// let count = Decimal::from(3);
+    /// let total = cx.eval_with((&price, &count), |(p, n)| p * n)?;
+    /// assert_eq!(total.to_string(), "3.75");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn eval_with<I: EvalInputs<F>, F>(&mut self, inputs: I, f: F) -> Result<Decimal, Status> {
+        inputs.run(self, f)
+    }
+}
+
+/// A group of operands for [`Context::eval_with`].
+///
+/// Implement this trait on a borrowed struct to retain field names inside
+/// the closure. Bind each field in the same [`Context::eval`] scope.
+///
+/// ```
+/// use decimal::{Context, Decimal, EvalInputs, Expression, Status};
+///
+/// struct Quote<T = Decimal> { price: T, quantity: T }
+///
+/// impl<F> EvalInputs<F> for &Quote
+/// where
+///     F: for<'s> FnOnce(Quote<Expression<'s>>) -> Expression<'s>,
+/// {
+///     fn run(self, cx: &mut Context, f: F) -> Result<Decimal, Status> {
+///         cx.eval(|d| f(Quote {
+///             price: d(&self.price),
+///             quantity: d(&self.quantity),
+///         }))
+///     }
+/// }
+///
+/// let quote = Quote { price: Decimal::from(5), quantity: Decimal::from(4) };
+/// let mut cx = Context::default();
+/// let total = cx.eval_with(&quote, |q| q.price * q.quantity)?;
+/// assert_eq!(total, Decimal::from(20));
+/// # Ok::<(), Status>(())
+/// ```
+pub trait EvalInputs<F> {
+    /// Bind the operands and pass them to `f` using [`Context::eval`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the trapped conditions from the evaluation.
+    fn run(self, cx: &mut Context, f: F) -> Result<Decimal, Status>;
+}
+
+impl<T: DecimalOperand, const N: usize, F> EvalInputs<F> for [&T; N]
+where
+    F: for<'s> FnOnce([Expression<'s>; N]) -> Expression<'s>,
+{
+    fn run(self, cx: &mut Context, f: F) -> Result<Decimal, Status> {
+        cx.eval(|d| f(self.map(|x| d(x))))
+    }
+}
+
+/// Generate each tuple arity by dropping the first field on each expansion.
+macro_rules! tuple_inputs {
+    () => {};
+    (@bound $ty:ident $scope:lifetime) => { Expression<$scope> };
+    ($first:ident $head:ident $(, $ty:ident $name:ident)*) => {
+        impl<Callback, $first: DecimalOperand, $($ty: DecimalOperand,)*>
+            EvalInputs<Callback> for (&$first, $(&$ty,)*)
+        where
+            Callback: for<'s> FnOnce((Expression<'s>, $(tuple_inputs!(@bound $ty 's),)*)) -> Expression<'s>,
+        {
+            fn run(self, cx: &mut Context, f: Callback) -> Result<Decimal, Status> {
+                let ($head, $($name,)*) = self;
+                cx.eval(|bind| f((bind($head), $(bind($name),)*)))
+            }
+        }
+
+        tuple_inputs!($($ty $name),*);
+    };
+}
+
+tuple_inputs!(A a, B b, C c, D d, E e, F factor, G g, H h, I i, J j, K k, L l);

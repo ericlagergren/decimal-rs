@@ -242,6 +242,40 @@ through `cx.status()`. A fresh `Context::new` has no traps enabled. For
 multi-result blocks, both `Context` and `InterchangeContext` provide
 `checked`. The latter runs without an allocator.
 
+Use `eval_with` to name the operands once. It accepts tuples of up to
+twelve references, arrays of references of any length and user-defined
+types that implement `EvalInputs`.
+
+```rust
+use decimal::{Context, Decimal, Rounding};
+
+let mut cx = Context::new(2)?.with_rounding(Rounding::HalfUp);
+let (one, eight, two) = (Decimal::ONE, Decimal::from(8), Decimal::from(2));
+let result = cx.eval_with((&one, &eight, &two), |(a, b, c)| a / b * c)?;
+assert_eq!(result.to_string(), "0.26");
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+To reuse operands across statements, bind them to the same context instance.
+Each `BoundDecimal` carries its own status. An operator that receives a
+failed operand skips the arithmetic and carries the error to `finish()`.
+Rust still evaluates independent branches. If both fail, the left error
+wins and the result keeps both sets of flags.
+
+```rust
+use decimal::{Context, EvalError, Status};
+
+let cx = Context::new(16)?.with_traps(Status::DIVISION_BY_ZERO);
+let one = cx.bind(1);
+let zero = cx.bind(0);
+let quotient = &one / &zero;
+let result = quotient * &zero;
+assert_eq!(result.status(), Status::DIVISION_BY_ZERO);
+assert_eq!(result.finish(), Err(EvalError::Trapped(Status::DIVISION_BY_ZERO)));
+assert_eq!(cx.status(), Status::EMPTY);
+# Ok::<(), decimal::InvalidContext>(())
+```
+
 ## Generic arithmetic
 
 Choose a bound for the operations the algorithm needs. For example,

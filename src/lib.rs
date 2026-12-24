@@ -68,6 +68,8 @@ mod roots;
 mod arithmetic;
 pub mod bid;
 #[cfg(feature = "alloc")]
+mod bound_decimal;
+#[cfg(feature = "alloc")]
 mod coeff;
 #[cfg(feature = "alloc")]
 mod context;
@@ -123,6 +125,8 @@ pub use Bid128 as d128;
 pub use Bid256 as d256;
 #[doc(inline)]
 pub use bid::{Bid32, Bid64, Bid96, Bid128, Bid256};
+#[cfg(feature = "alloc")]
+pub use bound_decimal::{BoundDecimal, EvalError};
 pub use capabilities::{
     DecimalClassify, DecimalEncoding, DecimalFixed, DecimalFloat, DecimalInterchange, DecimalRound,
 };
@@ -142,7 +146,7 @@ pub use dpd::{Dpd, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256};
 pub use errors::ExactDivisionError;
 pub use errors::{ConversionError, ParseError};
 #[cfg(feature = "alloc")]
-pub use expression::Expression;
+pub use expression::{EvalInputs, Expression};
 pub use fixed::{
     AllocationWeight, ArrowDecimal, ByteOrder, Compact64, DotNetDecimal, EvenShares, Fixed32,
     Fixed64, Fixed96, Fixed128, Fixed256, Numeric, NumericPrecision, PackedDecimal, ParquetDecimal,
