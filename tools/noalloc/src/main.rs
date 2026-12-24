@@ -419,4 +419,14 @@ fn main() {
         0,
         "fixed-width operations allocated"
     );
+
+    // A promoted integer already owns enough space for these updates.
+    let mut acc =
+        decimal::Rational::from_ratio(decimal::BigInt::from(1u8) << 1024usize, 1u8.into()).unwrap();
+    let one = decimal::Rational::ONE;
+    let before = counter::calls();
+    acc += black_box(&one);
+    acc -= black_box(&one);
+    black_box(&acc);
+    assert_eq!(counter::calls(), before, "integer accumulator reallocated");
 }

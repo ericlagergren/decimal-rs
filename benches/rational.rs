@@ -59,6 +59,13 @@ fn main() -> Result<(), decimal::ConversionError> {
         )?;
         let q = p.checked_recip()?;
         measure("arbitrary/1024-cancel", || black_box(&p) * black_box(&q));
+        let mut acc = Rational::from_ratio(BigInt::from(1u8) << 1024usize, 1u8.into())?;
+        let one = Rational::ONE;
+        measure("arbitrary/1024-accumulate-pair", || {
+            let n = core::mem::replace(&mut acc, Rational::ZERO);
+            acc = (black_box(n) + black_box(&one)) - black_box(&one);
+            black_box(&acc);
+        });
     }
     let third = decimal::Rational64::new(1, 3)?.widen();
     measure("fixed/round-third", || {
