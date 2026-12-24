@@ -265,3 +265,57 @@ fn big_bounds() -> Result<(), ConversionError> {
     assert_eq!(x.limit_bits(1, 3, Ceiling), Err(ConversionError::Range));
     Ok(())
 }
+
+#[test]
+fn powers_and_rounding() -> Result<(), ConversionError> {
+    use decimal::Rounding;
+    type R = Rational128;
+    let x = R::new(-5, 2)?;
+    assert_eq!(x.checked_powi(-3)?, R::new(-8, 125)?);
+    assert_eq!(x.checked_powi(3)?.cbrt_exact()?, x);
+    assert_eq!(x.checked_powi(2)?.sqrt_exact()?, R::new(5, 2)?);
+    assert_eq!(x.sqrt_exact(), Err(ConversionError::Invalid));
+    assert_eq!(
+        R::from_integer(2).sqrt_exact(),
+        Err(ConversionError::Inexact)
+    );
+    assert_eq!(
+        R::ZERO.checked_powi(-1),
+        Err(ConversionError::DivisionByZero)
+    );
+    assert_eq!(R::ONE.checked_powi(i32::MIN)?, R::ONE);
+    assert_eq!(x.round(Rounding::HalfEven), R::from_integer(-2));
+    assert_eq!(x.floor(), R::from_integer(-3));
+    assert_eq!(x.ceil(), x.trunc());
+    assert_eq!(x.fract(), R::new(-1, 2)?);
+    assert_eq!(x.checked_rem(R::new(3, 4)?)?, R::new(-1, 4)?);
+    assert_eq!(
+        R::from_integer(i128::MIN).checked_powi(2),
+        Err(ConversionError::Range)
+    );
+    Ok(())
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn large_roots() -> Result<(), ConversionError> {
+    use decimal::Rational as R;
+    let x = R::new(-11, 7)?.checked_powi(111)?;
+    assert_eq!(x.checked_powi(3)?.cbrt_exact()?, x);
+    assert_eq!(&x.trunc() + x.fract(), x);
+    assert_eq!(x.checked_rem(&R::ONE)?, x.fract());
+    Ok(())
+}
+
+#[test]
+fn text_roundtrip() -> Result<(), ConversionError> {
+    let x = Rational256::new(Fixed256::MIN, [u64::MAX; 4])?;
+    assert_eq!(x.to_string().parse::<Rational256>()?, x);
+    assert_eq!("-250/100".parse::<Rational32>()?.to_string(), "-5/2");
+    for bad in ["", "/", "-", "-/3", "1/", "1/0", "2/-4", "3/4/5", " 2"] {
+        assert!(bad.parse::<Rational64>().is_err());
+    }
+    #[cfg(feature = "alloc")]
+    assert_eq!("-42/7".parse::<decimal::Rational>()?.to_string(), "-6");
+    Ok(())
+}
