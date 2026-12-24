@@ -87,7 +87,7 @@ impl Context {
         self.rounding = rounding;
         let old = self.flags;
         let z = self.finish(Decimal::raw(false, root, e), sticky);
-        if !sticky && !z.is_nan() && z.coeff.mul(&z.coeff) == m {
+        if !sticky && !z.is_nan() && z.coeff.square() == m {
             self.flags = (self.flags & !Status::ROUNDED) | old;
         }
         self.rounding = mode;
@@ -603,8 +603,8 @@ impl Context {
         if b.is_zero() {
             return self.round(&a.abs());
         }
-        let aa = Decimal::raw(false, a.coeff.mul(&a.coeff), 2 * a.exp);
-        let bb = Decimal::raw(false, b.coeff.mul(&b.coeff), 2 * b.exp);
+        let aa = Decimal::raw(false, a.coeff.square(), 2 * a.exp);
+        let bb = Decimal::raw(false, b.coeff.square(), 2 * b.exp);
         let e = aa.exp.min(bb.exp);
         // Both the alignment and the magnitude must be out of reach. b may
         // be comparable to a while carrying many more fractional digits.

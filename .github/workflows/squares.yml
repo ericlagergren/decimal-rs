@@ -1,0 +1,60 @@
+name: Coefficient squares
+on:
+  pull_request:
+    paths:
+      - src/coeff/radix/square.rs
+      - src/coeff/radix/ntt.rs
+      - src/coeff/convolution.rs
+      - src/coeff/recursive.rs
+      - tools/square-native.rs
+      - tools/square-probe.sh
+      - .github/workflows/squares.yml
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+          - os: ubuntu-24.04
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          path: after
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          path: before
+      - name: Compare known squares, public callers and multiplication controls
+        shell: bash
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          lscpu | sed -n '1,25p' | tee machine.txt
+          rustc -Vv | tee -a machine.txt
+          for dir in before after; do
+            git -C "$dir" rev-parse HEAD | tee -a machine.txt
+            bash after/tools/square-probe.sh "$dir"
+            (cd "$dir" && cargo build --release --locked --features alloc --example square_native)
+            exe="$dir/target/release/examples/square_native"
+            size -A "$exe" > "$dir-size.txt"
+            nm -SC "$exe" | awk '/decimal::coeff::/' > "$dir-symbols.txt"
+          done
+          cpu=$(python3 -c 'import os;print(min(os.sched_getaffinity(0)))')
+          taskset -c "$cpu" python3 after/tools/radix-native.py square \
+            before/target/release/examples/square_native after/target/release/examples/square_native | tee medians.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: squares-${{ matrix.arch }}
+          path: |
+            *.txt
+            paired.csv
+            medians.csv

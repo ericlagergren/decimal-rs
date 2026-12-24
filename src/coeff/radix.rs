@@ -13,6 +13,7 @@ mod inverse {
     include!("inverse.rs");
 }
 mod ntt;
+mod square;
 /// Bind Karatsuba and Toom to the local schoolbook kernel and digit operations.
 mod recursive {
     include!("recursive.rs");
@@ -176,6 +177,13 @@ const fn product(out: &mut [u64], a: &[u64], b: &[u64], s: &mut [u64]) {
     } else {
         kar(out, a, b, s);
     }
+}
+
+/// Allocate only the result and the scratch required by the square kernel.
+pub(super) fn square(a: &[u64]) -> Coeff {
+    let mut out = vec![0; 2 * a.len()];
+    square::write(&mut out, a, &mut vec![0; square::workspace(a.len())]);
+    Coeff::pack(out)
 }
 
 /// Multiply longer operands in blocks, reusing the same scratch.
