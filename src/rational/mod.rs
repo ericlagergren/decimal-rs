@@ -301,6 +301,71 @@ macro_rules! arithmetic {
             pub const fn is_integer(self) -> bool {
                 self.parts().d.bit_len() == 1
             }
+            /// Apply the approximation policy to the full intermediate.
+            const fn finish(
+                x: Parts,
+                cx: RationalContext,
+            ) -> Result<(Self, crate::Status), ConversionError> {
+                match cx.finish(x, <$u as Width>::BITS) {
+                    Ok((p, status)) => match Self::fit(p) {
+                        Ok(y) => Ok((y, status)),
+                        Err(e) => Err(e),
+                    },
+                    Err(e) => Err(e),
+                }
+            }
+
+            /// Add and round once, even if the exact sum exceeds storage.
+            ///
+            /// # Errors
+            ///
+            /// Rejects an impossible direction.
+            pub const fn add_round(
+                self,
+                rhs: Self,
+                cx: RationalContext,
+            ) -> Result<(Self, crate::Status), ConversionError> {
+                Self::finish(self.parts().sum(rhs.parts(), false), cx)
+            }
+            /// Subtract and round once.
+            ///
+            /// # Errors
+            ///
+            /// Rejects an impossible direction.
+            pub const fn sub_round(
+                self,
+                rhs: Self,
+                cx: RationalContext,
+            ) -> Result<(Self, crate::Status), ConversionError> {
+                Self::finish(self.parts().sum(rhs.parts(), true), cx)
+            }
+            /// Multiply and round once.
+            ///
+            /// # Errors
+            ///
+            /// Rejects an impossible direction.
+            pub const fn mul_round(
+                self,
+                rhs: Self,
+                cx: RationalContext,
+            ) -> Result<(Self, crate::Status), ConversionError> {
+                Self::finish(self.parts().product(rhs.parts(), false), cx)
+            }
+            /// Divide and round once.
+            ///
+            /// # Errors
+            ///
+            /// Rejects a zero divisor or an impossible direction.
+            pub const fn div_round(
+                self,
+                rhs: Self,
+                cx: RationalContext,
+            ) -> Result<(Self, crate::Status), ConversionError> {
+                if rhs.parts().n.bit_len() == 0 {
+                    return Err(ConversionError::DivisionByZero);
+                }
+                Self::finish(self.parts().product(rhs.parts(), true), cx)
+            }
             /// Exact sum after denominator cancellation.
             ///
             /// # Errors
@@ -557,3 +622,24 @@ impl Parts {
 }
 mod ops;
 mod text;
+
+mod context;
+pub use context::RationalContext;
+
+/// Number of bits in an unsigned storage component.
+trait Width {
+    /// Includes all four limbs of a wide denominator.
+    const BITS: u32;
+}
+impl Width for u32 {
+    const BITS: u32 = u32::BITS;
+}
+impl Width for u64 {
+    const BITS: u32 = u64::BITS;
+}
+impl Width for u128 {
+    const BITS: u32 = u128::BITS;
+}
+impl Width for [u64; 4] {
+    const BITS: u32 = 256;
+}

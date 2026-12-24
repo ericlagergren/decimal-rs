@@ -8,6 +8,12 @@ use crate::BigUint;
 /// the input endpoints, so 512 bits suffice for all 256-bit inputs.
 mod fixed {
     use super::{Wide, divide, greater};
+    /// Context inputs have up to 512 bits. Weights have up to 256.
+    pub(super) const fn heavier(a: &Wide, b: &Wide, c: &Wide, d: &Wide) -> bool {
+        let l: ruint::aliases::U1024 = a.widening_mul(*b);
+        let r: ruint::aliases::U1024 = c.widening_mul(*d);
+        r.checked_sub(l).is_none()
+    }
     /// Subtract a known smaller or equal component.
     pub(super) const fn sub(a: &Wide, b: &Wide) -> Wide {
         a.wrapping_sub(*b)
@@ -36,6 +42,10 @@ mod big {
     use num_integer::Integer;
 
     use super::BigUint;
+    /// Compare exact weighted residuals.
+    pub(super) fn heavier(a: &BigUint, b: &BigUint, c: &BigUint, d: &BigUint) -> bool {
+        a * b > c * d
+    }
     /// Subtract a known smaller or equal component.
     pub(super) fn sub(a: &BigUint, b: &BigUint) -> BigUint {
         a - b
@@ -107,7 +117,7 @@ macro_rules! bounds {
             neg: bool,
             mode: RationalRounding,
         ) -> Result<($t, $t), ConversionError> {
-            use $ops::{gt, qr, step, sub, zero};
+            use $ops::{gt, heavier, qr, step, sub, zero};
             if zero(&d) {
                 return Err(ConversionError::Invalid);
             }
@@ -138,12 +148,10 @@ macro_rules! bounds {
                         RationalRounding::Ceiling => !lower,
                         RationalRounding::Nearest => {
                             let residual = sub(&a, &step(&k, &b, &$zero));
-                            let lhs = step(&residual, &q, &$zero);
-                            let rhs = step(&b, &y, &$zero);
                             zero(&q)
                                 || !zero(&y)
-                                    && (gt(&rhs, &lhs)
-                                        || (!gt(&lhs, &rhs)
+                                    && (heavier(&b, &y, &residual, &q)
+                                        || (!heavier(&residual, &q, &b, &y)
                                             && (gt(&q, &y) || (!gt(&y, &q) && lower))))
                         }
                     };

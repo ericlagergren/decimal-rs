@@ -319,3 +319,61 @@ fn text_roundtrip() -> Result<(), ConversionError> {
     assert_eq!("-42/7".parse::<decimal::Rational>()?.to_string(), "-6");
     Ok(())
 }
+
+#[test]
+fn bounded_context() -> Result<(), ConversionError> {
+    use decimal::{
+        RationalContext as C,
+        RationalRounding::{Ceiling, Nearest},
+        Status,
+    };
+    let cx = C::new(32, 32, Nearest)?;
+    let x = Rational32::from_integer(i32::MAX);
+    assert_eq!(x.checked_add(x), Err(ConversionError::Range));
+    assert_eq!(x.add_round(x, cx)?, (x, Status::INEXACT | Status::ROUNDED));
+    assert_eq!(
+        x.add_round(x, C::new(32, 32, Ceiling)?),
+        Err(ConversionError::Range)
+    );
+    assert_eq!(x.sub_round(x, cx)?, (Rational32::ZERO, Status::EMPTY));
+    assert_eq!(
+        x.div_round(Rational32::ZERO, cx),
+        Err(ConversionError::DivisionByZero)
+    );
+    assert_eq!(
+        Rational32::from_integer(i32::MIN)
+            .mul_round(Rational32::ONE, cx)?
+            .1,
+        Status::EMPTY
+    );
+    Ok(())
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn full_context() -> Result<(), ConversionError> {
+    use decimal::{
+        Rational, RationalContext,
+        RationalRounding::{Ceiling, Floor, Nearest},
+    };
+    let a = Rational256::new(Fixed256::MAX, [u64::MAX; 4])?;
+    let b = Rational256::new(
+        Fixed256::from_raw([31, 15, 43, 1 << 62]),
+        [5, 9, 1, 1 << 63],
+    )?;
+    let x = a.to_string().parse::<Rational>()?;
+    let y = b.to_string().parse::<Rational>()?;
+    for mode in [Nearest, Floor, Ceiling] {
+        let cx = RationalContext::new(247, 249, mode)?;
+        for ((p, f), (q, g)) in [
+            (a.add_round(b, cx)?, cx.add(&x, &y)?),
+            (a.sub_round(b, cx)?, cx.sub(&x, &y)?),
+            (a.mul_round(b, cx)?, cx.mul(&x, &y)?),
+            (a.div_round(b, cx)?, cx.div(&x, &y)?),
+        ] {
+            assert_eq!(p.to_string(), q.to_string());
+            assert_eq!(f, g);
+        }
+    }
+    Ok(())
+}
