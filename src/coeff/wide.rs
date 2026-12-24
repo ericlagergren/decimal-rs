@@ -21,8 +21,9 @@ mod ntt;
 mod recursive {
     include!("recursive.rs");
 }
-use super::words::{clear, len, less};
 use recursive::{extended, kar};
+
+use super::words::{clear, len, less};
 
 /// Minimum balanced width for the coefficient adapter, in 64-bit limbs.
 // Native comparisons with num-bigint 0.5.1 showed consistent medium-size
