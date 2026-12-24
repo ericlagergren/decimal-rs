@@ -206,3 +206,23 @@ fn prefix_requires_strict_enclosure() {
         assert_eq!((q.big(), r.big()), x.div_rem(&b.big()));
     }
 }
+
+#[test]
+fn native_square_neighbors() {
+    for n in [2usize, 3, 4, 5, 6, 7, 8, 9, 15, 17, 48, 97, 512] {
+        for x in [ten(19 * n) - 1u8, ten(19 * n), ten(19 * n) + 37u8] {
+            let square = &x * &x;
+            for y in [
+                &square - 1u8,
+                square.clone(),
+                &square + 1u8,
+                &square + (&x << 1usize),
+            ] {
+                let (s, r) = Coeff::from(y.clone()).sqrt_rem();
+                assert_eq!(s.big(), y.sqrt());
+                assert_eq!(s.mul(&s).add(&r).big(), y);
+                assert!(r <= s.add(&s));
+            }
+        }
+    }
+}
