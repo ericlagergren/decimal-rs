@@ -1,5 +1,4 @@
 //! Compare reusable operations against the returning API, including status.
-#![cfg(feature = "alloc")]
 #![allow(clippy::unwrap_used, reason = "test literals and valid contexts")]
 
 use core::cmp::Ordering;

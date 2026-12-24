@@ -12,7 +12,8 @@ on:
       - src/coeff/radix.rs
       - src/coeff/radix/**
       - proofs/radix_*.py
-      - tools/radix-native.*
+      - tools/radix-native.rs
+      - tools/paired.py
       - tools/limb-bench.rs
       - .github/workflows/radix.yml
   workflow_dispatch:
@@ -92,7 +93,7 @@ jobs:
             (cd "$dir" && cargo build --release --features alloc --locked --example radix_native)
           done
           cpu=$(python3 -c 'import os;print(min(os.sched_getaffinity(0)))')
-          taskset -c "$cpu" python3 after/tools/radix-native.py "$SUITE" \
+          taskset -c "$cpu" python3 after/tools/paired.py "$SUITE" \
             before/target/release/examples/radix_native after/target/release/examples/radix_native | tee medians.csv
           if [[ -d original ]]; then
             git -C original rev-parse HEAD | tee main-sha.txt
@@ -100,7 +101,7 @@ jobs:
             (cd original && cargo build --release --features alloc --locked --example radix_native)
             mkdir main-results
             cd main-results
-            taskset -c "$cpu" python3 ../after/tools/radix-native.py "$SUITE" \
+            taskset -c "$cpu" python3 ../after/tools/paired.py "$SUITE" \
               ../original/target/release/examples/radix_native ../after/target/release/examples/radix_native | tee medians.csv
           fi
       - uses: actions/upload-artifact@v4

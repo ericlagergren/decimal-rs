@@ -1,5 +1,4 @@
 //! Assignment must preserve the borrowed operators' precision and quantum.
-#![cfg(feature = "alloc")]
 #![allow(clippy::unwrap_used, reason = "generated inputs are decimal literals")]
 
 use core::cmp::Ordering;

@@ -1,5 +1,4 @@
 //! Compare all four operations to unrestricted integer cross products.
-#![cfg(feature = "alloc")]
 
 use decimal::{BigInt, BigUint, ConversionError, Rational};
 use num_integer::Integer;

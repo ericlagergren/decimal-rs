@@ -53,6 +53,21 @@ The artifact's `executable` field gives the path to run. Each output line
 contains the name, iteration count, total nanoseconds and result, separated
 by tabs. Divide column three by column two before taking medians.
 
+Two smaller clients time single `Fixed*` products and quotients.
+[natural_scales.rs](natural_scales.rs) covers operands and results of
+different scales, and [product_limits.rs](product_limits.rs) equal scales up to
+the largest. Neither belongs to a Cargo target. Build one against the library
+of each revision, from the repository root:
+
+```sh
+cargo build --locked --release -p decimal --lib
+rustc -O --edition=2024 -Ldependency=target/release/deps \
+    --extern decimal=target/release/libdecimal.rlib comparison/natural_scales.rs
+./natural_scales
+```
+
+Each line of output holds the name, iteration count and total nanoseconds.
+
 ## Allocation checks
 
 A separate host probe counted calls to alloc, alloc_zeroed and realloc

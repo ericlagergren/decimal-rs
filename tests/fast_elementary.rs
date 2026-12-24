@@ -1,6 +1,5 @@
 //! Boundaries of the fast elementary kernels and the high-precision
 //! workspace. Reference digits come from mpmath 1.3.0.
-#![cfg(feature = "alloc")]
 #![allow(clippy::unwrap_used, reason = "literals in this file are valid")]
 
 use decimal::{Bid32, Bid64, Bid256, Context, Decimal, Rounding, Scaled256, Status};

@@ -11,7 +11,8 @@ on:
       - src/coeff/wide.rs
       - src/coeff/wide/**
       - proofs/coeff_*.py
-      - tools/coeff-native.*
+      - tools/coeff-native.rs
+      - tools/paired.py
       - tools/coeff-probe.rs
       - tools/coeff-kernels.rs
       - .github/workflows/coeff.yml
@@ -100,11 +101,11 @@ jobs:
             ' > "$dir-kernels.txt"
           done
           cpu=$(python3 -c 'import os;print(min(os.sched_getaffinity(0)))')
-          taskset -c "$cpu" python3 after/tools/coeff-native.py "$SUITE" \
+          taskset -c "$cpu" python3 after/tools/paired.py "$SUITE" \
             before/target/release/examples/coeff_native after/target/release/examples/coeff_native | tee medians.csv
           mkdir direct
           cd direct
-          taskset -c "$cpu" python3 ../after/tools/coeff-native.py "$SUITE" \
+          taskset -c "$cpu" python3 ../after/tools/paired.py "$SUITE" \
             ../before/target/release/examples/coeff_kernels ../after/target/release/examples/coeff_kernels | tee medians.csv
       - uses: actions/upload-artifact@v4
         with:

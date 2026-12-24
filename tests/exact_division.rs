@@ -1,5 +1,4 @@
 //! Terminating, repeating and out-of-range arbitrary-precision quotients.
-#![cfg(feature = "alloc")]
 
 use decimal::{BigUint, Context, Decimal, ExactDivisionError, MAX_EXPONENT, Status};
 

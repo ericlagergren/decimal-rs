@@ -6,6 +6,7 @@ on:
       - src/coeff/radix/ntt.rs
       - src/coeff/convolution.rs
       - src/coeff/recursive.rs
+      - tools/paired.py
       - tools/square-native.rs
       - tools/square-probe.sh
       - .github/workflows/squares.yml
@@ -49,7 +50,7 @@ jobs:
             nm -SC "$exe" | awk '/decimal::coeff::/' > "$dir-symbols.txt"
           done
           cpu=$(python3 -c 'import os;print(min(os.sched_getaffinity(0)))')
-          taskset -c "$cpu" python3 after/tools/radix-native.py square \
+          taskset -c "$cpu" python3 after/tools/paired.py square \
             before/target/release/examples/square_native after/target/release/examples/square_native | tee medians.csv
           taskset -c "$cpu" after/target/release/examples/square_native choose 123 > candidates.csv
       - uses: actions/upload-artifact@v4
