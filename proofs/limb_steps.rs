@@ -4,7 +4,10 @@
 use vstd::{
     arithmetic::div_mod::{lemma_fundamental_div_mod, lemma_fundamental_div_mod_converse},
     array::ArrayAdditionalSpecFns,
-    prelude::*,
+    prelude::{
+        SpecAdd, SpecBitAnd, SpecBitOr, SpecEuclideanMod, SpecEuclideanOrRealDiv, SpecMul, SpecNeg,
+        SpecOrd, SpecShl, SpecShr, SpecSub, int, verus,
+    },
 };
 
 verus! {
