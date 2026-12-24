@@ -243,3 +243,48 @@ macro_rules! op {
 op!(Add, add, sum, false);
 op!(Sub, sub, sum, true);
 op!(Mul, mul, product, false);
+
+impl crate::Decimal {
+    /// Exact numerical value without a quantum or signed zero.
+    ///
+    /// # Errors
+    ///
+    /// Rejects nonfinite values and expansions beyond the decimal limit.
+    pub fn to_rational(&self) -> Result<Rational, ConversionError> {
+        if !self.is_finite() {
+            return Err(ConversionError::NonFinite);
+        }
+        if self.exp == 0 || self.is_zero() {
+            return Ok(Rational::reduced(self.neg, self.coeff.clone(), Small(1)));
+        }
+        let (n, d) = self.to_ratio()?;
+        let (sign, n) = n.into_parts();
+        Ok(Rational::reduced(sign == Sign::Minus, n.into(), d.into()))
+    }
+}
+
+impl Rational {
+    /// Integers for direct division, retaining inline magnitudes.
+    fn operands(&self) -> (crate::Decimal, crate::Decimal) {
+        (
+            crate::Decimal::raw(self.neg, self.n.clone(), 0),
+            crate::Decimal::raw(false, self.d.clone(), 0),
+        )
+    }
+
+    /// Round once according to the context and update its status.
+    pub fn to_decimal(&self, cx: &mut crate::Context) -> crate::Decimal {
+        let (a, b) = self.operands();
+        cx.div(&a, &b)
+    }
+
+    /// Convert to an exact terminating decimal.
+    ///
+    /// # Errors
+    ///
+    /// Rejects repeating quotients and values outside the decimal limits.
+    pub fn to_decimal_exact(&self) -> Result<crate::Decimal, crate::ExactDivisionError> {
+        let (a, b) = self.operands();
+        a.checked_div_exact(&b)
+    }
+}

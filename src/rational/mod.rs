@@ -215,6 +215,11 @@ macro_rules! native {
                 if d==0 {return Err(ConversionError::DivisionByZero);}
                 Self::fit(Self{n,d}.parts().reduced())
             }
+            /// Widen both components exactly before a decimal conversion.
+            pub const fn widen(self) -> Rational256 {
+                let d=self.d as u128;
+                Rational256{n:Fixed256::from_i128(self.n as i128),d:[d as u64,(d>>64) as u64,0,0]}
+            }
             /// Widen without negating a signed minimum.
             const fn parts(self)->Parts {
                 Parts{neg:self.n<0,n:extend(self.n.unsigned_abs() as u128),d:extend(self.d as u128)}
@@ -295,3 +300,15 @@ arithmetic!(Rational256, Fixed256<0>, [u64; 4]);
 mod big;
 #[cfg(feature = "alloc")]
 pub use big::Rational;
+
+impl Rational256 {
+    /// Retain at least one guard digit beyond every bounded precision.
+    pub(crate) const fn quotient(self) -> crate::bounded::Value {
+        use crate::bounded::Value;
+        let p = self.parts();
+        if p.n.bit_len() == 0 {
+            return Value::new(false, Wide::ZERO, 0);
+        }
+        Value::guarded_quotient(Value::new(p.neg, p.n, 0), Value::new(false, p.d, 0), 77)
+    }
+}
