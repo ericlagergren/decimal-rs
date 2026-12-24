@@ -45,6 +45,17 @@ macro_rules! layout {
     (Bits96) => { kernel::K96 };
     (u128) => { kernel::K128 };
     (Bits256) => { kernel::K256 };
+    // Decimal128 has a faster division specialized for two limbs, which is
+    // also proved correct.
+    (divide u128, $t:ident, $a:expr, $b:expr, $r:expr) => {
+        $t::result($t::FORMAT.divide($a.fields(), $t::operand($b), $r))
+    };
+    (divide $storage:ident, $t:ident, $a:expr, $b:expr, $r:expr) => {{
+        if let Some(z) = kernel::quotient::<layout!($storage), _>($a.tagged(), $t::tag($b), $r) {
+            return $t::native(z);
+        }
+        $a.rare_quotient($t::raw($b), $r)
+    }};
     (count u32) => { 1 };
     (count u64) => { 1 };
     (count Bits96) => { 2 };
@@ -309,6 +320,21 @@ macro_rules! numeric {
                     mode,
                 ))
             }
+            /// Quotients that the shared kernel leaves to the general one.
+            #[cold]
+            #[inline(never)]
+            const fn rare_quotient(self, b: ($storage, bool), mode: Rounding) -> (Self, Status) {
+                let b = Self::unpack_word(b.0, b.1);
+                Self::result(Self::FORMAT.const_divide(self.fields(), b, mode))
+            }
+            /// Remainders that the shared kernel leaves to the general one,
+            /// invalid results included.
+            #[cold]
+            #[inline(never)]
+            fn rare_remainder(self, b: ($storage, bool), mode: Rounding) -> (Self, Status) {
+                let b = Self::unpack_word(b.0, b.1);
+                Self::result(Self::FORMAT.remainder(self.fields(), b, mode))
+            }
             /// Total order with an infinity or a NaN.
             #[cold]
             #[inline(never)]
@@ -443,7 +469,10 @@ macro_rules! numeric {
             }
             /// Same-encoding `div_round` with explicit rounding and flags.
             pub const fn const_div_round(self, b: Self, mode: Rounding) -> (Self, Status) {
-                Self::result(Self::FORMAT.const_divide(self.fields(), b.fields(), mode))
+                if let Some(z) = kernel::quotient::<layout!($storage), _>(self.tagged(), b.tagged(), mode) {
+                    return Self::native(z);
+                }
+                self.rare_quotient(b.tag_bits(), mode)
             }
 
             /// Same-encoding `rem_round` with ties to even in constant expressions.
@@ -497,7 +526,7 @@ macro_rules! numeric {
                 b: impl DecimalEncoding<Bits = $storage>,
                 r: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.divide(self.fields(), Self::operand(b), r))
+                layout!(divide $storage, Self, self, b, r)
             }
 
             /// Encode fields which have already been rounded once.
@@ -801,7 +830,10 @@ macro_rules! numeric {
                 b: impl DecimalEncoding<Bits = $storage>,
                 mode: Rounding,
             ) -> (Self, Status) {
-                Self::result(Self::FORMAT.remainder(self.fields(), Self::operand(b), mode))
+                if let Some(z) = kernel::remainder::<layout!($storage), _>(self.tagged(), Self::tag(b)) {
+                    return Self::native(z);
+                }
+                self.rare_remainder(Self::raw(b), mode)
             }
 
             /// Multiply by a power of ten and round once to the word format.

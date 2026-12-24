@@ -3,6 +3,10 @@
 //! Every function is a `const fn` with loops of constant length, so that
 //! one source serves all widths and both evaluation modes. A product or an
 //! aligned sum has 2N limbs, passed as a low and a high half.
+//!
+//! Forced inlining pays off only with optimization. Without it, every
+//! temporary of an inlined function keeps a stack slot of its own, which
+//! would take tens of kilobytes for each operation.
 #![expect(
     clippy::indexing_slicing,
     reason = "loops visit exactly the limbs of each array, and table bounds are documented"
@@ -20,7 +24,7 @@ pub(crate) const TEN: [u64; 20] = {
 };
 
 /// Whether all limbs are zero.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn is_zero<const N: usize>(a: &[u64; N]) -> bool {
     let (mut any, mut i) = (0, 0);
     while i < N {
@@ -30,8 +34,19 @@ pub(crate) const fn is_zero<const N: usize>(a: &[u64; N]) -> bool {
     any == 0
 }
 
+/// Whether the value fits one word.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(crate) const fn is_word<const N: usize>(a: &[u64; N]) -> bool {
+    let (mut any, mut i) = (0, 1);
+    while i < N {
+        any |= a[i];
+        i += 1;
+    }
+    any == 0
+}
+
 /// Widen one word.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn word<const N: usize>(x: u64) -> [u64; N] {
     let mut z = [0; N];
     z[0] = x;
@@ -39,7 +54,7 @@ pub(crate) const fn word<const N: usize>(x: u64) -> [u64; N] {
 }
 
 /// Sum and carry.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn add<const N: usize>(a: [u64; N], b: [u64; N], carry: bool) -> ([u64; N], bool) {
     let (mut z, mut c, mut i) = ([0; N], carry, 0);
     while i < N {
@@ -53,7 +68,7 @@ pub(crate) const fn add<const N: usize>(a: [u64; N], b: [u64; N], carry: bool) -
 }
 
 /// Difference and borrow. The borrow alone is the comparison a < b.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn sub<const N: usize>(
     a: [u64; N],
     b: [u64; N],
@@ -71,7 +86,7 @@ pub(crate) const fn sub<const N: usize>(
 }
 
 /// Complement every limb if the flag is set.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn flip<const N: usize>(a: [u64; N], flag: bool) -> [u64; N] {
     let (mask, mut z, mut i) = (0u64.wrapping_sub(flag as u64), a, 0);
     while i < N {
@@ -82,7 +97,7 @@ const fn flip<const N: usize>(a: [u64; N], flag: bool) -> [u64; N] {
 }
 
 /// Choose without a branch.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn select<const N: usize>(first: bool, a: [u64; N], b: [u64; N]) -> [u64; N] {
     let (mask, mut z, mut i) = (0u64.wrapping_sub(first as u64), [0; N], 0);
     while i < N {
@@ -93,7 +108,7 @@ pub(crate) const fn select<const N: usize>(first: bool, a: [u64; N], b: [u64; N]
 }
 
 /// Double, shifting in a low bit. Also return the bit shifted out.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn double<const N: usize>(a: [u64; N], low: bool) -> ([u64; N], bool) {
     let (mut z, mut c, mut i) = ([0; N], low as u64, 0);
     while i < N {
@@ -105,7 +120,7 @@ pub(crate) const fn double<const N: usize>(a: [u64; N], low: bool) -> ([u64; N],
 }
 
 /// Position of the highest set bit plus one.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn bits<const N: usize>(a: &[u64; N]) -> u32 {
     let mut i = N;
     while i > 0 {
@@ -118,7 +133,7 @@ pub(crate) const fn bits<const N: usize>(a: &[u64; N]) -> u32 {
 }
 
 /// Compute a × d + c, and the limb carried out.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn scale<const N: usize>(a: [u64; N], d: u64, c: u64) -> ([u64; N], u64) {
     let (mut z, mut c, mut i) = ([0; N], c, 0);
     while i < N {
@@ -131,7 +146,7 @@ pub(crate) const fn scale<const N: usize>(a: [u64; N], d: u64, c: u64) -> ([u64;
 }
 
 /// Exact product.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn mul<const N: usize>(a: [u64; N], b: [u64; N]) -> ([u64; N], [u64; N]) {
     let (mut lo, mut hi) = ([0; N], [0; N]);
     let mut i = 0;
@@ -156,7 +171,7 @@ pub(crate) const fn mul<const N: usize>(a: [u64; N], b: [u64; N]) -> ([u64; N], 
 }
 
 /// Product modulo 2^(64 N).
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn mul_low<const N: usize>(a: [u64; N], b: [u64; N]) -> [u64; N] {
     let (mut z, mut i) = ([0; N], 0);
     while i < N {
@@ -172,8 +187,14 @@ const fn mul_low<const N: usize>(a: [u64; N], b: [u64; N]) -> [u64; N] {
     z
 }
 
+/// Shift right by less than 64 N bits.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(crate) const fn unshift<const N: usize>(a: [u64; N], shift: u32) -> [u64; N] {
+    shift_right(a, [0; N], shift)
+}
+
 /// Low N limbs of a shifted 2N-limb value, for a shift below 64 N.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn shift_right<const N: usize>(lo: [u64; N], hi: [u64; N], shift: u32) -> [u64; N] {
     // With one limb every shift is below 64.
     let skip = if N == 1 { 0 } else { (shift / 64) as usize };
@@ -196,7 +217,7 @@ const fn shift_right<const N: usize>(lo: [u64; N], hi: [u64; N], shift: u32) -> 
 }
 
 /// Low 2N limbs of the product with a 2N-limb value.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn mul_wide<const N: usize>(
     a: [u64; N],
     b: &([u64; N], [u64; N]),
@@ -206,7 +227,7 @@ pub(crate) const fn mul_wide<const N: usize>(
 }
 
 /// Difference and borrow of 2N-limb values.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn sub_pair<const N: usize>(
     a: ([u64; N], [u64; N]),
     b: &([u64; N], [u64; N]),
@@ -219,7 +240,7 @@ pub(crate) const fn sub_pair<const N: usize>(
 /// Add b to or subtract it from a, as 2N-limb magnitudes. Return the
 /// magnitude of the result and whether it was negative. With one limb both
 /// operands must stay below 2^126.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn accumulate<const N: usize>(
     (lo, hi): ([u64; N], [u64; N]),
     b: ([u64; N], [u64; N]),
@@ -243,7 +264,7 @@ pub(crate) const fn accumulate<const N: usize>(
 }
 
 /// Compare two 2N-limb values.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn less<const N: usize>(
     a: ([u64; N], [u64; N]),
     b: &([u64; N], [u64; N]),
@@ -356,7 +377,7 @@ pub(crate) const fn far<const N: usize, const COUNT: usize>(
 }
 
 /// Quotient below 10^p and 2N-limb remainder.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn split_far<const N: usize>(
     m: ([u64; N], [u64; N]),
     t: &Far<N>,
@@ -426,7 +447,7 @@ pub(crate) const fn reciprocals<const N: usize, const COUNT: usize>(
 }
 
 /// Quotient and remainder. The quotient must be below 10^p.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn split<const N: usize>(
     (lo, hi): ([u64; N], [u64; N]),
     t: &Reciprocal<N>,
@@ -438,7 +459,7 @@ pub(crate) const fn split<const N: usize>(
 }
 
 /// Decimal digits of a nonzero 2N-limb value, given consecutive powers.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) const fn digits<const N: usize>(
     a: ([u64; N], [u64; N]),
     powers: &[([u64; N], [u64; N])],
@@ -454,11 +475,216 @@ pub(crate) const fn digits<const N: usize>(
     k + !less(a, &powers[k]) as usize
 }
 
+/// Shift left by less than one word, dropping the bits shifted out. Also
+/// take the low bits from the word below.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn shift_left_bits<const N: usize>(a: [u64; N], below: u64, s: u32) -> [u64; N] {
+    let (mut z, mut low, mut i) = ([0; N], below, 0);
+    while i < N {
+        // Two shifts, since the first count can be 64 in one step.
+        z[i] = (a[i] << s) | ((low >> 1) >> (63 - s));
+        low = a[i];
+        i += 1;
+    }
+    z
+}
+
+/// Shift left by less than 64 N bits.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn shift_left<const N: usize>(a: [u64; N], shift: u32) -> [u64; N] {
+    // With one limb every shift is below 64.
+    let skip = if N == 1 { 0 } else { (shift / 64) as usize };
+    let (mut z, mut i) = ([0; N], N);
+    while i > skip {
+        i -= 1;
+        z[i] = a[i - skip];
+    }
+    shift_left_bits(z, 0, shift % 64)
+}
+
+/// First approximations of [`inverse`], indexed by the top nine bits.
+const SEED: [u16; 256] = {
+    let mut t = [0; 256];
+    let mut i = 0;
+    while i < 256 {
+        t[i] = (0x7fd00 / (256 + i as u32)) as u16;
+        i += 1;
+    }
+    t
+};
+
+/// Compute floor((2^128 - 1) / d) - 2^64 for a divisor with its top bit
+/// set. See Möller and Granlund, Improved division by invariant integers,
+/// algorithm 2.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn inverse(d: u64) -> u64 {
+    let odd = d & 1;
+    let v0 = SEED[(d >> 55) as usize - 256] as u64;
+    let d40 = (d >> 24) + 1;
+    let d63 = (d >> 1) + odd;
+    let v1 = (v0 << 11) - ((v0 * v0 * d40) >> 40) - 1;
+    let v2 = (v1 << 13) + ((v1 * ((1 << 60) - v1 * d40)) >> 47);
+    let e = ((v2 >> 1) & 0u64.wrapping_sub(odd)).wrapping_sub(v2.wrapping_mul(d63));
+    let v3 = (v2 << 31).wrapping_add(((v2 as u128 * e as u128) >> 65) as u64);
+    let t = v3 as u128 * d as u128 + d as u128;
+    v3.wrapping_sub(((t >> 64) as u64).wrapping_add(d))
+}
+
+/// The inverse for dividing three words by two, floor((2^192 - 1) / d) -
+/// 2^64. See algorithm 6 in the same article.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn inverse_pair(d: u128) -> u64 {
+    let (d1, d0) = ((d >> 64) as u64, d as u64);
+    let mut v = inverse(d1);
+    let (mut p, carry) = d1.wrapping_mul(v).overflowing_add(d0);
+    if carry {
+        v = v.wrapping_sub(1);
+        if p >= d1 {
+            v = v.wrapping_sub(1);
+            p = p.wrapping_sub(d1);
+        }
+        p = p.wrapping_sub(d1);
+    }
+    let t = v as u128 * d0 as u128;
+    let (p, carry) = p.overflowing_add((t >> 64) as u64);
+    if carry {
+        v = v.wrapping_sub(1);
+        if (p as u128) << 64 | t as u64 as u128 >= d {
+            v = v.wrapping_sub(1);
+        }
+    }
+    v
+}
+
+/// Quotient and remainder of (u, low) / d, for u < d and the inverse of d.
+/// Algorithm 4.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn two_by_one(u: u64, low: u64, d: u64, v: u64) -> (u64, u64) {
+    let t = v as u128 * u as u128;
+    let t = t.wrapping_add((u as u128) << 64 | low as u128);
+    let mut q = ((t >> 64) as u64).wrapping_add(1);
+    let mut rem = low.wrapping_sub(q.wrapping_mul(d));
+    // Taken about half the time, so avoid a branch.
+    let high = 0u64.wrapping_sub((rem > t as u64) as u64);
+    q = q.wrapping_add(high);
+    rem = rem.wrapping_add(high & d);
+    if rem >= d {
+        q = q.wrapping_add(1);
+        rem -= d;
+    }
+    (q, rem)
+}
+
+/// Quotient and remainder of (u, low) / d, for u < d and the inverse of d.
+/// Algorithm 5.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn three_by_two(u: u128, low: u64, d: u128, v: u64) -> (u64, u128) {
+    let (d1, d0) = ((d >> 64) as u64, d as u64);
+    let t = (v as u128 * (u >> 64)).wrapping_add(u);
+    let mut q = (t >> 64) as u64;
+    let r1 = (u as u64).wrapping_sub(q.wrapping_mul(d1));
+    let mut rem = ((r1 as u128) << 64 | low as u128)
+        .wrapping_sub(d0 as u128 * q as u128)
+        .wrapping_sub(d);
+    q = q.wrapping_add(1);
+    let high = 0u64.wrapping_sub(((rem >> 64) as u64 >= t as u64) as u64);
+    q = q.wrapping_add(high);
+    rem = rem.wrapping_add(((high & d1) as u128) << 64 | (high & d0) as u128);
+    if rem >= d {
+        q = q.wrapping_add(1);
+        rem -= d;
+    }
+    (q, rem)
+}
+
+/// A quotient with its remainder and divisor, both shifted left by the same
+/// count.
+pub(crate) struct Quotient<const N: usize> {
+    /// The quotient, rounded down.
+    pub(crate) quotient: [u64; N],
+    /// The shifted remainder.
+    pub(crate) rem: [u64; N],
+    /// The divisor with its top bit set.
+    pub(crate) divisor: [u64; N],
+    /// The shift.
+    pub(crate) shift: u32,
+}
+
+/// Long division of 2N limbs by a nonzero divisor above the high half.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(crate) const fn divide<const N: usize>(
+    (lo, hi): ([u64; N], [u64; N]),
+    divisor: [u64; N],
+) -> Quotient<N> {
+    let shift = 64 * N as u32 - bits(&divisor);
+    let d = shift_left(divisor, shift);
+    let low = shift_left(lo, shift);
+    let mut rem = if shift == 0 {
+        hi
+    } else {
+        shift_right(lo, hi, 64 * N as u32 - shift)
+    };
+    let mut quotient = [0; N];
+    if N == 1 {
+        (quotient[0], rem[0]) = two_by_one(rem[0], low[0], d[0], inverse(d[0]));
+    } else {
+        let mut j = N;
+        let top = (d[N - 1] as u128) << 64 | d[N - 2] as u128;
+        let v = inverse_pair(top);
+        while j > 0 {
+            j -= 1;
+            let next = low[j];
+            let u = (rem[N - 1] as u128) << 64 | rem[N - 2] as u128;
+            let third = if N > 2 { rem[N - 3] } else { next };
+            // Equal leading limbs select the largest digit.
+            let (mut q, r, over) = if u < top {
+                let (q, r) = three_by_two(u, third, top, v);
+                (q, r, false)
+            } else {
+                // Here (u, third) - q × top = third + top.
+                let (r, over) = top.overflowing_add(third as u128);
+                (u64::MAX, r, over)
+            };
+            // Subtract the digit times the lower limbs.
+            let (mut z, mut borrow, mut i) = ([0; N], 0u64, 0);
+            while i + 2 < N {
+                let limb = if i == 0 { next } else { rem[i - 1] };
+                let t = q as u128 * d[i] as u128 + borrow as u128;
+                let (x, b) = limb.overflowing_sub(t as u64);
+                z[i] = x;
+                borrow = (t >> 64) as u64 + b as u64;
+                i += 1;
+            }
+            let (r, low_r) = r.overflowing_sub(borrow as u128);
+            z[N - 2] = r as u64;
+            z[N - 1] = (r >> 64) as u64;
+            if low_r && !over {
+                // The leading two limbs overestimate the digit by one.
+                q -= 1;
+                z = add(z, d, false).0;
+            }
+            quotient[j] = q;
+            rem = z;
+        }
+    }
+    Quotient {
+        quotient,
+        rem,
+        divisor: d,
+        shift,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use ruint::Uint;
 
-    use super::{accumulate, digits, far, mul, powers, reciprocals, split, split_far, sub};
+    use super::{accumulate, digits, divide, far, mul, powers, reciprocals, split, split_far, sub};
+
+    /// Fewer random cases without optimization, where each takes far longer.
+    const fn cases(n: usize) -> usize {
+        if cfg!(debug_assertions) { n / 50 } else { n }
+    }
 
     /// Edge limbs and a simple mixing generator.
     fn limb(state: &mut u64) -> u64 {
@@ -482,7 +708,7 @@ mod tests {
         let (tens, cuts) = (powers::<N, T>(), reciprocals::<N, C>(p));
         let ten = Uint::<B, L>::from(10);
         let mut state = N as u64;
-        for _ in 0..20_000 {
+        for _ in 0..cases(20_000) {
             let mut next = || core::array::from_fn::<u64, N, _>(|_| limb(&mut state));
             let (a, b, c) = (next(), next(), next());
             let (x, y) = (join::<N, B, L>((a, [0; N])), join::<N, B, L>((b, [0; N])));
@@ -530,6 +756,61 @@ mod tests {
         }
     }
 
+    /// Divisors and digits next to every correction step.
+    fn check_divide<const N: usize, const B: usize, const L: usize>() {
+        let mut state = 7 * N as u64;
+        for i in 0..cases(400_000) {
+            let mut next = || core::array::from_fn::<u64, N, _>(|_| limb(&mut state));
+            let (mut d, q, x) = (next(), next(), next());
+            let mut skip = i % (64 * N);
+            for l in d.iter_mut().rev() {
+                // Vary the length of the divisor.
+                *l = if skip >= 64 { 0 } else { *l >> skip };
+                skip = skip.saturating_sub(64);
+            }
+            if d == [0; N] {
+                d[0] = 1;
+            }
+            let wide = |a| join::<N, B, L>((a, [0; N]));
+            let (y, q) = (wide(d), wide(q));
+            for rem in [Uint::ZERO, y - Uint::from(1), wide(x) % y] {
+                let m = q * y + rem;
+                let l = m.as_limbs();
+                let half = |i: usize| core::array::from_fn(|j| l[i + j]);
+                let z = divide((half(0), half(N)), d);
+                assert_eq!(wide(z.quotient), q, "{m} / {y}");
+                assert_eq!(wide(z.divisor), y << z.shift);
+                assert_eq!(wide(z.rem), rem << z.shift, "{m} % {y}");
+            }
+        }
+    }
+
+    #[test]
+    fn long_division_matches_ruint() {
+        check_divide::<1, 128, 2>();
+        check_divide::<2, 256, 4>();
+        check_divide::<3, 384, 6>();
+        check_divide::<4, 512, 8>();
+        check_divide::<8, 1024, 16>();
+    }
+
+    /// The inverse of one word at the ends of every seed interval.
+    #[test]
+    fn inverses() {
+        for i in 0..1u64 << 16 {
+            let base = 1 << 63 | i << 47;
+            for d in [
+                base,
+                base + 1,
+                base | ((1 << 47) - 1),
+                base | i,
+                base + 0x5555_5555,
+            ] {
+                assert_eq!(super::inverse(d), (u128::MAX / d as u128) as u64);
+            }
+        }
+    }
+
     /// Longer cuts, whose divisor and remainder can fill both halves.
     fn check_far<const N: usize, const B: usize, const L: usize, const T: usize, const C: usize>(
         first: usize,
@@ -539,7 +820,7 @@ mod tests {
         let cuts = far::<N, C>(p, first, &tens);
         let ten = Uint::<B, L>::from(10);
         let mut state = N as u64;
-        for _ in 0..20_000 {
+        for _ in 0..cases(20_000) {
             let mut next = || core::array::from_fn::<u64, N, _>(|_| limb(&mut state));
             let x = join::<N, B, L>((next(), next()));
             for (i, t) in cuts.iter().enumerate() {

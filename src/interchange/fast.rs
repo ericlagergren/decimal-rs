@@ -65,39 +65,6 @@ impl Format {
         };
         Some((Word::finite(neg, coeff, exp), flags))
     }
-
-    /// The smaller formats can keep the quotient in one machine word.
-    #[inline]
-    #[cfg_attr(verus_keep_ghost, verus_spec(z =>
-        requires self.p <= 16, math::reduced(self,q as u128), 0 < rem < d,
-            contract::bottom(self) <= e < contract::top(self),
-        ensures math::result(self,neg,e,q as u128,rem,d,r,z),
-    ))]
-    pub(super) const fn round_inexact(
-        self,
-        neg: bool,
-        mut e: i64,
-        mut q: u64,
-        rem: u128,
-        d: u128,
-        r: Rounding,
-    ) -> (Word, Status) {
-        #[cfg(verus_keep_ghost)]
-        proof! { math::masks(); }
-        let limit = self.precision_limit();
-        let half = crate::midpoint::compare_half(rem, d);
-        if r.increment(neg, (q % 10) as u8, half) {
-            q += 1;
-            if q as u128 == limit {
-                q /= 10;
-                e += 1;
-            }
-        }
-        (
-            Word::finite(neg, q as u128, e),
-            Status(Status::ROUNDED.0 | Status::INEXACT.0),
-        )
-    }
 }
 
 /// Remove at most the places introduced by division. A nonzero

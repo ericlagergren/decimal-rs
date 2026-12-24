@@ -449,14 +449,6 @@ impl Format256 {
         }
         None
     }
-    /// Preserve the optimized divider for runtime operands.
-    #[inline]
-    pub(super) fn divide(self, a: Fields, b: Fields, r: Rounding) -> (Fields, Status) {
-        if let Some(z) = self.division_special(a, b, r) {
-            return z;
-        }
-        self.round(Value::long_quotient(a.wide(), b.wide(), 70), r)
-    }
     /// Keep only a bounded remainder in constant expressions.
     pub(super) const fn const_divide(self, a: Fields, b: Fields, r: Rounding) -> (Fields, Status) {
         if let Some(z) = self.division_special(a, b, r) {

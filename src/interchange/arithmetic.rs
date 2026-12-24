@@ -244,56 +244,17 @@ impl Format {
         self.round_quotient(a, b, r)
     }
 
-    /// Divide with the preferred exponent of an exact quotient.
-    /// Specialize the width before entering either coefficient kernel.
+    /// Divide decimal128 numbers with the preferred exponent of an exact
+    /// quotient. The other widths use the limb kernel.
     #[inline(always)]
     pub(super) fn divide(self, a: Word, b: Word, r: Rounding) -> (Word, Status) {
-        if self.p == 34 {
-            return self.division_dispatch(
-                a,
-                b,
-                r,
-                cfg!(target_arch = "aarch64"),
-                &crate::bounded::compact::POW10,
-            );
-        }
-        if let Some(z) = self.division_special(a, b, r) {
-            return z;
-        }
-        let neg = a.neg ^ b.neg;
-        // In the two smaller formats the dividend needs at most
-        // 32 digits. Produce exactly p digits and round straight from
-        // the remainder whenever the exponent is in the normal range.
-        if self.p <= 16 {
-            let p = self.p as u32;
-            let limit = 10u128.pow(p);
-            let mut k = p - 1 + b.coeff.ilog10() - a.coeff.ilog10();
-            let mut m = a.coeff * 10u128.pow(k);
-            if m < b.coeff * (limit / 10) {
-                m *= 10;
-                k += 1;
-            }
-            let mut e = a.exp - b.exp - i64::from(k);
-            let mut q = (m / b.coeff) as u64;
-            let rem = m % b.coeff;
-            if rem == 0 {
-                while k != 0 && q.is_multiple_of(10) {
-                    q /= 10;
-                    k -= 1;
-                    e += 1;
-                }
-                if e >= 1 - self.emax && e <= self.etop() {
-                    return (Word::finite(neg, u128::from(q), e), Status::EMPTY);
-                }
-                return self.round_exact(neg, u128::from(q), e, r);
-            }
-            if e >= self.etiny() && e < self.etop() {
-                return self.round_inexact(neg, e, q, rem, b.coeff, r);
-            }
-            // Underflow may require dropping more places. Defer the
-            // only rounding until the final quantum has been chosen.
-        }
-        self.round_quotient(a, b, r)
+        self.division_dispatch(
+            a,
+            b,
+            r,
+            cfg!(target_arch = "aarch64"),
+            &crate::bounded::compact::POW10,
+        )
     }
 
     /// A truncating quotient must fit in p digits. Checking its order

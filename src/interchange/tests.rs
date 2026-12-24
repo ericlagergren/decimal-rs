@@ -202,10 +202,6 @@ fn normal_shortcuts() {
                             v.tail = 10 * rem % d != 0;
                             let expected = fields(f.round(v, mode));
                             assert_eq!(fields(z.unwrap()), expected);
-                            if f.p <= 16 && rem != 0 {
-                                let small = f.round_inexact(neg, e, q as u64, rem, d, mode);
-                                assert_eq!(fields(small), expected);
-                            }
                         }
                     }
                 }

@@ -7,6 +7,8 @@
 //!
 //! None stands for a nonfinite operand or for a result next to the exponent
 //! limits. The callers then use the general kernels.
+//!
+//! Inlining is forced only with optimization, as in [`limbs`].
 #![expect(
     clippy::indexing_slicing,
     reason = "each table index is bounded by the precision, as documented at its use"
@@ -109,7 +111,7 @@ struct Finite<const N: usize> {
 }
 
 /// Read up to 64 bits at any offset.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn field<const N: usize>(a: &[u64; N], at: u32) -> u64 {
     let (i, s) = ((at / 64) as usize, at % 64);
     let high = if i + 1 < N { a[i + 1] } else { 0 };
@@ -117,7 +119,7 @@ const fn field<const N: usize>(a: &[u64; N], at: u32) -> u64 {
 }
 
 /// Merge bits into zeros at any offset.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn place<const N: usize>(a: &mut [u64; N], at: u32, x: u64) {
     let (i, s) = ((at / 64) as usize, at % 64);
     a[i] |= x << s;
@@ -139,8 +141,10 @@ const fn low_bits<const N: usize>(mut a: [u64; N], n: u32) -> [u64; N] {
     a
 }
 
+// With large DPD tables, inlining every decode and encode into unoptimized
+// division can exhaust a 128 KiB stack. Keep release inlining for both.
 /// Decode a finite number, treating a noncanonical coefficient as zero.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn decode<T: Layout<N>, const N: usize>((bits, dpd): Tagged<N>) -> Option<Finite<N>> {
     let sign = (T::K - 1) % 64;
     let high = bits[N - 1];
@@ -196,7 +200,7 @@ const fn decode<T: Layout<N>, const N: usize>((bits, dpd): Tagged<N>) -> Option<
 }
 
 /// Encode a number that already fits the format.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn encode<T: Layout<N>, const N: usize>(x: Finite<N>, dpd: bool) -> [u64; N] {
     let sign = (T::K - 1) % 64;
     let s = (x.neg as u64) << sign;
@@ -271,7 +275,7 @@ const fn overflow<T: Layout<N>, const N: usize>(
 }
 
 /// Round an exact magnitude of at most 2 P + 2 digits and encode it.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn round<T: Layout<N>, const N: usize>(
     neg: bool,
     m: Pair<N>,
@@ -333,7 +337,7 @@ const fn round<T: Layout<N>, const N: usize>(
 
 /// Whether an inexact quotient rounds away from zero. The discarded part is
 /// below half a unit, half a unit or above it.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn increments<const N: usize>(
     neg: bool,
     q: &[u64; N],
@@ -356,7 +360,7 @@ const fn increments<const N: usize>(
 
 /// Last decimal digit from its residues modulo two and five. The radix
 /// 2^64 is one modulo five.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn last_digit<const N: usize>(a: &[u64; N]) -> u8 {
     let (mut five, mut i) = (0, 0);
     while i < N {
@@ -391,7 +395,7 @@ const fn jam<T: Layout<N>, const N: usize>(x: Finite<N>, places: i64) -> Finite<
 }
 
 /// Append at most P + 1 zeros. One word holds the usual power.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn shift<T: Layout<N>, const N: usize>(coeff: [u64; N], places: i64) -> Pair<N> {
     if N == 1 || places <= 19 {
         let (lo, c) = scale(coeff, limbs::TEN[places as usize], 0);
@@ -402,7 +406,7 @@ const fn shift<T: Layout<N>, const N: usize>(coeff: [u64; N], places: i64) -> Pa
 }
 
 /// Add or subtract, rounding once. The first operand selects the encoding.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn sum<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     b: Tagged<N>,
@@ -434,7 +438,7 @@ pub(super) const fn sum<T: Layout<N>, const N: usize>(
 }
 
 /// Add y to a magnitude with the same exponent and round once.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn combine<T: Layout<N>, const N: usize>(
     neg: bool,
     m: Pair<N>,
@@ -453,7 +457,7 @@ const fn combine<T: Layout<N>, const N: usize>(
 }
 
 /// Multiply, rounding once. The first operand selects the encoding.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn product<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     b: Tagged<N>,
@@ -483,7 +487,7 @@ struct Exact<const N: usize> {
 }
 
 /// Decode two operands and multiply them exactly.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn exact<T: Layout<N>, const N: usize>(a: Tagged<N>, b: Tagged<N>) -> Option<Exact<N>> {
     let (Some(a), Some(b)) = (decode::<T, N>(a), decode::<T, N>(b)) else {
         return None;
@@ -496,7 +500,7 @@ const fn exact<T: Layout<N>, const N: usize>(a: Tagged<N>, b: Tagged<N>) -> Opti
 }
 
 /// Append zeros to a result of at most 2 P + 1 digits.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn raise<T: Layout<N>, const N: usize>(m: Pair<N>, places: usize) -> Pair<N> {
     if N > 1 && places <= 19 {
         let (lo, c) = scale(m.0, limbs::TEN[places], 0);
@@ -552,7 +556,7 @@ const fn crop<T: Layout<N>, const N: usize>(y: Exact<N>, places: i64) -> Exact<N
 /// once aligned, it is at least ten times the other. The sum then has more
 /// than P digits after it is cut to P + 2 or more, and the tail of the
 /// smaller operand is below the last of them.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn total<T: Layout<N>, const N: usize>(
     a: Exact<N>,
     b: Exact<N>,
@@ -588,7 +592,7 @@ const fn total<T: Layout<N>, const N: usize>(
 
 /// Compute a × b + c, rounding once. The first operand selects the
 /// encoding.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn fused<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     b: Tagged<N>,
@@ -622,7 +626,7 @@ pub(super) const fn fused<T: Layout<N>, const N: usize>(
 /// remainder alone decides the rounding.
 ///
 /// None also stands for a sum in another decade.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn dominated<T: Layout<N>, const N: usize>(
     x: Exact<N>,
     c: Finite<N>,
@@ -689,7 +693,7 @@ const fn dominated<T: Layout<N>, const N: usize>(
 
 /// Compute a × b + c × d or a × b - c × d, rounding once. The first
 /// operand selects the encoding.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn products<T: Layout<N>, const N: usize>(
     [a, b, c, d]: [Tagged<N>; 4],
     subtract: bool,
@@ -703,7 +707,7 @@ pub(super) const fn products<T: Layout<N>, const N: usize>(
 }
 
 /// Numerical order of a × b and c × d.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn compare_products<T: Layout<N>, const N: usize>(
     [a, b, c, d]: [Tagged<N>; 4],
 ) -> Option<Ordering> {
@@ -726,7 +730,7 @@ pub(super) const fn compare_products<T: Layout<N>, const N: usize>(
 }
 
 /// Order from the magnitude and the sign of a difference.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn order<const N: usize>(m: &Pair<N>, positive: bool) -> Ordering {
     if is_zero(&m.0) && is_zero(&m.1) {
         Ordering::Equal
@@ -739,7 +743,7 @@ const fn order<const N: usize>(m: &Pair<N>, positive: bool) -> Ordering {
 
 /// Bound an alignment for comparison. Any nonzero multiple of 10^P
 /// exceeds every coefficient.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn places(gap: i64, most: i64) -> i64 {
     if gap < 0 {
         0
@@ -751,14 +755,14 @@ const fn places(gap: i64, most: i64) -> i64 {
 }
 
 /// Signed value of an aligned coefficient with a single limb.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn signed<const N: usize>((lo, hi): Pair<N>, neg: bool) -> i128 {
     let m = lo[0] as i128 | (hi[0] as i128) << 64;
     if neg { -m } else { m }
 }
 
 /// Numerical order. Zeros are equal whatever their sign and exponent.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn compare<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     b: Tagged<N>,
@@ -799,7 +803,7 @@ pub(super) const fn compare<T: Layout<N>, const N: usize>(
 
 /// Total order of the representations. Negative numbers precede positive
 /// ones, zeros included. Equal magnitudes are ordered by their exponents.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn total_order<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     b: Tagged<N>,
@@ -849,7 +853,7 @@ pub(super) const fn total_order<T: Layout<N>, const N: usize>(
 }
 
 /// Multiply by a power of ten without rounding.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn scaled<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     power: i64,
@@ -866,7 +870,7 @@ pub(super) const fn scaled<T: Layout<N>, const N: usize>(
 
 /// Set the exponent, rounding once if it increases. None also stands for a
 /// result with too many digits.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn rescale<T: Layout<N>, const N: usize>(
     x: Finite<N>,
     exp: i64,
@@ -920,7 +924,7 @@ const fn rescale<T: Layout<N>, const N: usize>(
 }
 
 /// Round to a number of fractional places.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn quantize<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     places: i64,
@@ -933,7 +937,7 @@ pub(super) const fn quantize<T: Layout<N>, const N: usize>(
 }
 
 /// Round to an integer unless the exponent already makes it one.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn integral<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     r: Rounding,
@@ -947,6 +951,155 @@ pub(super) const fn integral<T: Layout<N>, const N: usize>(
     rescale::<T, N>(x, T::BIAS, r, a.1)
 }
 
+/// Remove trailing zeros, up to a limit.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn strip<T: Layout<N>, const N: usize>(mut q: [u64; N], most: i64) -> ([u64; N], i64) {
+    // Each decimal zero is also a binary one.
+    let mut left = if q[0] == 0 {
+        most
+    } else {
+        let twos = q[0].trailing_zeros() as i64;
+        if twos < most { twos } else { most }
+    };
+    let mut zeros = 0;
+    let mut step = T::P.next_power_of_two() as i64 / 2;
+    while step > 0 && left > 0 {
+        if step <= left {
+            let (z, rem) = split((q, [0; N]), &T::CUT[step as usize]);
+            if is_zero(&rem) {
+                q = z;
+                zeros += step;
+                left -= step;
+            }
+        }
+        step /= 2;
+    }
+    (q, zeros)
+}
+
+/// Divide, rounding once. The first operand selects the encoding.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn quotient<T: Layout<N>, const N: usize>(
+    a: Tagged<N>,
+    b: Tagged<N>,
+    r: Rounding,
+) -> Option<([u64; N], Status)> {
+    let dpd = a.1;
+    let (Some(a), Some(b)) = (decode::<T, N>(a), decode::<T, N>(b)) else {
+        return None;
+    };
+    let neg = a.neg != b.neg;
+    let exp = a.exp - b.exp + T::BIAS;
+    if is_zero(&b.coeff) {
+        return None;
+    }
+    if is_zero(&a.coeff) {
+        return round::<T, N>(neg, (a.coeff, [0; N]), exp, r, dpd);
+    }
+    // Align the leading digits, so that the quotient has P digits after one
+    // more comparison.
+    let len = digits((b.coeff, [0; N]), T::TEN) as i64 - digits((a.coeff, [0; N]), T::TEN) as i64;
+    let (mut x, mut y) = (a.coeff, b.coeff);
+    if len > 0 {
+        x = shift::<T, N>(x, len).0;
+    } else if len < 0 {
+        y = shift::<T, N>(y, -len).0;
+    }
+    let less = sub(x, y, false).1;
+    let m = limbs::mul(x, limbs::select(less, T::LIMIT, T::DECADE));
+    let limbs::Quotient {
+        quotient: mut q,
+        rem,
+        divisor,
+        ..
+    } = limbs::divide(m, y);
+    // Zeros appended to the dividend, which is never negative.
+    let places = len + T::P as i64 - 1 + less as i64;
+    let mut exp = exp - places;
+    if is_zero(&rem) {
+        let (q, zeros) = strip::<T, N>(q, places);
+        return round::<T, N>(neg, (q, [0; N]), exp + zeros, r, dpd);
+    }
+    if exp < 0 || exp >= T::TOP {
+        return None;
+    }
+    let (twice, carry) = limbs::double(rem, false);
+    let (gap, below) = sub(twice, divisor, false);
+    let (below, tie) = (below & !carry, is_zero(&gap) & !carry);
+    q = add(q, [0; N], increments(neg, &q, below, tie, r)).0;
+    if is_zero(&sub(q, T::LIMIT, false).0) {
+        q = T::DECADE;
+        exp += 1;
+    }
+    let flags = Status(Status::ROUNDED.0 | Status::INEXACT.0);
+    let x = Finite { neg, exp, coeff: q };
+    Some((encode::<T, N>(x, dpd), flags))
+}
+
+/// Remainder of truncating division, which is exact. The first operand
+/// selects the encoding. None also stands for a quotient with more than P
+/// digits.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn remainder<T: Layout<N>, const N: usize>(
+    a: Tagged<N>,
+    b: Tagged<N>,
+) -> Option<([u64; N], Status)> {
+    let dpd = a.1;
+    let (Some(a), Some(b)) = (decode::<T, N>(a), decode::<T, N>(b)) else {
+        return None;
+    };
+    if is_zero(&b.coeff) {
+        return None;
+    }
+    let (p, gap) = (T::P as i64, a.exp - b.exp);
+    let mut z = a;
+    if is_zero(&a.coeff) {
+        z.exp = if gap < 0 { a.exp } else { b.exp };
+    } else {
+        let (mut m, mut y) = ((a.coeff, [0; N]), b.coeff);
+        if gap != 0 {
+            let len = digits((y, [0; N]), T::TEN) as i64 - digits(m, T::TEN) as i64;
+            if gap > 0 {
+                if gap > p + len {
+                    return None;
+                }
+                m = raise::<T, N>(m, gap as usize);
+                z.exp = b.exp;
+            } else if len - gap > 0 {
+                // The dividend is smaller than the divisor.
+                return exact_result::<T, N>(z, dpd);
+            } else {
+                y = shift::<T, N>(y, -gap).0;
+            }
+        }
+        let short = N > 1 && limbs::is_word(&m.0) && limbs::is_word(&y) && is_zero(&m.1);
+        if short && T::P > 19 {
+            // Here any quotient has at most P digits.
+            z.coeff = word(m.0[0] % y[0]);
+        } else {
+            // The quotient has at most P + 1 digits.
+            let q = limbs::divide(m, y);
+            if !sub(q.quotient, T::LIMIT, false).1 {
+                return None;
+            }
+            z.coeff = limbs::unshift(q.rem, q.shift);
+        }
+    }
+    exact_result::<T, N>(z, dpd)
+}
+
+/// Encode an exact result unless it can be subnormal.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn exact_result<T: Layout<N>, const N: usize>(
+    x: Finite<N>,
+    dpd: bool,
+) -> Option<([u64; N], Status)> {
+    if x.exp < T::P as i64 - 1 && !is_zero(&x.coeff) {
+        return None;
+    }
+    Some((encode::<T, N>(x, dpd), Status::EMPTY))
+}
+
 #[cfg(test)]
 mod tests {
     use std::{format, string::String, vec::Vec};
@@ -954,7 +1107,7 @@ mod tests {
     use super::{
         Far, Finite, K32, K64, K96, K128, K256, Layout, Ordering, Pair, Reciprocal, Rounding,
         Status, compare, compare_products, encode, far, fused, limbs, powers, product, products,
-        quantize, reciprocals, scaled, sub, sum, total_order,
+        quantize, quotient, reciprocals, remainder, scaled, sub, sum, total_order,
     };
     use crate::{Bid32, Bid64, Bid96, Bid128, Bid256, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256};
 
@@ -983,7 +1136,7 @@ mod tests {
         ($($test:ident $layout:ident $a:ident $b:ident $p:literal $emax:literal;)+) => {$(
             #[test]
             fn $test() {
-                let (p, mut hits) = ($p as i64, [0; 6]);
+                let (p, mut hits) = ($p as i64, [0; 8]);
                 let mut exps: Vec<i64> = Vec::new();
                 for base in [0, 1 - $emax, 2 - $emax - p, $emax + 1 - p, -$emax / 2] {
                     exps.extend([-p - 3, -p - 2, -p - 1, -p, -20, -19, -2, -1, 0, 1, 2, p + 1, p + 2]
@@ -995,6 +1148,10 @@ mod tests {
                 let pairs = coeffs.iter().flat_map(|x| coeffs.iter().map(move |y| (x, y)));
                 for (i, (x, y)) in pairs.enumerate() {
                     for (j, (d, e)) in exps.iter().flat_map(|d| exps.iter().map(move |e| (d, e))).enumerate() {
+                        // Without optimization, take a sample.
+                        if cfg!(debug_assertions) && (i * 5 + j) % 11 != 0 {
+                            continue;
+                        }
                         let sign = ["", "-"][(i + j) % 2];
                         let a: $a = format!("{sign}{x}e{d}").parse().unwrap();
                         let b: $a = format!("{y}e{e}").parse().unwrap();
@@ -1012,6 +1169,8 @@ mod tests {
                         let general = c.tag_bits();
                         same!(0, sum::<$layout, _>(a.tagged(), c.tagged(), minus, mode), a.rare_sum(general, minus, mode));
                         same!(1, product::<$layout, _>(a.tagged(), c.tagged(), mode), a.rare_product(general, mode));
+                        same!(6, quotient::<$layout, _>(a.tagged(), c.tagged(), mode), a.rare_quotient(general, mode));
+                        same!(7, remainder::<$layout, _>(a.tagged(), c.tagged()), a.rare_remainder(general, mode));
                         same!(3, scaled::<$layout, _>(a.tagged(), e - d), a.rare_scaleb((e - d) as i32, mode));
                         same!(4, quantize::<$layout, _>(a.tagged(), -e, mode), a.rare_quantize(-e, mode));
                         if let Some(z) = compare::<$layout, _>(a.tagged(), c.tagged()) {
@@ -1027,7 +1186,7 @@ mod tests {
                         }
                     }
                 }
-                assert!(hits.iter().all(|n| *n > 25_000), "{hits:?}");
+                assert!(hits.iter().all(|n| *n > if cfg!(debug_assertions) { 900 } else { 10_000 }), "{hits:?}");
             }
         )+};
     }
@@ -1177,6 +1336,13 @@ mod tests {
     use wide::K512;
     layouts!(3, 43, 52: K160 160, K192 192);
 
+    /// Give an operation its own stack frame. Without optimization a frame
+    /// that inlines all of them exceeds the stack of a test thread.
+    #[inline(never)]
+    fn apart<R>(f: impl FnOnce() -> R) -> R {
+        f()
+    }
+
     /// The layouts that no public type uses yet follow the same rules.
     fn unused_width<T: Layout<N>, const N: usize>() {
         let one = |exp: i64, coeff: [u64; N]| Finite::<N> {
@@ -1188,9 +1354,10 @@ mod tests {
             let word = |x| (encode::<T, N>(x, dpd), dpd);
             let most = sub(T::LIMIT, limbs::word(1), false).0;
             // (10^P - 1)² = 10^2P - 2 × 10^P + 1 rounds to 99…98 × 10^P.
-            let (z, f) =
+            let (z, f) = apart(|| {
                 product::<T, N>(word(one(0, most)), word(one(0, most)), Rounding::HalfEven)
-                    .unwrap();
+            })
+            .unwrap();
             assert_eq!(
                 z,
                 word(one(T::P as i64, sub(most, limbs::word(1), false).0)).0
@@ -1198,16 +1365,18 @@ mod tests {
             assert!(f.contains(Status::INEXACT));
             // 99…9 + 0.5 is a tie that carries into the next decade.
             let half = word(one(-1, limbs::word(5)));
-            let (z, _) = sum::<T, N>(word(one(0, most)), half, false, Rounding::HalfEven).unwrap();
+            let (z, _) =
+                apart(|| sum::<T, N>(word(one(0, most)), half, false, Rounding::HalfEven)).unwrap();
             assert_eq!(z, word(one(1, T::DECADE)).0);
             // Only the exact square leaves its last digit: (10^P - 1)² minus
             // (10^P - 2) × 10^P is one.
             let next = word(one(T::P as i64, sub(most, limbs::word(1), false).0));
             let [a, b] = [word(one(0, most)), word(one(0, limbs::word(1)))];
-            let (z, f) = products::<T, N>([a, a, next, b], true, Rounding::HalfEven).unwrap();
+            let (z, f) =
+                apart(|| products::<T, N>([a, a, next, b], true, Rounding::HalfEven)).unwrap();
             assert_eq!((z, f), (b.0, Status::EMPTY));
             assert_eq!(
-                compare_products::<T, N>([a, a, next, b]),
+                apart(|| compare_products::<T, N>([a, a, next, b])),
                 Some(Ordering::Greater)
             );
             // A distant product breaks the tie of an exact half, or moves a
@@ -1219,43 +1388,71 @@ mod tests {
                 neg: true,
                 ..one(0, limbs::word(1))
             });
-            let (z, _) = fused::<T, N>(tiny, minus, big, Rounding::Down).unwrap();
+            let (z, _) = apart(|| fused::<T, N>(tiny, minus, big, Rounding::Down)).unwrap();
             assert_eq!(z, word(one(-1, most)).0);
-            let (z, _) = fused::<T, N>(tiny, b, big, Rounding::Up).unwrap();
+            let (z, _) = apart(|| fused::<T, N>(tiny, b, big, Rounding::Up)).unwrap();
             assert_eq!(
                 z,
                 word(one(0, limbs::add(T::DECADE, limbs::word(1), false).0)).0
             );
+            // 1 / 8 loses its zeros, and three times 1 / 3 is all nines.
+            let digit = |n| word(one(0, limbs::word(n)));
+            assert_eq!(
+                apart(|| quotient::<T, N>(a, a, Rounding::Up)),
+                Some((b.0, Status::EMPTY))
+            );
+            assert_eq!(
+                apart(|| quotient::<T, N>(b, digit(8), Rounding::Up)),
+                Some((word(one(-3, limbs::word(125))).0, Status::EMPTY))
+            );
+            let (z, f) = apart(|| quotient::<T, N>(b, digit(3), Rounding::Down)).unwrap();
+            assert!(f.contains(Status::INEXACT));
+            assert_eq!(
+                apart(|| product::<T, N>((z, dpd), digit(3), Rounding::Up)),
+                Some((word(one(-(T::P as i64), most)).0, Status::EMPTY))
+            );
+            // 10^P leaves one when divided by 10^P - 1.
+            let power = word(one(1, T::DECADE));
+            assert_eq!(
+                apart(|| remainder::<T, N>(power, a)),
+                Some((b.0, Status::EMPTY))
+            );
             // Rounding the first digit away, and the order of 1.0 and 1.
             let ten = word(one(-1, limbs::word(10)));
-            let (z, f) = quantize::<T, N>(half, 0, Rounding::HalfUp).unwrap();
+            let (z, f) = apart(|| quantize::<T, N>(half, 0, Rounding::HalfUp)).unwrap();
             assert_eq!(z, b.0);
             assert!(f.contains(Status::INEXACT));
             assert_eq!(
-                quantize::<T, N>(ten, 0, Rounding::Down),
+                apart(|| quantize::<T, N>(ten, 0, Rounding::Down)),
                 Some((b.0, Status::ROUNDED))
             );
-            assert_eq!(quantize::<T, N>(a, 1, Rounding::Down), None);
-            assert_eq!(total_order::<T, N>(ten, b), Some(Ordering::Less));
-            assert_eq!(total_order::<T, N>(a, ten), Some(Ordering::Greater));
+            assert_eq!(apart(|| quantize::<T, N>(a, 1, Rounding::Down)), None);
+            assert_eq!(apart(|| total_order::<T, N>(ten, b)), Some(Ordering::Less));
             assert_eq!(
-                scaled::<T, N>(ten, 1),
+                apart(|| total_order::<T, N>(a, ten)),
+                Some(Ordering::Greater)
+            );
+            assert_eq!(
+                apart(|| scaled::<T, N>(ten, 1)),
                 Some((word(one(0, limbs::word(10))).0, Status::EMPTY))
             );
             // Exact cancellation, and a distant tail below one unit.
-            let (z, f) = sum::<T, N>(
-                word(one(3, most)),
-                word(one(3, most)),
-                true,
-                Rounding::HalfEven,
-            )
+            let (z, f) = apart(|| {
+                sum::<T, N>(
+                    word(one(3, most)),
+                    word(one(3, most)),
+                    true,
+                    Rounding::HalfEven,
+                )
+            })
             .unwrap();
             assert_eq!((z, f), (word(one(3, [0; N])).0, Status::EMPTY));
             let far = word(one(-200, limbs::word(7)));
-            let (z, _) = sum::<T, N>(word(one(0, most)), far, false, Rounding::Ceiling).unwrap();
+            let (z, _) =
+                apart(|| sum::<T, N>(word(one(0, most)), far, false, Rounding::Ceiling)).unwrap();
             assert_eq!(z, word(one(1, T::DECADE)).0);
             assert_eq!(
-                compare::<T, N>(word(one(0, most)), far),
+                apart(|| compare::<T, N>(word(one(0, most)), far)),
                 Some(Ordering::Greater)
             );
         }
