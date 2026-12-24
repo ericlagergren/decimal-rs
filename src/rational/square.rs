@@ -1,7 +1,8 @@
 //! Symmetric multiplication for promoted rational components.
 use alloc::vec;
 
-use crate::{BigUint, Coeff};
+use super::magnitude::Coeff;
+use crate::BigUint;
 
 /// A square has one diagonal and two identical triangles. Use this
 /// bounded quadratic kernel only for medium inputs. Very large squares

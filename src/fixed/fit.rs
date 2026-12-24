@@ -13,6 +13,9 @@
     reason = "each table index is bounded by the length of a coefficient"
 )]
 
+use core::cmp::Ordering;
+
+use super::kernel::quotient_parts;
 use crate::{
     Rounding,
     limbs::{
@@ -136,6 +139,10 @@ const fn strip<const N: usize>(mut q: [u64; N], most: i64) -> ([u64; N], i64)
 where
     Limbs: Tables<N>,
 {
+    // Most quotients end in another digit.
+    if q[0] & 1 == 1 || limbs::last_digit(&q) != 0 {
+        return (q, 0);
+    }
     // Each decimal zero is also a binary one.
     let mut left = most;
     if q[0] != 0 && (q[0].trailing_zeros() as i64) < left {
@@ -162,12 +169,30 @@ where
     (q, zeros)
 }
 
-/// Append one zero unless it needs more than 2N limbs.
-#[cfg_attr(not(debug_assertions), inline(always))]
-const fn tenfold<const N: usize>(m: Pair<N>) -> Option<Pair<N>> {
-    let (lo, c) = scale(m.0, 10, 0);
-    let (hi, c) = scale(m.1, 10, c);
-    if c == 0 { Some((lo, hi)) } else { None }
+/// The largest k with 10^k ≤ 2^n, for n through 512.
+const fn places(n: u32) -> i64 {
+    // floor(2^32 log10(2)). No 2^n in this range is close enough to a power
+    // of ten for the truncation to matter.
+    ((n as u64 * 1_292_913_986) >> 32) as i64
+}
+
+/// Compute floor(2^n / 10).
+const fn tenth<const N: usize>(n: u32) -> [u64; N] {
+    // No power of two ends in zero, so that its predecessor has the same
+    // tenth.
+    let (mut max, mut i) = ([0u64; N], 0);
+    while i < n {
+        max[(i / 64) as usize] |= 1 << (i % 64);
+        i += 1;
+    }
+    let (mut q, mut rem, mut j) = ([0; N], 0u128, N);
+    while j > 0 {
+        j -= 1;
+        rem = rem << 64 | max[j] as u128;
+        q[j] = (rem / 10) as u64;
+        rem %= 10;
+    }
+    q
 }
 
 /// Divide nonzero magnitudes whose quotient has the given preferred scale.
@@ -186,13 +211,18 @@ where
     Limbs: Tables<N>,
 {
     let (min, max) = F::SCALES;
-    // Find the largest t with a × 10^t < b × 2^BITS. Binary lengths leave two
-    // candidates, and 1233/4096 underestimates log10(2) by less than 5e-6.
-    let gap = (F::BITS + bits(&b)) as i64 - bits(&a) as i64;
-    if gap < 1 {
-        return None;
+    // Totals often divide evenly by a quantity.
+    if is_word(&a) && is_word(&b) && preferred >= min && preferred <= max {
+        let (q, exact) = (a[0] / b[0], a[0].is_multiple_of(b[0]));
+        // Only the negative limit divided by one sets a higher bit.
+        if exact && is_zero(&shift_right(word(q), [0; N], F::BITS)) {
+            return Some((word(q), preferred));
+        }
     }
-    let mut t = ((gap - 1) * 1233) >> 12;
+    // Binary lengths leave two candidates for the most places t that keep the
+    // quotient below 2^BITS. Start with the larger one, whose quotient is
+    // below 2^(BITS + 2).
+    let mut t = places(F::BITS + bits(&b) + 1 - bits(&a));
     if t > max - preferred {
         t = max - preferred;
     }
@@ -202,37 +232,52 @@ where
         shift_left(b, F::BITS),
         shift_right(b, [0; N], 64 * N as u32 - F::BITS),
     );
-    if t < max - preferred
-        && let Some(next) = tenfold(m)
-        && limbs::sub_pair(next, &bound).1
-    {
-        m = next;
-        t += 1;
-    }
-    if F::SIGNED
-        && neg
-        && t < max - preferred
-        && let Some(next) = tenfold(m)
-    {
-        // One more digit can leave 2^BITS, the most negative integer.
-        let (gap, below) = limbs::sub_pair(next, &bound);
-        if !below && is_zero(&gap.1) && sub(gap.0, b, false).1 {
-            return None;
+    let fits = limbs::less(m, &bound);
+    // One place less is the same as dividing by ten times b. The choice is
+    // unpredictable, so avoid a branch unless the product overflows.
+    let (tenfold, carry) = scale(b, 10, 0);
+    t -= !fits as i64;
+    let d = if carry == 0 {
+        limbs::select(fits, b, tenfold)
+    } else {
+        if !fits {
+            let Some(power) = ten(t) else { return None };
+            m = mul_wide(a, power);
         }
-    }
-    let z = divide(m, b);
-    let Some(mut q) = round::<F, N>(neg, z.quotient, z.rem, &z.divisor, mode) else {
+        b
+    };
+    let Some((mut q, lost, half)) = quotient_parts(m, d) else {
         return None;
     };
+    if F::SIGNED && neg && is_zero(&sub(q, const { tenth::<N>(F::BITS) }, false).0) {
+        // One more place can leave 2^BITS, the most negative integer.
+        return None;
+    }
+    if lost {
+        let Some(mode) = mode else { return None };
+        let below = matches!(half, Ordering::Less);
+        let tie = matches!(half, Ordering::Equal);
+        q = match increment::<F, N>(neg, q, below, tie, mode) {
+            Some(q) => q,
+            None => return None,
+        };
+    }
     let mut scale = preferred + t;
-    if is_zero(&z.rem) || F::STRIPS {
+    if !lost || F::STRIPS {
         let least = if F::STRIPS && preferred < 0 {
             0
         } else {
             preferred
         };
         let zeros;
-        (q, zeros) = strip(q, scale - least);
+        // Formats that strip even inexact results often have no
+        // removable digits. Test these by inverse multiplication.
+        // Keep the large prepared cuts for long runs of exact zeros.
+        (q, zeros) = if F::STRIPS && lost {
+            limbs::strip_by_inverse(q, scale - least)
+        } else {
+            strip(q, scale - least)
+        };
         scale -= zeros;
     }
     if scale < min {
@@ -581,6 +626,17 @@ mod tests {
         assert_eq!(min.checked_mul(one, Rounding::HalfEven), Ok(min));
     }
 
+    /// The shortened logarithm is exact over its whole range.
+    #[test]
+    fn logarithms() {
+        use ruint::aliases::U1024;
+        for n in 0..=512u32 {
+            let two = U1024::from(1) << n as usize;
+            let ten = U1024::from(10).pow(U1024::from(super::places(n)));
+            assert!(ten <= two && two < ten * U1024::from(10), "{n}");
+        }
+    }
+
     /// Results at the limits of the coefficient and of the scale.
     #[test]
     fn limits() {
@@ -621,6 +677,46 @@ mod tests {
         assert_eq!(z.map(bits), Ok((26_600_000_000_000_000, 31)));
     }
 
+    /// The negative limit exceeds every positive coefficient by one, so that
+    /// moving its point keeps all of its digits.
+    #[test]
+    fn negative_limit_quotient() {
+        let bits = |z: Compact64| (z.coefficient(), z.scale());
+        let min = -(1i128 << 55);
+        for places in 0..16 {
+            for mode in MODES {
+                let x = Compact64::new(min, 3).unwrap();
+                let ten = Compact64::new(10i128.pow(places), 0).unwrap();
+                let want = Ok((min, 3 + places as i32));
+                assert_eq!(x.checked_div(ten, mode).map(bits), want);
+                assert_eq!(x.checked_div_exact(ten).map(bits), want);
+                // Adding one unit in the last place moves the quotient off
+                // the limit, so that it needs one digit less.
+                let y = Compact64::new(min + 1, 3).unwrap();
+                let want = Ok((min + 1, 3 + places as i32));
+                assert_eq!(y.checked_div(ten, mode).map(bits), want);
+            }
+        }
+        // The magnitude of the limit is not a result below 2^BITS.
+        for neg in [false, true] {
+            let z = super::quotient::<Compact64, 1>(neg, [1 << 55], [1], 0, None);
+            assert_eq!(z, None);
+        }
+        let one = Compact64::new(-1, 0).unwrap();
+        let x = Compact64::new(min, 0).unwrap();
+        assert!(x.checked_div_exact(one).is_err());
+        let x = Scaled96::new(-(1 << 95), 18).unwrap();
+        let z = x.checked_div(Scaled96::new(10, 18).unwrap(), Rounding::HalfEven);
+        assert_eq!(z.map(|z| (z.coefficient(), z.scale())), Ok((-(1 << 95), 1)));
+        let x = Scaled128::new(i128::MIN, 0);
+        let z = x.checked_div(Scaled128::new(1000, 0), Rounding::HalfEven);
+        assert_eq!(z.map(|z| (z.coefficient(), z.scale())), Ok((i128::MIN, 3)));
+        let min = Scaled256::MIN.coefficient();
+        let ten = Scaled256::from_i128(10, 0);
+        let z = Scaled256::new(min, 0).checked_div(ten, Rounding::HalfEven);
+        assert_eq!(z.map(|z| (z.coefficient(), z.scale())), Ok((min, 1)));
+    }
+
     /// Unlike the signed types, .NET strips a rounded quotient as well, and
     /// keeps the sign of zero.
     #[test]
@@ -638,6 +734,13 @@ mod tests {
                         assert_eq!(z.to_bits(), want.to_bits(), "{x} * {y} {mode:?}");
                         hits += 1;
                     }
+                    let sum = x.checked_add(y).unwrap();
+                    let want = DotNetDecimal::fit(u.sum(v, false), Some(Rounding::HalfEven));
+                    assert_eq!(sum, want.unwrap(), "{x} + {y}");
+                    let mut w = v;
+                    w.neg = !w.neg;
+                    let want = DotNetDecimal::fit(u.sum(w, false), Some(Rounding::HalfEven));
+                    assert_eq!(x.checked_sub(y).unwrap(), want.unwrap(), "{x} - {y}");
                     if let Some(z) = x.fitted_quotient(y, Some(mode)) {
                         let want = Value::guarded_quotient(u, v, 77);
                         let want = DotNetDecimal::fit(want, Some(mode)).unwrap();
@@ -654,6 +757,12 @@ mod tests {
         assert_eq!(d("1.44").try_sqrt().unwrap().to_string(), "1.2");
         let z = d("2").try_sqrt().unwrap().to_string();
         assert_eq!(z, "1.4142135623730950488016887242");
+        // Rounded negative zero must shed all appended places, including
+        // when the retained scale is positive.
+        let tiny = DotNetDecimal::new(true, 1, 1).unwrap();
+        let huge = DotNetDecimal::new(false, 1 << 95, 0).unwrap();
+        let zero = tiny.checked_div(huge).unwrap();
+        assert_eq!(zero.to_bits(), [0, 0, 0, 0x8001_0000]);
         let z = d("2").checked_div(d("3")).unwrap().to_string();
         assert_eq!(z, "0.6666666666666666666666666667");
     }

@@ -290,7 +290,7 @@ impl Decimal {
         let coefficient = if self.is_finite() {
             match self.mantissa().and_then(|n| u64::try_from(n).ok()) {
                 Some(n) if n != u64::MAX => n.to_be_bytes().to_vec(),
-                _ => self.coeff.as_big().to_bytes_be(),
+                _ => self.coeff.big().to_bytes_be(),
             }
         } else {
             Vec::new()

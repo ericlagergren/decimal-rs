@@ -304,7 +304,7 @@ mod unbounded {
             let mut digits = Vec::new();
             let mut weight = 0;
             if !self.is_zero() {
-                let coefficient = self.coeff.as_big().to_radix_be(10);
+                let coefficient = self.coeff.decimal_digits();
                 let right = self.exp.rem_euclid(4) as usize;
                 let left = (coefficient.len() + right).wrapping_neg() % 4;
                 digits.resize(left, 0);

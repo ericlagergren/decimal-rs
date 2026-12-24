@@ -18,13 +18,14 @@ use core::cmp::Ordering;
 
 use super::{
     encoding::{declets, pack},
+    narrow::split_group,
     reciprocal::split as short,
 };
 use crate::{
     Rounding, Status,
     limbs::{
         self, Far, Limbs, Pair, Reciprocal, Tables, accumulate, add, digits, far, increments,
-        is_zero, mul_wide, reciprocals, scale, split, split_far, sub, word,
+        is_zero, mul_wide, pair, reciprocals, scale, split, split_far, sub, word,
     },
 };
 
@@ -93,6 +94,36 @@ layouts!(1, 7, 16: K32 32, K64 64);
 layouts!(2, 25, 34: K96 96, K128 128);
 layouts!(4, 70, 70: K256 256);
 
+/// Tables of the 256-bit formats, for other types with coefficients of at
+/// most 70 digits.
+#[cfg(feature = "alloc")]
+pub(crate) mod quad {
+    use super::{Far, K256, Layout, Pair, Reciprocal};
+    use crate::Rounding;
+
+    /// Powers of ten through 10^143.
+    pub(crate) const TEN: &[Pair<4>] = <K256 as Layout<4>>::TEN;
+    /// Reciprocals for cuts of at most 72 digits.
+    pub(crate) const CUT: &[Reciprocal<4>] = <K256 as Layout<4>>::CUT;
+    /// Reciprocals for cuts from [`FIRST`] to 139 digits.
+    pub(crate) const FAR: &[Far<4>] = <K256 as Layout<4>>::FAR;
+    /// Smallest cut in [`FAR`].
+    pub(crate) const FIRST: usize = <K256 as Layout<4>>::FIRST;
+
+    /// Whether an inexact quotient rounds away from zero. The discarded part
+    /// is below half a unit, half a unit or above it.
+    #[cfg_attr(not(debug_assertions), inline(always))]
+    pub(crate) const fn increments(
+        neg: bool,
+        q: &[u64; 4],
+        below: bool,
+        tie: bool,
+        r: Rounding,
+    ) -> bool {
+        super::increments(neg, q, below, tie, r)
+    }
+}
+
 /// An operand word and whether it uses the DPD encoding.
 pub(super) type Tagged<const N: usize> = ([u64; N], bool);
 
@@ -109,7 +140,7 @@ struct Finite<const N: usize> {
 
 /// Read up to 64 bits at any offset.
 #[cfg_attr(not(debug_assertions), inline(always))]
-const fn field<const N: usize>(a: &[u64; N], at: u32) -> u64 {
+pub(super) const fn field<const N: usize>(a: &[u64; N], at: u32) -> u64 {
     let (i, s) = ((at / 64) as usize, at % 64);
     let high = if i + 1 < N { a[i + 1] } else { 0 };
     (a[i] >> s) | ((high << 1) << (63 - s))
@@ -117,7 +148,7 @@ const fn field<const N: usize>(a: &[u64; N], at: u32) -> u64 {
 
 /// Merge bits into zeros at any offset.
 #[cfg_attr(not(debug_assertions), inline(always))]
-const fn place<const N: usize>(a: &mut [u64; N], at: u32, x: u64) {
+pub(super) const fn place<const N: usize>(a: &mut [u64; N], at: u32, x: u64) {
     let (i, s) = ((at / 64) as usize, at % 64);
     a[i] |= x << s;
     if i + 1 < N {
@@ -196,6 +227,18 @@ const fn decode<T: Layout<N>, const N: usize>((bits, dpd): Tagged<N>) -> Option<
     })
 }
 
+/// Write the declets of the low 54 digits of high × 10^36 + low, where both
+/// are below 10^36. Return the digits above them.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn place_groups<const N: usize>(z: &mut [u64; N], high: u128, low: u128) -> u64 {
+    let (b, a) = split_group(low);
+    let (d, c) = split_group(high);
+    place(z, 0, pack(a, 60).1);
+    place(z, 60, pack(b as u64, 60).1);
+    place(z, 120, pack(c, 60).1);
+    d as u64
+}
+
 /// Encode a number that already fits the format.
 #[cfg_attr(not(debug_assertions), inline(always))]
 const fn encode<T: Layout<N>, const N: usize>(x: Finite<N>, dpd: bool) -> [u64; N] {
@@ -204,6 +247,12 @@ const fn encode<T: Layout<N>, const N: usize>(x: Finite<N>, dpd: bool) -> [u64; 
     let e = x.exp as u64;
     if dpd {
         let (mut z, mut rest, mut i) = ([0; N], x.coeff, 0);
+        if N == 4 && T::DECLETS / 6 == 3 {
+            // Four groups fit two native integers of 36 digits.
+            let (high, low) = split((rest, [0; N]), &T::CUT[36]);
+            rest = word(place_groups(&mut z, pair(high), pair(low)));
+            i = 3;
+        }
         while i < T::DECLETS / 6 {
             let low;
             if N == 2 {

@@ -82,6 +82,8 @@ mod divide;
 mod encoding;
 mod fast;
 mod kernel;
+#[cfg(feature = "alloc")]
+pub(crate) use kernel::quad;
 mod narrow;
 pub(crate) use narrow::split_group;
 mod reciprocal;
@@ -640,7 +642,7 @@ macro_rules! numeric {
                 if let Some((neg, m, e)) = literal::short(s) {
                     return Ok(Self::result(Self::FORMAT.scanned(neg, m, e, mode)));
                 }
-                let Ok((kind, v)) = literal::scan(s, strict) else {
+                let Ok((kind, v)) = literal::general(s, strict) else {
                     return Err(ParseError);
                 };
                 if matches!(kind, Kind::Finite) {

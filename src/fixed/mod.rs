@@ -454,11 +454,22 @@ macro_rules! fixed {
                 r: Rounding,
             ) -> Result<$name<OUT>, ConversionError> {
                 let (a, b) = (self.raw() as i128, rhs.raw() as i128);
+                // The cut and destination bound are compile-time constants.
+                // Keep the word-only and unscaled paths for small products.
+                let cut = S as i32 + B as i32 - OUT as i32;
+                if $n == 2 && cut > 0 && cut <= 19 {
+                    let d = 10u128.pow(cut as u32);
+                    if (Self::MAX.raw() as u128 + 2).checked_mul(d).is_some() {
+                        return match kernel::compact_product(a, b, d, r) {
+                            Ok(v) => $name::<OUT>::narrow(v),
+                            Err(e) => Err(e),
+                        };
+                    }
+                }
                 let neg = (a < 0) ^ (b < 0);
                 let (a, b) = (kernel::limbs(a), kernel::limbs(b));
-                let places = S as i32 + B as i32 - OUT as i32;
                 let shift = const { &Shift::new(S as i32 + B as i32 - OUT as i32) };
-                $name::<OUT>::close(kernel::product(neg, a, b, places, shift, r), neg)
+                $name::<OUT>::close(kernel::product(neg, a, b, cut, shift, r), neg)
             }
 
             /// Divides two values of the same scale and rounds once.
