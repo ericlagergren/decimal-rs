@@ -72,7 +72,7 @@ enum Rule {
 type Pair<T> = (Result<T, ConversionError>, Result<T, ConversionError>);
 
 /// Short inputs can use the processor's native division instructions.
-const fn short(x: Wide) -> u128 {
+pub(crate) const fn short(x: Wide) -> u128 {
     let [a, b, ..] = x.into_limbs();
     a as u128 | ((b as u128) << 64)
 }

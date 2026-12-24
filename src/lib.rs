@@ -40,7 +40,6 @@ extern crate alloc;
 pub mod __dec;
 pub mod batch;
 mod bounded;
-#[cfg(feature = "alloc")]
 mod cancel;
 mod capabilities;
 mod const_convert;
@@ -93,6 +92,7 @@ mod serialization;
 #[cfg(feature = "serde")]
 pub use serialization::deserialize_exact;
 mod radicals;
+mod rational;
 mod reduction;
 mod round;
 #[cfg(feature = "alloc")]
@@ -159,6 +159,7 @@ pub use number::{
     DecimalRoots, DecimalSpecial, DecimalTrig,
 };
 pub use polynomial::DecimalPolynomial;
+pub use rational::{Rational64, Rational128};
 pub use reduction::{
     DecimalInterpolate, DecimalMean, DecimalMoments, DecimalNorm, DecimalQuadrature,
     DecimalWeightedMean, ExactCovariance, ExactVariance, LinearTable, Population, Quadrature,
