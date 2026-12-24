@@ -194,9 +194,19 @@ fn wide() {
     }
 }
 
+// Keep the workload constant across the core-only API migration.
+#[cfg(bounded_storage)]
+type Dot = decimal::SparseDot<W>;
+#[cfg(bounded_storage)]
+type Sum = decimal::SparseSum<W>;
+#[cfg(not(bounded_storage))]
+type Dot = ExactDot<W>;
+#[cfg(not(bounded_storage))]
+type Sum = ExactSum<W>;
+
 #[inline(never)]
 fn lifecycle() {
-    let mut dot = ExactDot::<W>::new();
+    let mut dot = Dot::new();
     dot.add_product(bb(W::ONE), bb(W::ONE)).unwrap();
     let other = dot.clone();
     dot.merge(bb(&other)).unwrap();
@@ -253,12 +263,29 @@ fn main() {
             "{},{},{},{}",
             size_of::<ExactSum<D>>(),
             size_of::<ExactDot<D>>(),
-            size_of::<ExactSum<W>>(),
-            size_of::<ExactDot<W>>()
+            size_of::<Sum>(),
+            size_of::<Dot>()
         ),
         "stack" => std::thread::Builder::new()
             .stack_size(s as usize)
             .spawn(lifecycle)
+            .unwrap()
+            .join()
+            .unwrap(),
+        "storage" => std::thread::Builder::new()
+            .stack_size(32 << 20)
+            .spawn(|| {
+                measure("dot256-lifecycle", &[()], 8, |()| lifecycle());
+                measure("sum256-lifecycle", &[W::MIN_POSITIVE_SUBNORMAL], 8, |v| {
+                    let mut sum = Sum::new();
+                    for x in [bb(W::MAX), v, bb(W::MIN)] {
+                        sum.push(x).unwrap();
+                    }
+                    let (z, flags) = sum.finish_round(HalfEven);
+                    assert_eq!(z, v);
+                    (z.to_bits(), flags)
+                });
+            })
             .unwrap()
             .join()
             .unwrap(),

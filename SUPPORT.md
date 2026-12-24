@@ -430,7 +430,7 @@ can return `Range` when the span exceeds `MAX_PRECISION`.
 
 ## Streaming accumulation
 
-`ExactSum<T>` and `ExactDot<T>` accept the ten BID and DPD formats,
+`ExactSum<T>` and `ExactDot<T>` accept BID and DPD through decimal128 (also decimal256 with `alloc`),
 the five compile-time `Fixed` types and `Numeric`. Use `push` for finite
 terms or `add_product` for finite pairs. Merge independent accumulators
 with `merge` before rounding. `ExactSum::mean_round` divides by the
@@ -594,26 +594,36 @@ at one exponent need no allocation. Cloning a heap-backed accumulator
 also copies its buffer. A failed reservation during insertion or merge
 returns `ConversionError::Range` before changing the accumulator.
 
-Without `alloc`, decimal256 keeps the full capacity inline: 174,768
-eight-byte bins for sums (1.33 MiB) or 349,535 for dot products (2.67 MiB).
-A local accumulator needs one copy on the stack. Construction, insertion,
-merging and finishing add none, while each clone or move can add another.
-Since `new` is `const`, a small stack can use a `static` instead.
-`finish_round` and `mean_round` only borrow the accumulator.
+**Migration for decimal256 without alloc.** Replace local
+`ExactSum::<Bid256>::new()` and `ExactDot::<Bid256>::new()` with
+`SparseSum::<Bid256>::new()` and `SparseDot::<Bid256>::new()` for small,
+bounded workloads. DPD has the same API. The optional const parameter
+selects the number of distinct base-10^18 positions, 32 by default.
+This counts nonzero digits at separate positions, even after cancellation.
+A failed insertion or merge returns `ConversionError::Range` without
+changing the accumulator. Choose `BorrowedSum` or `BorrowedDot` to guarantee
+full capacity. Both storage policies are available with or without `alloc`.
+
+The borrowed types clear a caller-supplied prefix of 174,768 i64 words
+for sums (1.33 MiB) or 349,535 for products (2.67 MiB). Keep these buffers
+in static storage when stack space is limited. The following example uses
+a host mutex to grant exclusive access. The accumulator itself needs only core.
 
 ```rust
 use std::sync::Mutex;
 
-use decimal::{Bid256, ExactDot, Rounding};
+use decimal::{Bid256, BorrowedDot, Rounding};
 
-static DOT: Mutex<ExactDot<Bid256>> = Mutex::new(ExactDot::new());
+const WORDS: usize = BorrowedDot::<Bid256>::WORDS;
+static BINS: Mutex<[i64; WORDS]> = Mutex::new([0; WORDS]);
 
-let mut dot = DOT.lock()?;
+let mut storage = BINS.lock().unwrap();
+let mut dot = BorrowedDot::<Bid256>::new(storage.as_mut())?;
 dot.add_product(Bid256::MAX, Bid256::MAX)?;
 dot.add_product(Bid256::ONE, Bid256::ONE)?;
 dot.add_product(Bid256::MIN, Bid256::MAX)?;
 assert_eq!(dot.finish_round(Rounding::HalfEven).0, Bid256::ONE);
-# Ok::<(), Box<dyn std::error::Error>>(())
+# Ok::<(), decimal::ConversionError>(())
 ```
 
 Those bin counts also bound the length of each heap buffer with `alloc`.

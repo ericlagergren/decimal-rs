@@ -4,7 +4,7 @@ From a Linux checkout with two compatible revisions, run
 
 ```sh
 python3 tools/kernels/test_run.py
-python3 tools/kernels/run.py BASE HEAD scalar numeric wide moments ntt
+python3 tools/kernels/run.py BASE HEAD scalar numeric wide moments ntt storage
 ```
 
 Select just the suites affected by the change. Add storage to include both
@@ -37,3 +37,10 @@ and variability across seeds. Repeat close calls on independent hosts.
 The rational workload uses odd numerators over a shared power of two.
 The proof in proofs/KernelPairs.lean covers the schedule and remainder
 bound. Neither compiler behavior nor timings are formal claims.
+
+The storage workload compares two decimal256 policies on the same inputs.
+For the old core build it instantiates dense exact accumulators. For the new
+core build it instantiates SparseSum and SparseDot with the default 32 slots.
+Both alloc builds use the adaptive policy. Only bounded workloads that fit
+the sparse state are comparable. Full-capacity borrowed storage is tested
+separately in tests/decimal256_storage.rs.

@@ -43,7 +43,7 @@ jobs:
           BASE: ${{ inputs.baseline || github.event.pull_request.base.sha }}
         run: |
           ulimit -c 0
-          python3 -u tools/kernels/run.py "$BASE" "$GITHUB_SHA" scalar numeric wide moments ntt | tee kernel.log
+          python3 -u tools/kernels/run.py "$BASE" "$GITHUB_SHA" scalar numeric wide moments ntt storage | tee kernel.log
       - name: Collect public API signatures
         if: matrix.arch == 'x86_64'
         run: |

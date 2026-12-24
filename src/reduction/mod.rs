@@ -181,4 +181,6 @@ mod interpolate;
 pub use interpolate::{DecimalInterpolate, LinearTable};
 
 mod moments;
-pub use moments::{DecimalMoments, ExactCovariance, ExactVariance, Population};
+pub use moments::{
+    DecimalMoments, ExactCovariance, ExactVariance, Population, SparseDot, SparseSum,
+};

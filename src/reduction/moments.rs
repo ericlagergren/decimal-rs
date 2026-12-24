@@ -516,4 +516,4 @@ fn centered_decimal(
 }
 
 mod stream;
-pub use stream::{ExactCovariance, ExactVariance};
+pub use stream::{ExactCovariance, ExactVariance, SparseDot, SparseSum};
