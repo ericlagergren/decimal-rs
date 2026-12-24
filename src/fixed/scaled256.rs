@@ -33,6 +33,7 @@ use crate::{
 /// # Ok::<(), decimal::ConversionError>(())
 /// ```
 #[derive(Clone, Copy, Default)]
+#[cfg_attr(feature = "diesel", derive(diesel::expression::AsExpression, diesel::deserialize::FromSqlRow), diesel(sql_type = diesel::sql_types::Numeric))]
 pub struct Scaled256 {
     /// Least significant word first, native byte order within each word.
     /// Byte storage avoids the trailing padding of an aligned u64 array.

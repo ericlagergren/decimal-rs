@@ -234,6 +234,7 @@ enum Kind {
 /// ```
 #[derive(Clone, Debug)]
 #[must_use]
+#[cfg_attr(feature = "diesel", derive(diesel::expression::AsExpression, diesel::deserialize::FromSqlRow), diesel(sql_type = diesel::sql_types::Numeric))]
 pub struct Decimal {
     /// Magnitude of a finite value or the diagnostic digits of a NaN.
     coeff: Coeff,

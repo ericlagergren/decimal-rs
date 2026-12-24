@@ -1,5 +1,4 @@
 //! JSON numbers keep every digit and never become a binary float.
-#![cfg(feature = "serde_json")]
 
 use decimal::{
     Bid64, Decimal, Dpd128, Fixed64, Numeric, Scaled128,

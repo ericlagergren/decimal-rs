@@ -36,6 +36,7 @@ use crate::{Decimal, Small};
 #[derive(Copy, Clone, Debug, Default)]
 #[repr(transparent)]
 #[cfg_attr(feature = "bytemuck", derive(bytemuck::NoUninit, bytemuck::Zeroable))]
+#[cfg_attr(feature = "diesel", derive(diesel::expression::AsExpression, diesel::deserialize::FromSqlRow), diesel(sql_type = diesel::sql_types::Numeric))]
 pub struct DotNetDecimal(pub(crate) [u32; 4]);
 
 impl DotNetDecimal {

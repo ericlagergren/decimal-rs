@@ -5,6 +5,8 @@
 mod arbitrary;
 #[cfg(feature = "ctutils")]
 mod ctutils;
+#[cfg(feature = "diesel")]
+mod diesel;
 #[cfg(feature = "num-traits")]
 mod num_traits;
 #[cfg(feature = "postgres-types")]
@@ -15,5 +17,7 @@ mod proptest;
 mod rand;
 #[cfg(any(feature = "arbitrary", feature = "proptest"))]
 mod sample;
+#[cfg(feature = "sqlx")]
+mod sqlx;
 #[cfg(feature = "zeroize")]
 mod zeroize;
