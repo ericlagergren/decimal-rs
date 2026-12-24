@@ -252,7 +252,7 @@ impl Coeff {
     }
 
     /// Return the decimal length, counting zero as one digit.
-    #[inline]
+    #[cfg_attr(not(debug_assertions), inline(always))]
     pub const fn digits(&self) -> usize {
         match self {
             Small(v) => compact_digits(*v),
@@ -322,6 +322,46 @@ impl Coeff {
             return z;
         }
         radix::scale(self.words(&mut [0; 3]), n)
+    }
+
+    /// Split the sum at the receiver's units digit. The receiver fills
+    /// the precision and b has at most that many digits before shifting
+    /// right by 1..=19 places. The fraction is in units of 10^(-places).
+    #[inline]
+    pub(crate) fn shifted_sum(&self, b: &Self, places: usize, sub: bool) -> Option<(Self, u64)> {
+        match (self, b) {
+            (Large(a), _) => {
+                let mut buf = [0; 3];
+                let words = b.words(&mut buf);
+                Some(if sub {
+                    radix::shifted_sum::<true>(a, words, places)
+                } else {
+                    radix::shifted_sum::<false>(a, words, places)
+                })
+            }
+            (Small(a), Small(b)) => {
+                let d = *POW10.get(places)?;
+                let (q, r) = (b / d, b % d);
+                let (sum, fraction) = if !sub {
+                    (a.checked_add(q)?, r)
+                } else if r == 0 {
+                    (a - q, 0)
+                } else {
+                    (a - q - 1, d - r)
+                };
+                Some((Small(sum), fraction as u64))
+            }
+            _ => None,
+        }
+    }
+
+    /// Add one unit to the magnitude, promoting on overflow.
+    pub(crate) fn increment(&mut self) {
+        match self {
+            Large(words) => radix::increment(words),
+            Small(n) if *n < u128::MAX => *n += 1,
+            Small(_) => *self = self.add(&Small(1)),
+        }
     }
 
     /// Add magnitudes without rounding.

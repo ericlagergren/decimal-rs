@@ -1,5 +1,4 @@
-//! Arithmetic of contexts with at most 70 digits, whose intermediates stay
-//! in limbs. Every result is compared with exact integers rounded here.
+//! Context arithmetic compared with exact integers rounded here.
 
 #![cfg(feature = "alloc")]
 #![allow(clippy::unwrap_used, reason = "literals in this file are valid")]
@@ -227,4 +226,51 @@ fn exponent_limits_use_the_general_path() {
     assert_eq!((z.exponent(), z.precision()), (31, 46));
     assert_eq!(z, Context::UNLIMITED.clone().mul(&x, &x));
     assert_eq!(cx.status(), Status::CLAMPED);
+}
+
+/// Cross a decimal word boundary in both directions, including an exact
+/// shift, ties, a borrow through zeros and a carry through nines.
+#[test]
+fn shifted_addition_rounds_once() {
+    let one = BigUint::from(1u8);
+    for p in [16, 34, 39, 57, 76, 100, 257] {
+        let power = ten(p);
+        let leading = &power / 10u8;
+        for gap in 1..=19.min(p - 1) {
+            let unit = ten(gap);
+            let half = &unit / 2u8;
+            for (a, b) in [
+                (&power - 1u8, &leading + &half),
+                (&leading * 3u8, &leading + &half - 1u8),
+                (&leading * 5u8, &leading + &half + 1u8),
+                (&leading * 8u8, leading.clone()),
+                (leading.clone(), &power - 1u8),
+                (&power - &leading / &unit - 1u8, &leading + &half),
+            ] {
+                let x = Decimal::from_parts(false, a.clone(), 0).unwrap();
+                let y = Decimal::from_parts(false, b.clone(), -gap).unwrap();
+                for mode in MODES {
+                    let mut cx = Context::new(p as usize).unwrap().with_rounding(mode);
+                    for neg in [false, true] {
+                        let z = if neg { cx.sub(&y, &x) } else { cx.add(&y, &x) };
+                        let exact = sum(&(neg, a.clone(), 0), &(false, b.clone(), -gap), mode);
+                        let (want, flags) = rounded(exact, &one, p as usize, mode);
+                        assert_eq!(z.total_cmp(&want), Ordering::Equal, "{x} {y} {mode:?}");
+                        assert_eq!(cx.clear_status(), flags, "{x} {y} {mode:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn shifted_rounding_promotes_inline_coefficient() {
+    let mut cx = Context::new(39).unwrap();
+    let x = Decimal::from(u128::MAX);
+    let y = Decimal::new(5, 1);
+    let z = cx.add(&x, &y);
+    assert_eq!(z.coefficient(), BigUint::from(u128::MAX) + 1u8);
+    assert_eq!(z.exponent(), 0);
+    assert_eq!(cx.status(), Status::ROUNDED | Status::INEXACT);
 }

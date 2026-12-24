@@ -53,6 +53,32 @@ fn main() {
     bench("Decimal add", || c.add(black_box(&x), black_box(&y)));
     bench("Decimal mul", || c.mul(black_box(&x), black_box(&y)));
     bench("Decimal div", || c.div(black_box(&x), black_box(&y)));
+    // Both coefficients fill the precision. Vary signs and scales so
+    // the sums exercise alignment, cancellation and rounding.
+    let mut seed = 72947u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for p in [16, 34, 100, 1000, 4096] {
+        let mut operand = || {
+            let mut s = String::from(if next() % 2 == 0 { "" } else { "-" });
+            s.push(char::from(b'1' + (next() % 9) as u8));
+            for _ in 1..p {
+                s.push(char::from(b'0' + (next() % 10) as u8));
+            }
+            format!("{s}E-{}", next() % 7).parse::<Decimal>().unwrap()
+        };
+        let pairs: Vec<_> = (0..256).map(|_| (operand(), operand())).collect();
+        let mut ctx = Context::new(p).unwrap();
+        let mut inputs = pairs.iter().cycle();
+        bench(&format!("{p} digits mixed add"), || {
+            let (a, b) = inputs.next().unwrap();
+            ctx.add(black_box(a), black_box(b))
+        });
+    }
     let numerator = "9876543210".repeat(102).parse::<Decimal>().unwrap();
     let divisor = "1234567890".repeat(51).parse::<Decimal>().unwrap();
     let mut large_ctx = Context::new(1200).unwrap();

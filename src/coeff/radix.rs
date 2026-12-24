@@ -66,6 +66,106 @@ pub(super) fn sum<const SUB: bool>(a: &[u64], b: &[u64]) -> Coeff {
     Coeff::pack(result)
 }
 
+/// Shift right by a decimal power d that divides BASE. Each output
+/// word is the quotient of one word plus the remainder of its neighbor
+/// times BASE/d. Neither depends on a running carry.
+#[derive(Clone, Copy)]
+struct Shift {
+    /// The divisor d.
+    divisor: u64,
+    /// BASE/d.
+    factor: u64,
+    /// Rounded-up reciprocal numerator.
+    multiplier: u64,
+    /// Extra bits of precision beyond the high word.
+    shift: u32,
+}
+
+impl Shift {
+    /// Divide a word below BASE by the selected power.
+    #[inline]
+    const fn quotient(self, x: u64) -> u64 {
+        (mul(x, self.multiplier) >> 64) as u64 >> self.shift
+    }
+
+    /// Join the previous quotient to the low digits of the next word.
+    #[inline]
+    const fn join(self, q: u64, next: u64, high: u64) -> u64 {
+        q + (next - high * self.divisor) * self.factor
+    }
+
+    /// Shift a nonempty slice and return the discarded digits.
+    fn apply(self, a: &[u64], out: &mut [u64]) -> u64 {
+        let mut q = self.quotient(a[0]);
+        let r = a[0] - q * self.divisor;
+        for (slot, &next) in out.iter_mut().zip(&a[1..]) {
+            let high = self.quotient(next);
+            *slot = self.join(q, next, high);
+            q = high;
+        }
+        out[a.len() - 1] = q;
+        r
+    }
+}
+
+/// For a word x < BASE, floor(x / d) equals floor(x * m / 2^(64+s)).
+/// Rounding m up introduces less than 1/d of error, so even a remainder
+/// of d-1 cannot carry into the quotient. Index zero is unused.
+const SHIFTS: [Shift; 20] = {
+    let mut table = [Shift {
+        divisor: 1,
+        factor: BASE,
+        multiplier: 0,
+        shift: 0,
+    }; 20];
+    let mut k = 1;
+    while k <= 19 {
+        let d = 10u128.pow(k);
+        let s = d.ilog2();
+        let unit = 1u128 << (64 + s);
+        let m = unit.div_ceil(d);
+        assert!(m <= u64::MAX as u128 && (m * d - unit) * B < unit);
+        table[k as usize] = Shift {
+            divisor: d as u64,
+            factor: (B / d) as u64,
+            multiplier: m as u64,
+            shift: s,
+        };
+        k += 1;
+    }
+    table
+};
+
+/// Combine a with b shifted right by 1..=19 digits. Both fit the
+/// precision and a fills it, so a is longer or equal in words.
+/// Return the integer part of the magnitude and its fractional numerator.
+pub(super) fn shifted_sum<const SUB: bool>(a: &[u64], b: &[u64], places: usize) -> (Coeff, u64) {
+    let shift = SHIFTS[places];
+    let mut q = shift.quotient(b[0]);
+    let r = b[0] - q * shift.divisor;
+    // Subtracting a nonzero fraction borrows one unit from the integer.
+    let mut carry = SUB && r != 0;
+    let fraction = if carry { shift.divisor - r } else { r };
+    let mut words = Vec::with_capacity(a.len() + 1);
+    words.extend_from_slice(a);
+    let (head, rest) = words.split_at_mut(b.len() - 1);
+    for (slot, &next) in head.iter_mut().zip(&b[1..]) {
+        let high = shift.quotient(next);
+        let digit = shift.join(q, next, high);
+        (*slot, carry) = if SUB {
+            sub(*slot, digit, carry)
+        } else {
+            add(*slot, digit, carry)
+        };
+        q = high;
+    }
+    if update_in::<SUB>(rest, &[q], carry) {
+        debug_assert!(!SUB);
+        words.push(1);
+    }
+    (Coeff::pack(words), fraction)
+}
+
 /// Shift by whole words, then multiply by a residual power below BASE.
 pub(super) fn scale(a: &[u64], places: usize) -> Coeff {
     let count = places / 19;
@@ -74,13 +174,11 @@ pub(super) fn scale(a: &[u64], places: usize) -> Coeff {
         words.split_at_mut(count).1.copy_from_slice(a);
         return Coeff::pack(words);
     }
-    let factor = 10u64.pow((places % 19) as u32);
+    // A left shift is a whole-word shift followed by a right shift.
+    let shift = SHIFTS[19 - places % 19];
     let mut words = vec![0; count + a.len() + 1];
-    let mut carry = 0;
-    for (slot, &x) in words[count..].iter_mut().zip(a) {
-        (carry, *slot) = split(x as u128 * factor as u128 + carry as u128);
-    }
-    words[count + a.len()] = carry;
+    let r = shift.apply(a, &mut words[count + 1..]);
+    words[count] = r * shift.factor;
     Coeff::pack(words)
 }
 
@@ -98,7 +196,7 @@ pub(super) fn discard(a: &[u64], places: usize) -> (Coeff, bool, core::cmp::Orde
     if places.is_multiple_of(19) {
         q.copy_from_slice(tail);
     } else {
-        short(tail, unit * 10, &mut q);
+        SHIFTS[places % 19].apply(tail, &mut q);
     }
     (Coeff::pack(q), first != 0 || more, side)
 }
@@ -329,6 +427,20 @@ const fn divide_many(u: &mut [u64], v: &[u64], q: &mut [u64], s: &mut [u64]) {
     }
 }
 
+/// Bias by 2^64−B so machine overflow is exactly decimal carry.
+#[inline]
+const fn add(x: u64, y: u64, carry: bool) -> (u64, bool) {
+    let (z, over) = x.wrapping_sub(BASE).overflowing_add(y + carry as u64);
+    (if over { z } else { z.wrapping_add(BASE) }, over)
+}
+
+/// Increment a rounded coefficient without copying its words.
+pub(super) fn increment(words: &mut Vec<u64>) {
+    if update_in::<false>(words, &[], true) {
+        words.push(1);
+    }
+}
+
 /// Decimal digits are below 10^19, so y plus the incoming borrow fits.
 #[inline]
 const fn sub(x: u64, y: u64, borrow: bool) -> (u64, bool) {
@@ -357,11 +469,7 @@ const fn update_in<const SUB: bool>(a: &mut [u64], b: &[u64], mut c: bool) -> bo
         if SUB {
             (head[i], c) = sub(head[i], b[i], c);
         } else {
-            // Bias by 2^64−B so machine overflow is exactly decimal carry.
-            // b[i]+c fits even for the largest input digit.
-            let (z, over) = head[i].wrapping_sub(BASE).overflowing_add(b[i] + c as u64);
-            head[i] = if over { z } else { z.wrapping_add(BASE) };
-            c = over;
+            (head[i], c) = add(head[i], b[i], c);
         }
         i += 1;
     }
