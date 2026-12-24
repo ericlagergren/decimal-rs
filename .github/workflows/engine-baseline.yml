@@ -19,15 +19,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 81873d1897bf6fb264ed3ea43b3f6b48a8c6c41a
+          ref: 425f8391b10629e182a13672aeb8edf9b53eb3b9
           persist-credentials: false
           path: after
       - uses: actions/checkout@v4
         with:
-          ref: fa6a7ab9750ce8ef578bc5ef0d494aad1320d7fd
+          ref: 8c18fad620448b4863ad8156298766de3998e0d8
           persist-credentials: false
           path: before
-      - name: Compare full series with its original main revision
+      - name: Compare full series with the updated binary baseline
         run: |
           set -euo pipefail
           test "$(uname -m)" = "${{ matrix.arch }}"
