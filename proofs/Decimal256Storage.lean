@@ -14,7 +14,7 @@ theorem capacities :
 
 -- A term inside the digit span addresses a slot inside both the
 -- chosen prefix and the caller's backing buffer.
-theorem prefix (available words digits offset : Nat)
+theorem bufferIndex (available words digits offset : Nat)
     (enough : words ≤ available) (room : digits + 20 ≤ 18 * words)
     (live : offset < digits) :
     offset / 18 < words ∧ offset / 18 < available ∧
@@ -25,15 +25,16 @@ theorem prefix (available words digits offset : Nat)
 theorem carry (old add : Int)
     (a : -1000000000000000000 < old ∧ old < 1000000000000000000)
     (b : -1000000000000000000 ≤ add ∧ add ≤ 1000000000000000000) :
-    let z := old + add
-    let c : Int := if z ≥ 1000000000000000000 then 1
-                   else if z ≤ -1000000000000000000 then -1 else 0
-    let digit := z - 1000000000000000000 * c
-    -2^63 ≤ z ∧ z < 2^63 ∧
-    -1000000000000000000 < digit ∧ digit < 1000000000000000000 ∧
-    digit + 1000000000000000000 * c = old + add := by
-  dsimp
-  split <;> first | omega | (split <;> omega)
+    -2^63 ≤ old + add ∧ old + add < 2^63 ∧
+    (old + add ≥ 1000000000000000000 →
+      0 ≤ old + add - 1000000000000000000 ∧
+      old + add - 1000000000000000000 < 1000000000000000000 ∧
+      old + add - 1000000000000000000 + 1000000000000000000 = old + add) ∧
+    (old + add ≤ -1000000000000000000 →
+      -1000000000000000000 < old + add + 1000000000000000000 ∧
+      old + add + 1000000000000000000 ≤ 0 ∧
+      old + add + 1000000000000000000 - 1000000000000000000 = old + add) := by
+  omega
 
 -- Each observation contributes at most one base-10^18 digit per
 -- occupied position. The merge preflight bounds the combined count.
