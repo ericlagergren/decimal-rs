@@ -4,7 +4,7 @@ use crate::{
     Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric,
     Rounding, Scaled96, Scaled128, Scaled256,
     bounded::{Value, Wide, last_digit, scale_256},
-    decompose::formats,
+    traits::decompose::formats,
 };
 
 /// Discard low digits once, preserving the midpoint and sticky tail.

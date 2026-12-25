@@ -5,9 +5,8 @@ use core::cmp::Ordering;
 use crate::{
     ConversionError, Fixed256,
     bounded::{Wide, div_small, greater, product_128, product_256},
-    cancel,
-    integer::{divide, extend, short},
-    limbs,
+    cancel, limbs,
+    traits::integer::{divide, extend, short},
 };
 
 /// Dispatch short divisors to limb division. For two large operands,

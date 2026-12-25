@@ -19,7 +19,7 @@ use crate::{
         small::{self, Even},
         ten,
     },
-    number::radians,
+    traits::number::radians,
 };
 
 /// One operation's result and conditions, before choosing BID or DPD.

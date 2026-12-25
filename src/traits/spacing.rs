@@ -5,8 +5,10 @@ use crate::{
     Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96,
     Scaled128, Scaled256,
     bounded::{Value, Wide, digits, div_small, greater, last_digit, product_256, scale_256},
-    decompose::formats,
-    integer::{divide, extend},
+    traits::{
+        decompose::formats,
+        integer::{divide, extend},
+    },
 };
 #[cfg(feature = "alloc")]
 use crate::{Context, Decimal, Small};

@@ -77,7 +77,7 @@ mod small {
     use super::{Int, Ordering};
     use crate::{
         bounded::{Wide, greater, product_256},
-        integer::{divide, extend},
+        traits::integer::{divide, extend},
     };
 
     /// Embed a denominator or small partial quotient.
@@ -417,7 +417,7 @@ macro_rules! bounded {
         forward!($t$(<$($s),+>)? $(where $prec)?, Int);
     };
 }
-crate::decompose::formats!(bounded);
+crate::traits::decompose::formats!(bounded);
 
 #[cfg(feature = "alloc")]
 forward!(Decimal, BigInt);

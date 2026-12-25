@@ -49,7 +49,7 @@ macro_rules! numeric {
         }
     };
 }
-crate::decompose::formats!(numeric);
+crate::traits::decompose::formats!(numeric);
 
 column!(Decimal);
 

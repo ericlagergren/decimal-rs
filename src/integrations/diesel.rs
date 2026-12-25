@@ -29,7 +29,7 @@ macro_rules! numeric {
         }
     };
 }
-crate::decompose::formats!(numeric);
+crate::traits::decompose::formats!(numeric);
 
 impl ToSql<Numeric, Pg> for Decimal {
     fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, Pg>) -> serialize::Result {
