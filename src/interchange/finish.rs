@@ -5,8 +5,8 @@
 
 mod steps;
 
-pub(super) use self::steps::{Rounded, Unrounded, round};
-use self::steps::{native, regular, resize, shortened};
+pub(super) use self::steps::{Rounded, Unrounded, resize, round};
+use self::steps::{native, regular, shortened};
 use super::{
     Decoded, Fields, Kind, Rounding, Status,
     kernel::{K128, K256, Layout},
@@ -74,7 +74,7 @@ impl Decoded {
 impl Fields {
     /// Fields of a rounded number.
     #[inline]
-    const fn rounded<const N: usize>(x: Rounded<N>) -> Self {
+    pub(super) const fn rounded<const N: usize>(x: Rounded<N>) -> Self {
         if x.infinite {
             return Self::special(x.neg, Kind::Infinite);
         }
