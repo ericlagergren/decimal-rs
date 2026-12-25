@@ -4,7 +4,10 @@
 #[path = "../src/bounded/division.rs"]
 mod division;
 mod limb_math;
+mod limb_cuts;
 mod limb_loops;
+#[path = "../src/limbs/cuts.rs"]
+mod cuts;
 mod limb_steps;
 mod limb_sums;
 #[path = "../src/limbs/long_division.rs"]

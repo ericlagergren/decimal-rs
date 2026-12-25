@@ -2,7 +2,7 @@ use ruint::Uint;
 
 use super::{
     Divisor, accumulate, digits, divide, divide_power, far, mul, powers, reciprocals, root, split,
-    split_far, sub,
+    split_far, sub, sub_pair, word,
 };
 
 /// Fewer random cases without optimization, where each takes far longer.
@@ -351,4 +351,16 @@ fn arithmetic_matches_ruint() {
 #[test]
 fn wide_arithmetic_matches_ruint() {
     check::<4, 512, 8, 144, 73>(70);
+}
+
+/// Powers of ten around lengths whose digit estimate is close, through
+/// sixteen limbs.
+#[test]
+fn digits_of_long_powers() {
+    static POWERS: [([u64; 8], [u64; 8]); 309] = powers();
+    for (k, &power) in POWERS.iter().enumerate().take(308) {
+        assert_eq!(digits(power, &POWERS), k + 1);
+        let below = sub_pair(power, &(word(1), [0; 8])).0;
+        assert_eq!(digits(below, &POWERS), k);
+    }
 }

@@ -32,6 +32,7 @@ mathematical models.
 | Verus | [Limb products](../src/limbs/product.rs) | For every limb count, the 2N-limb product is exact and the truncated product is the remainder modulo 2^(64 N). |
 | Verus | [Limb division](../src/limbs/long_division.rs) | For every limb count up to 1,024: bit lengths and shifts. Division of 2N limbs returns the floor quotient and the shifted remainder whenever the quotient fits N limbs, through each of the one-limb, two-limb and general paths. Prepared powers of ten hold 10^k, are refused only when 10^k does not fit, and divide exactly. |
 | Verus | [Sums for means](../src/limbs/sums.rs) | For up to 2^64 terms and exponents within 2^61: a sum that accepts a term changes by exactly that term, at every finer exponent, and cannot overflow. The final difference has the exact magnitude and sign. For operands of up to 16 limbs, the quotient is the floor in its decimal unit, is at least 10^80 and fits eight limbs, and the tail tells whether it is inexact. |
+| Verus | [Limb cuts](../src/limbs/cuts.rs) | For up to 1,024 limbs: every table of powers or reciprocals that compiles is sound for its precision. A cut through a sound reciprocal returns the exact quotient and remainder for every dividend below the divisor times 10^p, for divisors of up to 2N limbs. For up to eight limbs, digit counts are exact for every value that the table of powers covers. |
 | Kani | [Standard library](../src/limbs/steps.rs) | The specifications that the limb proofs assume: overflowing_add and overflowing_sub for every pair of u64 and u128, div_ceil by 64 for every u32, and pow for ten up to 10^19. |
 | Verus | [Normal shortcuts](../src/interchange/fast.rs) | Given a full-precision quotient and a proper remainder, the reduced paths match the wide result relation, including exponent carry and the entire mask. |
 | Verus | [Value::scaled](../src/bounded/scaled.rs) | Checks the unsigned result and exact Range/Inexact error selection, including overflow on multiplication and rounding under the same cut contract. |
@@ -189,8 +190,8 @@ shifts split the scaled dividend into a proper remainder and N lower limbs,
 and each step of the loop moves one digit into the quotient. On x86-64 a
 one-limb division uses the native instruction. The choice is opaque to Verus,
 so it checks both paths. The table of powers in `Divisor::table` consists of
-verified entries, but its loop is only checked by the compiler. Digit counts,
-cuts by reciprocals, square roots and the type kernels remain outside.
+verified entries, but its loop is only checked by the compiler. Square roots
+and the type kernels remain outside.
 
 ### Exact sums
 
@@ -204,6 +205,20 @@ keep the quotient between 2^266 and 2^290.
 Verus checks neither the loops over the inputs, which decode each type and
 call these functions, nor the removal of trailing zeros and the final
 rounding. The windowed sums for distant exponents also remain outside.
+
+### Limb cuts
+
+A reciprocal stores s = floor(log2(d)) and c = floor(2^(64 N + s) / d) for a
+power of ten d. The [cut lemmas](limb_cuts.rs) show that one inequality,
+2 × 10^p × d <= 2^(64 N) × (d - 2^s), makes the estimate exact or one low for
+every quotient below 10^p. Near and far cuts share this lemma.
+
+The tables are built at compile time and check their bounds with `check`,
+which stops the build. Verus takes the condition for granted after each
+call, so the theorem is about tables that compile. The digit estimate is
+checked for each bit length up to 1,024. Verus does not check that the
+[rounding kernel](../src/interchange/kernel.rs) selects a table entry whose
+range covers its dividend.
 
 ### Exact terms and alignment
 
