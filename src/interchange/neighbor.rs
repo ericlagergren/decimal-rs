@@ -1,9 +1,9 @@
 //! Adjacent numbers of every interchange width in both encodings.
 //!
 //! The numbers of a format are the multiples of 10^e below 10^(P + e), for
-//! every exponent e from Etiny to Etop. The smallest exponent of a nonzero
-//! number gives its coefficient P digits or is Etiny. Both neighbors are then
-//! one unit away. Below 10^(P - 1) the unit is a tenth, except at Etiny.
+//! every exponent e from Etiny to Etop. In its longest form a nonzero number
+//! has P digits or the exponent Etiny. Both neighbors are then one unit away.
+//! Below 10^(P - 1) the unit is a tenth, except at Etiny.
 //!
 //! No operation here raises a condition. Every function is
 //! constant-evaluable. Inlining is forced only with optimization, as in
@@ -15,11 +15,9 @@
     reason = "each index is at most the precision, and the tables reach beyond it"
 )]
 
-use core::cmp::Ordering;
-
 use super::{
     codec::{Finite, Tagged, class, decode, encode, infinity, pack, payload},
-    kernel::{self, Layout},
+    kernel::Layout,
 };
 use crate::{
     Kind,
@@ -31,7 +29,7 @@ use crate::{
 #[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn next<T: Layout<N>, const N: usize>(a: Tagged<N>, down: bool) -> [u64; N] {
     match decode::<T, N>(a) {
-        Some(x) => step::<T, N>(x, down, a.1),
+        Some(x) => step::<T, N>(extend::<T, N>(x), down, a.1),
         None => special::<T, N>(a, down),
     }
 }
@@ -41,31 +39,46 @@ pub(super) const fn next<T: Layout<N>, const N: usize>(a: Tagged<N>, down: bool)
 /// decides, but a signaling one precedes a quiet one.
 #[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn toward<T: Layout<N>, const N: usize>(a: Tagged<N>, b: Tagged<N>) -> [u64; N] {
-    let (Some(x), Some(order)) = (decode::<T, N>(a), kernel::compare::<T, N>(a, b)) else {
+    let Some(x) = decode::<T, N>(a) else {
         return toward_special::<T, N>(a, b);
     };
-    if matches!(order, Ordering::Equal) {
-        let (neg, _) = class::<T, N>(&b.0);
-        return encode::<T, N>(Finite { neg, ..x }, a.1);
-    }
-    step::<T, N>(x, matches!(order, Ordering::Greater), a.1)
+    let Some(y) = decode::<T, N>(b) else {
+        return toward_special::<T, N>(a, b);
+    };
+    let equal = Finite { neg: y.neg, ..x };
+    let u = extend::<T, N>(x);
+    let down = if x.neg == y.neg {
+        // The longest forms are ordered by their exponents first.
+        let v = extend::<T, N>(y);
+        if u.exp == v.exp {
+            let (gap, below) = sub(u.coeff, v.coeff, false);
+            if is_zero(&gap) {
+                return encode::<T, N>(equal, a.1);
+            }
+            below == x.neg
+        } else {
+            (u.exp < v.exp) == x.neg
+        }
+    } else if is_zero(&x.coeff) && is_zero(&y.coeff) {
+        return encode::<T, N>(equal, a.1);
+    } else {
+        y.neg
+    };
+    step::<T, N>(u, down, a.1)
 }
 
-/// The neighbor of a finite number.
+/// The neighbor of a finite number in its longest form.
 #[cfg_attr(not(debug_assertions), inline(always))]
 const fn step<T: Layout<N>, const N: usize>(x: Finite<N>, down: bool, dpd: bool) -> [u64; N] {
-    let one = word(1);
-    if is_zero(&x.coeff) {
+    let (Finite { neg, exp, coeff }, one) = (x, word(1));
+    let z = if is_zero(&coeff) {
         // Both zeros are next to the two least magnitudes.
-        let least = Finite {
+        Finite {
             neg: down,
             exp: 0,
             coeff: one,
-        };
-        return encode::<T, N>(least, dpd);
-    }
-    let Finite { neg, exp, coeff } = extend::<T, N>(x);
-    let z = if neg == down {
+        }
+    } else if neg == down {
         let coeff = add(coeff, one, false).0;
         if sub(coeff, T::LIMIT, false).1 {
             Finite { neg, exp, coeff }
@@ -93,11 +106,15 @@ const fn step<T: Layout<N>, const N: usize>(x: Finite<N>, down: bool, dpd: bool)
     encode::<T, N>(z, dpd)
 }
 
-/// Append zeros to a nonzero coefficient, up to P digits or Etiny.
+/// The longest form of a finite number: append zeros, up to P digits or
+/// Etiny. Every zero gets the exponent Etiny.
 #[cfg_attr(not(debug_assertions), inline(always))]
 const fn extend<T: Layout<N>, const N: usize>(x: Finite<N>) -> Finite<N> {
     if x.exp == 0 || !sub(x.coeff, T::DECADE, false).1 {
         return x;
+    }
+    if is_zero(&x.coeff) {
+        return Finite { exp: 0, ..x };
     }
     let room = T::P - digits((x.coeff, [0; N]), T::TEN);
     let places = if (room as i64) < x.exp {
