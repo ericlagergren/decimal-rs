@@ -388,7 +388,7 @@ impl<T: Layout<N>, const N: usize> Math<T, N> {
     /// the lowest normal decade, because a tiny value can round up into it.
     #[inline(always)]
     const fn accept(self, (neg, c, exp): (bool, [u64; 4], i64)) -> Option<Answer> {
-        if exp <= -T::BIAS || exp > T::TOP - T::BIAS {
+        if exp <= T::LOW || exp > T::HIGH {
             return None;
         }
         let x = Word::new(neg, Bits256::from_limbs(c), exp);
