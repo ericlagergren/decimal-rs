@@ -445,7 +445,7 @@ macro_rules! ieee {
             }
             /// Round the exact sum to the input format and report final flags.
             pub fn finish_round(&self, mode: Rounding) -> ($t, Status) {
-                $t::result($t::FORMAT.round(self.0.finish($t::LOW, mode), mode))
+                $t::reduction_round(self.0.finish($t::LOW, mode), mode)
             }
         }
         impl ExactDot<$t> {
@@ -462,7 +462,7 @@ macro_rules! ieee {
             }
             /// Round the exact dot product and report final flags.
             pub fn finish_round(&self, mode: Rounding) -> ($t, Status) {
-                $t::result($t::FORMAT.round(self.0.finish(2 * $t::LOW, mode), mode))
+                $t::reduction_round(self.0.finish(2 * $t::LOW, mode), mode)
             }
         }
     };

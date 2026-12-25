@@ -75,7 +75,7 @@ mod wide;
 #[doc(inline)]
 pub use dotnet::DotNetDecimal;
 use kernel::Shift;
-pub(crate) use kernel::{narrowed_value, rescaled};
+pub(crate) use kernel::rescaled;
 pub use postgres::PostgresNumeric;
 pub use scaled::{Compact64, Scaled96, Scaled128};
 pub use scaled256::Scaled256;
