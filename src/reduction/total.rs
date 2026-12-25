@@ -13,6 +13,9 @@ use crate::{
 };
 
 impl<const L: usize> Total<L> {
+    /// No terms.
+    pub(super) const ZERO: Self = Self::new();
+
     /// Add an exact term. Return false if the buffer is too short.
     #[cfg_attr(not(debug_assertions), inline(always))]
     pub(super) const fn add(&mut self, x: &Value) -> bool {
@@ -75,7 +78,7 @@ mod tests {
         let mut state = L as u64;
         let (mut full, mut short) = (0, 0);
         for _ in 0..4000 {
-            let mut total = Total::<L>::new();
+            let mut total = Total::<L>::ZERO;
             // Both sums at the finest exponent that can occur.
             let mut want = [BigUint::ZERO, BigUint::ZERO];
             const LEAST: i64 = -300;

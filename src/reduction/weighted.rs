@@ -220,7 +220,7 @@ macro_rules! bounded {
             const fn near_mean<const ALTERNATE: bool,const L: usize>(
                 xs: &[Self], weights: &[Self], mode: Rounding,
             ) -> Option<Rounded<Self>> {
-                let (mut n,mut d)=(Total::<L>::new(),Total::<L>::new());
+                let (mut n,mut d)=(Total::<L>::ZERO,Total::<L>::ZERO);
                 let (mut dot,mut low)=(i64::MAX,i64::MAX);
                 let mut signs=0;
                 let mut subtract=false;
