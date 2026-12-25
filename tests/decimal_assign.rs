@@ -92,3 +92,51 @@ fn remainder_assignment_observes_exponent_limits() {
         assert_eq!(result.total_cmp(&expected), Ordering::Equal, "{exp}");
     }
 }
+
+#[test]
+fn inline_product_carries_and_promotion() {
+    const BASE: u128 = 10_000_000_000_000_000_000;
+    let values = [
+        0,
+        1,
+        2,
+        BASE - 1,
+        BASE,
+        BASE + 1,
+        u128::MAX / BASE,
+        u128::MAX / BASE + 1,
+        10u128.pow(34) - 1,
+        BASE * BASE - 1,
+        BASE * BASE,
+        u128::MAX,
+    ];
+    for a in values {
+        for b in values {
+            let x = -Decimal::from(a);
+            let y = Decimal::from(b);
+            let expected = &x * &y;
+            let mut z = x;
+            z *= &y;
+            assert_eq!(z.total_cmp(&expected), Ordering::Equal, "{a} * {b}");
+            assert_eq!(z.mantissa(), a.checked_mul(b));
+        }
+    }
+}
+
+#[test]
+fn inline_product_exponent_limits() {
+    use decimal::{BigUint, MAX_EXPONENT};
+
+    for exp in [
+        MAX_EXPONENT - 75,
+        MAX_EXPONENT - 74,
+        MAX_EXPONENT,
+        -MAX_EXPONENT,
+    ] {
+        let mut x = Decimal::from_parts(true, BigUint::from(10u8).pow(37), exp).unwrap();
+        let y = Decimal::new(10i128.pow(38) - 1, 0);
+        let expected = &x * &y;
+        x *= y;
+        assert_eq!(x.total_cmp(&expected), Ordering::Equal, "{exp}");
+    }
+}
