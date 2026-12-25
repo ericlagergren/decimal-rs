@@ -99,7 +99,7 @@ mod tests {
     use super::{Format, Rounding, Status, Word};
     use crate::{
         bounded::{Value, Wide},
-        integer::extend,
+        traits::integer::extend,
     };
 
     const MODES: [Rounding; 8] = [
@@ -170,7 +170,7 @@ mod tests {
                 false,
             )
         } else {
-            crate::round::rounded_cut(Value::new(true, extend(m), exp), e - exp, r)
+            crate::traits::round::rounded_cut(Value::new(true, extend(m), exp), e - exp, r)
         };
         let digits = crate::bounded::digits(q);
         let fits =

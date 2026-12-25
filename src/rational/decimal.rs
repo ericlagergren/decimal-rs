@@ -7,9 +7,8 @@ use crate::{
         compact::{POW10, compact_digits},
         digits,
     },
-    inspect::zeros,
-    integer::divide,
     limbs,
+    traits::{inspect::zeros, integer::divide},
 };
 
 /// Quotient and remainder from one native division.

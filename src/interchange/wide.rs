@@ -229,12 +229,12 @@ impl Fields {
             (Kind::Infinite, Kind::Infinite) => Ordering::Equal,
             (Kind::Infinite, _) => Ordering::Greater,
             (_, Kind::Infinite) => Ordering::Less,
-            _ => crate::order::magnitude(self.wide(), b.wide()),
+            _ => crate::traits::order::magnitude(self.wide(), b.wide()),
         }
     }
     /// Orders all representations, including signed zeros and NaN diagnostics.
     pub(crate) const fn total_cmp(self, b: Self) -> Ordering {
-        crate::order::compare(self.wide(), self.kind, b.wide(), b.kind, true)
+        crate::traits::order::compare(self.wide(), self.kind, b.wide(), b.kind, true)
     }
 
     /// Numerical order collapses zeros and ignores different quantum exponents.
@@ -485,7 +485,7 @@ impl Format256 {
                 false,
             )
         } else {
-            let (q, lost) = crate::round::rounded_cut(x.wide(), e - x.exp, r);
+            let (q, lost) = crate::traits::round::rounded_cut(x.wide(), e - x.exp, r);
             (Value::new(x.neg, q, e), lost)
         };
         if digits(v.m) > SPEC.p as i64 || (v.m.bit_len() != 0 && v.adjusted() > SPEC.emax) {
@@ -549,7 +549,7 @@ impl Format256 {
         if let Some((z, _)) = nan(&[x, y]) {
             return z;
         }
-        match crate::order::compare(x.wide(), x.kind, y.wide(), y.kind, false) {
+        match crate::traits::order::compare(x.wide(), x.kind, y.wide(), y.kind, false) {
             Ordering::Equal => Fields { neg: y.neg, ..x },
             order => self.next(x, matches!(order, Ordering::Greater)),
         }
@@ -603,7 +603,7 @@ impl Format256 {
         let lower = if v.e < low { low } else { v.e };
         let mut e = if lower < adj - 69 { adj - 69 } else { lower };
         let cut = e - v.e;
-        let (mut m, lost) = crate::round::rounded_cut(v, cut, r);
+        let (mut m, lost) = crate::traits::round::rounded_cut(v, cut, r);
         if m.const_eq(&POWERS[70]) {
             m = POWERS[69];
             e += 1;

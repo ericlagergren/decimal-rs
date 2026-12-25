@@ -161,7 +161,7 @@ macro_rules! bounded {
         }
     };
 }
-crate::decompose::formats!(bounded);
+crate::traits::decompose::formats!(bounded);
 
 impl InterchangeContext {
     /// Integrate and merge conditions from the final quotient.

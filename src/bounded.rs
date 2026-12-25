@@ -64,6 +64,7 @@ pub(crate) const fn last_digit(m: Wide) -> u8 {
 }
 
 /// Reuse the compact decimal multiplier for native rational components.
+#[inline]
 pub(crate) const fn product_128(a: u128, b: u128) -> Wide {
     Wide::from_limbs(accumulate::product(a, b))
 }
@@ -165,7 +166,7 @@ impl Decoded {
 
     /// Orders all representations, including signed zeros and NaN diagnostics.
     pub(crate) const fn total_cmp(self, b: Self) -> Ordering {
-        crate::order::compare(self.wide(), self.kind, b.wide(), b.kind, true)
+        crate::traits::order::compare(self.wide(), self.kind, b.wide(), b.kind, true)
     }
 
     /// Numerical order collapses zeros and ignores different quantum exponents.

@@ -4,8 +4,7 @@
 use crate::{
     Rounding,
     bounded::{Value, Wide, div_small, scale_256},
-    inspect::zeros,
-    integer::extend,
+    traits::{inspect::zeros, integer::extend},
 };
 
 /// Same radix as the streaming ExactSum and ExactDot accumulators.
