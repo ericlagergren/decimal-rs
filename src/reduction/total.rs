@@ -22,13 +22,7 @@ impl<const L: usize> Total<L> {
 
 /// Quotient of nonzero integers times 10^e, with a sticky tail. Without a
 /// tail the exponent is as close to the preferred one as possible.
-pub(super) const fn ratio<const N: usize, const D: usize>(
-    n: &[u64; N],
-    d: &[u64; D],
-    e: i64,
-    neg: bool,
-    preferred: i64,
-) -> Value {
+pub(super) const fn ratio(n: &[u64], d: &[u64], e: i64, neg: bool, preferred: i64) -> Value {
     let (m, k, tail) = quotient(n, d);
     let v = Value {
         m: Wide::from_limbs(m),

@@ -8,7 +8,7 @@ use vstd::{
     array::ArrayAdditionalSpecFns,
     prelude::{
         SpecAdd, SpecBitOr, SpecEuclideanMod, SpecEuclideanOrRealDiv, SpecMul, SpecNeg, SpecOrd,
-        SpecShl, SpecShr, SpecSub, int, nat, sub, verus,
+        Seq, SpecShl, SpecShr, SpecSub, int, nat, sub, verus,
     },
     std_specs::bits::u64_leading_zeros,
 };
@@ -205,6 +205,48 @@ pub(crate) proof fn room_for<const L: usize>(t: Total<L>, c: int, side: int, x: 
     let w = weight(L-1);
     assert((c+1)*q <= w*base()) by(nonlinear_arith) requires 0 <= c+1 <= base(), 0 <= q <= w;
     assert(value(t.sums[side],L as int)+c <= c*p);
+}
+
+/// The aligned term fits its sum.
+pub(crate) proof fn accepts<const L: usize>(t: Total<L>, c: int, side: int, m: [u64; 8], n: int, gap: int, x: int,
+    top: int, high: int)
+    requires roomy(t,c), c < base(), 0 <= side < 2, 0 <= gap, x == value(m,8)*pow(10,gap as nat), 0 < x < two(top),
+        0 <= top, high == if top > t.top { top } else { t.top as int }, top <= 64*(L-1), 0 <= n <= 8,
+        forall|i: int| n <= i < 8 ==> m[i] == 0,
+    ensures value(t.sums[side],L as int)+x < weight(L as int), value(m,n) == value(m,8),
+        gap == 0 ==> x == value(m,n), x < two(high),
+{
+    grows(top,high);
+    room_for(t,c,side,x,high);
+    zeros(m,n,8);
+    if gap == 0 { unscaled(value(m,8),gap as nat); }
+}
+
+/// What the total holds after adding a term to one side.
+pub(crate) proof fn accepted<const L: usize>(first: Total<L>, t: Total<L>, z: Total<L>, side: int, m: int, e: int, x: int)
+    requires 0 <= side < 2, t.e <= e, x == m*pow(10,(e-t.e) as nat), 0 <= x < two(z.top as int),
+        z.e == t.e, t.top <= z.top <= 64*(L-1), t.e != i64::MAX,
+        value(z.sums[side],L as int) == value(t.sums[side],L as int)+x, z.sums[1-side] == t.sums[1-side],
+        forall|c: int| 0 <= c < base() && #[trigger] roomy(first,c) ==> roomy(t,c),
+        forall|s: int, f: int| 0 <= s < 2 && f <= t.e ==> #[trigger] amount(t,s,f) == amount(first,s,f),
+    ensures forall|c: int| 0 <= c < base() && #[trigger] roomy(first,c) ==> roomy(z,c+1),
+        forall|s: int, f: int| 0 <= s < 2 && f <= z.e ==> #[trigger] amount(z,s,f)
+            == amount(first,s,f)+(if s == side { m*pow(10,(e-f) as nat) } else { 0 }),
+{
+    assert forall|c: int| 0 <= c < base() && #[trigger] roomy(first,c) implies roomy(z,c+1) by {
+        assert(roomy(t,c));
+        room_for(t,c,side,x,z.top as int);
+        assert forall|s: int| 0 <= s < 2 implies value(#[trigger] z.sums[s],L as int)+(c+1) <= (c+1)*two(z.top as int) by {
+            assert(value(t.sums[s],L as int)+(if s == side { x } else { 0 })+(c+1) <= (c+1)*two(z.top as int));
+            assert(s == side || s == 1-side);
+        }
+    }
+    assert forall|s: int, f: int| 0 <= s < 2 && f <= z.e implies #[trigger] amount(z,s,f)
+        == amount(first,s,f)+(if s == side { m*pow(10,(e-f) as nat) } else { 0 }) by {
+        assert(amount(t,s,f) == amount(first,s,f));
+        assert(s == side || s == 1-side);
+        finer(value(t.sums[s],L as int),m,e-t.e,t.e-f);
+    }
 }
 
 /// Scaling every term by 10^gap keeps the bound.
@@ -478,4 +520,48 @@ pub proof fn limb_counts<const N: usize>(a: [u64; N], p: int, b: [u64; N], q: in
         assert(weight(5)*weight(q) == weight(q)*weight(5)) by(nonlinear_arith);
     }
 }
+
+/// The low n limbs of a slice.
+pub open spec fn number(s: Seq<u64>, n: int) -> int decreases n {
+    if n <= 0 { 0 } else { number(s,n-1)+s[n-1]*weight(n-1) }
+}
+
+/// A slice without a nonzero limb is zero.
+pub proof fn none(s: Seq<u64>, n: int)
+    requires 0 <= n <= s.len(), forall|i: int| n <= i < s.len() ==> s[i] == 0,
+    ensures number(s,s.len() as int) == number(s,n), n == 0 ==> number(s,s.len() as int) == 0,
+{ tail_of(s,n,s.len() as int); }
+
+proof fn tail_of(s: Seq<u64>, n: int, m: int)
+    requires 0 <= n <= m <= s.len(), forall|i: int| n <= i < s.len() ==> s[i] == 0,
+    ensures number(s,m) == number(s,n),
+    decreases m-n,
+{ if m > n { tail_of(s,n,m-1); assert(0*weight(m-1) == 0); } }
+
+/// An array with the limbs of a slice, padded with zeros.
+pub proof fn sliced<const N: usize>(s: Seq<u64>, a: [u64; N], n: int)
+    requires 0 <= n <= s.len(), n <= N, forall|i: int| 0 <= i < n ==> a[i] == s[i],
+        forall|i: int| n <= i < s.len() ==> s[i] == 0, forall|i: int| n <= i < N ==> a[i] == 0,
+    ensures value(a,N as int) == number(s,s.len() as int),
+{ tail_of(s,n,s.len() as int); zeros(a,n,N as int); sliced_low(s,a,n); }
+
+proof fn sliced_low<const N: usize>(s: Seq<u64>, a: [u64; N], n: int)
+    requires 0 <= n <= s.len(), n <= N, forall|i: int| 0 <= i < n ==> a[i] == s[i],
+    ensures value(a,n) == number(s,n),
+    decreases n,
+{ if n > 0 { sliced_low(s,a,n-1); } }
+
+/// One column of the difference.
+pub proof fn borrowed(z: int, a: int, b: int, x: int, y: int, t: int, from: int, to: int, w: int)
+    requires a-b == z-from*w, x-y-from == t-to*base(),
+    ensures (a+x*w)-(b+y*w) == z+t*w-to*(w*base()),
+{
+    assert((x-y-from)*w == (t-to*base())*w);
+    assert((x-y-from)*w == x*w-y*w-from*w) by(nonlinear_arith);
+    assert((t-to*base())*w == t*w-to*(w*base())) by(nonlinear_arith);
+}
+
+pub proof fn no_borrow(c: bool, w: int)
+    ensures crate::limb_steps::bit(c)*w == if c { w } else { 0 },
+{ assert(1*w == w && 0*w == 0); }
 }

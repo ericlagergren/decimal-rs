@@ -10,20 +10,18 @@ use vstd::{
     arithmetic::power::pow,
     array::ArrayAdditionalSpecFns,
     prelude::{
-        SpecAdd, SpecEuclideanMod, SpecEuclideanOrRealDiv, SpecMul, SpecNeg, SpecOrd, SpecSub, int,
-        nat, old, proof, proof_decl, verus_spec,
+        SpecAdd, SpecEuclideanMod, SpecEuclideanOrRealDiv, SpecMul, SpecNeg, SpecOrd, SpecSub,
+        View, int, nat, old, proof, proof_decl, verus_spec,
     },
+    slice::SliceAdditionalSpecFns,
 };
 
-use super::{
-    long_division::bits,
-    steps::{digit, inverse, inverse_pair, sub},
-};
+use super::steps::{digit, inverse, inverse_pair};
 #[cfg(verus_keep_ghost)]
 use crate::{
     limb_loops::{self as loops, two},
     limb_steps::{self as math, base, bit, inverts, value, weight},
-    limb_sums::{self as sums, amount, roomy},
+    limb_sums::{self as sums, amount, number, roomy},
 };
 
 /// Largest power of ten in a word.
@@ -41,13 +39,13 @@ const fn growth(n: u64) -> u64 {
 
 /// Number of limbs up to the last nonzero one.
 #[cfg_attr(verus_keep_ghost, verus_spec(z =>
-    ensures z <= N, forall|i: int| z <= i < N ==> a[i] == 0, z > 0 ==> a[z-1] != 0,
+    ensures z <= a.len(), forall|i: int| z <= i < a.len() ==> a[i] == 0, z > 0 ==> a[z-1] != 0,
 ))]
-const fn length<const N: usize>(a: &[u64; N]) -> usize {
-    let mut n = N;
+const fn length(a: &[u64]) -> usize {
+    let mut n = a.len();
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant_except_break n <= N, forall|i: int| n <= i < N ==> a[i] == 0,
-        ensures n <= N, forall|i: int| n <= i < N ==> a[i] == 0, n > 0 ==> a[n-1] != 0,
+        invariant_except_break n <= a.len(), forall|i: int| n <= i < a.len() ==> a[i] == 0,
+        ensures n <= a.len(), forall|i: int| n <= i < a.len() ==> a[i] == 0, n > 0 ==> a[n-1] != 0,
         decreases n,
     ))]
     while n > 0 && a[n - 1] == 0 {
@@ -220,14 +218,7 @@ impl<const L: usize> Total<L> {
         #[cfg(verus_keep_ghost)]
         proof_decl! {
             let ghost (high, side) = (self.top as int, bit(neg));
-            sums::grows(top as int,high);
-            assert(0 <= added < two(high) && 0 <= side < 2);
-            assert(aligned.top <= high <= 64*(L-1));
-            assert(roomy(aligned,some));
-            sums::room_for(aligned,some,side,added,high);
-            assert(value(*m,n as int) == value(*m,8));
-            if gap == 0 { sums::unscaled(value(*m,8),gap as nat); }
-            assert(value(aligned.sums[side],L as int)+added < weight(L as int));
+            sums::accepts(aligned,some,side,*m,n as int,gap as int,added,top as int,high);
         }
         let sum = &mut self.sums[neg as usize];
         if gap == 0 {
@@ -253,15 +244,7 @@ impl<const L: usize> Total<L> {
         }
         #[cfg(verus_keep_ghost)]
         proof! {
-            assert forall|c: int| 0 <= c < base() && #[trigger] roomy(first,c) implies roomy(*self,c+1) by {
-                assert(roomy(aligned,c));
-                sums::room_for(aligned,c,side,added,high);
-            }
-            assert forall|s: int, f: int| 0 <= s < 2 && f <= self.e implies #[trigger] amount(*self,s,f)
-                == amount(first,s,f)+(if s == bit(neg) { value(*m,8)*pow(10,(e-f) as nat) } else { 0 }) by {
-                assert(amount(aligned,s,f) == amount(first,s,f));
-                sums::finer(value(aligned.sums[s],L as int),value(*m,8),e-self.e,self.e-f);
-            }
+            sums::accepted(first,aligned,*self,side,value(*m,8),e as int,added);
         }
         true
     }
@@ -362,7 +345,31 @@ impl<const L: usize> Total<L> {
         let (a, b) = if neg { (b, a) } else { (a, b) };
         #[cfg(verus_keep_ghost)]
         proof! { math::bounded(*a,L as int); math::bounded(*b,L as int); }
-        (sub(*a, *b, false).0, neg)
+        let (mut z, mut borrow, mut i) = ([0; L], false, 0);
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant i <= L,
+                value(*a,i as int)-value(*b,i as int) == value(z,i as int)-bit(borrow)*weight(i as int),
+            decreases L-i,
+        ))]
+        while i < L {
+            #[cfg(verus_keep_ghost)]
+            proof_decl! { let ghost (before, from) = (z, borrow); }
+            let (t, c) = a[i].overflowing_sub(b[i]);
+            let (t, d) = t.overflowing_sub(borrow as u64);
+            z[i] = t;
+            borrow = c | d;
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                math::frame(before,z,i as int);
+                assert(bit(borrow) == bit(c)+bit(d));
+                sums::borrowed(value(z,i as int),value(*a,i as int),value(*b,i as int),a[i as int] as int,b[i as int] as int,
+                    t as int,bit(from),bit(borrow),weight(i as int));
+            }
+            i += 1;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! { math::bounded(z,L as int); sums::no_borrow(borrow,weight(L as int)); }
+        (z, neg)
     }
 
     /// Exponent of the sum, if there was a nonzero term.
@@ -437,22 +444,22 @@ const QUOTIENT: i64 = 280;
 /// Quotient of nonzero integers in units of 10^-k, k itself, and whether
 /// there is a remainder.
 #[cfg_attr(verus_keep_ghost, verus_spec(z =>
-    requires 0 < N <= 16, 0 < D <= 16, value(*n,N as int) > 0, value(*d,D as int) > 0,
-    ensures -400 <= z.1 <= 400, sums::quotient_of(value(*n,N as int),value(*d,D as int),z.1 as int,value(z.0,8),z.2),
-        value(z.0,8) >= pow(10,80),
+    requires n.len() <= 16, d.len() <= 16, number(n@,n.len() as int) > 0, number(d@,d.len() as int) > 0,
+    ensures -400 <= z.1 <= 400, value(z.0,8) >= pow(10,80),
+        sums::quotient_of(number(n@,n.len() as int),number(d@,d.len() as int),z.1 as int,value(z.0,8),z.2),
 ))]
-pub(crate) const fn quotient<const N: usize, const D: usize>(
-    n: &[u64; N],
-    d: &[u64; D],
-) -> ([u64; 8], i64, bool) {
-    let (x, y) = (bits(n) as i64, bits(d) as i64);
+pub(crate) const fn quotient(n: &[u64], d: &[u64]) -> ([u64; 8], i64, bool) {
+    let (mut p, mut q) = (length(n), length(d));
+    #[cfg(verus_keep_ghost)]
+    proof! { sums::none(n@,p as int); sums::none(d@,q as int); }
+    let x = 64 * p as i64 - n[p - 1].leading_zeros() as i64;
+    let y = 64 * q as i64 - d[q - 1].leading_zeros() as i64;
     // 1233 / 4096 is just below the decimal logarithm of two.
     let k = (QUOTIENT + y - x) * 1233 / 4096;
     let (mut a, mut b) = ([0; WORK], [0; WORK]);
-    let (mut p, mut q) = (length(n), length(d));
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant i <= p <= N, N <= 16, forall|j: int| 0 <= j < i ==> a[j] == n[j],
+        invariant i <= p <= n.len(), n.len() <= 16, forall|j: int| 0 <= j < i ==> a[j] == n[j],
             forall|j: int| i <= j < WORK ==> a[j] == 0,
         decreases p-i,
     ))]
@@ -462,7 +469,7 @@ pub(crate) const fn quotient<const N: usize, const D: usize>(
     }
     i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant i <= q <= D, D <= 16, forall|j: int| 0 <= j < i ==> b[j] == d[j],
+        invariant i <= q <= d.len(), d.len() <= 16, forall|j: int| 0 <= j < i ==> b[j] == d[j],
             forall|j: int| i <= j < WORK ==> b[j] == 0,
         decreases q-i,
     ))]
@@ -471,12 +478,13 @@ pub(crate) const fn quotient<const N: usize, const D: usize>(
         i += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! {
-        sums::copied(*n,a,p as int);
-        sums::copied(*d,b,q as int);
-        if p == 0 { math::zeros(*n,0,N as int); }
-        if q == 0 { math::zeros(*d,0,D as int); }
-        sums::quotient_range(value(*n,N as int),value(*d,D as int),x as int,y as int,k as int);
+    proof_decl! {
+        let ghost (u, w) = (value(a,24), value(b,24));
+        sums::sliced(n@,a,p as int);
+        sums::sliced(d@,b,q as int);
+        loops::leading_bit(a,p-1);
+        loops::leading_bit(b,q-1);
+        sums::quotient_range(value(a,24),value(b,24),x as int,y as int,k as int);
         sums::lighter(22,24);
     }
     if k >= 0 {
@@ -486,7 +494,13 @@ pub(crate) const fn quotient<const N: usize, const D: usize>(
     }
     #[cfg(verus_keep_ghost)]
     proof! {
-        sums::one_power();
+        let (up, down) = (value(a,24), value(b,24));
+        if k >= 0 {
+            assert(up == u*pow(10,k as nat) && down == w);
+        } else {
+            assert(up == u && down == w*pow(10,(-k) as nat));
+        }
+        assert(0 < up && 0 < down && pow(10,80)*down <= up);
         sums::limb_counts(a,p as int,b,q as int);
         sums::enough(value(a,24),value(b,24),pow(10,80));
     }
