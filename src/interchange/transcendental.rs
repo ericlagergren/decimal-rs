@@ -10,7 +10,7 @@ use ruint::aliases::U1024 as Int;
 
 use super::{
     Bits256, Fields as Word,
-    finish::{Rounded, round_value},
+    finish::{Rounded, Unrounded, round, round_value, value},
     kernel::Layout,
 };
 use crate::{
@@ -25,6 +25,7 @@ use crate::{
         small::{self, Even},
         ten,
     },
+    limbs::{add, digits, mul_low, sub},
     traits::number::radians,
 };
 
@@ -246,23 +247,32 @@ const fn fine_square(x: Word) -> Int {
     small::mul(a, a)
 }
 
+/// Extend with zeros, or drop high limbs that are zero.
+#[inline(always)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "the index stays below both limb counts"
+)]
+const fn resize<const M: usize, const N: usize>(a: [u64; M]) -> [u64; N] {
+    let (mut z, mut i) = ([0; N], 0);
+    while i < M && i < N {
+        z[i] = a[i];
+        i += 1;
+    }
+    z
+}
+
 /// Exact one at the workspace scale.
 const UNIT: Bounds = Bounds::exact(ONE);
 
 impl Word {
     /// Fields of a rounded number of at most four limbs.
     #[inline(always)]
-    #[expect(clippy::indexing_slicing, reason = "both arrays have at least N limbs")]
     const fn from_limbs<const N: usize>(x: Rounded<N>) -> Self {
         if x.infinite {
             return Self::special(x.neg, Kind::Infinite);
         }
-        let (mut c, mut i) = ([0; 4], 0);
-        while i < N {
-            c[i] = x.coeff[i];
-            i += 1;
-        }
-        Self::new(x.neg, Bits256::from_limbs(c), x.e)
+        Self::new(x.neg, Bits256::from_limbs(resize(x.coeff)), x.e)
     }
 
     /// Operand of the fast kernels, for a finite nonzero number.
@@ -458,14 +468,24 @@ impl<T: Layout<N>, const N: usize> Math<T, N> {
     /// a witness two digits below full precision on that side. This
     /// also handles powers of ten, directed rounding and tiny results.
     const fn beside(self, x: Word, larger: bool, r: Rounding) -> Answer {
-        let k = T::P + 2 - x.precision();
-        let m = crate::bounded::scale_256(x.wide().m, k as u32);
-        let n = if larger {
-            m.wrapping_add(Wide::ONE)
+        // At most P + 2 digits, which N limbs always hold.
+        let m = resize(x.coeff.into_limbs());
+        let k = T::P + 2 - digits((m, [0; N]), T::TEN);
+        #[expect(clippy::indexing_slicing, reason = "k is at most P + 1")]
+        let m = mul_low(m, T::TEN[k].0);
+        let m = if larger {
+            add(m, [0; N], true).0
         } else {
-            m.wrapping_sub(Wide::ONE)
+            sub(m, [0; N], true).0
         };
-        self.round(&Value::new(x.neg, n, x.exp - k as i64), r)
+        let v = Unrounded {
+            neg: x.neg,
+            m: (m, [0; N]),
+            e: x.exp - k as i64,
+            tail: false,
+        };
+        let (x, flags) = round::<T, T, N, N>(v, r);
+        (Word::from_limbs(x), flags)
     }
 }
 
@@ -603,6 +623,10 @@ impl<T: Layout<N>, const N: usize> Math<T, N> {
         } else {
             return None;
         };
+        // Most of these fit without rounding.
+        if let Some((x, flags)) = value::<T, N>(&v, r) {
+            return Some((Word::from_limbs(x), flags));
+        }
         Some(self.round(&v, r))
     }
 
