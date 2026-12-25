@@ -358,8 +358,12 @@ fn wide_arithmetic_matches_ruint() {
 #[test]
 fn digits_of_long_powers() {
     static POWERS: [([u64; 8], [u64; 8]); 309] = powers();
-    for (k, &power) in POWERS.iter().enumerate().take(308) {
-        assert_eq!(digits(power, &POWERS), k + 1);
+    for (k, &power) in POWERS.iter().enumerate() {
+        // The last power is the exclusive upper bound. Its predecessor
+        // exercises the full 1,024-bit width.
+        if k + 1 < POWERS.len() {
+            assert_eq!(digits(power, &POWERS), k + 1);
+        }
         let below = sub_pair(power, &(word(1), [0; 8])).0;
         assert_eq!(digits(below, &POWERS), k);
     }
