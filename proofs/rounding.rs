@@ -58,8 +58,6 @@ use vstd::prelude::{verus_spec, verus_verify};
 #[path = "../src/bounded/cut.rs"]
 mod cut;
 
-#[path = "../src/dpd/encoding.rs"]
-mod dpd;
 #[path = "../src/interchange/encoding.rs"]
 mod encoding;
 #[path = "../src/interchange/fast.rs"]

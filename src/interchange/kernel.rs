@@ -16,15 +16,11 @@
 
 use core::cmp::Ordering;
 
-use super::{
-    encoding::{declets, pack},
-    narrow::split_group,
-    reciprocal::split as short,
-};
+use super::codec::{Finite, Tagged, decode, encode, infinity};
 use crate::{
     Rounding, Status,
     limbs::{
-        self, Pair, accumulate, add, digits, increments, is_zero, mul_wide, pair, scale, split,
+        self, Pair, accumulate, add, digits, increments, is_zero, mul_wide, scale, split,
         split_far, sub, word,
     },
 };
@@ -78,174 +74,6 @@ pub(crate) mod double {
     pub(crate) const CUT: &[Reciprocal<2>] = <K128 as Layout<2>>::CUT;
 }
 
-/// An operand word and whether it uses the DPD encoding.
-pub(super) type Tagged<const N: usize> = ([u64; N], bool);
-
-/// A decoded finite number.
-#[derive(Clone, Copy)]
-struct Finite<const N: usize> {
-    /// Sign, including on zeros.
-    neg: bool,
-    /// Exponent above Etiny.
-    exp: i64,
-    /// At most P digits.
-    coeff: [u64; N],
-}
-
-/// Read up to 64 bits at any offset.
-#[cfg_attr(not(debug_assertions), inline(always))]
-pub(super) const fn field<const N: usize>(a: &[u64; N], at: u32) -> u64 {
-    let (i, s) = ((at / 64) as usize, at % 64);
-    let high = if i + 1 < N { a[i + 1] } else { 0 };
-    (a[i] >> s) | ((high << 1) << (63 - s))
-}
-
-/// Merge bits into zeros at any offset.
-#[cfg_attr(not(debug_assertions), inline(always))]
-pub(super) const fn place<const N: usize>(a: &mut [u64; N], at: u32, x: u64) {
-    let (i, s) = ((at / 64) as usize, at % 64);
-    a[i] |= x << s;
-    if i + 1 < N {
-        a[i + 1] |= (x >> 1) >> (63 - s);
-    }
-}
-
-/// Return the low n bits and clear every higher bit.
-#[inline(always)]
-const fn low_bits<const N: usize>(mut a: [u64; N], n: u32) -> [u64; N] {
-    let j = (n / 64) as usize;
-    a[j] &= (1u64 << (n % 64)) - 1;
-    let mut i = j + 1;
-    while i < N {
-        a[i] = 0;
-        i += 1;
-    }
-    a
-}
-
-// With large DPD tables, inlining every decode and encode into unoptimized
-// division can exhaust a 128 KiB stack. Keep release inlining for both.
-/// Decode a finite number, treating a noncanonical coefficient as zero.
-#[cfg_attr(not(debug_assertions), inline(always))]
-const fn decode<T: Layout<N>, const N: usize>((bits, dpd): Tagged<N>) -> Option<Finite<N>> {
-    let sign = (T::K - 1) % 64;
-    let high = bits[N - 1];
-    let comb = (high >> (sign - 5)) & 31;
-    if comb >= 30 {
-        return None;
-    }
-    let neg = (high >> sign) & 1 != 0;
-    if dpd {
-        let (top, lead) = if comb >= 24 {
-            ((comb >> 1) & 3, 8 | (comb & 1))
-        } else {
-            (comb >> 3, comb & 7)
-        };
-        // The leading digit joins the highest group of at most five
-        // declets. Six declets hold 18 digits in every other group.
-        let groups = T::DECLETS / 6;
-        let first = T::DECLETS % 6 * 10;
-        let mut coeff = word(declets(lead, field(&bits, groups * 60), first));
-        let mut i = groups;
-        while i > 0 {
-            i -= 1;
-            let low = declets(0, field(&bits, i * 60), 60);
-            coeff = scale(coeff, 1_000_000_000_000_000_000, low).0;
-        }
-        let tail = T::W - 2;
-        let exp = top << tail | field(&bits, T::DECLETS * 10) & ((1 << tail) - 1);
-        return Some(Finite {
-            neg,
-            exp: exp as i64,
-            coeff,
-        });
-    }
-    // Use an absolute bit offset. For BID416 the exponent starts at bit 383.
-    let c = T::K - 1 - T::W;
-    let (exp, mut coeff) = if comb >= 24 {
-        let mut m = low_bits(bits, c - 2);
-        place(&mut m, c, 1);
-        (field(&bits, c - 2), m)
-    } else {
-        (field(&bits, c), low_bits(bits, c))
-    };
-    let exp = exp & ((1u64 << T::W) - 1);
-    // With one limb the short form is always canonical.
-    if (N > 1 || comb >= 24) && !sub(coeff, T::LIMIT, false).1 {
-        coeff = [0; N];
-    }
-    Some(Finite {
-        neg,
-        exp: exp as i64,
-        coeff,
-    })
-}
-
-/// Write the declets of the low 54 digits of high × 10^36 + low, where both
-/// are below 10^36. Return the digits above them.
-#[cfg_attr(not(debug_assertions), inline(always))]
-pub(super) const fn place_groups<const N: usize>(z: &mut [u64; N], high: u128, low: u128) -> u64 {
-    let (b, a) = split_group(low);
-    let (d, c) = split_group(high);
-    place(z, 0, pack(a, 60).1);
-    place(z, 60, pack(b as u64, 60).1);
-    place(z, 120, pack(c, 60).1);
-    d as u64
-}
-
-/// Encode a number that already fits the format.
-#[cfg_attr(not(debug_assertions), inline(always))]
-const fn encode<T: Layout<N>, const N: usize>(x: Finite<N>, dpd: bool) -> [u64; N] {
-    let sign = (T::K - 1) % 64;
-    let s = (x.neg as u64) << sign;
-    let e = x.exp as u64;
-    if dpd {
-        let (mut z, mut rest, mut i) = ([0; N], x.coeff, 0);
-        if N == 4 && T::DECLETS / 6 == 3 {
-            // Four groups fit two native integers of 36 digits.
-            let (high, low) = split((rest, [0; N]), &T::CUT[36]);
-            rest = word(place_groups(&mut z, pair(high), pair(low)));
-            i = 3;
-        }
-        while i < T::DECLETS / 6 {
-            let low;
-            if N == 2 {
-                // The quotient is below 10^16, which takes one multiply.
-                let (q, x) = short(rest[0] as u128 | (rest[1] as u128) << 64, 18);
-                (rest, low) = (word(q), x);
-            } else {
-                let (q, x) = split((rest, [0; N]), &T::CUT[18]);
-                (rest, low) = (q, x[0]);
-            }
-            place(&mut z, i * 60, pack(low, 60).1);
-            i += 1;
-        }
-        let (lead, first) = pack(rest[0], T::DECLETS % 6 * 10);
-        place(&mut z, i * 60, first);
-        let tail = T::W - 2;
-        place(&mut z, T::DECLETS * 10, e & ((1 << tail) - 1));
-        let top = e >> tail;
-        let comb = if lead >= 8 {
-            24 | top << 1 | lead & 1
-        } else {
-            top << 3 | lead
-        };
-        z[N - 1] |= s | comb << (sign - 5);
-        return z;
-    }
-    let c = T::K - 1 - T::W;
-    let mut z = x.coeff;
-    if field(&z, c) == 0 {
-        place(&mut z, c, e);
-    } else {
-        z = low_bits(z, c - 2);
-        place(&mut z, c - 2, e);
-        z[N - 1] |= 3 << (sign - 2);
-    }
-    z[N - 1] |= s;
-    z
-}
-
 /// The exact rounded exponent exceeds the highest representable quantum.
 #[cold]
 const fn overflow<T: Layout<N>, const N: usize>(
@@ -254,9 +82,7 @@ const fn overflow<T: Layout<N>, const N: usize>(
     dpd: bool,
 ) -> ([u64; N], Status) {
     let z = if r.increment(neg, 9, Ordering::Greater) {
-        let mut z = [0u64; N];
-        place(&mut z, T::K - 6, 30 | ((neg as u64) << 5));
-        z
+        infinity::<T, N>(neg)
     } else {
         let coeff = sub(T::LIMIT, word(1), false).0;
         encode::<T, N>(

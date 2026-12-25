@@ -103,12 +103,7 @@ pub(super) mod tests {
         traits::integer::extend,
     };
 
-    const FORMATS: [(u32, u32, usize, i64); 4] = [
-        (32, 8, 7, 96),
-        (64, 10, 16, 384),
-        (96, 12, 25, 1536),
-        (128, 14, 34, 6144),
-    ];
+    const FORMATS: [(usize, i64); 4] = [(7, 96), (16, 384), (25, 1536), (34, 6144)];
 
     /// Powers of ten, their neighbors, midpoints and both word sizes.
     pub(in crate::interchange) fn coefficients(p: u32) -> impl Iterator<Item = u128> {
@@ -129,13 +124,8 @@ pub(super) mod tests {
     /// Cut with a wide division, then compare against the definition.
     #[test]
     fn rescaling_rounds_once() {
-        for (bits, exponent_bits, p, emax) in FORMATS {
-            let f = Format {
-                bits,
-                exponent_bits,
-                p,
-                emax,
-            };
+        for (p, emax) in FORMATS {
+            let f = Format { p, emax };
             let limit = 10u128.pow(p as u32);
             for m in core::iter::once(0)
                 .chain(coefficients(p as u32))

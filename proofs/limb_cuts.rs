@@ -503,7 +503,7 @@ pub proof fn far_margin<const N: usize>(over0: [u64; N], over1: [u64; N], zero: 
 pub proof fn near_margin(d: int, s: int, n: int, x: int, small0: int, small1: int, large0: int, large1: int)
     requires 0 < n, 0 <= s, s+1 < 64*n, two(s) <= d < two(s+1), 1000*x < weight(n), x >= 1,
         two(s)*500+0 == small0+small1*weight(n), d*499+0 == large0+large1*weight(n),
-        0 <= small0 < weight(n), 0 <= large0 < weight(n), 
+        0 <= small0 < weight(n), 0 <= large0 < weight(n),
         small1 < large1 || (small1 == large1 && large0 >= small0),
     ensures two(s) < d < 2*two(s), 2*x*d <= weight(n)*(d-two(s)), 2*d <= weight(n),
 {

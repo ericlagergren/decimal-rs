@@ -42,7 +42,7 @@ mathematical models.
 | Rust const evaluation | [DPD declets](declets.rs) | All 1,000 encodings and 1,024 decodings agree with a separate decoder driven by selector bits. Checks canonicalization of all 24 redundant encodings. |
 
 The BID specification uses literal field widths and biases, independently of
-`Format`. Comparing against an expected raw word detects errors that could
+the codec and its layouts. Comparing against an expected raw word detects errors that could
 cancel in a round trip. These checks cover BID encoding through canonicalization.
 Whole-word DPD packing and cross-declet composition remain open.
 

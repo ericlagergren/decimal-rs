@@ -668,8 +668,9 @@ pub(crate) const fn digits<const N: usize>(
     };
     #[cfg(verus_keep_ghost)]
     proof! { cuts::digit_estimate(a.0,a.1,n as int,powers.len() as int); }
-    // 78913 / 2^18 underestimates log10(2) by less than 2e-7. Up to 1,650
-    // bits the estimate is the digit count or one less.
+    // 78913 / 2^18 underestimates log10(2) by less than 8e-7. Up to 1,650
+    // bits the estimate is the digit count or one less. Verus checks the
+    // range used here, through 1,024 bits.
     let k = ((n * 78913) >> 18) as usize;
     #[cfg(verus_keep_ghost)]
     proof! { cuts::shifted_eighteen((n*78913) as u32); assert(cuts::is_ten(powers[k as int],k as int)); }
