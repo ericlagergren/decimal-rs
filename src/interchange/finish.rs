@@ -5,8 +5,8 @@
 
 mod steps;
 
-pub(super) use self::steps::{Rounded, Unrounded, round};
-use self::steps::{native, regular, resize, shortened};
+pub(super) use self::steps::{Rounded, Unrounded, resize, round};
+use self::steps::{native, regular, shortened};
 use super::{
     Decoded, Fields, Kind, Rounding, Status,
     kernel::{K128, K256, Layout},

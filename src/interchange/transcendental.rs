@@ -10,8 +10,8 @@ use ruint::aliases::U1024 as Int;
 
 use super::{
     Bits256, Fields as Word,
-    finish::{Unrounded, round},
-    kernel::{K256, Layout},
+    finish::{Unrounded, resize, round},
+    kernel::Layout,
 };
 use crate::{
     Kind, Rounding, Status,
@@ -443,23 +443,23 @@ impl<T: Layout<N>, const N: usize> Math<T, N> {
     /// a witness two digits below full precision on that side. This
     /// also handles powers of ten, directed rounding and tiny results.
     const fn beside(self, x: Word, larger: bool, r: Rounding) -> Answer {
-        // At most P + 2 digits, which four limbs always hold.
-        let m = x.coeff.into_limbs();
-        let k = T::P + 2 - digits((m, [0; 4]), K256::TEN);
+        // At most P + 2 digits, which N limbs always hold.
+        let m = resize(x.coeff.into_limbs());
+        let k = T::P + 2 - digits((m, [0; N]), T::TEN);
         #[expect(clippy::indexing_slicing, reason = "k is at most P + 1")]
-        let m = mul_low(m, K256::TEN[k].0);
+        let m = mul_low(m, T::TEN[k].0);
         let m = if larger {
-            add(m, [0; 4], true).0
+            add(m, [0; N], true).0
         } else {
-            sub(m, [0; 4], true).0
+            sub(m, [0; N], true).0
         };
         let v = Unrounded {
             neg: x.neg,
-            m: (m, [0; 4]),
+            m: (m, [0; N]),
             e: x.exp - k as i64,
             tail: false,
         };
-        let (x, flags) = round::<T, K256, N, 4>(v, r);
+        let (x, flags) = round::<T, T, N, N>(v, r);
         (Word::rounded(x), flags)
     }
 }
