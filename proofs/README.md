@@ -33,7 +33,7 @@ mathematical models.
 | Verus | [Limb division](../src/limbs/long_division.rs) | For every limb count up to 1,024: bit lengths and shifts. Division of 2N limbs returns the floor quotient and the shifted remainder whenever the quotient fits N limbs, through each of the one-limb, two-limb and general paths. Prepared powers of ten hold 10^k, are refused only when 10^k does not fit, and divide exactly. |
 | Verus | [Sums for means](../src/limbs/sums.rs) | For up to 2^64 terms and exponents within 2^61: a sum that accepts a term changes by exactly that term, at every finer exponent, and cannot overflow. The final difference has the exact magnitude and sign. For operands of up to 16 limbs, the quotient is the floor in its decimal unit, is at least 10^80 and fits eight limbs, and the tail tells whether it is inexact. |
 | Verus | [Limb cuts](../src/limbs/cuts.rs) | For up to 1,024 limbs: every table of powers or reciprocals that compiles is sound for its precision. A cut through a sound reciprocal returns the exact quotient and remainder for every dividend below the divisor times 10^p, for divisors of up to 2N limbs. For up to eight limbs, digit counts are exact for every value that the table of powers covers. |
-| Verus | [Final limb rounding](../src/interchange/finish/steps.rs) | For all five widths from 32 to 256 bits, every magnitude of up to 512 bits and every mode: `round` returns the quantum, coefficient, sign and complete status mask of the exact number, rounded once. This covers the tail, cuts longer than the tables, the carry, signed zeros, clamping, gradual underflow with tininess before rounding, and directed overflow. `fitted` and `shortened` return the same result exactly when they apply. For 32 to 128 bits the contract implies that of `Format::round`. The result can use its own tables or those of 256 or 512 bits. |
+| Verus | [Final limb rounding](../src/interchange/finish/steps.rs) | For all five widths from 32 to 256 bits, every magnitude of up to 512 bits and every mode: `round` returns the quantum, coefficient, sign and complete status mask of the exact number, rounded once. This covers the tail, cuts longer than the tables, the carry, signed zeros, clamping, gradual underflow with tininess before rounding, and directed overflow. `shortened` returns the same result exactly when it applies. For 32 to 128 bits the contract implies that of `Format::round`. The result can use its own tables or those of 256 or 512 bits. |
 | Rust test | [Tables of the layouts](../src/interchange/kernel/layout/tests.rs) | Each power, reciprocal and limit that the limb rounding reads satisfies the statement that Verus takes for granted, in independent arithmetic of 1,088 bits. |
 | Verus | [Limb decisions](../src/limbs/decisions.rs) | For every limb count, the last decimal digit and the rounding decision of all eight modes. |
 | Verus | [Rounding in the kernel](../src/limbs/nearest.rs) | For up to eight limbs, in every rounding mode: an exact magnitude times a power of ten is rounded once to the precision, with the carry to the next power of ten, the exponent limits, and the ROUNDED, INEXACT and SUBNORMAL conditions. The digit count always selects a table entry that covers the magnitude. For any number of limbs, a quotient rounds by its remainder. |
@@ -252,7 +252,9 @@ precision and the exponent limits, follow from the storage size in Verus.
 
 The proof does not cover the [callers](../src/interchange/finish.rs) that
 choose the limb count for an intermediate, nor the path for exact magnitudes
-of up to 128 bits. Tests compare both with an independent model.
+of up to 128 bits, nor the path for 256-bit results that already fit. The
+last one uses a comparison that is [proved](../src/bounded/accumulate.rs) on
+its own. Tests compare all of them with an independent model.
 
 ### Rounding in the kernel
 
