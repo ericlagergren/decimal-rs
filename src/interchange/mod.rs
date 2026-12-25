@@ -55,7 +55,7 @@ macro_rules! layout {
         if let Some(z) = kernel::quotient::<layout!($storage), _>($a.tagged(), $t::tag($b), $r) {
             return $t::native(z);
         }
-        $a.rare_quotient($t::raw($b), $r)
+        $a.edge_quotient($t::raw($b), $r)
     }};
     // The reciprocal path wins for both short and full coefficients on
     // x86-64. On AArch64 the generic kernel wins for short coefficients.
@@ -73,7 +73,7 @@ macro_rules! layout {
         if let Some(z) = kernel::quotient::<layout!($storage), _>($a.tagged(), $b.tagged(), $r) {
             $t::native(z)
         } else {
-            $a.rare_quotient($b.tag_bits(), $r)
+            $a.edge_quotient($b.tag_bits(), $r)
         }
     }};
     // Limbs of a word to and from the carrier of its decoded fields.

@@ -6,7 +6,10 @@
 //! methods and the runtime methods share one path.
 //!
 //! None stands for a nonfinite operand or for a result next to the exponent
-//! limits. The callers then use the general kernels.
+//! limits. The callers then use [`edge`] or, if only a nonfinite operand can be
+//! the reason, [`special`]. They call it through one cold function per
+//! operation with their own arguments, so that the common path needs no stack
+//! frame for that call.
 //!
 //! Inlining is forced only with optimization, as in [`limbs`].
 #![expect(
@@ -24,6 +27,9 @@ use crate::{
         increments, is_zero, mul_wide, nearest, reciprocals, scale, split, split_far, sub, word,
     },
 };
+
+pub(super) mod edge;
+pub(super) mod special;
 
 /// Parameters of one storage width, all derived from K.
 pub(super) trait Layout<const N: usize> {
