@@ -240,8 +240,13 @@ const fn read_bid<T: Layout<N>, const N: usize>(bits: &[u64; N], comb: u64) -> (
     // Use an absolute bit offset. For BID416 the exponent starts at bit 383.
     let c = T::K - 1 - T::W;
     let (exp, mut coeff) = if comb >= 24 {
-        let mut m = low_bits(*bits, c - 2);
+        let mut m = [0; N];
         place(&mut m, c, 1);
+        // The implicit prefix alone exceeds P digits at 128 and 256 bits.
+        if below(&m, &T::LIMIT) {
+            m = low_bits(*bits, c - 2);
+            place(&mut m, c, 1);
+        }
         (field(bits, c - 2), m)
     } else {
         (field(bits, c), low_bits(*bits, c))
@@ -264,16 +269,13 @@ pub(super) const fn decode<T: Layout<N>, const N: usize>(a: Tagged<N>) -> Option
     if comb >= 30 {
         return None;
     }
+    let neg = (high >> sign) & 1 != 0;
     let (exp, coeff) = if a.1 {
         read_dpd::<T, N>(&a.0, comb, false)
     } else {
         read_bid::<T, N>(&a.0, comb)
     };
-    Some(Finite {
-        neg: (high >> sign) & 1 != 0,
-        exp,
-        coeff,
-    })
+    Some(Finite { neg, exp, coeff })
 }
 
 /// Decode every bit pattern into the fields of a carrier. Convert the
@@ -397,11 +399,14 @@ pub(super) const fn pack<T: Layout<N>, const N: usize>(
     kind: Kind,
     dpd: bool,
 ) -> [u64; N] {
-    let class = match kind {
-        Kind::Finite => 0,
-        Kind::Infinite => return infinity::<T, N>(x.neg),
-        Kind::Quiet => 62,
-        Kind::Signaling => 63,
+    // A separate first test lets callers skip the reduction of a payload.
+    if matches!(kind, Kind::Infinite) {
+        return infinity::<T, N>(x.neg);
+    }
+    let class = if matches!(kind, Kind::Finite) {
+        0
+    } else {
+        62 | matches!(kind, Kind::Signaling) as u64
     };
     write::<T, N>(x, class, dpd)
 }
@@ -429,21 +434,44 @@ impl Decoded {
     }
 }
 
-// Share one copy of the longer 256-bit conversions between their callers.
+// The declets of a 256-bit word take long enough for one shared copy.
 impl Fields {
     /// Decode every bit pattern of 256 bits.
-    pub(super) const fn unpack(a: Tagged<4>) -> Self {
-        unpack!(K256, 4, a, |m| Bits256::from_limbs(m))
+    #[cfg_attr(not(debug_assertions), inline(always))]
+    pub(super) const fn unpack((bits, dpd): Tagged<4>) -> Self {
+        if dpd {
+            return Self::unpack_dpd(bits);
+        }
+        unpack!(K256, 4, (bits, false), |m| Bits256::from_limbs(m))
+    }
+
+    /// Decode every DPD word.
+    const fn unpack_dpd(bits: [u64; 4]) -> Self {
+        unpack!(K256, 4, (bits, true), |m| Bits256::from_limbs(m))
     }
 
     /// Encode any value that already fits the format.
+    #[cfg_attr(not(debug_assertions), inline(always))]
     pub(super) const fn pack(self, dpd: bool) -> [u64; 4] {
-        let x = Finite {
+        if dpd {
+            return self.pack_dpd();
+        }
+        pack::<K256, 4>(self.biased(), self.kind, false)
+    }
+
+    /// Encode any value in DPD.
+    const fn pack_dpd(self) -> [u64; 4] {
+        pack::<K256, 4>(self.biased(), self.kind, true)
+    }
+
+    /// Sign, biased exponent and coefficient or payload.
+    #[cfg_attr(not(debug_assertions), inline(always))]
+    const fn biased(self) -> Finite<4> {
+        Finite {
             neg: self.neg,
             exp: self.exp + K256::BIAS,
             coeff: self.coeff.into_limbs(),
-        };
-        pack::<K256, 4>(x, self.kind, dpd)
+        }
     }
 }
 

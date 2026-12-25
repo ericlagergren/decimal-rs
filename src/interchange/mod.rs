@@ -255,11 +255,13 @@ macro_rules! numeric {
             }
 
             /// Unpack the native word directly into the shared carrier.
+            #[inline]
             pub(crate) const fn fields(self) -> $fields {
                 layout!(unpack $storage, self.tagged())
             }
 
             /// Decode native bits of either encoding.
+            #[inline]
             const fn unpack_word(bits: $storage, dpd: bool) -> $fields {
                 layout!(unpack $storage, Self::limbs(bits, dpd))
             }

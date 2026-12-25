@@ -45,6 +45,7 @@ pub(crate) const fn magnitude(mut x: Value, mut y: Value) -> Ordering {
 
 /// Numerical order collapses signed zeros and ignores quantum. The caller
 /// propagates NaNs first in this mode. Total order includes both distinctions.
+#[inline]
 pub(crate) const fn compare(x: Value, k: Kind, y: Value, l: Kind, total: bool) -> Ordering {
     let (a, b) = (rank(k), rank(l));
     if !total && a == 0 && b == 0 && x.exact_zero() && y.exact_zero() {
