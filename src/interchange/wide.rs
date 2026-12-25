@@ -9,8 +9,8 @@ pub use ruint::aliases::U256 as Bits256;
 
 use super::{Decoded, Format};
 use crate::{
-    ConversionError, Kind, Rounding, Status,
-    bounded::{POWERS, Value, Wide, digits, greater, product_256, scale_256},
+    ConversionError, Kind, Status,
+    bounded::{POWERS, Value, Wide, digits, product_256, scale_256},
     limbs::scale,
 };
 
@@ -281,64 +281,5 @@ impl Format256 {
     /// Highest stored exponent.
     const fn etop(self) -> i64 {
         SPEC.etop()
-    }
-    /// Apply precision and gradual underflow in one cut. Test overflow
-    /// before expanding a short coefficient to the highest stored quantum.
-    pub(super) const fn round(self, v: Value, r: Rounding) -> (Fields, Status) {
-        use super::rounding::conditions;
-        let (low, top) = (self.etiny(), self.etop());
-        if !v.tail && v.e >= 1 - SPEC.emax && v.e <= top && greater(POWERS[70], v.m) {
-            // The coefficient fits, and nothing is subnormal or clamped.
-            let [a, b, c, d, ..] = v.m.into_limbs();
-            let z = Fields::new(v.neg, U::from_limbs([a, b, c, d]), v.e);
-            return (z, Status::EMPTY);
-        }
-        if v.exact_zero() {
-            let e = if v.e < low {
-                low
-            } else if v.e > top {
-                top
-            } else {
-                v.e
-            };
-            return (
-                Fields::finite(v.neg, 0, e),
-                conditions(e != v.e, false, false, false, false),
-            );
-        }
-        let adj = v.adjusted();
-        let tiny = adj < 1 - SPEC.emax;
-        let lower = if v.e < low { low } else { v.e };
-        let mut e = if lower < adj - 69 { adj - 69 } else { lower };
-        let cut = e - v.e;
-        let (mut m, lost) = crate::traits::round::rounded_cut(v, cut, r);
-        if m.const_eq(&POWERS[70]) {
-            m = POWERS[69];
-            e += 1;
-        }
-        let clamped = m.bit_len() == 0 || e > top;
-        if e > top {
-            if e + digits(m) - 1 > SPEC.emax {
-                let z = if r.increment(v.neg, 9, Ordering::Greater) {
-                    Fields::special(v.neg, Kind::Infinite)
-                } else {
-                    Fields::new(v.neg, Fields::MAX, top)
-                };
-                return (z, conditions(false, cut > 0, lost, tiny, true));
-            }
-            m = scale_256(m, (e - top) as u32);
-            e = top;
-        }
-        (
-            Fields::new(
-                v.neg,
-                {
-                    let [a, b, c, d, ..] = m.into_limbs();
-                    U::from_limbs([a, b, c, d])
-                },
-                e,
-            ),
-            conditions(clamped, cut > 0, lost, tiny, false),
-        )
     }
 }
