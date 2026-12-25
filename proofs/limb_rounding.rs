@@ -8,7 +8,7 @@ use vstd::{
     },
     array::ArrayAdditionalSpecFns,
     prelude::{
-        SpecAdd, SpecEuclideanMod, SpecEuclideanOrRealDiv, SpecMul, SpecNeg, SpecOrd, SpecSub, View,
+        SpecAdd, SpecBitOr, SpecEuclideanMod, SpecEuclideanOrRealDiv, SpecMul, SpecNeg, SpecOrd, SpecShl, SpecSub, View,
         int, nat, verus,
     },
     slice::SliceAdditionalSpecFns,
@@ -358,7 +358,7 @@ pub proof fn widened(m: int, n: int, p: int, all: int)
 /// A number below the weight of its lower half has no upper half.
 pub proof fn halved<const N: usize>(lo: [u64; N], hi: [u64; N])
     requires whole(lo,hi) < weight(N as int),
-    ensures value(lo,N as int) == whole(lo,hi),
+    ensures value(lo,N as int) == whole(lo,hi), value(hi,N as int) == 0,
 {
     bounded(lo,N as int); bounded(hi,N as int);
     let (y,w) = (value(hi,N as int),weight(N as int));
@@ -405,6 +405,46 @@ pub(crate) proof fn settled(p: int, emax: int, neg: bool, m: int, e: int, tail: 
         assert(x > 0 ==> x*t > 0) by(nonlinear_arith) requires t >= 1;
     }
 }
+
+/// Dropping the excess digits leaves exactly p.
+pub proof fn leading(m: int, n: int, p: int)
+    requires 0 <= n, 1 <= p, ten(n+p-1) <= m,
+    ensures ten(p-1) <= m/ten(n), 1 <= ten(p-1),
+{
+    higher(0,n); higher(0,p-1); higher(0,n+p-1); joins(n,p-1); proper(m,n);
+    let (d,a,q) = (ten(n),ten(p-1),m/ten(n));
+    assert(a <= q) by(nonlinear_arith) requires d*a <= m, m == d*q+m%d, m%d < d, d >= 1;
+}
+
+/// Numbers below 10^p have at most p digits.
+proof fn counts(m: int, p: int)
+    requires 0 <= p, 0 < m < ten(p),
+    ensures 1 <= count(m) <= p,
+    decreases p,
+{
+    higher(0,p);
+    joins(p-1,1); lemma_pow1(10);
+    if m/10 > 0 { counts(m/10,p-1); } else { assert(count(m/10) == 0); }
+}
+
+/// A number that fits stays as it is, in every rounding mode.
+pub(crate) proof fn untouched(p: int, emax: int, neg: bool, m: int, e: int)
+    requires 1 <= p <= emax, 0 <= m < ten(p), 1-emax <= e <= emax+1-p,
+    ensures forall|r: Rounding| #[trigger] outcome(p,emax,neg,m,e,false,r,Seen { neg, infinite: false, coeff: m, e },0),
+{
+    assert forall|r: Rounding| #[trigger] outcome(p,emax,neg,m,e,false,r,Seen { neg, infinite: false, coeff: m, e },0) by {
+        let z = Seen { neg, infinite: false, coeff: m, e };
+        if m == 0 { settled_zero(p,emax,neg,e,false,r,z,0); } else {
+            counts(m,p); higher(0,0); joins(p-1,1); higher(0,p-1);
+            assert(m/1 == m && m%1 == 0);
+            settled(p,emax,neg,m,e,false,r,m,m,e,false,z,0);
+        }
+    }
+}
+
+pub proof fn both_flags()
+    ensures 1u16 << 8 == 256, 1u16 << 8 | 1u16 << 5 == 288,
+{ assert(1u16 << 8 == 256 && 1u16 << 8 | 1u16 << 5 == 288) by(bit_vector); }
 
 /// Coefficients fit the limbs of the tables.
 pub(crate) proof fn fits<C: Layout<M>, const M: usize>(p: int)

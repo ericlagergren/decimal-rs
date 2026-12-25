@@ -31,7 +31,7 @@ use crate::{
 
 #[cfg(verus_keep_ghost)]
 use crate::{
-    contract::increment,
+    contract::{flags, increment},
     limb_cuts as cuts,
     limb_loops::whole,
     limb_rounding::{self as rounding, outcome, shape, side, tables, ten},
@@ -130,9 +130,24 @@ pub(super) const fn resize<const M: usize, const N: usize>(a: [u64; M]) -> [u64;
 
 /// [`round`] if the number already fits and is not subnormal, or else None.
 #[cfg_attr(not(debug_assertions), inline(always))]
+#[cfg_attr(verus_keep_ghost, verus_spec(z =>
+    requires shape::<T,N>(),
+    ensures ({ let (m,p,emax,e) = (whole(x.m.0,x.m.1),T::P as int,T::EMAX as int,x.e as int);
+        z.is_some() == (!x.tail && 1-emax <= e <= emax+1-p && m < ten(p))
+        && (z matches Some(z) ==> forall|r: Rounding| #[trigger] outcome(p,emax,x.neg,m,e,x.tail,r,rounding::seen(z.0),z.1.0)) }),
+))]
 pub(super) const fn fitted<T: Layout<N>, const N: usize>(
     x: &Unrounded<N>,
 ) -> Option<(Rounded<N>, Status)> {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        rounding::fits::<T,N>(T::P as int);
+        rounding::empty(x.m.0,x.m.1);
+        math::bounded(x.m.0,N as int); math::bounded(x.m.1,N as int);
+        cuts::pair_below(x.m.0,x.m.1);
+        if whole(x.m.0,x.m.1) < weight(N as int) { rounding::halved(x.m.0,x.m.1); }
+        if value(x.m.1,N as int) == 0 { assert(0*weight(N as int) == 0); }
+    }
     if x.tail
         || x.e < T::NORMAL
         || x.e > T::HIGH
@@ -141,6 +156,8 @@ pub(super) const fn fitted<T: Layout<N>, const N: usize>(
     {
         return None;
     }
+    #[cfg(verus_keep_ghost)]
+    proof! { rounding::untouched(T::P as int,T::EMAX as int,x.neg,whole(x.m.0,x.m.1),x.e as int); }
     Some((Rounded::finite(x.neg, x.m.0, x.e), Status::EMPTY))
 }
 
@@ -148,6 +165,14 @@ pub(super) const fn fitted<T: Layout<N>, const N: usize>(
 /// the exponent limits, or else None. Keep this code and its stack frame out
 /// of the path of numbers that fit.
 #[inline(never)]
+#[cfg_attr(verus_keep_ghost, verus_spec(z =>
+    requires shape::<T,N>(), tables::<C,M>(), T::P <= C::CUT@.len()-3,
+        rounding::input(T::P as int,T::EMAX as int,whole(x.m.0,x.m.1),x.e as int,x.tail),
+        i64::MIN+T::P <= x.e <= i64::MAX-155,
+    ensures ({ let (m,p,emax,e) = (whole(x.m.0,x.m.1),T::P as int,T::EMAX as int,x.e as int);
+        z.is_some() == (rounding::count(m) > p && 2-emax-p <= e+rounding::count(m)-p < emax+1-p)
+        && (z matches Some(z) ==> outcome(p,emax,x.neg,m,e,x.tail,r,rounding::seen(z.0),z.1.0)) }),
+))]
 pub(super) const fn shortened<T, C, const N: usize, const M: usize>(
     x: Unrounded<M>,
     r: Rounding,
@@ -156,26 +181,58 @@ where
     T: Layout<N>,
     C: Layout<M>,
 {
-    let excess = digits(x.m, C::TEN) as i64 - T::P as i64;
+    let len = digits(x.m, C::TEN) as i64;
+    #[cfg(verus_keep_ghost)]
+    proof_decl! {
+        let ghost (m, p, emax) = (whole(x.m.0,x.m.1),T::P as int,T::EMAX as int);
+        cuts::pair_below(x.m.0,x.m.1);
+        rounding::one();
+        if m > 0 { rounding::counted(m,len as int); }
+    }
+    let excess = len - T::P as i64;
     let e = x.e + excess;
     // A coefficient of P digits is normal even at Etiny. Leave room for a
     // carry at the top.
     if excess <= 0 || e < T::LOW || e >= T::HIGH {
         return None;
     }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        rounding::quotient(p,emax,m,len as int,x.e as int);
+        rounding::leading(m,excess as int,p);
+        rounding::fits::<T,N>(p);
+        rounding::fits::<C,M>(p);
+        rounding::widened(m,excess as int,p,C::CUT@.len()-3);
+    }
     let (q, lost) = cut::<C, M>(x, excess, r);
-    Some(regular::<T, N>(x.neg, resize(q), e, lost))
+    let z = regular::<T, N>(x.neg, resize(q), e, lost);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let raw = value(q,M as int);
+        rounding::settled(p,emax,x.neg,m,x.e as int,x.tail,r,raw,if raw == ten(p) { ten(p-1) } else { raw },
+            e+bit(raw == ten(p)),false,rounding::seen(z.0),z.1.0);
+    }
+    Some(z)
 }
 
 /// Finish a rounded coefficient from 10^(P - 1) through 10^P, with an
 /// exponent from Etiny through Etop - 1. At least one digit was dropped.
 #[cfg_attr(not(debug_assertions), inline(always))]
+#[cfg_attr(verus_keep_ghost, verus_spec(z =>
+    requires shape::<T,N>(), ten(T::P-1) <= value(q,N as int) <= ten(T::P as int), T::LOW <= e < T::HIGH,
+    ensures ({ let carry = value(q,N as int) == ten(T::P as int);
+        rounding::seen(z.0) == (rounding::Seen { neg, infinite: false,
+            coeff: if carry { ten(T::P-1) } else { value(q,N as int) }, e: e+bit(carry) })
+        && z.1.0 == flags(false,true,lost,false,false) }),
+))]
 pub(super) const fn regular<T: Layout<N>, const N: usize>(
     neg: bool,
     q: [u64; N],
     e: i64,
     lost: bool,
 ) -> (Rounded<N>, Status) {
+    #[cfg(verus_keep_ghost)]
+    proof! { rounding::both_flags(); }
     let (coeff, e) = carried::<T, N>(q, e);
     let flags = if lost {
         Status(Status::ROUNDED.0 | Status::INEXACT.0)
