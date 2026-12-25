@@ -90,3 +90,6 @@ layouts!(4, 70, 70: K256 256);
 #[cfg(verus_keep_ghost)]
 #[path = "../../../proofs/limb_layouts.rs"]
 pub(crate) mod proofs;
+
+#[cfg(test)]
+mod tests;

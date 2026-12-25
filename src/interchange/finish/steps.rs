@@ -14,8 +14,8 @@ use core::cmp::Ordering;
 use vstd::{
     array::ArrayAdditionalSpecFns,
     prelude::{
-        SpecAdd, SpecEuclideanMod, SpecEuclideanOrRealDiv, SpecMul, SpecNeg, SpecOrd, SpecSub, View,
-        int, proof, proof_decl, verus_spec,
+        SpecAdd, SpecEuclideanMod, SpecEuclideanOrRealDiv, SpecMul, SpecNeg, SpecOrd, SpecSub,
+        View, int, proof, proof_decl, verus_spec,
     },
     slice::SliceAdditionalSpecFns,
 };
@@ -28,7 +28,6 @@ use crate::{
         word,
     },
 };
-
 #[cfg(verus_keep_ghost)]
 use crate::{
     contract::{flags, increment},

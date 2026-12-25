@@ -4,8 +4,8 @@ use vstd::{
     arithmetic::power::pow,
     array::ArrayAdditionalSpecFns,
     prelude::{
-        SpecAdd, SpecEuclideanMod, SpecEuclideanOrRealDiv, SpecMul, SpecNeg, SpecOrd, SpecShl, SpecSub, View,
-        int, nat, verus,
+        SpecAdd, SpecEuclideanMod, SpecEuclideanOrRealDiv, SpecMul, SpecNeg, SpecOrd, SpecShl,
+        SpecSub, View, int, nat, verus,
     },
     slice::SliceAdditionalSpecFns,
 };
@@ -15,10 +15,13 @@ use crate::{
     contract::{round_input, round_result, round_view},
     encoding::{Decoded, Format},
     finish::steps::{Rounded, Unrounded, round},
-    kernel::{K128, K256, K32, K64, K96, Layout},
+    kernel::{K32, K64, K96, K128, K256, Layout},
     limb_cuts::{complete, sound_far, sound_near, tens},
     limb_math::high,
-    limb_rounding::{Seen, blank, count, counted, dropped, higher, input, outcome, seen, shape, tables, ten, unit},
+    limb_rounding::{
+        Seen, blank, count, counted, dropped, higher, input, outcome, seen, shape, tables, ten,
+        unit,
+    },
     limb_steps::value,
 };
 

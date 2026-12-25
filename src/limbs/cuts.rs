@@ -195,9 +195,9 @@ pub struct Reciprocal<const N: usize> {
     /// 10^k.
     pub(crate) divisor: [u64; N],
     /// The multiplier c.
-    pub(super) factor: [u64; N],
+    pub(crate) factor: [u64; N],
     /// The shift s.
-    pub(super) shift: u32,
+    pub(crate) shift: u32,
 }
 
 /// The multiplier and shift of a [`Reciprocal`] whose divisor can need 2N
@@ -206,9 +206,9 @@ pub struct Reciprocal<const N: usize> {
 #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_verify)]
 pub struct Far<const N: usize> {
     /// The multiplier c.
-    pub(super) factor: [u64; N],
+    pub(crate) factor: [u64; N],
     /// The shift s, which can exceed 64 N.
-    pub(super) shift: u32,
+    pub(crate) shift: u32,
 }
 
 /// Quotient and remainder of a value and one word, with an incoming
