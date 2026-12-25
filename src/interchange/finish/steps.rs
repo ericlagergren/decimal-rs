@@ -127,39 +127,6 @@ pub(super) const fn resize<const M: usize, const N: usize>(a: [u64; M]) -> [u64;
     z
 }
 
-/// [`round`] if the number already fits and is not subnormal, or else None.
-#[cfg_attr(not(debug_assertions), inline(always))]
-#[cfg_attr(verus_keep_ghost, verus_spec(z =>
-    requires shape::<T,N>(),
-    ensures ({ let (m,p,emax,e) = (whole(x.m.0,x.m.1),T::P as int,T::EMAX as int,x.e as int);
-        z.is_some() == (!x.tail && 1-emax <= e <= emax+1-p && m < ten(p))
-        && (z matches Some(z) ==> forall|r: Rounding| #[trigger] outcome(p,emax,x.neg,m,e,x.tail,r,rounding::seen(z.0),z.1.0)) }),
-))]
-pub(super) const fn fitted<T: Layout<N>, const N: usize>(
-    x: &Unrounded<N>,
-) -> Option<(Rounded<N>, Status)> {
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        rounding::fits::<T,N>(T::P as int);
-        rounding::empty(x.m.0,x.m.1);
-        math::bounded(x.m.0,N as int); math::bounded(x.m.1,N as int);
-        cuts::pair_below(x.m.0,x.m.1);
-        if whole(x.m.0,x.m.1) < weight(N as int) { rounding::halved(x.m.0,x.m.1); }
-        if value(x.m.1,N as int) == 0 { assert(0*weight(N as int) == 0); }
-    }
-    if x.tail
-        || x.e < T::NORMAL
-        || x.e > T::HIGH
-        || !is_zero(&x.m.1)
-        || !sub(x.m.0, T::LIMIT, false).1
-    {
-        return None;
-    }
-    #[cfg(verus_keep_ghost)]
-    proof! { rounding::untouched(T::P as int,T::EMAX as int,x.neg,whole(x.m.0,x.m.1),x.e as int); }
-    Some((Rounded::finite(x.neg, x.m.0, x.e), Status::EMPTY))
-}
-
 /// [`round`] if the number has more than P digits and the result is away from
 /// the exponent limits, or else None. Keep this code and its stack frame out
 /// of the path of numbers that fit.
