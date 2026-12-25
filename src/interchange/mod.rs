@@ -104,6 +104,7 @@ pub(crate) mod context;
 mod divide;
 mod encoding;
 mod fast;
+mod finish;
 mod gda;
 mod kernel;
 #[cfg(feature = "alloc")]
