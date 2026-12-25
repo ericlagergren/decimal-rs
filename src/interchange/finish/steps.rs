@@ -96,22 +96,6 @@ pub(super) const fn resize<const M: usize, const N: usize>(a: [u64; M]) -> [u64;
     z
 }
 
-/// [`round`] if the number already fits and is not subnormal, or else None.
-#[cfg_attr(not(debug_assertions), inline(always))]
-pub(super) const fn fitted<T: Layout<N>, const N: usize>(
-    x: &Unrounded<N>,
-) -> Option<(Rounded<N>, Status)> {
-    if x.tail
-        || x.e < Range::<T, N>::NORMAL
-        || x.e > Range::<T, N>::HIGH
-        || !is_zero(&x.m.1)
-        || !sub(x.m.0, T::LIMIT, false).1
-    {
-        return None;
-    }
-    Some((Rounded::finite(x.neg, x.m.0, x.e), Status::EMPTY))
-}
-
 /// [`round`] if the number has more than P digits and the result is away from
 /// the exponent limits, or else None. Keep this code and its stack frame out
 /// of the path of numbers that fit.

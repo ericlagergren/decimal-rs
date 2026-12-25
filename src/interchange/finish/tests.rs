@@ -1,8 +1,6 @@
 //! Compare limb rounding with the reference model and with the general
 //! rounding.
 
-use ruint::aliases::U256;
-
 use super::{
     super::{
         Decoded, Fields, Kind, Rounding, Status,
@@ -12,7 +10,7 @@ use super::{
         reference::{self, Answer, Exact, MODES, Number},
         wide::{Format256, SPEC},
     },
-    Rounded, Unrounded, compact, resize, round, round_value, value,
+    Rounded, Unrounded, compact, round, round_value, shortened, value,
 };
 use crate::{
     bounded::{Value, Wide, digits},
@@ -23,11 +21,16 @@ use crate::{
 type Big = ruint::Uint<1024, 16>;
 type Model = reference::Model<1024, 16>;
 
-/// The fields of a word in the form of the reference.
-fn answer(neg: bool, kind: Kind, coeff: U256, exp: i64, flags: Status) -> Answer {
-    let x = match kind {
-        Kind::Finite => Number::finite(neg, coeff, exp),
-        Kind::Infinite => Number::Infinite { neg },
+/// One or two limbs in the form of the reference.
+fn narrow((x, flags): (Decoded, Status)) -> Answer {
+    (x.into(), flags)
+}
+
+/// Four limbs in the form of the reference.
+fn wide((x, flags): (Fields, Status)) -> Answer {
+    let x = match x.kind {
+        Kind::Finite => Number::finite(x.neg, x.coeff.to(), x.exp),
+        Kind::Infinite => Number::Infinite { neg: x.neg },
         _ => panic!("rounding gives a number"),
     };
     (x, flags)
@@ -36,15 +39,10 @@ fn answer(neg: bool, kind: Kind, coeff: U256, exp: i64, flags: Status) -> Answer
 /// A result of the limb rounding, through the fields that it is encoded from.
 fn outcome<const N: usize>((x, flags): (Rounded<N>, Status)) -> Answer {
     if N < 4 {
-        return (Decoded::rounded(x).into(), flags);
+        narrow((Decoded::rounded(x), flags))
+    } else {
+        wide((Fields::rounded(x), flags))
     }
-    let x = Fields::rounded(Rounded {
-        coeff: resize(x.coeff),
-        neg: x.neg,
-        infinite: x.infinite,
-        e: x.e,
-    });
-    answer(x.neg, x.kind, x.coeff.to(), x.exp, flags)
 }
 
 /// The general rounding of the same format.
@@ -56,12 +54,10 @@ fn general<T: Layout<N>, const N: usize>(v: Value, r: Rounding) -> Answer {
             p: T::P,
             emax: T::EMAX,
         };
-        let (x, flags) = format.round(v, r);
-        return (x.into(), flags);
+        return narrow(format.round(v, r));
     }
     assert_eq!((T::P, T::EMAX), (SPEC.p, SPEC.emax));
-    let (x, flags) = Format256.round(v, r);
-    answer(x.neg, x.kind, x.coeff.to(), x.exp, flags)
+    wide(Format256.round(v, r))
 }
 
 /// Check every entry point that takes the value, and return the flags. The
@@ -76,6 +72,12 @@ fn check<T: Layout<N>, const N: usize>(model: &Model, v: Value, r: Rounding) -> 
     let want = model.finish(exact, v.e, r);
     assert_eq!(general::<T, N>(v, r), want, "{v:?} {r:?}");
     assert_eq!(outcome(round_value::<T, N>(&v, r)), want, "{v:?} {r:?}");
+    let got = if N < 4 {
+        narrow(Decoded::round_value::<T, N>(&v, r))
+    } else {
+        wide(Fields::round_value::<T, N>(&v, r))
+    };
+    assert_eq!(got, want, "{v:?} {r:?}");
     let near = match want.0 {
         Number::Finite { exp, .. } => !(model.emin()..model.etop()).contains(&exp),
         _ => true,
@@ -84,12 +86,24 @@ fn check<T: Layout<N>, const N: usize>(model: &Model, v: Value, r: Rounding) -> 
         Some(z) => assert_eq!(outcome(z), want, "{v:?} {r:?}"),
         None => assert!(near, "{v:?} {r:?}"),
     };
-    short(value::<T, N>(&v, r));
     let Value { neg, m, e, tail } = v;
+    if N < 4 {
+        short(value::<T, N>(&v, r));
+    } else if digits(m) > model.p {
+        let [a, b, c, d, high @ ..] = m.into_limbs();
+        let m = ([a, b, c, d], high);
+        short(shortened::<T, K256, N, 4>(Unrounded { neg, m, e, tail }, r));
+    }
     if let Ok(m) = m.try_into()
         && !tail
     {
-        short(compact::<T, N>(neg, m, e, r));
+        let got = if N < 4 {
+            short(compact::<T, N>(neg, m, e, r));
+            narrow(Decoded::round_short::<T, N>(neg, m, e, r))
+        } else {
+            wide(Fields::round_short::<T, N>(neg, m, e, r))
+        };
+        assert_eq!(got, want, "{v:?} {r:?}");
     }
     if m.bit_len() <= 128 * N {
         let limbs = m.into_limbs();
