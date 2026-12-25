@@ -140,3 +140,50 @@ fn inline_product_exponent_limits() {
         assert_eq!(x.total_cmp(&expected), Ordering::Equal, "{exp}");
     }
 }
+
+#[test]
+fn inline_quotient_guards_and_exact_zeros() {
+    // Equal widths give 16 significant digits on either side of one.
+    // Exercise ties of both parities, sticky tails and a rounding carry.
+    let d = 10u128.pow(33);
+    for a in [
+        d,
+        5 * d,
+        d / 2,
+        d + 5 * 10u128.pow(17) - 1,
+        d + 5 * 10u128.pow(17),
+        d + 5 * 10u128.pow(17) + 1,
+        d + 15 * 10u128.pow(17),
+        10 * d - 1,
+        d - 1,
+    ] {
+        for b in [d, 3 * d, d - 1] {
+            compare(&Decimal::new(-(a as i128), 4), &Decimal::new(b as i128, 2));
+        }
+    }
+}
+
+#[test]
+fn inline_quotient_normalization_and_scale_limits() {
+    use decimal::{BigUint, MAX_EXPONENT};
+    for d in [
+        u64::MAX as u128,
+        1 << 64,
+        (1 << 64) + 1,
+        10u128.pow(33),
+        (1 << 127) - 1,
+        1 << 127,
+        u128::MAX,
+    ] {
+        let y = Decimal::from(d);
+        for n in [1, 16, 17, 18, 19, 20, 30, 31, 32, 33, 34, 37, 38] {
+            let a = BigUint::from(10u8).pow(n) - 1u8;
+            for exp in [0, MAX_EXPONENT, -MAX_EXPONENT, -MAX_EXPONENT - 16] {
+                let mut x = Decimal::from_parts(true, a.clone(), exp).unwrap();
+                let expected = &x / &y;
+                x /= &y;
+                assert_eq!(x.total_cmp(&expected), Ordering::Equal, "{a}E{exp} / {d}");
+            }
+        }
+    }
+}
