@@ -234,42 +234,45 @@ const fn read_dpd<T: Layout<N>, const N: usize>(
 }
 
 /// Read the biased exponent and the coefficient of a finite BID number,
-/// given the combination field. Treat a noncanonical coefficient as zero.
+/// given the combination field. The coefficient can exceed P digits.
 #[cfg_attr(not(debug_assertions), inline(always))]
-const fn read_bid<T: Layout<N>, const N: usize>(bits: &[u64; N], comb: u64) -> (i64, [u64; N]) {
+const fn read_bid<T: Layout<N>, const N: usize>(bits: [u64; N], comb: u64) -> (i64, [u64; N]) {
     // Use an absolute bit offset. For BID416 the exponent starts at bit 383.
     let c = T::K - 1 - T::W;
-    let (exp, mut coeff) = if comb >= 24 {
-        let mut m = low_bits(*bits, c - 2);
+    let (exp, coeff) = if comb >= 24 {
+        let mut m = low_bits(bits, c - 2);
         place(&mut m, c, 1);
-        (field(bits, c - 2), m)
+        (field(&bits, c - 2), m)
     } else {
-        (field(bits, c), low_bits(*bits, c))
+        (field(&bits, c), low_bits(bits, c))
     };
     let exp = exp & ((1u64 << T::W) - 1);
-    // With one limb the short form is always canonical.
-    if (N > 1 || comb >= 24) && !below(&coeff, &T::LIMIT) {
-        coeff = [0; N];
-    }
     (exp as i64, coeff)
 }
 
 /// Decode a finite number, treating a noncanonical coefficient as zero.
 /// None stands for an infinity or a NaN, which only the carriers hold.
 #[cfg_attr(not(debug_assertions), inline(always))]
-pub(super) const fn decode<T: Layout<N>, const N: usize>(a: Tagged<N>) -> Option<Finite<N>> {
+pub(super) const fn decode<T: Layout<N>, const N: usize>(
+    (bits, dpd): Tagged<N>,
+) -> Option<Finite<N>> {
     let sign = (T::K - 1) % 64;
-    let high = a.0[N - 1];
+    let high = bits[N - 1];
     let comb = (high >> (sign - 5)) & 31;
     if comb >= 30 {
         return None;
     }
     let neg = (high >> sign) & 1 != 0;
-    let (exp, coeff) = if a.1 {
-        read_dpd::<T, N>(&a.0, comb, false)
-    } else {
-        read_bid::<T, N>(&a.0, comb)
-    };
+    if dpd {
+        let (exp, coeff) = read_dpd::<T, N>(&bits, comb, false);
+        return Some(Finite { neg, exp, coeff });
+    }
+    let (exp, mut coeff) = read_bid::<T, N>(bits, comb);
+    // With one limb the short form is always canonical. The borrow keeps the
+    // coefficient in limbs, which suits the arithmetic that follows.
+    if (N > 1 || comb >= 24) && !sub(coeff, T::LIMIT, false).1 {
+        coeff = [0; N];
+    }
     Some(Finite { neg, exp, coeff })
 }
 
@@ -305,7 +308,10 @@ macro_rules! unpack {
             let valid = below(&m, &<$layout>::DECADE);
             (0, if valid { m } else { [0; _] })
         } else {
-            read_bid::<$layout, _>(&bits, comb)
+            let (exp, m) = read_bid::<$layout, _>(bits, comb);
+            // With one limb the short form is always canonical.
+            let valid = $n == 1 && comb < 24 || below(&m, &<$layout>::LIMIT);
+            (exp, if valid { m } else { [0; _] })
         };
         if nan {
             return Self {
