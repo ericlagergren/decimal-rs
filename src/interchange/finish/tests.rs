@@ -37,7 +37,7 @@ static POWERS: LazyLock<Vec<Big>> = LazyLock::new(|| {
 });
 
 fn ten(n: i64) -> Big {
-    POWERS[n as usize]
+    *POWERS.get(n as usize).unwrap()
 }
 
 /// Digits of a nonzero number.
@@ -200,6 +200,9 @@ fn rounds<T: Layout<N>, const N: usize>() {
         etiny - 1,
         etiny,
         etiny + 1,
+        // Around the smallest exponent at which every coefficient is normal.
+        -T::EMAX,
+        1 - T::EMAX,
         etiny + p,
         etop - p,
         etop - 1,
@@ -234,8 +237,8 @@ fn rounds<T: Layout<N>, const N: usize>() {
                     for (i, r) in MODES.into_iter().enumerate() {
                         for tail in [false, true] {
                             count += 1;
-                            // Without optimization, take a sample.
-                            if cfg!(debug_assertions) && !count.is_multiple_of(101) {
+                            // Without optimization, take a sample of the cuts.
+                            if cfg!(debug_assertions) && places > 0 && !count.is_multiple_of(101) {
                                 continue;
                             }
                             let e = at - places;
@@ -243,7 +246,7 @@ fn rounds<T: Layout<N>, const N: usize>() {
                             if tail && !cuts {
                                 continue;
                             }
-                            let neg = (count + i as u64) / 3 % 2 == 0;
+                            let neg = ((count + i as u64) / 3).is_multiple_of(2);
                             let mut v = Value::new(neg, m.to(), e);
                             v.tail = tail;
                             seen |= check::<T, N>(v, r).4;
