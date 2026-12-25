@@ -182,12 +182,7 @@ mod tests {
         Rounding::Ceiling,
         Rounding::ZeroFiveUp,
     ];
-    const FORMATS: [(u32, u32, usize, i64); 4] = [
-        (32, 8, 7, 96),
-        (64, 10, 16, 384),
-        (96, 12, 25, 1536),
-        (128, 14, 34, 6144),
-    ];
+    const FORMATS: [(usize, i64); 4] = [(7, 96), (16, 384), (25, 1536), (34, 6144)];
 
     /// Powers of ten, their neighbors, midpoints and both word sizes.
     fn coefficients(p: u32) -> impl Iterator<Item = u128> {
@@ -207,13 +202,8 @@ mod tests {
 
     #[test]
     fn scanned_input_matches_general_rounding() {
-        for (bits, exponent_bits, p, emax) in FORMATS {
-            let f = Format {
-                bits,
-                exponent_bits,
-                p,
-                emax,
-            };
+        for (p, emax) in FORMATS {
+            let f = Format { p, emax };
             let ends = [0, f.etiny(), 1 - emax, f.etop(), emax];
             for m in core::iter::once(0).chain(coefficients(37)) {
                 for e in ends.into_iter().flat_map(|x| x - 40..=x + 3) {
@@ -247,13 +237,8 @@ mod tests {
             ]);
             values.push(ten(k + 1) - (ten(k.saturating_sub(16)) >> 1));
         }
-        for (bits, exponent_bits, p, emax) in FORMATS {
-            let f = Format {
-                bits,
-                exponent_bits,
-                p,
-                emax,
-            };
+        for (p, emax) in FORMATS {
+            let f = Format { p, emax };
             for m in &values {
                 let n = crate::bounded::digits(*m) - p as i64;
                 for e in [
@@ -283,13 +268,8 @@ mod tests {
     /// Cut with a wide division, then compare against the definition.
     #[test]
     fn rescaling_rounds_once() {
-        for (bits, exponent_bits, p, emax) in FORMATS {
-            let f = Format {
-                bits,
-                exponent_bits,
-                p,
-                emax,
-            };
+        for (p, emax) in FORMATS {
+            let f = Format { p, emax };
             let limit = 10u128.pow(p as u32);
             for m in core::iter::once(0)
                 .chain(coefficients(p as u32))

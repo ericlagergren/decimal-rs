@@ -77,8 +77,8 @@ fn fused_alignment() {
                                 $t::encode(a).mul_add_round($t::encode(b), $t::encode(c), r);
                             let (want, flags) = f.round_product(a, b, Some(c), r);
                             assert_eq!(
-                                (u128::from(got.to_bits()), status),
-                                (f.encode(want, false), flags),
+                                (got.to_bits(), status),
+                                ($t::encode(want).to_bits(), flags),
                                 "{a:?} * {b:?} + {c:?} {r:?}",
                             );
                         }
