@@ -74,7 +74,7 @@ impl Decoded {
 impl Fields {
     /// Fields of a rounded number.
     #[inline]
-    const fn rounded<const N: usize>(x: Rounded<N>) -> Self {
+    pub(super) const fn rounded<const N: usize>(x: Rounded<N>) -> Self {
         if x.infinite {
             return Self::special(x.neg, Kind::Infinite);
         }
