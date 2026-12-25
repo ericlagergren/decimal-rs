@@ -427,21 +427,6 @@ proof fn counts(m: int, p: int)
     if m/10 > 0 { counts(m/10,p-1); } else { assert(count(m/10) == 0); }
 }
 
-/// A number that fits stays as it is, in every rounding mode.
-pub(crate) proof fn untouched(p: int, emax: int, neg: bool, m: int, e: int)
-    requires 1 <= p <= emax, 0 <= m < ten(p), 1-emax <= e <= emax+1-p,
-    ensures forall|r: Rounding| #[trigger] outcome(p,emax,neg,m,e,false,r,Seen { neg, infinite: false, coeff: m, e },0),
-{
-    assert forall|r: Rounding| #[trigger] outcome(p,emax,neg,m,e,false,r,Seen { neg, infinite: false, coeff: m, e },0) by {
-        let z = Seen { neg, infinite: false, coeff: m, e };
-        if m == 0 { settled_zero(p,emax,neg,e,false,r,z,0); } else {
-            counts(m,p); higher(0,0); joins(p-1,1); higher(0,p-1);
-            assert(m/1 == m && m%1 == 0);
-            settled(p,emax,neg,m,e,false,r,m,m,e,false,z,0);
-        }
-    }
-}
-
 pub proof fn both_flags()
     ensures 1u16 << 8 == 256, 1u16 << 8 | 1u16 << 5 == 288,
 { assert(1u16 << 8 == 256 && 1u16 << 8 | 1u16 << 5 == 288) by(bit_vector); }
