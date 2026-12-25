@@ -697,6 +697,33 @@ const fn split(p: u128) -> (u64, u64) {
     (q - over as u64, if over { r.wrapping_add(BASE) } else { r })
 }
 
+impl Coeff {
+    /// Exact product of two coefficients with at most two decimal words each.
+    /// Return None for wider inputs so the caller can use the slice kernels.
+    #[inline]
+    pub(crate) fn short_product(x: u128, y: u128) -> Option<Self> {
+        if let Some(z) = x.checked_mul(y) {
+            return Some(Self::Small(z));
+        }
+        if x >= B * B || y >= B * B {
+            return None;
+        }
+        let (a, b) = split(x);
+        let (c, d) = split(y);
+        let (carry, lo) = split(mul(b, d));
+        // Only the middle column can exceed B². It stays below 2B²,
+        // which fits u128. The full product is below B⁴.
+        let (carry, mid) = column_split(0, mul(a, d) + mul(b, c) + carry as u128);
+        let (top, hi) = split(mul(a, c) + carry);
+        // The checked multiply already ruled out an inline result.
+        Some(Self::Large(if top == 0 {
+            vec![lo, mid, hi]
+        } else {
+            vec![lo, mid, hi, top]
+        }))
+    }
+}
+
 /// Single-word division with a running remainder.
 const fn short(u: &[u64], d: u64, q: &mut [u64]) -> u64 {
     let mut i = u.len();

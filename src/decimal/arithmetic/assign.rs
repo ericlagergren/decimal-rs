@@ -1,5 +1,5 @@
 //! Decimal assignments own the left operand. Use its promoted coefficient
-//! directly and keep the borrowed operations for inline and special values.
+//! directly and keep the borrowed operations for special values.
 
 use super::{Context, Decimal, Large, RESIDUE, Small};
 use crate::{MAX_PRECISION, coeff::Coeff};
@@ -34,16 +34,27 @@ fn sum(x: &mut Decimal, y: &Decimal, subtract: bool) {
     }
 }
 
-/// A one-word multiplier needs no copy of the input.
+/// Inline factors need at most 76 digits in the two-word kernel.
+/// Away from the exponent limits the exact context has no work to do.
 pub(crate) fn mul_assign(x: &mut Decimal, y: &Decimal) {
     let mut ctx = Context::UNLIMITED;
-    if x.is_finite()
+    let exp = x.exp + y.exp;
+    if let (Small(a), Small(b)) = (&x.coeff, &y.coeff)
+        && x.is_finite()
+        && y.is_finite()
+        && (ctx.emin..=ctx.emax - 75).contains(&exp)
+        && let Some(product) = Coeff::short_product(*a, *b)
+    {
+        x.coeff = product;
+        x.neg ^= y.neg;
+        x.exp = exp;
+    } else if x.is_finite()
         && y.is_finite()
         && !y.is_zero()
         && let Large(a) = &mut x.coeff
     {
         let q = Coeff::product_owned(core::mem::take(a), &y.coeff);
-        *x = ctx.finish(Decimal::raw(x.neg ^ y.neg, q, x.exp + y.exp), false);
+        *x = ctx.finish(Decimal::raw(x.neg ^ y.neg, q, exp), false);
     } else {
         *x = ctx.multiply(x, y);
     }
