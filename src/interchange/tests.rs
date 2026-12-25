@@ -1,6 +1,11 @@
 //! Cross the U512 and word boundaries used in the symbolic proofs.
 
-use super::{Bid32, Rounding, Status};
+use ruint::Uint;
+
+use super::{
+    Bid32, Decoded, Rounding, Status,
+    reference::{Answer, Exact, MODES, Number, Word},
+};
 use crate::bounded::{Value, Wide};
 
 /// Tininess is tested before a carry. Exact subnormals and zeros have
@@ -30,14 +35,14 @@ fn flags_at_transitions() {
     }
 }
 
-/// Use the wide product and sum as a reference for the public methods.
-/// Compare the preferred quantum, zero sign and flags.
+/// Compare the public methods with the reference.
+/// This includes the preferred quantum, zero sign and flags.
 #[test]
 fn fused_alignment() {
-    use super::{Bid64, Bid128, Decoded};
+    use super::{Bid64, Bid128};
     macro_rules! check {
         ($t:ident) => {{
-            let f = $t::FORMAT;
+            let f = $t::model();
             let max = 10u128.pow(f.p as u32) - 1;
             let leading = (max + 1) / 10;
             let lo = f.etiny();
@@ -63,22 +68,14 @@ fn fused_alignment() {
                     let b = Decoded::finite(false, n, k);
                     for neg in [false, true] {
                         let c = Decoded::finite(neg, z, j);
-                        for r in [
-                            Rounding::HalfEven,
-                            Rounding::HalfUp,
-                            Rounding::HalfDown,
-                            Rounding::Floor,
-                            Rounding::Ceiling,
-                            Rounding::Up,
-                            Rounding::Down,
-                            Rounding::ZeroFiveUp,
-                        ] {
+                        for r in MODES {
                             let (got, status) =
                                 $t::encode(a).mul_add_round($t::encode(b), $t::encode(c), r);
-                            let (want, flags) = f.round_product(a, b, Some(c), r);
+                            let want =
+                                f.fused(Number::from(a), Number::from(b), Number::from(c), r);
                             assert_eq!(
-                                (u128::from(got.to_bits()), status),
-                                (f.encode(want, false), flags),
+                                (got.raw(), status),
+                                f.expect::<$t>(want),
                                 "{a:?} * {b:?} + {c:?} {r:?}",
                             );
                         }
@@ -137,16 +134,7 @@ fn round_with_real_cuts() -> Result<(), crate::ConversionError> {
                             coeff = coeff * 10u8 + 1u8;
                         }
                         let exact = Decimal::from_parts(neg, coeff, e - i64::from(tail))?;
-                        for mode in [
-                            Rounding::HalfEven,
-                            Rounding::HalfUp,
-                            Rounding::HalfDown,
-                            Rounding::Down,
-                            Rounding::Up,
-                            Rounding::Floor,
-                            Rounding::Ceiling,
-                            Rounding::ZeroFiveUp,
-                        ] {
+                        for mode in MODES {
                             let got = f.round(v, mode);
                             let (bid, status) = <$bid>::round_from(&exact, mode);
                             let (dpd, other) = <$dpd>::round_from(&exact, mode);
@@ -166,30 +154,22 @@ fn round_with_real_cuts() -> Result<(), crate::ConversionError> {
     Ok(())
 }
 
-/// Use the actual wide kernel as an oracle for the shortcut decisions.
-/// The guard digit and sticky bit here come from integer division.
+/// Compare the shortcut decisions with the reference. The guard digit and
+/// the sticky tail here come from integer division.
 #[test]
 fn normal_shortcuts() {
-    use super::{Bid64, Bid128, Decoded};
+    use super::{Bid64, Bid128, reference::Model};
 
     // Compare decoded fields so encoding cannot hide a quantum difference.
-    fn fields((x, s): (Decoded, Status)) -> (bool, crate::Kind, u128, i64, Status) {
-        (x.neg, x.kind, x.coeff, x.exp, s)
+    fn fields((x, flags): (Decoded, Status)) -> Answer {
+        (Number::from(x), flags)
     }
 
     for f in [Bid32::FORMAT, Bid64::FORMAT, Bid128::FORMAT] {
+        let model = Model::<512, 8>::new(f.bits as usize);
         let limit = 10u128.pow(f.p as u32);
         for neg in [false, true] {
-            for mode in [
-                Rounding::HalfEven,
-                Rounding::HalfUp,
-                Rounding::HalfDown,
-                Rounding::Down,
-                Rounding::Up,
-                Rounding::Floor,
-                Rounding::Ceiling,
-                Rounding::ZeroFiveUp,
-            ] {
+            for mode in MODES {
                 for e in [f.etiny() - 1, f.etiny(), 0, f.etop() - 1, f.etop()] {
                     for q in [limit / 10, limit - 5, limit - 2, limit - 1] {
                         for (rem, d) in [(0, 10), (1, 3), (1, 2), (2, 3), (49, 100), (51, 100)] {
@@ -198,9 +178,13 @@ fn normal_shortcuts() {
                                 assert!(z.is_none());
                                 continue;
                             }
-                            let mut v = Value::new(neg, Wide::from(10 * q + 10 * rem / d), e - 1);
-                            v.tail = 10 * rem % d != 0;
-                            let expected = fields(f.round(v, mode));
+                            let v = Exact {
+                                neg,
+                                coeff: Uint::from(10 * q + 10 * rem / d),
+                                exp: e - 1,
+                                tail: 10 * rem % d != 0,
+                            };
+                            let expected = model.finish(v, v.exp, mode);
                             assert_eq!(fields(z.unwrap()), expected);
                         }
                     }
@@ -287,9 +271,9 @@ fn const_division128() {
 /// decimal shifts, at exact quotients and near the exponent limits.
 #[test]
 fn divide128_rounding() {
-    use super::{Bid128, Decoded, Dpd128};
+    use super::{Bid128, Dpd128};
 
-    let f = Bid128::FORMAT;
+    let (f, m) = (Bid128::FORMAT, Bid128::model());
     let low = 10u128.pow(33);
     let max = low * 10 - 1;
     for (x, y) in [
@@ -325,35 +309,23 @@ fn divide128_rounding() {
             for sign in [false, true] {
                 let a = Decoded::finite(false, x, e);
                 let b = Decoded::finite(sign, y, k);
-                for r in [
-                    Rounding::HalfEven,
-                    Rounding::HalfUp,
-                    Rounding::HalfDown,
-                    Rounding::Floor,
-                    Rounding::Ceiling,
-                    Rounding::Down,
-                    Rounding::Up,
-                    Rounding::ZeroFiveUp,
-                ] {
-                    let (z, flags) = f.round_quotient(a, b, r);
-                    let want = (Bid128::encode(z).to_bits(), flags);
+                for r in MODES {
+                    let want = m.divide(Number::from(a), Number::from(b), r);
+                    let bid = m.expect::<Bid128>(want);
+                    let dpd = m.expect::<Dpd128>(want);
                     for narrow in [false, true] {
                         let (v, s) =
                             f.division_dispatch(a, b, r, narrow, &crate::bounded::compact::POW10);
-                        assert_eq!(
-                            (Bid128::encode(v).to_bits(), s),
-                            want,
-                            "{a:?}/{b:?} {r:?} {narrow}"
-                        );
+                        assert_eq!((Number::from(v), s), want, "{a:?}/{b:?} {r:?} {narrow}");
                     }
                     let (v, s) = Bid128::encode(a).const_div_round(Bid128::encode(b), r);
-                    assert_eq!((v.to_bits(), s), want, "{a:?} / {b:?} {r:?}");
+                    assert_eq!((v.raw(), s), bid, "{a:?} / {b:?} {r:?}");
                     let (v, s) = Dpd128::encode(a).const_div_round(Dpd128::encode(b), r);
-                    assert_eq!((v.to_bid_bits(), s), want);
+                    assert_eq!((v.raw(), s), dpd, "{a:?} / {b:?} {r:?}");
                     let (v, s) = Bid128::encode(a).div_round(Bid128::encode(b), r);
-                    assert_eq!((v.to_bits(), s), want, "{a:?} / {b:?} {r:?}");
+                    assert_eq!((v.raw(), s), bid, "{a:?} / {b:?} {r:?}");
                     let (v, s) = Dpd128::encode(a).div_round(Dpd128::encode(b), r);
-                    assert_eq!((v.to_bid_bits(), s), want);
+                    assert_eq!((v.raw(), s), dpd, "{a:?} / {b:?} {r:?}");
                 }
             }
         }
@@ -364,9 +336,9 @@ fn divide128_rounding() {
 /// The exact shortcut includes Emin and Etop and defers beyond them.
 #[test]
 fn exact_division_preferred_exponent() {
-    use super::{Bid128, Decoded, Dpd128};
+    use super::{Bid128, Dpd128};
 
-    let f = Bid128::FORMAT;
+    let (f, m) = (Bid128::FORMAT, Bid128::model());
     let low = 10u128.pow(33);
     let emin = 1 - f.emax;
     for zeros in 0..=33 {
@@ -390,17 +362,11 @@ fn exact_division_preferred_exponent() {
                         (true, coeff, e, Status::EMPTY)
                     );
                 }
-                let (w, flags) = f.round_quotient(a, b, mode);
-                let bid = Bid128::encode(a).div_round(Bid128::encode(b), mode);
-                let dpd = Dpd128::encode(a).div_round(Dpd128::encode(b), mode);
-                assert_eq!(
-                    (bid.0.to_bits(), bid.1),
-                    (Bid128::encode(w).to_bits(), flags)
-                );
-                assert_eq!(
-                    (dpd.0.to_bits(), dpd.1),
-                    (Dpd128::encode(w).to_bits(), flags)
-                );
+                let want = m.divide(Number::from(a), Number::from(b), mode);
+                let (v, flags) = Bid128::encode(a).div_round(Bid128::encode(b), mode);
+                assert_eq!((v.raw(), flags), m.expect::<Bid128>(want));
+                let (v, flags) = Dpd128::encode(a).div_round(Dpd128::encode(b), mode);
+                assert_eq!((v.raw(), flags), m.expect::<Dpd128>(want));
             }
         }
         // Existing trailing zeros at the preferred exponent must survive.
@@ -415,12 +381,12 @@ fn exact_division_preferred_exponent() {
 }
 
 /// The coefficient and exponent of exact roots must retain their
-/// preferred quantum. Inexact roots must match every wide rounding flag.
+/// preferred quantum. Inexact roots must match every rounding flag.
 #[test]
 fn decimal128_root_and_status() {
-    use super::{Bid128, Decoded, Dpd128};
+    use super::{Bid128, Dpd128};
 
-    let f = Bid128::FORMAT;
+    let f = Bid128::model();
     let max = Bid128::MAX_COEFFICIENT;
     for e in [
         f.etiny(),
@@ -447,25 +413,22 @@ fn decimal128_root_and_status() {
             max,
         ] {
             let x = Decoded::finite(false, m, e);
-            let wide = x.wide().sqrt(34);
             let bid = Bid128::encode(x);
             let dpd = Dpd128::encode(x);
-            for mode in [
-                Rounding::HalfEven,
-                Rounding::HalfUp,
-                Rounding::HalfDown,
-                Rounding::Up,
-                Rounding::Down,
-                Rounding::Floor,
-                Rounding::Ceiling,
-                Rounding::ZeroFiveUp,
-            ] {
-                let (expected, flags) = f.round(wide, mode);
-                let want = (Bid128::encode(expected).to_bits(), flags);
+            for mode in MODES {
+                let want = f.sqrt(Number::from(x), mode);
                 let (y, status) = bid.sqrt_round(mode);
-                assert_eq!((y.to_bits(), status), want, "{m}e{e} {mode:?}");
+                assert_eq!(
+                    (y.raw(), status),
+                    f.expect::<Bid128>(want),
+                    "{m}e{e} {mode:?}"
+                );
                 let (z, status) = dpd.sqrt_round(mode);
-                assert_eq!((z.to_bid_bits(), status), want, "{m}e{e} {mode:?}");
+                assert_eq!(
+                    (z.raw(), status),
+                    f.expect::<Dpd128>(want),
+                    "{m}e{e} {mode:?}"
+                );
             }
         }
     }
@@ -475,9 +438,9 @@ fn decimal128_root_and_status() {
 /// digit, cancellation down to zero or one unit, and exponent limits.
 #[test]
 fn wide_fused128_matches_single_rounding() {
-    use super::{Bid128, Decoded, Dpd128};
+    use super::{Bid128, Dpd128};
 
-    let f = Bid128::FORMAT;
+    let f = Bid128::model();
     let limit = 10u128.pow(34);
     let leading = limit / 10;
     let max = limit - 1;
@@ -518,30 +481,28 @@ fn wide_fused128_matches_single_rounding() {
                 let b = Decoded::finite(false, y, e - e / 2);
                 for sign in [false, true] {
                     let c = Decoded::finite(sign, z, e + gap);
-                    for mode in [
-                        Rounding::HalfEven,
-                        Rounding::HalfUp,
-                        Rounding::HalfDown,
-                        Rounding::Floor,
-                        Rounding::Ceiling,
-                        Rounding::Up,
-                        Rounding::Down,
-                        Rounding::ZeroFiveUp,
-                    ] {
-                        let (expected, flags) = f.round_product(a, b, Some(c), mode);
-                        let want = (Bid128::encode(expected).to_bits(), flags);
+                    for mode in MODES {
+                        let want = f.fused(Number::from(a), Number::from(b), Number::from(c), mode);
                         let (v, s) = Bid128::encode(a).mul_add_round(
                             Bid128::encode(b),
                             Bid128::encode(c),
                             mode,
                         );
-                        assert_eq!((v.to_bits(), s), want, "{a:?} * {b:?} + {c:?} {mode:?}");
+                        assert_eq!(
+                            (v.raw(), s),
+                            f.expect::<Bid128>(want),
+                            "{a:?} * {b:?} + {c:?} {mode:?}"
+                        );
                         let (v, s) = Dpd128::encode(a).mul_add_round(
                             Dpd128::encode(b),
                             Dpd128::encode(c),
                             mode,
                         );
-                        assert_eq!((v.to_bid_bits(), s), want);
+                        assert_eq!(
+                            (v.raw(), s),
+                            f.expect::<Dpd128>(want),
+                            "{a:?} * {b:?} + {c:?} {mode:?}"
+                        );
                     }
                 }
             }
