@@ -8,8 +8,7 @@ use super::{
 use crate::{Context, Decimal, Small};
 use crate::{
     ConversionError, InterchangeContext, Rounding, Status,
-    bounded::{Value, product_256},
-    integer::extend,
+    bounded::{Value, product_128, product_256},
 };
 
 /// Choose the denominator of a centered second moment.
@@ -68,9 +67,10 @@ impl Moment {
 
 /// The magnitude of a block entry is below 10^18 * 2^64. The
 /// translated fast path also supplies at most 128 bits per operand.
+#[inline]
 const fn term(dst: &mut Bins, a: i128, b: i128, exp: i64, subtract: bool) {
     if a != 0 && b != 0 {
-        let m = product_256(extend(a.unsigned_abs()), extend(b.unsigned_abs()));
+        let m = product_128(a.unsigned_abs(), b.unsigned_abs());
         dst.add(Value::new((a < 0) ^ (b < 0) ^ subtract, m, exp));
     }
 }

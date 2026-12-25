@@ -237,7 +237,7 @@ impl Coeff {
         for mut part in s.split(|&b| b == b'.') {
             while !part.is_empty() {
                 let (head, rest) = part.split_at(part.len().min(room).min(16));
-                let n = crate::literal::sixteen(crate::literal::load(head))?;
+                let n = crate::literal::parse::sixteen(crate::literal::parse::load(head))?;
                 word = word * 10u64.pow(head.len() as u32) + n;
                 room -= head.len();
                 if room == 0 {
@@ -270,7 +270,7 @@ impl Coeff {
             let _ = write!(s, "{top}");
             for x in rest.iter().rev() {
                 let mut digits = [0; 19];
-                crate::literal::put(&mut digits, *x);
+                crate::literal::format::put(&mut digits, *x);
                 s.push_str(core::str::from_utf8(&digits).unwrap_or_default());
             }
         }

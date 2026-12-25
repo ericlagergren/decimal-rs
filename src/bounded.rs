@@ -64,6 +64,7 @@ pub(crate) const fn last_digit(m: Wide) -> u8 {
 }
 
 /// Reuse the compact decimal multiplier for native rational components.
+#[inline]
 pub(crate) const fn product_128(a: u128, b: u128) -> Wide {
     Wide::from_limbs(accumulate::product(a, b))
 }

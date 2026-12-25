@@ -29,7 +29,7 @@ impl Decimal {
         if let Some((neg, n, exp)) = crate::literal::short_runtime(s) {
             return Ok(Self::raw(neg, Small(n), exp));
         }
-        let (neg, kind, s) = crate::literal::prefix(s);
+        let (neg, kind, s) = crate::literal::parse::prefix(s);
         if kind == Kind::Infinite {
             return Ok(Self::INFINITY.with_sign(neg));
         }
@@ -42,7 +42,7 @@ impl Decimal {
                 b'0'..=b'9' => count += 1,
                 b'.' if kind == Kind::Finite && point.is_none() => point = Some(count),
                 b'e' | b'E' if kind == Kind::Finite => {
-                    exponent = crate::literal::exponent(s.get(i + 1..).ok_or(ParseError)?)?;
+                    exponent = crate::literal::parse::exponent(s.get(i + 1..).ok_or(ParseError)?)?;
                     end = i;
                     break;
                 }
@@ -221,7 +221,7 @@ impl fmt::Display for Decimal {
         if let Small(n) = self.coeff
             && self.is_finite()
             && f.precision().is_none()
-            && let Some(done) = crate::literal::plain_short(self.neg, n, self.exp, f, false)
+            && let Some(done) = crate::literal::format::plain_short(self.neg, n, self.exp, f, false)
         {
             return done;
         }
