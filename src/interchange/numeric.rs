@@ -166,6 +166,9 @@ macro_rules! numeric {
                     if v.kind == Kind::Finite {
                         return Ok(Self::result(Self::FORMAT.round(v.wide(), mode)));
                     }
+                    if v.kind == Kind::Infinite {
+                        return Ok((Self::INFINITY.with_sign(v.neg), Status::EMPTY));
+                    }
                     let payload = v.wide().m % crate::bounded::ten($p - 1);
                     return Ok((
                         Self::encode($fields {
