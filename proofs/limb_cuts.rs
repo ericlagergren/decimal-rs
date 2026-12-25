@@ -578,21 +578,36 @@ proof fn estimates(n: int)
     else { marched(769,two(769),pow(10,231),256,n); }
 }
 
+/// The table reaches the estimate for the longest value of 2N limbs.
+pub open spec fn complete(n: int, len: int) -> bool { 128*n*78913/262144 < len }
+
+/// Bounds of every value of 2N limbs for a complete table.
+pub proof fn longest<const N: usize>(lo: [u64; N], hi: [u64; N], len: int)
+    requires 0 < N <= 8, complete(N as int,len),
+    ensures 0 <= whole(lo,hi) < pow(10,len as nat),
+{
+    let k = 128*N*78913/262144;
+    pair_below(lo,hi); weight_two(N as int); joins(64*N,64*N); estimates(128*N);
+    lemma_pow_increases(10,(k+1) as nat,len as nat);
+}
+
 pub proof fn digit_estimate<const N: usize>(lo: [u64; N], hi: [u64; N], n: int, len: int)
     requires 0 < N <= 8, 0 <= n <= 1024, value(hi,N as int) == 0 ==> has_bits(value(lo,N as int),n),
         value(hi,N as int) != 0 ==> has_bits(value(hi,N as int),n-64*N),
-        1 <= len, whole(lo,hi) < pow(10,(len-1) as nat),
+        1 <= len, whole(lo,hi) < pow(10,(len-1) as nat) || complete(N as int,len),
     ensures ({ let (k,v) = (n*78913/262144,whole(lo,hi));
         0 <= k < len && v < pow(10,(k+1) as nat) && (k > 0 ==> pow(10,(k-1) as nat) <= v)
-            && (pow(10,k as nat) <= v ==> k+1 < len) }),
+            && (pow(10,k as nat) <= v && v < pow(10,(len-1) as nat) ==> k+1 < len) }),
 {
     power_bits(lo,hi,n);
     let (k,v) = (n*78913/262144,whole(lo,hi));
     one_power();
     if n == 0 { ten(0,0); } else {
         estimates(n);
-        if k >= len { lemma_pow_increases(10,(len-1) as nat,(k-1) as nat); }
-        if pow(10,k as nat) <= v && k+1 >= len { lemma_pow_increases(10,(len-1) as nat,k as nat); }
+        weight_two(N as int); joins(64*N,64*N); pair_below(lo,hi);
+        if n-1 >= 128*N { grows(128*N,n-1); }
+        if k >= len && v < pow(10,(len-1) as nat) { lemma_pow_increases(10,(len-1) as nat,(k-1) as nat); }
+        if pow(10,k as nat) <= v && v < pow(10,(len-1) as nat) && k+1 >= len { lemma_pow_increases(10,(len-1) as nat,k as nat); }
     }
 }
 }

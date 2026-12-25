@@ -5,136 +5,30 @@
     reason = "Verus checks every index in this file"
 )]
 
-use core::cmp::Ordering;
-
 #[cfg(verus_keep_ghost)]
 use vstd::{
     arithmetic::power::pow,
     array::ArrayAdditionalSpecFns,
     prelude::{
-        SpecAdd, SpecBitAnd, SpecBitOr, SpecEuclideanMod, SpecEuclideanOrRealDiv, SpecMul, SpecNeg,
-        SpecOrd, SpecShl, SpecShr, SpecSub, View, int, nat, proof, proof_decl, verus_spec,
+        SpecAdd, SpecBitOr, SpecEuclideanMod, SpecEuclideanOrRealDiv, SpecMul, SpecNeg, SpecOrd,
+        SpecSub, View, int, nat, proof, proof_decl, verus_spec,
     },
     slice::SliceAdditionalSpecFns,
 };
 
 use super::{
     cuts::{Reciprocal, digits, is_zero, split},
-    steps::{add, sub},
+    decisions::increments,
+    steps::{add, double, sub},
 };
 use crate::{Rounding, Status};
 #[cfg(verus_keep_ghost)]
 use crate::{
-    limb_cuts as cuts, limb_loops as loops,
+    limb_cuts as cuts,
     limb_loops::whole,
     limb_nearest::{self as near, away, rounded, valid},
     limb_steps::{self as math, bit, value, weight},
 };
-
-/// Double, shifting in a low bit. Also return the bit shifted out.
-#[cfg_attr(not(debug_assertions), inline(always))]
-#[cfg_attr(verus_keep_ghost, verus_spec(z =>
-    ensures value(z.0,N as int)+bit(z.1)*weight(N as int) == 2*value(a,N as int)+bit(low),
-))]
-pub(crate) const fn double<const N: usize>(a: [u64; N], low: bool) -> ([u64; N], bool) {
-    let (mut z, mut c, mut i) = ([0; N], low as u64, 0);
-    #[cfg(verus_keep_ghost)]
-    proof! { near::start(c as int); }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant i <= N, c <= 1, value(z,i as int)+c*weight(i as int) == 2*value(a,i as int)+bit(low),
-        decreases N-i,
-    ))]
-    while i < N {
-        #[cfg(verus_keep_ghost)]
-        proof_decl! { let ghost (before, from) = (z, c); }
-        z[i] = a[i] << 1 | c;
-        c = a[i] >> 63;
-        #[cfg(verus_keep_ghost)]
-        proof! {
-            near::doubled(a[i as int],from);
-            math::frame(before,z,i as int);
-            near::doubled_step(value(z,i as int),value(a,i as int),a[i as int] as int,z[i as int] as int,
-                from as int,c as int,weight(i as int));
-        }
-        i += 1;
-    }
-    #[cfg(verus_keep_ghost)]
-    proof! { cuts::units(weight(N as int)); }
-    (z, c != 0)
-}
-
-/// Last decimal digit from its residues modulo two and five. The radix
-/// 2^64 is one modulo five.
-#[cfg_attr(not(debug_assertions), inline(always))]
-#[cfg_attr(verus_keep_ghost, verus_spec(z =>
-    requires N > 0,
-    ensures z == value(*a,N as int)%10,
-))]
-pub(crate) const fn last_digit<const N: usize>(a: &[u64; N]) -> u8 {
-    // Fold the limbs with an end-around carry, then divide once.
-    let (mut sum, mut c, mut i) = (a[0], false, 1);
-    #[cfg(verus_keep_ghost)]
-    proof! { math::single(*a); }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant 1 <= i <= N, value(*a,i as int)%5 == (sum+bit(c))%5,
-        decreases N-i,
-    ))]
-    while i < N {
-        #[cfg(verus_keep_ghost)]
-        proof_decl! { let ghost (before, from) = (sum, c); }
-        let (s, x) = sum.overflowing_add(a[i]);
-        let (s, y) = s.overflowing_add(c as u64);
-        sum = s;
-        c = x | y;
-        #[cfg(verus_keep_ghost)]
-        proof! {
-            assert(bit(c) == bit(x)+bit(y));
-            near::folded(value(*a,i as int),before as int,bit(from),a[i as int] as int,sum as int,bit(c),i as int);
-        }
-        i += 1;
-    }
-    let five = (sum % 5) as u8 + c as u8;
-    let five = if five >= 5 { five - 5 } else { five };
-    #[cfg(verus_keep_ghost)]
-    proof! { near::parity(*a,N as int); }
-    if five % 2 == (a[0] % 2) as u8 {
-        five
-    } else {
-        five + 5
-    }
-}
-
-/// Whether an inexact quotient rounds away from zero. The discarded part is
-/// below half a unit, half a unit or above it.
-#[cfg_attr(not(debug_assertions), inline(always))]
-#[cfg_attr(verus_keep_ghost, verus_spec(z =>
-    requires N > 0, !(below && tie),
-    ensures z == away(r,neg,value(*q,N as int),if below { -1 } else if tie { 0 } else { 1 }),
-))]
-pub(crate) const fn increments<const N: usize>(
-    neg: bool,
-    q: &[u64; N],
-    below: bool,
-    tie: bool,
-    r: Rounding,
-) -> bool {
-    #[cfg(verus_keep_ghost)]
-    proof! { near::parity(*q,N as int); near::low_bit(q[0]); }
-    match r {
-        Rounding::HalfEven => return (!below & !tie) | (tie & (q[0] & 1 == 1)),
-        Rounding::HalfUp => return !below,
-        Rounding::HalfDown => return !below & !tie,
-        _ => {}
-    }
-    let half = if below {
-        Ordering::Less
-    } else if tie {
-        Ordering::Equal
-    } else {
-        Ordering::Greater
-    };
-    r.increment(neg, last_digit(q), half)
-}
 
 /// Round a quotient by its remainder, given whether that is nonzero. If twice
 /// the divisor is known to fit N limbs, the carry can be skipped.

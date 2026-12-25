@@ -289,7 +289,7 @@ pub proof fn copied<const N: usize, const M: usize>(a: [u64; N], c: [u64; M], n:
     ensures value(a,N as int) == value(c,M as int),
 { shared(a,c,n); zeros(a,n,N as int); zeros(c,n,M as int); }
 
-proof fn shared<const N: usize, const M: usize>(a: [u64; N], c: [u64; M], n: int)
+pub proof fn shared<const N: usize, const M: usize>(a: [u64; N], c: [u64; M], n: int)
     requires 0 <= n <= N, n <= M, forall|i: int| 0 <= i < n ==> a[i] == c[i],
     ensures value(a,n) == value(c,n),
     decreases n,
@@ -405,7 +405,7 @@ pub proof fn whole_remainder<const N: usize>(rem: [u64; N], q: int, r: int, p: i
     }
 }
 
-proof fn nonzero<const N: usize>(a: [u64; N], i: int, n: int)
+pub proof fn nonzero<const N: usize>(a: [u64; N], i: int, n: int)
     requires 0 <= i < n <= N, a[i] != 0,
     ensures value(a,n) > 0,
     decreases n,

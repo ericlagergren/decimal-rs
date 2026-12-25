@@ -5,8 +5,8 @@
 
 mod steps;
 
-use self::steps::{Range, native, regular, resize, shortened};
 pub(super) use self::steps::{Rounded, Unrounded, round};
+use self::steps::{native, regular, resize, shortened};
 use super::{
     Decoded, Fields, Kind, Rounding, Status,
     kernel::{K128, K256, Layout},
@@ -93,7 +93,7 @@ impl Fields {
         if v.tail || !greater(power(T::P), v.m) {
             return Self::round_long::<T, N>(v, r);
         }
-        if v.e < Range::<T, N>::NORMAL || v.e > Range::<T, N>::HIGH {
+        if v.e < T::NORMAL || v.e > T::HIGH {
             return Self::round_rare::<T, N>(v, r);
         }
         let [a, b, c, d, ..] = v.m.into_limbs();
@@ -111,7 +111,7 @@ impl Fields {
         e: i64,
         r: Rounding,
     ) -> (Self, Status) {
-        if e < Range::<T, N>::NORMAL || e > Range::<T, N>::HIGH {
+        if e < T::NORMAL || e > T::HIGH {
             return Self::round_rare_short::<T, N>(neg, m, e, r);
         }
         (Self::finite(neg, m, e), Status::EMPTY)
@@ -202,7 +202,7 @@ const fn compact<T: Layout<N>, const N: usize>(
     r: Rounding,
 ) -> Option<(Rounded<N>, Status)> {
     if m < const { 10u128.saturating_pow(T::P as u32) } {
-        if e < Range::<T, N>::NORMAL || e > Range::<T, N>::HIGH {
+        if e < T::NORMAL || e > T::HIGH {
             return None;
         }
         return Some((Rounded::finite(neg, native(m), e), Status::EMPTY));
@@ -210,7 +210,7 @@ const fn compact<T: Layout<N>, const N: usize>(
     // From 1 through 32 places, with a quotient of at most 34 digits.
     let places = compact_digits(m) - T::P;
     let e = e + places as i64;
-    if e < Range::<T, N>::LOW || e >= Range::<T, N>::HIGH {
+    if e < T::LOW || e >= T::HIGH {
         return None;
     }
     let (q, lost) = rounded(neg, m, places, r);
