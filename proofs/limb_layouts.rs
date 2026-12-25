@@ -50,35 +50,35 @@ pub(crate) axiom fn entries_256()
     ensures entries::<K256,4>(70,70,155);
 
 /// The other parameters follow from the storage size.
-proof fn shape_32()
+pub(super) proof fn shape_32()
     ensures shape::<K32,1>(), K32::P == 7, K32::EMAX == 96, K32::CUT@.len() == 19,
 {
     entries_32();
     assert(K32::K == 32 && 3i64 << 5 == 96) by { assert(3i64 << 5 == 96) by(bit_vector); }
 }
 
-proof fn shape_64()
+pub(super) proof fn shape_64()
     ensures shape::<K64,1>(), K64::P == 16, K64::EMAX == 384, K64::CUT@.len() == 19,
 {
     entries_64();
     assert(K64::K == 64 && 3i64 << 7 == 384) by { assert(3i64 << 7 == 384) by(bit_vector); }
 }
 
-proof fn shape_96()
+pub(super) proof fn shape_96()
     ensures shape::<K96,2>(), K96::P == 25, K96::EMAX == 1536, K96::CUT@.len() == 37,
 {
     entries_96();
     assert(K96::K == 96 && 3i64 << 9 == 1536) by { assert(3i64 << 9 == 1536) by(bit_vector); }
 }
 
-proof fn shape_128()
+pub(super) proof fn shape_128()
     ensures shape::<K128,2>(), K128::P == 34, K128::EMAX == 6144, K128::CUT@.len() == 37,
 {
     entries_128();
     assert(K128::K == 128 && 3i64 << 11 == 6144) by { assert(3i64 << 11 == 6144) by(bit_vector); }
 }
 
-proof fn shape_256()
+pub(super) proof fn shape_256()
     ensures shape::<K256,4>(), K256::P == 70, K256::EMAX == 1572864, K256::CUT@.len() == 73,
 {
     entries_256();
