@@ -240,13 +240,8 @@ const fn read_bid<T: Layout<N>, const N: usize>(bits: &[u64; N], comb: u64) -> (
     // Use an absolute bit offset. For BID416 the exponent starts at bit 383.
     let c = T::K - 1 - T::W;
     let (exp, mut coeff) = if comb >= 24 {
-        let mut m = [0; N];
+        let mut m = low_bits(*bits, c - 2);
         place(&mut m, c, 1);
-        // The implicit prefix alone exceeds P digits at 128 and 256 bits.
-        if below(&m, &T::LIMIT) {
-            m = low_bits(*bits, c - 2);
-            place(&mut m, c, 1);
-        }
         (field(bits, c - 2), m)
     } else {
         (field(bits, c), low_bits(*bits, c))

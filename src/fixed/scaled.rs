@@ -373,7 +373,7 @@ macro_rules! runtime {
                 if let Some(z) = self.fitted_remainder(b) {
                     return Ok(z);
                 }
-                match $crate::integer::truncating(self.term(), b.term()).1 {
+                match $crate::traits::integer::truncating(self.term(), b.term()).1 {
                     Ok(r) => Self::fit(r, None),
                     Err(e) => Err(e),
                 }

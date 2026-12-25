@@ -1,7 +1,7 @@
 //! Block square and cube roots. Both consume eighteen input digits per step.
 
 use super::{Value, Wide, digits, div_small, limbs::low, mul_digit};
-use crate::{inspect::zeros, integer::extend};
+use crate::traits::{inspect::zeros, integer::extend};
 
 /// Nine digits of the root and eighteen of its square fit in one limb.
 const BASE: u64 = 1_000_000_000;

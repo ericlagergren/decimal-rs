@@ -120,13 +120,13 @@ macro_rules! checked {
         }
     };
 }
-crate::decompose::formats!(checked);
+crate::traits::decompose::formats!(checked);
 
 #[cfg(feature = "alloc")]
 impl crate::Decimal {
     #[doc(hidden)]
     pub const fn __dec(digits: &[u8]) -> Self {
-        let Ok((crate::Kind::Finite, v)) = crate::literal::parse(text(digits)) else {
+        let Ok((crate::Kind::Finite, v)) = crate::literal::parse::parse(text(digits)) else {
             reject(ConversionError::Invalid)
         };
         if v.tail || v.m.bit_len() > 128 {

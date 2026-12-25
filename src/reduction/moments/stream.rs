@@ -445,4 +445,4 @@ macro_rules! bounded {
         }
     };
 }
-crate::decompose::formats!(bounded);
+crate::traits::decompose::formats!(bounded);

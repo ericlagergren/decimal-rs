@@ -52,7 +52,7 @@ macro_rules! mixed {
             ///
             /// Rejects a zero divisor.
             pub const fn const_rem(self,b:Self)->Result<Self,ConversionError>{
-                match crate::integer::truncating(self.mixed_term(),b.mixed_term()).1 {
+                match crate::traits::integer::truncating(self.mixed_term(),b.mixed_term()).1 {
                     Ok(r)=>Self::fit(r,None),Err(e)=>Err(e)
                 }
             }
