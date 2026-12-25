@@ -1,5 +1,5 @@
-//! Elementary functions next to the exponent limits of every format, and
-//! exact results.
+//! Elementary functions next to the exponent limits of every format, where the
+//! evaluation changes its method, and with exact results.
 //!
 //! The references come from mpmath with 600 digits. A final digit places each
 //! inexact one on the correct side of every rounding boundary, so that parsing
@@ -45,14 +45,18 @@ macro_rules! check {
                         "log2" => x.log2_round(mode),
                         "log10" => x.log10_round(mode),
                         "sin" => x.sin_round(mode),
+                        "cos" => x.cos_round(mode),
                         "tan" => x.tan_round(mode),
                         "sin_pi" => x.sin_pi_round(mode),
+                        "cos_pi" => x.cos_pi_round(mode),
                         "asin" => x.asin_round(mode),
+                        "acos" => x.acos_round(mode),
                         "atan" => x.atan_round(mode),
                         "sinh" => x.sinh_round(mode),
                         "cosh" => x.cosh_round(mode),
                         "tanh" => x.tanh_round(mode),
                         "asinh" => x.asinh_round(mode),
+                        "acosh" => x.acosh_round(mode),
                         "atanh" => x.atanh_round(mode),
                         _ => {
                             let y = op.strip_prefix("atan2/").unwrap();
@@ -69,6 +73,10 @@ macro_rules! check {
                         (want.to_string(), want.to_bits(), conditions),
                         "{op}({x}) {mode:?}"
                     );
+                    if op == "sin" {
+                        let (sin, cos) = x.sin_cos_round(mode);
+                        assert_eq!((sin, cos), ((z, flags), x.cos_round(mode)), "{x} {mode:?}");
+                    }
                     results += 1;
                     raised |= flags;
                 }
