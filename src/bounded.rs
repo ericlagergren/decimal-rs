@@ -164,11 +164,6 @@ impl Decoded {
         })
     }
 
-    /// Orders all representations, including signed zeros and NaN diagnostics.
-    pub(crate) const fn total_cmp(self, b: Self) -> Ordering {
-        crate::traits::order::compare(self.wide(), self.kind, b.wide(), b.kind, true)
-    }
-
     /// Numerical order collapses zeros and ignores different quantum exponents.
     pub(crate) fn compare(self, b: Self) -> Option<Ordering> {
         if self.kind >= Kind::Quiet || b.kind >= Kind::Quiet {

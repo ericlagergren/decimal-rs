@@ -10,7 +10,7 @@ pub use ruint::aliases::U256 as Bits256;
 use super::{Decoded, Format};
 use crate::{
     ConversionError, Kind, Rounding, Status,
-    bounded::{POWERS, Value, Wide, digits, greater, product_256, scale_256, ten},
+    bounded::{POWERS, Value, Wide, digits, greater, product_256, scale_256},
     limbs::scale,
 };
 
@@ -119,11 +119,6 @@ impl Fields {
             _ => crate::traits::order::magnitude(self.wide(), b.wide()),
         }
     }
-    /// Orders all representations, including signed zeros and NaN diagnostics.
-    pub(crate) const fn total_cmp(self, b: Self) -> Ordering {
-        crate::traits::order::compare(self.wide(), self.kind, b.wide(), b.kind, true)
-    }
-
     /// Numerical order collapses zeros and ignores different quantum exponents.
     pub(crate) fn compare(self, b: Self) -> Option<Ordering> {
         if self.kind >= Kind::Quiet || b.kind >= Kind::Quiet {
@@ -210,182 +205,10 @@ pub(super) const SPEC: Format = Format {
     p: 70,
     emax: 1_572_864,
 };
-/// A quiet invalid result, without an implementation-specific diagnostic.
-const INVALID: (Fields, Status) = (
-    Fields::special(false, Kind::Quiet),
-    Status::INVALID_OPERATION,
-);
 
-super::arithmetic::product_ops!(Fields, Format256);
+super::arithmetic::diagnostics!(Fields);
 
 impl Format256 {
-    /// Retain all 140 digits of each product through cancellation.
-    const fn product_sum(self, a: Fields, b: Fields, c: Fields, d: Fields, floor: bool) -> Value {
-        crate::fixed::fused_sum(a.product(b), c.product(d), floor)
-    }
-
-    /// Round only after the exact pair has been combined.
-    const fn round_products(
-        self,
-        a: Fields,
-        b: Fields,
-        c: Fields,
-        d: Fields,
-        r: Rounding,
-    ) -> (Fields, Status) {
-        self.round(
-            self.product_sum(a, b, c, d, matches!(r, Rounding::Floor)),
-            r,
-        )
-    }
-}
-
-impl Format256 {
-    /// Keep all 140 digits before cancellation.
-    const fn round_product(
-        self,
-        a: Fields,
-        b: Fields,
-        c: Option<Fields>,
-        r: Rounding,
-    ) -> (Fields, Status) {
-        let p = a.product(b);
-        self.round(
-            if let Some(z) = c {
-                crate::fixed::fused_sum(p, z.wide(), matches!(r, Rounding::Floor))
-            } else {
-                p
-            },
-            r,
-        )
-    }
-    /// Handle exceptional operands before selecting the divider.
-    const fn division_special(self, a: Fields, b: Fields, r: Rounding) -> Option<(Fields, Status)> {
-        if let Some(z) = nan(&[a, b]) {
-            return Some(z);
-        }
-        let neg = a.neg ^ b.neg;
-        if matches!(a.kind, Kind::Infinite) {
-            return Some(if matches!(b.kind, Kind::Infinite) {
-                INVALID
-            } else {
-                (Fields::special(neg, Kind::Infinite), Status::EMPTY)
-            });
-        }
-        if matches!(b.kind, Kind::Infinite) {
-            return Some((Fields::finite(neg, 0, self.etiny()), Status::CLAMPED));
-        }
-        if b.coeff.bit_len() == 0 {
-            return Some(if a.coeff.bit_len() == 0 {
-                (
-                    INVALID.0,
-                    Status(INVALID.1.0 | Status::DIVISION_UNDEFINED.0),
-                )
-            } else {
-                (
-                    Fields::special(neg, Kind::Infinite),
-                    Status::DIVISION_BY_ZERO,
-                )
-            });
-        }
-        if a.coeff.bit_len() == 0 {
-            return Some(self.round(Value::new(neg, Wide::ZERO, a.exp - b.exp), r));
-        }
-        None
-    }
-    /// Keep only a bounded remainder in constant expressions.
-    pub(super) const fn const_divide(self, a: Fields, b: Fields, r: Rounding) -> (Fields, Status) {
-        if let Some(z) = self.division_special(a, b, r) {
-            return z;
-        }
-        self.round(Value::guarded_quotient(a.wide(), b.wide(), 70), r)
-    }
-    /// Reject quotients exceeding precision before aligning the dividend.
-    pub(super) fn remainder(self, a: Fields, b: Fields, r: Rounding) -> (Fields, Status) {
-        if let Some(z) = nan(&[a, b]) {
-            return z;
-        }
-        if a.kind == Kind::Infinite {
-            return INVALID;
-        }
-        if b.kind == Kind::Infinite {
-            return self.round(a.wide(), r);
-        }
-        if b.coeff.is_zero() {
-            return if a.coeff.is_zero() {
-                (INVALID.0, INVALID.1 | Status::DIVISION_UNDEFINED)
-            } else {
-                INVALID
-            };
-        }
-        let e = a.exp.min(b.exp);
-        if a.coeff.is_zero() {
-            return (Fields::finite(a.neg, 0, e), Status::EMPTY);
-        }
-        let delta = a.wide().adjusted() - b.wide().adjusted();
-        if delta > SPEC.p as i64 {
-            return (INVALID.0, INVALID.1 | Status::DIVISION_IMPOSSIBLE);
-        }
-        if delta < 0 {
-            return self.round(a.wide().sum(Fields::finite(a.neg, 0, e).wide(), false), r);
-        }
-        let (q, m) = (Wide::from(a.coeff) * ten((a.exp - e) as usize))
-            .div_rem(Wide::from(b.coeff) * ten((b.exp - e) as usize));
-        if q >= ten(SPEC.p) {
-            return (INVALID.0, INVALID.1 | Status::DIVISION_IMPOSSIBLE);
-        }
-        self.round(Value::new(a.neg, m, e), r)
-    }
-    /// Integer square root with an explicit guard digit and remainder.
-    pub(super) const fn sqrt(self, x: Fields, r: Rounding) -> (Fields, Status) {
-        if let Some(z) = nan(&[x]) {
-            return z;
-        }
-        if x.neg && (matches!(x.kind, Kind::Infinite) || x.coeff.bit_len() != 0) {
-            return INVALID;
-        }
-        if matches!(x.kind, Kind::Infinite) {
-            return (x, Status::EMPTY);
-        }
-        self.round(x.wide().sqrt(70), r)
-    }
-    /// Force the requested quantum and detect coefficient overflow.
-    pub(super) const fn quantize(self, x: Fields, scale: i64, r: Rounding) -> (Fields, Status) {
-        if let Some(z) = nan(&[x]) {
-            return z;
-        }
-        let e = scale.saturating_neg();
-        if matches!(x.kind, Kind::Infinite) || e < self.etiny() || e > SPEC.emax {
-            return INVALID;
-        }
-        if x.coeff.bit_len() == 0 {
-            return self.round(Value::new(x.neg, Wide::ZERO, e), r);
-        }
-        if x.wide().adjusted() - e >= SPEC.p as i64 {
-            return INVALID;
-        }
-        let (v, lost) = if e <= x.exp {
-            (
-                Value::new(x.neg, scale_256(x.wide().m, (x.exp - e) as u32), e),
-                false,
-            )
-        } else {
-            let (q, lost) = crate::traits::round::rounded_cut(x.wide(), e - x.exp, r);
-            (Value::new(x.neg, q, e), lost)
-        };
-        if digits(v.m) > SPEC.p as i64 || (v.m.bit_len() != 0 && v.adjusted() > SPEC.emax) {
-            return INVALID;
-        }
-        let (z, mut flags) = self.round(v, r);
-        if e > x.exp {
-            flags.0 |= Status::ROUNDED.0;
-        }
-        if lost {
-            flags.0 |= Status::INEXACT.0;
-        }
-        (z, flags)
-    }
-
     /// At a power of ten the predecessor can have an extra fractional place.
     pub(super) const fn next(self, x: Fields, down: bool) -> Fields {
         if matches!(x.kind, Kind::Quiet | Kind::Signaling) {

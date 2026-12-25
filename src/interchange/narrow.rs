@@ -1,10 +1,7 @@
-//! Quantization and rounding of coefficients that stay in one u128.
+//! Rounding of coefficients that stay in one u128.
 
-use super::{
-    encoding::{Decoded as Word, Format},
-    reciprocal::{power, split, split_words},
-};
-use crate::{Rounding, Status, bounded::compact::compact_digits, midpoint::compare_half};
+use super::reciprocal::{power, split, split_words};
+use crate::{Rounding, midpoint::compare_half};
 
 /// Split off 18 digits.
 #[inline]
@@ -37,74 +34,8 @@ pub(super) const fn rounded(neg: bool, m: u128, k: usize, r: Rounding) -> (u128,
     (q + r.increment(neg, (q % 10) as u8, half) as u128, true)
 }
 
-/// Conditions of a cut that removed at least one place.
-const fn discarded(lost: bool) -> Status {
-    if lost {
-        Status(Status::ROUNDED.0 | Status::INEXACT.0)
-    } else {
-        Status::ROUNDED
-    }
-}
-
-impl Format {
-    /// Change the quantum to 10^e, for a finite coefficient and
-    /// etiny <= e <= emax. Return None if the result needs more digits.
-    #[inline(always)]
-    pub(super) const fn rescale(self, x: Word, e: i64, r: Rounding) -> Option<(Word, Status)> {
-        let (mut m, mut flags) = (x.coeff, Status::EMPTY);
-        if m == 0 {
-            // Only the quantum changes.
-        } else if e <= x.exp {
-            let k = x.exp - e;
-            if k + compact_digits(m) as i64 > self.p as i64 {
-                return None;
-            }
-            m *= power(k as usize).divisor;
-        } else {
-            let k = e - x.exp;
-            let lost;
-            // Beyond p places the value is below a tenth of a unit.
-            (m, lost) = if k > self.p as i64 {
-                let up = r.increment(x.neg, 0, core::cmp::Ordering::Less);
-                (up as u128, true)
-            } else {
-                rounded(x.neg, m, k as usize, r)
-            };
-            flags = discarded(lost);
-        }
-        // The coefficient has at most p digits, so that only an
-        // exponent beyond either end of the normal range needs care.
-        let top = self.etop();
-        if e > top {
-            flags.0 |= Status::CLAMPED.0;
-            if m != 0 {
-                // Rounding up can carry past the largest exponent.
-                if e + compact_digits(m) as i64 - 1 > self.emax {
-                    return None;
-                }
-                m *= power((e - top) as usize).divisor;
-            }
-            return Some((Word::finite(x.neg, m, top), flags));
-        }
-        let low = 1 - self.emax;
-        if e < low && m != 0 && e + (compact_digits(m) as i64) <= low {
-            flags.0 |= Status::SUBNORMAL.0;
-        }
-        Some((Word::finite(x.neg, m, e), flags))
-    }
-}
-
 #[cfg(test)]
 pub(super) mod tests {
-    use super::{Format, Rounding, Status, Word};
-    use crate::{
-        bounded::{Value, Wide},
-        interchange::reference::MODES,
-        traits::integer::extend,
-    };
-
-    const FORMATS: [(usize, i64); 4] = [(7, 96), (16, 384), (25, 1536), (34, 6144)];
-
     /// Powers of ten, their neighbors, midpoints and both word sizes.
     pub(in crate::interchange) fn coefficients(p: u32) -> impl Iterator<Item = u128> {
         (0..p).flat_map(|k| {
@@ -119,64 +50,5 @@ pub(super) mod tests {
                 123 * (ten / 100) + 7,
             ]
         })
-    }
-
-    /// Cut with a wide division, then compare against the definition.
-    #[test]
-    fn rescaling_rounds_once() {
-        for (p, emax) in FORMATS {
-            let f = Format { p, emax };
-            let limit = 10u128.pow(p as u32);
-            for m in core::iter::once(0)
-                .chain(coefficients(p as u32))
-                .filter(|m| *m < limit)
-            {
-                for exp in [f.etiny(), 1 - emax, -2, f.etop()] {
-                    let near = exp - p as i64 - 1..=exp + p as i64 + 2;
-                    for e in near.filter(|e| (f.etiny()..=emax).contains(e)) {
-                        for r in MODES {
-                            check(f, m, exp, e, r);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    fn check(f: Format, m: u128, exp: i64, e: i64, r: Rounding) {
-        let label = std::format!("{} {m}e{exp} to {e} {r:?}", f.p);
-        let (q, lost) = if e <= exp {
-            (
-                Wide::from(m) * Wide::from(10).pow(Wide::from(exp - e)),
-                false,
-            )
-        } else {
-            crate::traits::round::rounded_cut(Value::new(true, extend(m), exp), e - exp, r)
-        };
-        let digits = crate::bounded::digits(q);
-        let fits =
-            q < Wide::from(10).pow(Wide::from(f.p)) && (q.is_zero() || e + digits - 1 <= f.emax);
-        let Some((z, flags)) = f.rescale(Word::finite(true, m, exp), e, r) else {
-            assert!(!fits, "{label}");
-            return;
-        };
-        assert!(fits, "{label}");
-        let shift = (e - f.etop()).max(0);
-        assert_eq!(z.exp, e - shift, "{label}");
-        assert_eq!(
-            Wide::from(z.coeff),
-            q * Wide::from(10).pow(Wide::from(shift)),
-            "{label}"
-        );
-        let tiny = !q.is_zero() && e + digits - 1 < 1 - f.emax;
-        for (flag, want) in [
-            (Status::INEXACT, lost),
-            (Status::ROUNDED, e > exp && m != 0),
-            (Status::CLAMPED, shift > 0),
-            (Status::SUBNORMAL, tiny),
-            (Status::UNDERFLOW, false),
-        ] {
-            assert_eq!(flags.contains(flag), want, "{label} {flags:?}");
-        }
     }
 }
