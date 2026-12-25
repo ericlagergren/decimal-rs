@@ -604,6 +604,8 @@ pub proof fn digit_estimate<const N: usize>(lo: [u64; N], hi: [u64; N], n: int, 
     one_power();
     if n == 0 { ten(0,0); } else {
         estimates(n);
+        weight_two(N as int); joins(64*N,64*N); pair_below(lo,hi);
+        if n-1 >= 128*N { grows(128*N,n-1); }
         if k >= len && v < pow(10,(len-1) as nat) { lemma_pow_increases(10,(len-1) as nat,(k-1) as nat); }
         if pow(10,k as nat) <= v && v < pow(10,(len-1) as nat) && k+1 >= len { lemma_pow_increases(10,(len-1) as nat,k as nat); }
     }
