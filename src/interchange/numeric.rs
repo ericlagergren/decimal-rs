@@ -56,6 +56,63 @@ macro_rules! numeric {
                 Self(<$storage>::from_le_bytes(bytes))
             }
 
+            /// Read BID bits and canonicalize redundant encodings.
+            pub const fn from_bid_bits(bits: $storage) -> Self {
+                Self::encode(Self::unpack_word(bits, false))
+            }
+
+            /// Canonical binary integer decimal encoding.
+            pub const fn to_bid_bits(self) -> $storage {
+                Self::pack_word(self.fields(), false)
+            }
+
+            /// Read DPD bits and canonicalize redundant encodings.
+            pub const fn from_dpd_bits(bits: $storage) -> Self {
+                if <Self as Sealed>::DPD {
+                    Self::from_bits(bits).canonical()
+                } else {
+                    Self::encode(Self::unpack_word(bits, true))
+                }
+            }
+
+            /// Canonical densely packed decimal encoding.
+            pub const fn to_dpd_bits(self) -> $storage {
+                if <Self as Sealed>::DPD {
+                    self.canonical().to_bits()
+                } else {
+                    Self::pack_word(self.fields(), true)
+                }
+            }
+
+            /// Pack fields that already fit this format.
+            #[inline]
+            pub(crate) const fn encode(x: $fields) -> Self {
+                Self(Self::pack_word(x, <Self as Sealed>::DPD))
+            }
+
+            /// Pack fields in either encoding.
+            #[inline(always)]
+            const fn pack_word(x: $fields, dpd: bool) -> $storage {
+                layout!(join $storage, layout!(pack $storage, x, dpd))
+            }
+
+            /// Unpack the native word directly into the shared carrier.
+            #[inline]
+            pub(crate) const fn fields(self) -> $fields {
+                layout!(unpack $storage, self.tagged())
+            }
+
+            /// Decode native bits of either encoding.
+            #[inline]
+            const fn unpack_word(bits: $storage, dpd: bool) -> $fields {
+                layout!(unpack $storage, Self::limbs(bits, dpd))
+            }
+
+            /// Decode a same-width operand of either encoding.
+            fn operand<B: DecimalEncoding<Bits = $storage>>(b: B) -> $fields {
+                Self::unpack_word(b.to_bits(), B::DPD)
+            }
+
             #[cfg(feature = "alloc")]
             /// Packs one rounded result and propagates its arithmetic conditions.
             fn pack(x: &Decimal, flags: Status) -> (Self, Status) {
@@ -108,6 +165,9 @@ macro_rules! numeric {
                 if let Some(v) = x.wide_word() {
                     if v.kind == Kind::Finite {
                         return Ok(Self::reduction_round(v.wide(), mode));
+                    }
+                    if v.kind == Kind::Infinite {
+                        return Ok((Self::INFINITY.with_sign(v.neg), Status::EMPTY));
                     }
                     let payload = v.wide().m % crate::bounded::ten($p - 1);
                     return Ok((
@@ -259,14 +319,14 @@ macro_rules! numeric {
             }
             /// This word as an operand of the shared kernel.
             #[inline(always)]
-            const fn tagged(self) -> kernel::Tagged<{ layout!(count $storage) }> {
+            const fn tagged(self) -> codec::Tagged<{ layout!(count $storage) }> {
                 Self::limbs(self.to_bits(), <Self as Sealed>::DPD)
             }
             /// An operand in either encoding of the same width.
             #[inline(always)]
             fn tag<B: DecimalEncoding<Bits = $storage>>(
                 b: B,
-            ) -> kernel::Tagged<{ layout!(count $storage) }> {
+            ) -> codec::Tagged<{ layout!(count $storage) }> {
                 Self::limbs(b.to_bits(), B::DPD)
             }
             /// Bits of an operand in either encoding of the same width.
@@ -276,7 +336,7 @@ macro_rules! numeric {
             }
             /// Native bits with their encoding, for the shared kernel.
             #[inline(always)]
-            const fn limbs(x: $storage, dpd: bool) -> kernel::Tagged<{ layout!(count $storage) }> {
+            const fn limbs(x: $storage, dpd: bool) -> codec::Tagged<{ layout!(count $storage) }> {
                 (layout!(split $storage, x), dpd)
             }
             /// Wrap a result of the shared kernel.

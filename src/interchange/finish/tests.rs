@@ -49,8 +49,6 @@ fn outcome<const N: usize>((x, flags): (Rounded<N>, Status)) -> Answer {
 fn general<T: Layout<N>, const N: usize>(v: Value, r: Rounding) -> Answer {
     if N < 4 {
         let format = Format {
-            bits: T::K,
-            exponent_bits: T::W,
             p: T::P,
             emax: T::EMAX,
         };

@@ -7,23 +7,12 @@ use Bits256 as U;
 /// Raw 256-bit interchange word. Limb zero is least significant.
 pub use ruint::aliases::U256 as Bits256;
 
-use super::{
-    Decoded, Format,
-    encoding::{declets, pack},
-    kernel::{field, place, place_groups},
-};
+use super::{Decoded, Format};
 use crate::{
     ConversionError, Kind, Rounding, Status,
     bounded::{POWERS, Value, Wide, digits, greater, product_256, scale_256, ten},
-    limbs::{pair, scale, split_half},
+    limbs::scale,
 };
-
-/// Stored exponent bias, including gradual underflow.
-const BIAS: i64 = 1_572_932;
-/// High limb bit offset of the exponent continuation.
-const SHIFT: u32 = 38;
-/// Mask covering the tail in the most significant limb.
-const TAIL: u64 = (1 << SHIFT) - 1;
 
 /// Largest coefficient with a given leading digit and 23 groups of nines.
 pub(super) const fn maximum(lead: u64) -> U {
@@ -43,24 +32,6 @@ pub(super) const fn high(x: U) -> u64 {
 pub(super) const fn header(x: U, h: u64) -> U {
     let [a, b, c, _] = x.into_limbs();
     U::from_limbs([a, b, c, h])
-}
-/// Noncanonical BID coefficients encode zero.
-#[expect(
-    clippy::indexing_slicing,
-    reason = "the loop traverses exactly the four limbs"
-)]
-const fn bounded(x: U, max: U) -> U {
-    let mut i = 4;
-    while i > 0 {
-        i -= 1;
-        if x.as_limbs()[i] > max.as_limbs()[i] {
-            return U::ZERO;
-        }
-        if x.as_limbs()[i] < max.as_limbs()[i] {
-            break;
-        }
-    }
-    x
 }
 
 /// Unpacked decimal256, including the full diagnostic field.
@@ -97,90 +68,6 @@ impl Fields {
             kind,
             ..Self::new(neg, U::ZERO, 0)
         }
-    }
-    /// Decode native bits without converting through the other encoding.
-    pub(super) const fn decode(bits: U, dpd: bool) -> Self {
-        let h = high(bits);
-        let neg = h >> 63 != 0;
-        let comb = (h >> 58) & 31;
-        if comb == 30 {
-            return Self::special(neg, Kind::Infinite);
-        }
-        let nan = comb == 31;
-        let kind = if !nan {
-            Kind::Finite
-        } else if h & (1 << 57) != 0 {
-            Kind::Signaling
-        } else {
-            Kind::Quiet
-        };
-        let (coeff, exp) = if dpd {
-            let (top, first) = if nan {
-                (0, 0)
-            } else if comb >= 24 {
-                ((comb >> 1) & 3, 8 + (comb & 1))
-            } else {
-                (comb >> 3, comb & 7)
-            };
-            // Five declets follow the leading digit, then three full groups.
-            let bits = bits.as_limbs();
-            let mut a = [declets(first, field(bits, 180), 50), 0, 0, 0];
-            let mut i = 3;
-            while i > 0 {
-                i -= 1;
-                let low = declets(0, field(bits, i * 60), 60);
-                a = scale(a, 1_000_000_000_000_000_000, low).0;
-            }
-            (U::from_limbs(a), (top << 20) | ((h >> SHIFT) & 0xfffff))
-        } else if nan {
-            (bounded(header(bits, h & TAIL), maximum(0)), 0)
-        } else if comb >= 24 {
-            // The implicit high bit is already larger than every valid coefficient.
-            (U::ZERO, (h >> 39) & 0x3fffff)
-        } else {
-            (
-                bounded(header(bits, h & ((1 << 41) - 1)), Self::MAX),
-                (h >> 41) & 0x3fffff,
-            )
-        };
-        Self {
-            neg,
-            kind,
-            coeff,
-            exp: if nan { 0 } else { exp as i64 - BIAS },
-        }
-    }
-    /// Pack canonical bits using the same declet tables as the smaller formats.
-    pub(super) const fn encode(self, dpd: bool) -> U {
-        let sign = (self.neg as u64) << 63;
-        let special = match self.kind {
-            Kind::Infinite => return header(U::ZERO, sign | (30 << 58)),
-            Kind::Signaling => 63 << 57,
-            Kind::Quiet => 31 << 58,
-            Kind::Finite => 0,
-        };
-        let biased = (self.exp + BIAS) as u64;
-        if !dpd {
-            let h = if special == 0 { biased << 41 } else { special };
-            return header(self.coeff, sign | h | high(self.coeff));
-        }
-        let (q, low) = split_half(self.coeff.into_limbs());
-        let mut bits = [0; 4];
-        let (msd, first) = pack(place_groups(&mut bits, pair(q), low), 50);
-        place(&mut bits, 180, first);
-        let top = biased >> 20;
-        let comb = if msd < 8 {
-            (top << 3) | msd
-        } else {
-            24 | (top << 1) | (msd & 1)
-        };
-        let h = if special != 0 {
-            special
-        } else {
-            (comb << 58) | ((biased & 0xfffff) << SHIFT)
-        };
-        let bits = U::from_limbs(bits);
-        header(bits, sign | h | high(bits))
     }
     /// Exact term for the common arithmetic kernels.
     pub(crate) const fn wide(self) -> Value {
@@ -320,8 +207,6 @@ impl Fields {
 pub(super) struct Format256;
 /// Common exponent limits for both decimal256 encodings.
 pub(super) const SPEC: Format = Format {
-    bits: 256,
-    exponent_bits: 22,
     p: 70,
     emax: 1_572_864,
 };
@@ -632,62 +517,5 @@ impl Format256 {
             ),
             conditions(clamped, cut > 0, lost, tiny, false),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use core::cmp::Ordering;
-
-    use super::{Fields, Kind, U};
-    use crate::{
-        Dpd256, Rounding,
-        dpd::{DECODE, ENCODE},
-    };
-
-    /// Check each declet, then every encoder and decoder of the format.
-    #[test]
-    fn dpd_groups_match_ruint() {
-        let mut values = std::vec![U::ZERO, Fields::MAX];
-        for k in 0..70 {
-            let ten = U::from(10).pow(U::from(k));
-            values.extend([ten - U::ONE, ten, ten + U::ONE, Fields::MAX / ten]);
-            values.push(Fields::MAX / U::from(7) / ten);
-        }
-        for m in values {
-            for kind in [Kind::Finite, Kind::Quiet] {
-                let (mut rest, lead) = (m, m / U::from(10).pow(U::from(69)));
-                if kind != Kind::Finite && !lead.is_zero() {
-                    continue;
-                }
-                let x = Fields {
-                    kind,
-                    ..Fields::new(true, m, 0)
-                };
-                let bits = x.encode(true);
-                for i in 0..23 {
-                    let group = (rest % U::from(1000)).to::<usize>();
-                    let declet: U = (bits >> (10 * i)) & U::from(1023);
-                    assert_eq!(declet, U::from(*ENCODE.get(group).unwrap()), "{m} {i}");
-                    let back = *DECODE.get(declet.to::<usize>()).unwrap();
-                    assert_eq!(usize::from(back), group);
-                    rest /= U::from(1000);
-                }
-                assert_eq!(rest, lead, "{m}");
-                let y = Fields::decode(bits, true);
-                assert_eq!((y.neg, y.kind, y.coeff), (true, kind, m));
-                if kind != Kind::Finite {
-                    continue;
-                }
-                assert_eq!(y.exp, 0);
-                // Multiplication by one uses the encoder of the kernel.
-                let x = Dpd256::from_le_bytes(bits.to_le_bytes());
-                let one = "1".parse::<Dpd256>().unwrap();
-                let (z, flags) = x.mul_round(one, Rounding::HalfEven);
-                assert!(flags.is_empty());
-                assert_eq!(U::from_le_bytes(z.to_le_bytes()), bits, "{m}");
-                assert_eq!(x.total_cmp(&z), Ordering::Equal);
-            }
-        }
     }
 }

@@ -165,8 +165,12 @@ fn normal_shortcuts() {
         (Number::from(x), flags)
     }
 
-    for f in [Bid32::FORMAT, Bid64::FORMAT, Bid128::FORMAT] {
-        let model = Model::<512, 8>::new(f.bits as usize);
+    for (k, f) in [
+        (32, Bid32::FORMAT),
+        (64, Bid64::FORMAT),
+        (128, Bid128::FORMAT),
+    ] {
+        let model = Model::<512, 8>::new(k);
         let limit = 10u128.pow(f.p as u32);
         for neg in [false, true] {
             for mode in MODES {

@@ -2,7 +2,7 @@
 
 /// Define the numeric API once for both coefficient encodings.
 macro_rules! interchange {
-    (name=$name:ident, encoding=$encoding:literal, dpd=$dpd:literal,storage=Bits256,exponent_bits=$eb:literal,digits=$p:literal,emax=$emax:literal,context=$ctx:ident,) => {
+    (name=$name:ident, encoding=$encoding:literal, dpd=$dpd:literal,storage=Bits256,digits=$p:literal,emax=$emax:literal,context=$ctx:ident,) => {
         #[doc=concat!("Decimal256 in ",$encoding," encoding, with 70 significant digits.")]
         #[repr(transparent)]
         #[cfg_attr(feature = "bytemuck", derive(bytemuck::Pod, bytemuck::Zeroable))]
@@ -97,22 +97,6 @@ macro_rules! interchange {
             pub const fn abs(self) -> Self {
                 self.with_sign(false)
             }
-            /// Decode a BID word and canonicalize it.
-            pub const fn from_bid_bits(bits: Bits256) -> Self {
-                Self::encode(Fields::decode(bits, false))
-            }
-            /// Decode a DPD word and canonicalize it.
-            pub const fn from_dpd_bits(bits: Bits256) -> Self {
-                Self::encode(Fields::decode(bits, true))
-            }
-            /// Canonical BID representation.
-            pub const fn to_bid_bits(self) -> Bits256 {
-                self.fields().encode(false)
-            }
-            /// Canonical DPD representation.
-            pub const fn to_dpd_bits(self) -> Bits256 {
-                self.fields().encode(true)
-            }
             /// Remove redundant encodings.
             pub const fn canonical(self) -> Self {
                 Self::encode(self.fields())
@@ -120,10 +104,6 @@ macro_rules! interchange {
             /// Test for a canonical encoding.
             pub const fn is_canonical(self) -> bool {
                 self.0.const_eq(&self.canonical().0)
-            }
-            /// Pack a rounded result.
-            const fn encode(x: Fields) -> Self {
-                Self(x.encode($dpd))
             }
             /// Sign, magnitude and exponent of a finite number.
             pub(crate) const fn limb_term(self) -> Term<4> {
@@ -138,18 +118,6 @@ macro_rules! interchange {
                     return None;
                 }
                 Some(Self::encode(Fields::new(neg, Bits256::from_limbs(m), e)))
-            }
-            /// Unpack the native word.
-            pub(crate) const fn fields(self) -> Fields {
-                Fields::decode(self.0, $dpd)
-            }
-            /// Decode a same-width operand directly.
-            fn operand<B: DecimalEncoding<Bits = Bits256>>(b: B) -> Fields {
-                Self::unpack_word(b.to_bits(), B::DPD)
-            }
-            /// Decode native bits of either encoding.
-            const fn unpack_word(bits: Bits256, dpd: bool) -> Fields {
-                Fields::decode(bits, dpd)
             }
             /// Pack a certified elementary result.
             const fn math_result(z: (Fields, Status)) -> (Self, Status) {
@@ -167,7 +135,6 @@ macro_rules! interchange {
     (
         name = $name:ident, encoding = $encoding:literal, dpd = $dpd:literal,
         storage = $storage:ident,
-        exponent_bits = $eb:literal,
         digits = $p:literal, emax = $emax:literal, context = $ctx:ident $(,)?
     ) => {
         #[doc = concat!("An IEEE ", stringify!($name), " value stored as ", $encoding, ".")]
@@ -205,14 +172,6 @@ macro_rules! interchange {
 
         impl $name {
             const MATH: Format = Self::FORMAT;
-            /// Decode either encoding directly.
-            fn operand<B: DecimalEncoding<Bits = $storage>>(b: B) -> Decoded {
-                Self::unpack_word(b.to_bits(), B::DPD)
-            }
-            /// Decode native bits of either encoding.
-            const fn unpack_word(bits: $storage, dpd: bool) -> Decoded {
-                Self::FORMAT.decode(widen!($storage, bits), dpd)
-            }
             /// The endpoint decision has already checked the destination width.
             const fn math_result((x, f): (Fields, Status)) -> (Self, Status) {
                 match x.compact() {
@@ -229,8 +188,6 @@ macro_rules! interchange {
                 Self(narrow!($storage, word))
             }
             const FORMAT: Format = Format {
-                bits: <$storage>::BITS,
-                exponent_bits: $eb,
                 p: $p,
                 emax: $emax,
             };
@@ -317,39 +274,6 @@ macro_rules! interchange {
                 Self::from_word(self.word() & !Self::SIGN_MASK)
             }
 
-            /// Read BID bits and canonicalize redundant encodings.
-            pub const fn from_bid_bits(bits: $storage) -> Self {
-                Self::encode(Self::FORMAT.decode(widen!($storage, bits), false))
-            }
-
-            /// Canonical binary integer decimal encoding.
-            pub const fn to_bid_bits(self) -> $storage {
-                narrow!($storage, Self::FORMAT.encode(self.fields(), false))
-            }
-
-            /// Read DPD bits and canonicalize redundant encodings.
-            pub const fn from_dpd_bits(bits: $storage) -> Self {
-                if $dpd {
-                    Self::from_bits(bits).canonical()
-                } else {
-                    Self::encode(Self::FORMAT.decode(widen!($storage, bits), true))
-                }
-            }
-
-            /// Canonical densely packed decimal encoding.
-            pub const fn to_dpd_bits(self) -> $storage {
-                if $dpd {
-                    self.canonical().0
-                } else {
-                    narrow!($storage, Self::FORMAT.encode(self.fields(), true))
-                }
-            }
-
-            /// Pack fields that already fit this format.
-            #[inline]
-            pub(crate) const fn encode(x: Decoded) -> Self {
-                Self::from_word(Self::FORMAT.encode(x, $dpd))
-            }
             /// Sign, magnitude and exponent of a finite number.
             pub(crate) const fn limb_term(self) -> Term<2> {
                 let x = self.fields();
@@ -369,11 +293,6 @@ macro_rules! interchange {
             /// Lossless conversion to arbitrary precision, canonicalizing redundant encodings.
             pub const fn to_decimal(self) -> Decimal {
                 self.fields().decimal()
-            }
-
-            /// Unpack the native coefficient directly into the shared arithmetic format.
-            pub(crate) const fn fields(self) -> Decoded {
-                Self::FORMAT.decode(self.word(), $dpd)
             }
 
             /// Returns the canonical encoding, preserving the value and quantum.
@@ -436,16 +355,16 @@ macro_rules! interchange {
 /// Converting between them canonicalizes redundant bits and preserves the
 /// sign, quantum, NaN kind and diagnostic payload.
 macro_rules! pair {
-    ($bid:ident, $dpd:ident, $word:ident, $eb:literal, $p:literal, $emax:literal, $ctx:ident) => {
+    ($bid:ident, $dpd:ident, $word:ident, $p:literal, $emax:literal, $ctx:ident) => {
         interchange! {
             name = $bid, encoding = "BID", dpd = false,
-            storage = $word, exponent_bits = $eb,
+            storage = $word,
             digits = $p, emax = $emax, context = $ctx,
         }
 
         interchange! {
             name = $dpd, encoding = "DPD", dpd = true,
-            storage = $word, exponent_bits = $eb,
+            storage = $word,
             digits = $p, emax = $emax, context = $ctx,
         }
 
