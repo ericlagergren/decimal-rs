@@ -4,10 +4,13 @@
 //! Each function answers all operands. It repeats the exact arithmetic of the
 //! common path and leaves the rounding to [`finish::round`], which covers
 //! every exponent. An infinity or a NaN goes on to [`special`].
+//!
+//! With optimization the public functions are part of their callers, which
+//! are out of line. Both encodings share the longer arithmetic.
 
 use super::{
-    Exact, Finite, Layout, Rounding, Status, Tagged, Truncated, decode, encode, exact, infinity,
-    is_zero, moved, reduced, special, strip, sub, total, truncated, word,
+    Exact, Finite, Layout, Rounding, Status, Tagged, Truncated, decode, digits, encode, exact,
+    infinity, is_zero, moved, reduced, shift, special, strip, sub, total, truncated, word,
 };
 use crate::{
     interchange::finish::{self, Unrounded},
@@ -18,7 +21,7 @@ use crate::{
 ///
 /// If digits were cut from the magnitude before, its last digit is neither 0
 /// nor 5, and rounding drops at least that digit.
-#[inline(never)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 const fn round<T: Layout<N>, const N: usize>(
     x: Exact<N>,
     r: Rounding,
@@ -38,6 +41,28 @@ const fn round<T: Layout<N>, const N: usize>(
     (encode::<T, N>(z, dpd), flags)
 }
 
+/// [`round`] out of line.
+#[inline(never)]
+const fn settled<T: Layout<N>, const N: usize>(
+    x: Exact<N>,
+    r: Rounding,
+    dpd: bool,
+) -> ([u64; N], Status) {
+    round::<T, N>(x, r, dpd)
+}
+
+/// Add two exact numbers as in [`total`].
+#[inline(never)]
+const fn added<T: Layout<N>, const N: usize>(
+    x: Exact<N>,
+    y: Exact<N>,
+    y_digits: i64,
+    r: Rounding,
+    dpd: bool,
+) -> ([u64; N], Status) {
+    round::<T, N>(total::<T, N>(x, y, y_digits, r), r, dpd)
+}
+
 /// A number of at most P digits as an exact magnitude.
 const fn widened<const N: usize>(x: Finite<N>) -> Exact<N> {
     Exact {
@@ -48,20 +73,20 @@ const fn widened<const N: usize>(x: Finite<N>) -> Exact<N> {
 }
 
 /// Compute a × b.
-#[inline(never)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(in crate::interchange) const fn product<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     b: Tagged<N>,
     r: Rounding,
 ) -> ([u64; N], Status) {
     match exact::<T, N>(a, b) {
-        Some(x) => round::<T, N>(x, r, a.1),
+        Some(x) => settled::<T, N>(x, r, a.1),
         None => special::product::<T, N>(a, b),
     }
 }
 
 /// Compute a × b + c.
-#[inline(never)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(in crate::interchange) const fn fused<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     b: Tagged<N>,
@@ -71,12 +96,11 @@ pub(in crate::interchange) const fn fused<T: Layout<N>, const N: usize>(
     let (Some(x), Some(y)) = (exact::<T, N>(a, b), decode::<T, N>(c)) else {
         return special::fused::<T, N>(a, b, c);
     };
-    let z = total::<T, N>(x, widened(y), T::P as i64, r);
-    round::<T, N>(z, r, a.1)
+    added::<T, N>(x, widened(y), T::P as i64, r, a.1)
 }
 
 /// Compute a × b + c × d or a × b - c × d.
-#[inline(never)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(in crate::interchange) const fn products<T: Layout<N>, const N: usize>(
     args: [Tagged<N>; 4],
     subtract: bool,
@@ -87,21 +111,30 @@ pub(in crate::interchange) const fn products<T: Layout<N>, const N: usize>(
         return special::products::<T, N>(args, subtract);
     };
     y.neg ^= subtract;
-    let z = total::<T, N>(x, y, 2 * T::P as i64, r);
-    round::<T, N>(z, r, a.1)
+    added::<T, N>(x, y, 2 * T::P as i64, r, a.1)
 }
 
 /// Compute a / b.
-#[inline(never)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(in crate::interchange) const fn quotient<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     b: Tagged<N>,
     r: Rounding,
 ) -> ([u64; N], Status) {
-    let dpd = a.1;
-    let (Some(mut a), Some(b)) = (decode::<T, N>(a), decode::<T, N>(b)) else {
-        return special::quotient::<T, N>(a, b);
-    };
+    match (decode::<T, N>(a), decode::<T, N>(b)) {
+        (Some(x), Some(y)) => divided::<T, N>(x, y, r, a.1),
+        _ => special::quotient::<T, N>(a, b),
+    }
+}
+
+/// Divide two finite numbers.
+#[inline(never)]
+const fn divided<T: Layout<N>, const N: usize>(
+    mut a: Finite<N>,
+    b: Finite<N>,
+    r: Rounding,
+    dpd: bool,
+) -> ([u64; N], Status) {
     a.neg = a.neg != b.neg;
     a.exp = a.exp - b.exp + T::BIAS;
     if is_zero(&b.coeff) {
@@ -148,34 +181,48 @@ pub(in crate::interchange) const fn quotient<T: Layout<N>, const N: usize>(
 }
 
 /// Remainder of truncating division. The rounding mode changes nothing.
-#[inline(never)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(in crate::interchange) const fn remainder<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     b: Tagged<N>,
     r: Rounding,
 ) -> ([u64; N], Status) {
-    let dpd = a.1;
-    let x = match (decode::<T, N>(a), decode::<T, N>(b)) {
-        (Some(a), Some(b)) if is_zero(&b.coeff) => {
-            return special::invalid::<T, N>(if is_zero(&a.coeff) {
-                Status::DIVISION_UNDEFINED
-            } else {
-                Status::EMPTY
-            });
-        }
-        (Some(a), Some(b)) => match reduced::<T, N>(a, b) {
-            Some(x) => x,
-            None => return special::invalid::<T, N>(Status::DIVISION_IMPOSSIBLE),
-        },
+    match (decode::<T, N>(a), decode::<T, N>(b)) {
+        (Some(x), Some(y)) => rest::<T, N>(x, y, r, a.1),
         // Every number is smaller than an infinity.
-        (Some(a), None) if special::is_infinite::<T, N>(&b) => a,
-        _ => return special::remainder::<T, N>(a, b),
-    };
-    round::<T, N>(widened(x), r, dpd)
+        (Some(x), None) if special::is_infinite::<T, N>(&b) => {
+            if x.exp < T::P as i64 - 1 {
+                return settled::<T, N>(widened(x), r, a.1);
+            }
+            (encode::<T, N>(x, a.1), Status::EMPTY)
+        }
+        _ => special::remainder::<T, N>(a, b),
+    }
+}
+
+/// Remainder of two finite numbers.
+#[inline(never)]
+const fn rest<T: Layout<N>, const N: usize>(
+    a: Finite<N>,
+    b: Finite<N>,
+    r: Rounding,
+    dpd: bool,
+) -> ([u64; N], Status) {
+    if is_zero(&b.coeff) {
+        return special::invalid::<T, N>(if is_zero(&a.coeff) {
+            Status::DIVISION_UNDEFINED
+        } else {
+            Status::EMPTY
+        });
+    }
+    match reduced::<T, N>(a, b) {
+        Some(x) => round::<T, N>(widened(x), r, dpd),
+        None => special::invalid::<T, N>(Status::DIVISION_IMPOSSIBLE),
+    }
 }
 
 /// Multiply by a power of ten.
-#[inline(never)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(in crate::interchange) const fn scaled<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     power: i64,
@@ -191,7 +238,7 @@ pub(in crate::interchange) const fn scaled<T: Layout<N>, const N: usize>(
 /// Round to a number of fractional places. The exponent can exceed the
 /// largest one of the format up to Emax. A subnormal result raises Subnormal
 /// but never Underflow.
-#[inline(never)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(in crate::interchange) const fn quantize<T: Layout<N>, const N: usize>(
     a: Tagged<N>,
     places: i64,
@@ -201,15 +248,23 @@ pub(in crate::interchange) const fn quantize<T: Layout<N>, const N: usize>(
         return special::quantize::<T, N>(a);
     };
     let exp = T::BIAS.saturating_sub(places);
-    if exp >= 0
-        && exp <= T::BIAS + T::EMAX
-        && let Some((x, before)) = moved::<T, N>(x, exp, r)
-    {
-        // The second step only appends zeros, unless it overflows.
-        let (z, flags) = round::<T, N>(widened(x), r, a.1);
-        if !flags.contains(Status::OVERFLOW) {
-            return (z, Status(before.0 | flags.0));
-        }
+    let invalid = special::invalid::<T, N>(Status::EMPTY);
+    if exp < 0 || exp > T::BIAS + T::EMAX {
+        return invalid;
     }
-    special::invalid::<T, N>(Status::EMPTY)
+    let Some((mut z, Status(mut flags))) = moved::<T, N>(x, exp, r) else {
+        return invalid;
+    };
+    if exp > T::TOP {
+        // Append at most P - 1 zeros.
+        let m = shift::<T, N>(z.coeff, exp - T::TOP);
+        if !is_zero(&m.1) || !sub(m.0, T::LIMIT, false).1 {
+            return invalid;
+        }
+        (z.exp, z.coeff) = (T::TOP, m.0);
+        flags |= Status::CLAMPED.0;
+    } else if !is_zero(&z.coeff) && exp + (digits((z.coeff, [0; N]), T::TEN) as i64) < T::P as i64 {
+        flags |= Status::SUBNORMAL.0;
+    }
+    (encode::<T, N>(z, a.1), Status(flags))
 }
