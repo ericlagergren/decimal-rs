@@ -10,10 +10,6 @@
 //! [`limbs`].
 //!
 //! [`limbs`]: crate::limbs
-#![expect(
-    clippy::indexing_slicing,
-    reason = "each index is at most the precision, and the tables reach beyond it"
-)]
 
 use super::{
     codec::{Finite, Tagged, class, decode, encode, infinity, pack, payload},
@@ -21,7 +17,7 @@ use super::{
 };
 use crate::{
     Kind,
-    limbs::{TEN, add, digits, is_zero, mul_low, scale, sub, word},
+    limbs::{add, append, digits, is_zero, sub, word},
 };
 
 /// The next number toward an infinity, whose sign is given. Return that
@@ -116,21 +112,12 @@ const fn extend<T: Layout<N>, const N: usize>(x: Finite<N>) -> Finite<N> {
     if is_zero(&x.coeff) {
         return Finite { exp: 0, ..x };
     }
-    let room = T::P - digits((x.coeff, [0; N]), T::TEN);
-    let places = if (room as i64) < x.exp {
-        room
-    } else {
-        x.exp as usize
-    };
-    // The product has at most P digits and fits N limbs.
-    let coeff = if N == 1 || places <= 19 {
-        scale(x.coeff, TEN[places], 0).0
-    } else {
-        mul_low(x.coeff, T::TEN[places].0)
-    };
+    let room = (T::P - digits((x.coeff, [0; N]), T::TEN)) as i64;
+    let places = if room < x.exp { room } else { x.exp };
     Finite {
-        coeff,
-        exp: x.exp - places as i64,
+        // At most P digits, which fit N limbs.
+        coeff: append(x.coeff, places, T::TEN).0,
+        exp: x.exp - places,
         ..x
     }
 }
