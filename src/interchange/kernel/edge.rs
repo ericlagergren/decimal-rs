@@ -9,12 +9,12 @@
 //! are out of line. Both encodings share the longer arithmetic.
 
 use super::{
-    Exact, Finite, Layout, Rounding, Status, Tagged, Truncated, decode, digits, encode, exact,
-    infinity, is_zero, moved, reduced, shift, special, strip, sub, total, truncated, word,
+    Exact, Finite, Layout, Rounding, Status, Tagged, Truncated, aligned, decode, digits, encode,
+    exact, infinity, is_zero, moved, reduced, shift, special, strip, sub, truncated, word,
 };
 use crate::{
     interchange::finish::{self, Unrounded},
-    limbs::{double, scale},
+    limbs::{accumulate, double, scale},
 };
 
 /// Round an exact magnitude with any exponent and encode it.
@@ -51,7 +51,8 @@ const fn settled<T: Layout<N>, const N: usize>(
     round::<T, N>(x, r, dpd)
 }
 
-/// Add two exact numbers as in [`total`].
+/// Add two exact numbers as in [`aligned`]. The sign follows
+/// [`crate::limbs::combine`].
 #[inline(never)]
 const fn added<T: Layout<N>, const N: usize>(
     x: Exact<N>,
@@ -60,7 +61,20 @@ const fn added<T: Layout<N>, const N: usize>(
     r: Rounding,
     dpd: bool,
 ) -> ([u64; N], Status) {
-    round::<T, N>(total::<T, N>(x, y, y_digits, r), r, dpd)
+    let (neg, m, y) = aligned::<T, N>(x, y, y_digits);
+    let (lo, hi, negative) = accumulate(m, y.m, neg != y.neg);
+    let neg = if neg != y.neg && is_zero(&lo) && is_zero(&hi) {
+        // Exact cancellation is negative only when rounding down.
+        matches!(r, Rounding::Floor)
+    } else {
+        neg != negative
+    };
+    let z = Exact {
+        neg,
+        exp: y.exp,
+        m: (lo, hi),
+    };
+    round::<T, N>(z, r, dpd)
 }
 
 /// A number of at most P digits as an exact magnitude.

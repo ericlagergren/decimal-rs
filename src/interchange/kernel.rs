@@ -23,8 +23,8 @@ use super::codec::{Finite, Tagged, decode, encode, infinity};
 use crate::{
     Rounding, Status,
     limbs::{
-        self, Limits, Pair, accumulate, add, digits, increments, is_zero, mul_wide, nearest, scale,
-        split, split_far, sub, word,
+        self, Limits, Pair, Rounded, accumulate, add, digits, increments, is_zero, mul_wide,
+        nearest, scale, split, split_far, sub, word,
     },
 };
 
@@ -41,7 +41,7 @@ trait Limited<const N: usize>: Layout<N> {
     const LIMITS: Limits<'static, N> = {
         // The proofs of the limb kernel require these bounds.
         assert!(Self::P > 0 && Self::P + Self::CUT.len() <= Self::TEN.len());
-        assert!(is_zero(&Self::TEN[Self::P].1));
+        assert!(Self::P + 3 <= Self::CUT.len());
         Limits {
             p: Self::P,
             top: Self::TOP,
@@ -133,7 +133,18 @@ const fn round<T: Layout<N>, const N: usize>(
     r: Rounding,
     dpd: bool,
 ) -> Option<([u64; N], Status)> {
-    let Some(z) = limbs::round(neg, m, exp, r, &T::LIMITS) else {
+    finish::<T, N>(neg, limbs::round(neg, m, exp, r, &T::LIMITS), r, dpd)
+}
+
+/// Encode a rounded number.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn finish<T: Layout<N>, const N: usize>(
+    neg: bool,
+    z: Option<Rounded<N>>,
+    r: Rounding,
+    dpd: bool,
+) -> Option<([u64; N], Status)> {
+    let Some(z) = z else {
         return None;
     };
     if z.over {
@@ -152,34 +163,10 @@ const fn round<T: Layout<N>, const N: usize>(
     Some((encode::<T, N>(x, dpd), z.flags))
 }
 
-/// Align the operand with the smaller exponent to at most P + 1 places
-/// below the other. A nonzero tail moves the last digit off 0 and 5, so
-/// that it neither looks exact nor completes a tie. At least the last
-/// digit is dropped whenever the tail was cut.
-#[cold]
-#[inline(never)]
-const fn jam<T: Layout<N>, const N: usize>(x: Finite<N>, places: i64) -> Finite<N> {
-    let exp = x.exp + places;
-    if places > T::P as i64 {
-        // Below a tenth of a unit.
-        let coeff = word(!is_zero(&x.coeff) as u64);
-        return Finite { coeff, exp, ..x };
-    }
-    let (q, rem) = split((x.coeff, [0; N]), &T::CUT[places as usize]);
-    let sticky = !is_zero(&rem) && matches!(limbs::last_digit(&q), 0 | 5);
-    let coeff = add(q, [0; N], sticky).0;
-    Finite { coeff, exp, ..x }
-}
-
-/// Append at most P + 1 zeros. One word holds the usual power.
+/// Append at most P + 1 zeros.
 #[cfg_attr(not(debug_assertions), inline(always))]
 const fn shift<T: Layout<N>, const N: usize>(coeff: [u64; N], places: i64) -> Pair<N> {
-    if N == 1 || places <= 19 {
-        let (lo, c) = scale(coeff, limbs::TEN[places as usize], 0);
-        (lo, word(c))
-    } else {
-        limbs::mul(coeff, T::TEN[places as usize].0)
-    }
+    limbs::append(coeff, places, T::TEN)
 }
 
 /// Add or subtract, rounding once. The first operand selects the encoding.
@@ -191,46 +178,12 @@ pub(super) const fn sum<T: Layout<N>, const N: usize>(
     r: Rounding,
 ) -> Option<([u64; N], Status)> {
     let dpd = a.1;
-    let (Some(a), Some(mut b)) = (decode::<T, N>(a), decode::<T, N>(b)) else {
+    let (Some(a), Some(b)) = (decode::<T, N>(a), decode::<T, N>(b)) else {
         return None;
     };
-    b.neg ^= subtract;
-    let (x, mut y) = if a.exp < b.exp { (b, a) } else { (a, b) };
-    let mut gap = x.exp - y.exp;
-    let most = T::P as i64 + 1;
-    if gap > most {
-        // A zero is the same at every exponent and needs no alignment.
-        if !is_zero(&x.coeff) {
-            y = jam::<T, N>(y, gap - most);
-        }
-        gap = most;
-    }
-    let m = shift::<T, N>(x.coeff, gap);
-    let y = Exact {
-        neg: y.neg,
-        exp: y.exp,
-        m: (y.coeff, [0; N]),
-    };
-    let z = combine::<N>(x.neg, m, y, r);
-    round::<T, N>(z.neg, z.m, z.exp, r, dpd)
-}
-
-/// Add y to a magnitude with the same exponent. Only the sign of a zero
-/// depends on the rounding mode.
-#[cfg_attr(not(debug_assertions), inline(always))]
-const fn combine<const N: usize>(neg: bool, m: Pair<N>, y: Exact<N>, r: Rounding) -> Exact<N> {
-    let (lo, hi, negative) = accumulate(m, y.m, neg != y.neg);
-    let neg = if neg != y.neg && is_zero(&lo) && is_zero(&hi) {
-        // Exact cancellation is negative only when rounding down.
-        matches!(r, Rounding::Floor)
-    } else {
-        neg != negative
-    };
-    Exact {
-        neg,
-        exp: y.exp,
-        m: (lo, hi),
-    }
+    let y = (b.neg != subtract, b.coeff, b.exp);
+    let (neg, z) = limbs::sum((a.neg, a.coeff, a.exp), y, r, &T::LIMITS);
+    finish::<T, N>(neg, z, r, dpd)
 }
 
 /// Multiply, rounding once. The first operand selects the encoding.
@@ -248,12 +201,12 @@ pub(super) const fn product<T: Layout<N>, const N: usize>(
     if exp < 0 {
         return None;
     }
-    let m = limbs::mul(a.coeff, b.coeff);
-    round::<T, N>(a.neg != b.neg, m, exp, r, dpd)
+    let neg = a.neg != b.neg;
+    let z = limbs::multiply(neg, a.coeff, b.coeff, exp, r, &T::LIMITS);
+    finish::<T, N>(neg, z, r, dpd)
 }
 
-/// An unrounded finite number. An operand has at most 2 P digits and a sum at
-/// most 2 P + 2.
+/// An unrounded finite number of at most 2 P digits.
 #[derive(Clone, Copy)]
 struct Exact<const N: usize> {
     /// Sign, including on zeros.
@@ -292,8 +245,8 @@ const fn raise<T: Layout<N>, const N: usize>(m: Pair<N>, places: usize) -> Pair<
     }
 }
 
-/// Drop the last places of an exact number, keeping a nonzero tail as in
-/// [`jam`].
+/// Drop the last places of an exact number. A nonzero tail moves the last
+/// digit off 0 and 5, as in [`limbs::sum`].
 #[inline(never)]
 const fn crop<T: Layout<N>, const N: usize>(y: Exact<N>, places: i64) -> Exact<N> {
     let (p, exp) = (T::P as i64, y.exp + places);
@@ -327,20 +280,20 @@ const fn crop<T: Layout<N>, const N: usize>(y: Exact<N>, places: i64) -> Exact<N
     Exact { m, exp, ..y }
 }
 
-/// Add two exact numbers. The second has at most the given number of digits.
-/// Rounding once gives the result for the exact sum.
+/// Bring two exact numbers to the exponent of the second result, so that
+/// their sum rounds like the exact one. The second operand has at most the
+/// given number of digits.
 ///
 /// If the operand with the larger exponent has more than 2 P + 1 digits
 /// once aligned, it is at least ten times the other. The sum then has more
 /// than P digits after it is cut to P + 2 or more, and the tail of the
 /// smaller operand is below the last of them.
 #[cfg_attr(not(debug_assertions), inline(always))]
-const fn total<T: Layout<N>, const N: usize>(
+const fn aligned<T: Layout<N>, const N: usize>(
     a: Exact<N>,
     b: Exact<N>,
     b_digits: i64,
-    r: Rounding,
-) -> Exact<N> {
+) -> (bool, Pair<N>, Exact<N>) {
     let p = T::P as i64;
     let (x, mut y, bound) = if a.exp < b.exp {
         (b, a, b_digits)
@@ -364,7 +317,21 @@ const fn total<T: Layout<N>, const N: usize>(
         }
         m = raise::<T, N>(m, gap as usize);
     }
-    combine::<N>(x.neg, m, y, r)
+    (x.neg, m, y)
+}
+
+/// Add two exact numbers as in [`aligned`] and round once.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn total<T: Layout<N>, const N: usize>(
+    a: Exact<N>,
+    b: Exact<N>,
+    b_digits: i64,
+    r: Rounding,
+    dpd: bool,
+) -> Option<([u64; N], Status)> {
+    let (neg, m, y) = aligned::<T, N>(a, b, b_digits);
+    let (neg, z) = limbs::combine(neg, m, y.neg, y.m, y.exp, r, &T::LIMITS);
+    finish::<T, N>(neg, z, r, dpd)
 }
 
 /// Compute a × b + c, rounding once. The first operand selects the
@@ -394,8 +361,7 @@ pub(super) const fn fused<T: Layout<N>, const N: usize>(
         exp: c.exp,
         m: (c.coeff, [0; N]),
     };
-    let z = total::<T, N>(m, c, p, r);
-    round::<T, N>(z.neg, z.m, z.exp, r, a.1)
+    total::<T, N>(m, c, p, r, a.1)
 }
 
 /// Add an exact product to an addend whose P digits, once padded, end at
@@ -481,8 +447,7 @@ pub(super) const fn products<T: Layout<N>, const N: usize>(
         return None;
     };
     y.neg ^= subtract;
-    let z = total::<T, N>(x, y, 2 * T::P as i64, r);
-    round::<T, N>(z.neg, z.m, z.exp, r, a.1)
+    total::<T, N>(x, y, 2 * T::P as i64, r, a.1)
 }
 
 /// Numerical order of a × b and c × d.

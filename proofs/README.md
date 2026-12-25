@@ -37,6 +37,7 @@ mathematical models.
 | Rust test | [Tables of the layouts](../src/interchange/kernel/layout/tests.rs) | Each power, reciprocal and limit that the limb rounding reads satisfies the statement that Verus takes for granted, in independent arithmetic of 1,088 bits. |
 | Verus | [Limb decisions](../src/limbs/decisions.rs) | For every limb count, the last decimal digit and the rounding decision of all eight modes. |
 | Verus | [Rounding in the kernel](../src/limbs/nearest.rs) | For up to eight limbs, in every rounding mode: an exact magnitude times a power of ten is rounded once to the precision, with the carry to the next power of ten, the exponent limits, and the ROUNDED, INEXACT and SUBNORMAL conditions. The digit count always selects a table entry that covers the magnitude. For any number of limbs, a quotient rounds by its remainder. |
+| Verus | [Sums and products in the kernel](../src/limbs/align.rs) | For up to eight limbs, in every rounding mode: the sum of two signed numbers with coefficients of at most P digits is the exact sum, rounded once, for exponents at any distance. This includes the sign of an exact zero. The product of two such coefficients is the exact product, rounded once. The tables of all five layouts meet the requirements. |
 | Kani | [Standard library](../src/limbs/steps.rs) | The specifications that the limb proofs assume: overflowing_add and overflowing_sub for every pair of u64 and u128, div_ceil by 64 for every u32, and pow for ten up to 10^19. |
 | Verus | [Normal shortcuts](../src/interchange/fast.rs) | Given a full-precision quotient and a proper remainder, the reduced paths match the wide result relation, including exponent carry and the entire mask. |
 | Verus | [Value::scaled](../src/bounded/scaled.rs) | Checks the unsigned result and exact Range/Inexact error selection, including overflow on multiplication and rounding under the same cut contract. |
@@ -265,9 +266,27 @@ for which the quotient has P digits.
 
 `round` requires tables that reach the precision and a magnitude below
 10^(P + C - 1), where C is the length of the table of cuts. Each layout
-checks the lengths at compile time. Verus does not check that sums and
-products pass such a magnitude, the choice between infinity and the largest
-number after an overflow, or the encoding of the result.
+checks the lengths at compile time. Verus does not check the choice between
+infinity and the largest number after an overflow, or the encoding of the
+result.
+
+### Sums and products in the kernel
+
+If the exponents are more than P + 1 apart, `sum` cuts the smaller operand
+instead of padding the other one further. A nonzero tail moves the last digit
+of the cut operand off 0 and 5. The [alignment lemmas](limb_align.rs) show
+that the short sum is then less than one unit from the exact one, and not a
+multiple of five. Every boundary between two rounded results, ties included,
+is a multiple of five in these units, so that both sums lie strictly between
+the same two boundaries.
+
+The proof takes decoded operands. [`served`](limb_limits.rs) shows that the
+tables of each layout suffice, given the axioms on tables above. Verus does
+not check decoding, the sum of the exponents of a product, or the alignment
+of fused multiply-add and of sums of products. These share only the last
+step, `combine`. [Next to the exponent limits](../src/interchange/kernel/edge.rs)
+they use the final limb rounding, whose proof takes the exact magnitude for
+granted.
 
 ### Exact terms and alignment
 
@@ -286,8 +305,7 @@ discarded. At most one operand loses a fraction. In that case the other has
 81 explicit digits and the result retains at least 80 even after a borrow.
 The production [rounding calls](../src/interchange/terms.rs) discharge
 the input contract for exact compact results and for quotients. Interchange
-sums, products and fused multiply-adds round on [limbs](../src/interchange/kernel.rs)
-instead, without a proof of the alignment there.
+sums, products and fused multiply-adds use the kernel above instead.
 
 ### Division and preferred exponent
 
