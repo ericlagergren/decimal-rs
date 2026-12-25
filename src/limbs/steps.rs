@@ -111,6 +111,18 @@ pub(crate) const fn sub<const N: usize>(
     (z, c)
 }
 
+/// Double, shifting in a low bit. Also return the bit shifted out.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(crate) const fn double<const N: usize>(a: [u64; N], low: bool) -> ([u64; N], bool) {
+    let (mut z, mut c, mut i) = ([0; N], low as u64, 0);
+    while i < N {
+        z[i] = a[i] << 1 | c;
+        c = a[i] >> 63;
+        i += 1;
+    }
+    (z, c != 0)
+}
+
 /// Compute a × d + c, and the limb carried out.
 #[cfg_attr(not(debug_assertions), inline(always))]
 #[cfg_attr(verus_keep_ghost, verus_spec(z =>

@@ -12,13 +12,13 @@
     reason = "loops visit exactly the limbs of each array, and table bounds are documented"
 )]
 
-use core::cmp::Ordering;
-
 mod cuts;
+mod decisions;
 mod long_division;
 mod product;
 mod steps;
 mod sums;
+mod tables;
 
 #[cfg(feature = "alloc")]
 pub(crate) use cuts::unscale;
@@ -26,54 +26,24 @@ pub(crate) use cuts::{
     Far, Reciprocal, TEN, cut18, digits, far, is_zero, less, mul_wide, powers, reciprocals, select,
     split, split_far, sub_pair, unshift,
 };
+pub(crate) use decisions::{increments, last_digit};
 pub(crate) use long_division::{
     Divisor, Quotient, bits, divide, divide_by_word, divide_fixed_power, divide_power, divide_word,
     is_word, pair, shift_left, shift_right, unpair,
 };
 pub(crate) use product::{mul, mul_low};
 use steps::two_by_one;
-pub(crate) use steps::{add, inverse, inverse_pair, scale, sub, three_by_two, word};
+pub(crate) use steps::{add, double, inverse, inverse_pair, scale, sub, three_by_two, word};
 pub(crate) use sums::{Total, quotient};
-
-use crate::Rounding;
+#[cfg(test)]
+pub(crate) use tables::tables;
+pub(crate) use tables::{Limbs, Tables};
 
 /// A number as its sign, coefficient and exponent.
 pub(crate) type Term<const N: usize> = (bool, [u64; N], i64);
 
 /// Low and high halves of a 2N-limb integer.
 pub(crate) type Pair<const N: usize> = ([u64; N], [u64; N]);
-
-/// Tables that every type with the same limb count shares.
-pub(crate) trait Tables<const N: usize> {
-    /// All powers of ten below 2^(128 N).
-    const TEN: &'static [Pair<N>];
-    /// All powers of ten below 2^(64 N), prepared for division.
-    const DIVISORS: &'static [Divisor<N>];
-}
-
-/// Implements [`Tables`].
-pub(crate) struct Limbs;
-
-/// Declare the tables of one limb count. The compiler rejects a table that
-/// is too long, and an assertion one that is too short.
-macro_rules! tables {
-    ($n:literal, $powers:literal, $divisors:literal) => {
-        impl $crate::limbs::Tables<$n> for $crate::limbs::Limbs {
-            const TEN: &'static [$crate::limbs::Pair<$n>] = &{
-                const TABLE: [$crate::limbs::Pair<$n>; $powers] = $crate::limbs::powers();
-                assert!($crate::limbs::scale(TABLE[$powers - 1].1, 10, 9).1 != 0);
-                TABLE
-            };
-            const DIVISORS: &'static [$crate::limbs::Divisor<$n>] =
-                &$crate::limbs::Divisor::table::<$divisors>();
-        }
-    };
-}
-#[cfg(test)]
-pub(crate) use tables;
-tables!(1, 39, 20);
-tables!(2, 78, 39);
-tables!(4, 155, 78);
 
 /// Odd divisors and their inverses modulo 2^64, for cuts of 1, 2, 4,
 /// 8 and 16 decimal places. Multiplying by 5 cancels one inverse.
@@ -162,66 +132,6 @@ const fn flip<const N: usize>(a: [u64; N], flag: bool) -> [u64; N] {
         i += 1;
     }
     z
-}
-
-/// Double, shifting in a low bit. Also return the bit shifted out.
-#[cfg_attr(not(debug_assertions), inline(always))]
-pub(crate) const fn double<const N: usize>(a: [u64; N], low: bool) -> ([u64; N], bool) {
-    let (mut z, mut c, mut i) = ([0; N], low as u64, 0);
-    while i < N {
-        z[i] = a[i] << 1 | c;
-        c = a[i] >> 63;
-        i += 1;
-    }
-    (z, c != 0)
-}
-
-/// Last decimal digit from its residues modulo two and five. The radix
-/// 2^64 is one modulo five.
-#[cfg_attr(not(debug_assertions), inline(always))]
-pub(crate) const fn last_digit<const N: usize>(a: &[u64; N]) -> u8 {
-    // Fold the limbs with an end-around carry, then divide once.
-    let (mut sum, mut c, mut i) = (a[0], false, 1);
-    while i < N {
-        let (s, x) = sum.overflowing_add(a[i]);
-        let (s, y) = s.overflowing_add(c as u64);
-        sum = s;
-        c = x | y;
-        i += 1;
-    }
-    let five = (sum % 5) as u8 + c as u8;
-    let five = if five >= 5 { five - 5 } else { five };
-    if five % 2 == (a[0] % 2) as u8 {
-        five
-    } else {
-        five + 5
-    }
-}
-
-/// Whether an inexact quotient rounds away from zero. The discarded part is
-/// below half a unit, half a unit or above it.
-#[cfg_attr(not(debug_assertions), inline(always))]
-pub(crate) const fn increments<const N: usize>(
-    neg: bool,
-    q: &[u64; N],
-    below: bool,
-    tie: bool,
-    r: Rounding,
-) -> bool {
-    match r {
-        Rounding::HalfEven => return (!below & !tie) | (tie & (q[0] & 1 == 1)),
-        Rounding::HalfUp => return !below,
-        Rounding::HalfDown => return !below & !tie,
-        _ => {}
-    }
-    let half = if below {
-        Ordering::Less
-    } else if tie {
-        Ordering::Equal
-    } else {
-        Ordering::Greater
-    };
-    r.increment(neg, last_digit(q), half)
 }
 
 /// The low N limbs of a wide number.
