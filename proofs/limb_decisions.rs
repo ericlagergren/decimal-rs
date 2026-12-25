@@ -7,22 +7,9 @@ use vstd::{
     },
 };
 
-use crate::limb_steps::{base, bounded, positive, single, value, weight, zeros};
+use crate::limb_steps::{base, bounded, single, value, weight};
 
 verus! {
-/// Bounds of any array, and the value of one filled with zeros.
-pub proof fn limits<const N: usize>()
-    ensures forall|z: [u64; N]| 0 <= #[trigger] value(z,N as int) < weight(N as int),
-        forall|z: [u64; N]| (forall|i: int| 0 <= i < N ==> z[i] == 0) ==> #[trigger] value(z,N as int) == 0,
-        weight(N as int) >= 1,
-{
-    positive(N as int);
-    assert forall|z: [u64; N]| 0 <= #[trigger] value(z,N as int) < weight(N as int) by { bounded(z,N as int); }
-    assert forall|z: [u64; N]| (forall|i: int| 0 <= i < N ==> z[i] == 0) implies #[trigger] value(z,N as int) == 0 by {
-        zeros(z,0,N as int);
-    }
-}
-
 /// Shift one limb left by one, with a bit from below.
 pub proof fn doubled(x: u64, c: u64)
     requires c <= 1,
@@ -33,12 +20,12 @@ pub proof fn doubled(x: u64, c: u64)
         requires c <= 1, y == x << 1 | c, z == x >> 63;
 }
 
-/// The radix 2^64 is one modulo five and even.
 pub proof fn first_residue<const N: usize>(a: [u64; N])
     requires N > 0,
     ensures value(a,1) == a[0],
 { single(a); }
 
+/// The radix 2^64 is one modulo five and even.
 proof fn unit_residue(n: int) -> (k: int)
     requires 0 <= n,
     ensures weight(n) == 5*k+1, n > 0 ==> weight(n)%2 == 0,
@@ -52,7 +39,6 @@ proof fn unit_residue(n: int) -> (k: int)
         k*base()+3689348814741910323
     }
 }
-
 
 /// Fold one more limb with an end-around carry.
 pub proof fn residue<const N: usize>(a: [u64; N], i: int, from: int, to: int, carry: int)
@@ -83,8 +69,6 @@ pub proof fn residues(x: int, five: int)
     let t = x%10;
     congruent(x,t,2*(x/10),5); congruent(x,t,5*(x/10),2);
 }
-
-/// A digit follows from its residues modulo two and five.
 
 /// The lowest limb decides whether a number is odd.
 pub proof fn parity<const N: usize>(q: [u64; N])
