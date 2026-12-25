@@ -90,7 +90,7 @@ impl Fields {
         // The comparison leaves the low limbs in memory, so that they reach the
         // word in one piece. The test of the tail also keeps its load apart from
         // that of the sign. A load that spans two stores would stall.
-        if v.tail || !greater(const { power(T::P) }, v.m) {
+        if v.tail || !greater(power(T::P), v.m) {
             return Self::round_long::<T, N>(v, r);
         }
         if v.e < Range::<T, N>::NORMAL || v.e > Range::<T, N>::HIGH {
