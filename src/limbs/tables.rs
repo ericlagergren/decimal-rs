@@ -1,6 +1,6 @@
 //! Powers of ten that every type with the same limb count shares.
 
-use super::{Divisor, Pair};
+use crate::limbs::{Divisor, Pair};
 
 /// Tables that every type with the same limb count shares.
 pub(crate) trait Tables<const N: usize> {

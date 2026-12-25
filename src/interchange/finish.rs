@@ -5,7 +5,7 @@
 
 mod steps;
 
-use self::steps::{Range, fitted, native, regular, resize, shortened};
+use self::steps::{fitted, native, regular, resize, shortened};
 pub(super) use self::steps::{Rounded, Unrounded, round};
 use super::{
     Decoded, Fields, Kind, Rounding, Status,
@@ -94,7 +94,7 @@ pub(super) const fn compact<T: Layout<N>, const N: usize>(
 ) -> Option<(Rounded<N>, Status)> {
     // Every number of 128 bits fits four limbs.
     if N > 2 || m < const { if N > 2 { 0 } else { 10u128.pow(T::P as u32) } } {
-        if e < Range::<T, N>::NORMAL || e > Range::<T, N>::HIGH {
+        if e < T::NORMAL || e > T::HIGH {
             return None;
         }
         return Some((Rounded::finite(neg, native(m), e), Status::EMPTY));
@@ -102,7 +102,7 @@ pub(super) const fn compact<T: Layout<N>, const N: usize>(
     // From 1 through 32 places, with a quotient of at most 34 digits.
     let places = compact_digits(m) - T::P;
     let e = e + places as i64;
-    if e < Range::<T, N>::LOW || e >= Range::<T, N>::HIGH {
+    if e < T::LOW || e >= T::HIGH {
         return None;
     }
     let (q, lost) = rounded(neg, m, places, r);

@@ -17,6 +17,12 @@ pub trait Layout<const N: usize> {
     const TOP: i64 = 2 * Self::EMAX - 1;
     /// Negated smallest quantum exponent.
     const BIAS: i64 = Self::EMAX + Self::P as i64 - 2;
+    /// Smallest quantum exponent.
+    const LOW: i64 = 2 - Self::EMAX - Self::P as i64;
+    /// Largest quantum exponent.
+    const HIGH: i64 = Self::TOP - Self::BIAS;
+    /// Smallest exponent at which every nonzero coefficient is normal.
+    const NORMAL: i64 = 1 - Self::EMAX;
     /// Declets below the leading digit.
     const DECLETS: u32 = (Self::P as u32 - 1) / 3;
     /// Powers of ten, at least through 10^(2 P + 3).

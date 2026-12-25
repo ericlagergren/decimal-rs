@@ -191,7 +191,7 @@ pub(crate) const fn less<const N: usize>(
 /// fits in N limbs, so that its low limbs alone correct both.
 #[derive(Clone, Copy)]
 #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_verify)]
-pub(crate) struct Reciprocal<const N: usize> {
+pub struct Reciprocal<const N: usize> {
     /// 10^k.
     pub(crate) divisor: [u64; N],
     /// The multiplier c.
@@ -204,7 +204,7 @@ pub(crate) struct Reciprocal<const N: usize> {
 /// limbs. The same bounds hold, and the residual is taken modulo 2^(128 N).
 #[derive(Clone, Copy)]
 #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_verify)]
-pub(crate) struct Far<const N: usize> {
+pub struct Far<const N: usize> {
     /// The multiplier c.
     pub(super) factor: [u64; N],
     /// The shift s, which can exceed 64 N.
@@ -652,8 +652,10 @@ pub(crate) const fn split<const N: usize>(
 /// Decimal digits of a nonzero 2N-limb value, given consecutive powers.
 #[cfg_attr(not(debug_assertions), inline(always))]
 #[cfg_attr(verus_keep_ghost, verus_spec(z =>
-    requires 0 < N <= 8, tens(powers@), whole(a.0,a.1) < pow(10,(powers.len()-1) as nat), powers.len() > 0,
-    ensures z < powers.len(), whole(a.0,a.1) < pow(10,z as nat), z > 0 ==> pow(10,(z-1) as nat) <= whole(a.0,a.1),
+    requires 0 < N <= 8, tens(powers@), powers.len() > 0,
+        whole(a.0,a.1) < pow(10,(powers.len()-1) as nat) || cuts::complete(N as int,powers.len() as int),
+    ensures z <= powers.len(), whole(a.0,a.1) < pow(10,z as nat), z > 0 ==> pow(10,(z-1) as nat) <= whole(a.0,a.1),
+        whole(a.0,a.1) < pow(10,(powers.len()-1) as nat) ==> z < powers.len(),
 ))]
 pub(crate) const fn digits<const N: usize>(
     a: ([u64; N], [u64; N]),

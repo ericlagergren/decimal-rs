@@ -5,9 +5,15 @@
 mod division;
 mod limb_math;
 mod limb_cuts;
+mod limb_decisions;
 mod limb_loops;
+mod limb_rounding;
 #[path = "../src/limbs/cuts.rs"]
 mod cuts;
+#[path = "../src/limbs/decisions.rs"]
+mod decisions;
+#[path = "../src/limbs/tables.rs"]
+mod tables;
 mod limb_steps;
 mod limb_sums;
 #[path = "../src/limbs/long_division.rs"]
@@ -30,7 +36,22 @@ mod accumulate;
 #[path = "accumulate.rs"]
 mod accumulate_math;
 #[path = "../src/bounded/limbs.rs"]
-mod limbs;
+mod wide_limbs;
+/// Both modules of limbs under the name that the production files use.
+mod limbs {
+    pub(crate) use crate::{
+        cuts::{
+            Far, Reciprocal, digits, far, is_zero, powers, reciprocals, split, split_far, sub_pair,
+        },
+        decisions::increments,
+        long_division::Divisor,
+        product::mul_low,
+        steps::{add, double, scale, sub, word},
+        tables::{Limbs, Tables},
+        wide_limbs::{cut, divide, expand, low, narrow},
+    };
+    pub(crate) type Pair<const N: usize> = ([u64; N], [u64; N]);
+}
 use core::cmp::Ordering;
 
 use vstd::prelude::{verus_spec, verus_verify};
@@ -57,6 +78,17 @@ mod preferred;
 mod reciprocal;
 mod reciprocal_math;
 mod short_division;
+#[path = "../src/interchange/kernel"]
+mod kernel {
+    #[path = "layout.rs"]
+    mod layout;
+    pub(crate) use layout::{K128, K256, K32, K64, K96, Layout};
+}
+#[path = "../src/interchange/finish"]
+mod finish {
+    #[path = "steps.rs"]
+    pub(crate) mod steps;
+}
 #[path = "../src/interchange/rounding.rs"]
 mod rounding;
 #[path = "../src/status.rs"]
