@@ -2,7 +2,7 @@
 //! directly and keep the borrowed operations for special values.
 
 use super::{Context, Decimal, Large, RESIDUE, Small};
-use crate::{MAX_PRECISION, coeff::Coeff};
+use crate::{MAX_PRECISION, coeff::Coeff, limbs};
 
 /// Add with the operator's unlimited context.
 pub(crate) fn add_assign(x: &mut Decimal, y: &Decimal) {
@@ -60,26 +60,48 @@ pub(crate) fn mul_assign(x: &mut Decimal, y: &Decimal) {
     }
 }
 
-/// The result fits inline. Use the old allocation for the dividend and
-/// remainder instead of allocating scaled copies of both operands.
+/// Divide a scaled inline coefficient by a two-limb divisor. The scale
+/// gives 17 or 18 quotient digits, so a single quotient word suffices.
+/// The normalized dividend therefore fits three limbs and its upper two
+/// are strictly less than the normalized divisor.
+#[inline]
+const fn short_quotient(a: u128, b: u128, scale: u64) -> (Coeff, bool) {
+    const _: () = assert!(Context::DEFAULT.p + 2 <= 19);
+    let ([lo, mid], hi) = limbs::scale(limbs::unpair(a), scale, 0);
+    let shift = b.leading_zeros();
+    let d = b << shift;
+    // b exceeds u64::MAX, so the shift is less than one limb.
+    let top = (limbs::pair([mid, hi]) << shift) | (((lo as u128) << shift) >> 64);
+    let (q, rem) = limbs::three_by_two(top, lo << shift, d, limbs::inverse_pair(d));
+    (Small(q as u128), rem != 0)
+}
+
+/// Reuse a promoted dividend for the remainder. For inline operands of
+/// similar width, one division supplies both the guard digits and sticky bit.
 pub(crate) fn div_assign(x: &mut Decimal, y: &Decimal) {
     let mut ctx = Context::DEFAULT;
-    let digits = x.precision();
-    if x.is_finite()
-        && y.is_finite()
-        && !y.is_zero()
-        && let Large(a) = &mut x.coeff
+    if !x.is_finite() || !y.is_finite() || y.is_zero() || x.is_zero() {
+        *x = ctx.divide(x, y);
+        return;
+    }
+    let shift = ctx.p as i64 + 1 + y.precision() as i64 - x.precision() as i64;
+    let (mut q, sticky) = if let Large(a) = &mut x.coeff {
+        Coeff::quotient_owned(core::mem::take(a), &y.coeff, shift)
+    } else if let (Small(a), Small(b)) = (&x.coeff, &y.coeff)
+        && *b > u64::MAX as u128
+        && shift >= 0
+        && let Some(&scale) = limbs::TEN.get(shift as usize)
     {
-        let shift = ctx.p as i64 + 1 + y.precision() as i64 - digits as i64;
-        let (mut q, sticky) = Coeff::quotient_owned(core::mem::take(a), &y.coeff, shift);
-        let mut exp = x.exp - y.exp - shift;
-        if !sticky && shift > 0 {
-            exp += q.strip(shift as usize) as i64;
-        }
-        *x = ctx.finish(Decimal::raw(x.neg ^ y.neg, q, exp), sticky);
+        short_quotient(*a, *b, scale)
     } else {
         *x = ctx.divide(x, y);
+        return;
+    };
+    let mut exp = x.exp - y.exp - shift;
+    if !sticky && shift > 0 {
+        exp += q.strip(shift as usize) as i64;
     }
+    *x = ctx.finish(Decimal::raw(x.neg ^ y.neg, q, exp), sticky);
 }
 
 /// Preserve the sign and preferred exponent of the truncating remainder.
