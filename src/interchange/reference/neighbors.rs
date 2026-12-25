@@ -1,6 +1,7 @@
 //! The next numbers up, down and toward another number, compared with the
 //! model bit by bit. Each result has to be canonical.
 
+use core::cmp::Ordering;
 use std::{vec, vec::Vec};
 
 use super::{
@@ -76,7 +77,7 @@ impl<const B: usize, const L: usize> Model<B, L> {
             return Status::INVALID_OPERATION;
         }
         match (self.compare(x, y), z) {
-            (None | Some(core::cmp::Ordering::Equal), _) => Status::EMPTY,
+            (None | Some(Ordering::Equal), _) | (_, Number::Nan { .. }) => Status::EMPTY,
             (_, Number::Infinite { .. }) => inexact | Status::OVERFLOW,
             (_, Number::Finite { coeff, exp, .. }) => {
                 let tiny = inexact | Status::UNDERFLOW | Status::SUBNORMAL;
@@ -88,7 +89,6 @@ impl<const B: usize, const L: usize> Model<B, L> {
                     Status::EMPTY
                 }
             }
-            (_, Number::Nan { .. }) => unreachable!("two ordered numbers"),
         }
     }
 }
