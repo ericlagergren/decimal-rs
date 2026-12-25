@@ -1,5 +1,5 @@
 //! IEEE decimal interchange arithmetic. Each word type selects its
-//! codec at compile time. The kernels see the same unpacked fields, so
+//! encoding at compile time. The kernels see the same unpacked fields, so
 //! neither representation passes through the other during arithmetic.
 
 use core::{cmp::Ordering, fmt, ops, str::FromStr};
@@ -76,6 +76,13 @@ macro_rules! layout {
             $a.rare_quotient($b.tag_bits(), $r)
         }
     }};
+    // Limbs of a word to and from the carrier of its decoded fields.
+    (unpack Bits256, $x:expr) => { Fields::unpack($x) };
+    (unpack $storage:ident, $x:expr) => { Decoded::unpack::<layout!($storage), _>($x) };
+    (pack Bits256, $x:expr, $dpd:expr) => { Fields::pack($x, $dpd) };
+    (pack $storage:ident, $x:expr, $dpd:expr) => {
+        Decoded::pack::<layout!($storage), _>($x, $dpd)
+    };
     (count u32) => { 1 };
     (count u64) => { 1 };
     (count Bits96) => { 2 };
@@ -100,6 +107,7 @@ macro_rules! layout {
 
 #[macro_use]
 mod define;
+mod codec;
 pub(crate) mod context;
 mod divide;
 mod encoding;
@@ -158,14 +166,14 @@ impl Decoded {
     }
 }
 
-pair!(Bid32, Dpd32, u32, 8, 7, 96, DECIMAL32);
-pair!(Bid64, Dpd64, u64, 10, 16, 384, DECIMAL64);
-pair!(Bid96, Dpd96, Bits96, 12, 25, 1536, DECIMAL96);
-pair!(Bid128, Dpd128, u128, 14, 34, 6144, DECIMAL128);
+pair!(Bid32, Dpd32, u32, 7, 96, DECIMAL32);
+pair!(Bid64, Dpd64, u64, 16, 384, DECIMAL64);
+pair!(Bid96, Dpd96, Bits96, 25, 1536, DECIMAL96);
+pair!(Bid128, Dpd128, u128, 34, 6144, DECIMAL128);
 
 #[cfg(test)]
 mod reference;
 #[cfg(test)]
 mod tests;
 
-pair!(Bid256, Dpd256, Bits256, 22, 70, 1_572_864, DECIMAL256);
+pair!(Bid256, Dpd256, Bits256, 70, 1_572_864, DECIMAL256);

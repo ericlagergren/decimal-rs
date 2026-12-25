@@ -1,5 +1,5 @@
-//! A raw-word specification independent of Format and the codec's masks.
-//! Literal field positions and quantum limits keep changes to Format visible.
+//! A raw-word specification independent of the codec and its layouts.
+//! Literal field positions and quantum limits keep changes to them visible.
 
 use crate::{Bid32, Bid64, Bid96, Bid128, Bits96, Kind};
 
