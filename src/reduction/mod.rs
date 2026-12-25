@@ -98,7 +98,7 @@ macro_rules! bounded {
             /// One pass over exponents that are close together. None if the
             /// exact sum needs more than L limbs.
             const fn mean_near<const L: usize>(xs:&[Self],mode:Rounding)->Option<Rounded<Self>>{
-                let mut sum=Total::<L>::ZERO;
+                let mut sum=Total::<L>::new();
                 let (mut low,mut signs)=(i64::MAX,0);
                 let mut rest=xs;
                 while let [x,tail @ ..]=rest {

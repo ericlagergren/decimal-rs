@@ -17,6 +17,7 @@ use core::cmp::Ordering;
 mod long_division;
 mod product;
 mod steps;
+mod sums;
 
 pub(crate) use long_division::{
     Divisor, Quotient, bits, divide, divide_by_word, divide_fixed_power, divide_power, divide_word,
@@ -24,7 +25,8 @@ pub(crate) use long_division::{
 };
 pub(crate) use product::{mul, mul_low};
 use steps::two_by_one;
-pub(crate) use steps::{add, digit, inverse, inverse_pair, scale, sub, three_by_two, word};
+pub(crate) use steps::{add, inverse, inverse_pair, scale, sub, three_by_two, word};
+pub(crate) use sums::{Total, quotient};
 
 use crate::Rounding;
 
