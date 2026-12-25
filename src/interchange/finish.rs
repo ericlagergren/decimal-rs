@@ -69,8 +69,8 @@ impl Decoded {
     }
 }
 
-/// Most wide numbers fit. Their coefficient goes straight to the fields, and
-/// everything else is out of line.
+/// Most wide numbers fit. Their coefficient goes straight to the fields,
+/// without a copy in the rounded form.
 impl Fields {
     /// Fields of a rounded number.
     #[inline]
@@ -114,8 +114,9 @@ impl Fields {
         (Self::finite(neg, m, e), Status::EMPTY)
     }
 
-    /// Numbers with more than P digits.
-    #[inline(never)]
+    /// Numbers with more than P digits. In line, the limbs that the caller has
+    /// read go on in registers.
+    #[inline]
     const fn round_long<T: Layout<N>, const N: usize>(v: &Value, r: Rounding) -> (Self, Status) {
         let (neg, e, tail) = (v.neg, v.e, v.tail);
         let [a, b, c, d, high @ ..] = v.m.into_limbs();

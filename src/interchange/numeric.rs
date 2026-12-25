@@ -510,7 +510,6 @@ macro_rules! numeric {
 
             /// Round text once. The exact parsers are strict and reject
             /// exponents outside every format.
-            #[inline]
             fn read(s: &str, strict: bool, mode: Rounding) -> Result<(Self, Status), ParseError> {
                 match literal::short_runtime(s) {
                     Some(z) => Ok(Self::scanned(z, mode)),
@@ -881,12 +880,7 @@ macro_rules! numeric {
             type Err = ParseError;
 
             fn from_str(s: &str) -> Result<Self, ParseError> {
-                // Drop the status before the value moves into the result.
-                let mode = Rounding::HalfEven;
-                match literal::short_runtime(s) {
-                    Some(z) => Ok(Self::scanned(z, mode).0),
-                    None => Self::read_general(s, false, mode).map(|z| z.0),
-                }
+                Self::parse_round(s, Rounding::HalfEven).map(|(value, _)| value)
             }
         }
 
