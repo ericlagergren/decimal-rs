@@ -101,6 +101,7 @@ macro_rules! layout {
 mod divide;
 mod encoding;
 mod fast;
+mod finish;
 mod kernel;
 #[cfg(feature = "alloc")]
 pub(crate) use kernel::{double, quad};
@@ -253,11 +254,11 @@ macro_rules! numeric {
                         }
                         return Ok((Self::encode(v.into()), Status::EMPTY));
                     }
-                    return Ok(Self::result(Self::FORMAT.round(v.wide(), mode)));
+                    return Ok(Self::reduction_round(v.wide(), mode));
                 }
                 if let Some(v) = x.wide_word() {
                     if v.kind == Kind::Finite {
-                        return Ok(Self::result(Self::FORMAT.round(v.wide(), mode)));
+                        return Ok(Self::reduction_round(v.wide(), mode));
                     }
                     let payload = v.wide().m % crate::bounded::ten($p - 1);
                     return Ok((
@@ -271,7 +272,7 @@ macro_rules! numeric {
                     ));
                 }
                 if let Some(v) = crate::number::extended(x) {
-                    return Ok(Self::result(Self::FORMAT.round(v, mode)));
+                    return Ok(Self::reduction_round(v, mode));
                 }
                 #[cfg(feature = "alloc")]
                 {
@@ -378,7 +379,7 @@ macro_rules! numeric {
                 }
                 let mut v = x.wide();
                 v.e += power as i64;
-                Self::result(Self::FORMAT.round(v, mode))
+                Self::result(Self::rare_rounding(v, mode))
             }
             /// Quantized numbers that the shared kernel leaves to the general
             /// one, invalid results included.
@@ -562,20 +563,47 @@ macro_rules! numeric {
                 (Self::encode(x), flags)
             }
 
+            /// Round a bounded intermediate.
+            #[inline]
+            const fn round_value(v: crate::bounded::Value, mode: Rounding) -> ($fields, Status) {
+                match finish::value::<layout!($storage), _>(&v, mode) {
+                    Some((x, flags)) => ($fields::rounded(x), flags),
+                    None => Self::rare_rounding(v, mode),
+                }
+            }
+
+            /// Round an exact number of up to 128 bits.
+            #[inline]
+            const fn round_short(
+                neg: bool,
+                m: u128,
+                e: i64,
+                mode: Rounding,
+            ) -> ($fields, Status) {
+                match finish::compact::<layout!($storage), _>(neg, m, e, mode) {
+                    Some((x, flags)) => ($fields::rounded(x), flags),
+                    None => {
+                        let m = crate::integer::extend(m);
+                        Self::rare_rounding(crate::bounded::Value::new(neg, m, e), mode)
+                    }
+                }
+            }
+
+            /// Results next to the exponent limits. Keep this code and its
+            /// stack frame out of the common path.
+            #[cold]
+            #[inline(never)]
+            const fn rare_rounding(v: crate::bounded::Value, mode: Rounding) -> ($fields, Status) {
+                let (x, flags) = finish::round_value::<layout!($storage), _>(v, mode);
+                ($fields::rounded(x), flags)
+            }
+
             /// Narrow a bounded intermediate directly to the target word.
             pub(crate) const fn reduction_round(
                 v: crate::bounded::Value,
                 mode: Rounding,
             ) -> (Self, Status) {
-                if let [a, b, 0, 0, 0, 0, 0, 0] = v.m.into_limbs()
-                    && !v.tail
-                {
-                    let m = crate::limbs::pair([a, b]);
-                    if m < 10u128.pow(38) {
-                        return Self::result(Self::FORMAT.scanned(v.neg, m, v.e, mode));
-                    }
-                }
-                Self::result(Self::FORMAT.round_value(v, mode))
+                Self::result(Self::round_value(v, mode))
             }
 
             /// Round a bounded result to nearest with ties to even.
@@ -690,7 +718,7 @@ macro_rules! numeric {
             /// Round a short number.
             #[inline]
             const fn scanned((neg, m, e): (bool, u128, i64), mode: Rounding) -> (Self, Status) {
-                Self::result(Self::FORMAT.scanned(neg, m, e, mode))
+                Self::result(Self::round_short(neg, m, e, mode))
             }
 
             /// Round text that the short scanners decline.
@@ -703,7 +731,7 @@ macro_rules! numeric {
                     return Err(ParseError);
                 };
                 if matches!(kind, Kind::Finite) {
-                    return Ok(Self::result(Self::FORMAT.round(v, mode)));
+                    return Ok(Self::reduction_round(v, mode));
                 }
                 if !crate::bounded::greater(crate::bounded::POWERS[$p - 1], v.m) {
                     return Err(ParseError);

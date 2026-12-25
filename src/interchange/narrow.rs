@@ -1,18 +1,10 @@
-//! Quantization and text input for coefficients of at most 38 digits.
-//! The coefficient stays in one u128. Results that touch the exponent
-//! limits use the general rounding, except when quantize sets the exponent.
+//! Quantization and rounding of coefficients that stay in one u128.
 
 use super::{
     encoding::{Decoded as Word, Format},
     reciprocal::{power, split, split_words},
 };
-use crate::{
-    Rounding, Status,
-    bounded::{Value, compact::compact_digits},
-    integer::extend,
-    limbs::{self, Limbs, Tables},
-    midpoint::compare_half,
-};
+use crate::{Rounding, Status, bounded::compact::compact_digits, midpoint::compare_half};
 
 /// Split off 18 digits.
 #[inline]
@@ -24,7 +16,7 @@ pub(crate) const fn split_group(m: u128) -> (u128, u64) {
 /// Drop k places, 1 <= k <= 34, and round once. The quotient must be
 /// below 10^34. Also report whether any nonzero digit was lost.
 #[inline]
-const fn rounded(neg: bool, m: u128, k: usize, r: Rounding) -> (u128, bool) {
+pub(super) const fn rounded(neg: bool, m: u128, k: usize, r: Rounding) -> (u128, bool) {
     // The quotient must be in range for split.
     if k <= 18 && m < power(k + 16).divisor {
         let (q, rem) = split(m, k);
@@ -100,77 +92,15 @@ impl Format {
         }
         Some((Word::finite(x.neg, m, e), flags))
     }
-
-    /// Round an exact input of at most 38 digits.
-    #[inline]
-    pub(super) const fn scanned(self, neg: bool, m: u128, e: i64, r: Rounding) -> (Word, Status) {
-        let limit = power(self.p).divisor;
-        if m < limit {
-            if e >= 1 - self.emax && e <= self.etop() {
-                return (Word::finite(neg, m, e), Status::EMPTY);
-            }
-        } else {
-            let k = compact_digits(m) - self.p;
-            let mut exp = e + k as i64;
-            // A p-digit coefficient is normal even at Etiny. Leave room
-            // for a carry at the top.
-            if exp >= self.etiny() && exp < self.etop() {
-                let (mut q, lost) = rounded(neg, m, k, r);
-                if q == limit {
-                    q = power(self.p - 1).divisor;
-                    exp += 1;
-                }
-                return (Word::finite(neg, q, exp), discarded(lost));
-            }
-        }
-        self.round(Value::new(neg, extend(m), e), r)
-    }
-
-    /// Round a number of any length.
-    pub(super) const fn round_value(self, v: Value, r: Rounding) -> (Word, Status) {
-        let (p, range) = (self.p as i64, (self.etiny(), self.etop()));
-        match rounded_value(&v, p, range, r) {
-            Some(([a, b, ..], e, flags)) => (Word::finite(v.neg, limbs::pair([a, b]), e), flags),
-            None => self.round(v, r),
-        }
-    }
-}
-
-/// Drop the digits beyond p from a number of more than p digits, and round
-/// once. Return the coefficient and exponent. None if the exponent
-/// limits could matter, or the number is too long for the tables.
-#[expect(
-    clippy::indexing_slicing,
-    reason = "every format has from 7 through 70 digits"
-)]
-pub(super) const fn rounded_value(
-    v: &Value,
-    p: i64,
-    (least, top): (i64, i64),
-    r: Rounding,
-) -> Option<([u64; 4], i64, Status)> {
-    let k = crate::bounded::digits(v.m) - p;
-    // Leave room for a carry at the top.
-    if k <= 0 || v.e + k < least || v.e + k >= top {
-        return None;
-    }
-    let Some((q, lost)) = crate::fixed::narrowed_value(v, k, r) else {
-        return None;
-    };
-    // A carry leaves one more digit, which is a zero.
-    let limit = &<Limbs as Tables<4>>::TEN[p as usize].0;
-    let (q, k) = if limbs::sub(q, *limit, false).1 {
-        (q, k)
-    } else {
-        (<Limbs as Tables<4>>::TEN[p as usize - 1].0, k + 1)
-    };
-    Some((q, v.e + k, discarded(lost)))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Format, Rounding, Status, Value, Word, extend};
-    use crate::bounded::{Wide, ten};
+    use super::{Format, Rounding, Status, Word};
+    use crate::{
+        bounded::{Value, Wide},
+        integer::extend,
+    };
 
     const MODES: [Rounding; 8] = [
         Rounding::HalfEven,
@@ -203,81 +133,6 @@ mod tests {
                 123 * (ten / 100) + 7,
             ]
         })
-    }
-
-    #[test]
-    fn scanned_input_matches_general_rounding() {
-        for (bits, exponent_bits, p, emax) in FORMATS {
-            let f = Format {
-                bits,
-                exponent_bits,
-                p,
-                emax,
-            };
-            let ends = [0, f.etiny(), 1 - emax, f.etop(), emax];
-            for m in core::iter::once(0).chain(coefficients(37)) {
-                for e in ends.into_iter().flat_map(|x| x - 40..=x + 3) {
-                    for r in MODES {
-                        for neg in [false, true] {
-                            let (x, a) = f.scanned(neg, m, e, r);
-                            let (y, b) = f.round(Value::new(neg, extend(m), e), r);
-                            assert_eq!(
-                                (x.neg, x.kind, x.coeff, x.exp, a),
-                                (y.neg, y.kind, y.coeff, y.exp, b),
-                                "{p} {m}e{e} {r:?}"
-                            );
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// The same for longer numbers, with and without a tail.
-    #[test]
-    fn long_input_matches_general_rounding() {
-        let mut values = std::vec![Wide::MAX >> 2, Wide::ONE << 128, Wide::ONE << 256];
-        for k in 1..150 {
-            let unit = ten(k);
-            values.extend([
-                unit,
-                ten(k + 1) - Wide::ONE,
-                unit + (unit >> 1),
-                unit * Wide::from(25),
-            ]);
-            values.push(ten(k + 1) - (ten(k.saturating_sub(16)) >> 1));
-        }
-        for (bits, exponent_bits, p, emax) in FORMATS {
-            let f = Format {
-                bits,
-                exponent_bits,
-                p,
-                emax,
-            };
-            for m in &values {
-                let n = crate::bounded::digits(*m) - p as i64;
-                for e in [
-                    0,
-                    f.etiny() - n - 1,
-                    f.etiny() - n,
-                    f.etop() - n - 1,
-                    f.etop() - n,
-                ] {
-                    for (i, r) in MODES.into_iter().enumerate() {
-                        for tail in [false, true] {
-                            let mut v = Value::new(i % 2 == 0, *m, e);
-                            v.tail = tail;
-                            let ((x, a), (y, b)) = (f.round_value(v, r), f.round(v, r));
-                            assert_eq!(
-                                (x.neg, x.kind, x.coeff, x.exp, a),
-                                (y.neg, y.kind, y.coeff, y.exp, b),
-                                "{p} {m}e{e} {tail} {r:?}"
-                            );
-                        }
-                    }
-                }
-            }
-        }
     }
 
     /// Cut with a wide division, then compare against the definition.
