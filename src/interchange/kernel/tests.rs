@@ -1,9 +1,9 @@
 use std::format;
 
 use super::{
-    Far, Finite, K32, K64, K96, K128, K256, Layout, Limbs, Ordering, Pair, Reciprocal, Rounding,
-    Status, Tables, compare, compare_products, encode, far, fused, limbs, product, products,
-    quantize, quotient, reciprocals, remainder, scaled, sqrt, sub, sum, total_order,
+    Finite, K32, K64, K96, K128, K256, Layout, Ordering, Rounding, Status, compare,
+    compare_products, encode, fused, layouts, limbs, product, products, quantize, quotient,
+    remainder, scaled, sqrt, sub, sum, total_order,
 };
 use crate::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256,
@@ -187,7 +187,7 @@ fn boundary_sums() {
 // Building 144 reciprocals of 512 bits exceeds the lint's step count.
 #[allow(long_running_const_eval)]
 mod wide {
-    use super::{Far, Layout, Limbs, Pair, Reciprocal, Tables, far, reciprocals};
+    use super::{Layout, layouts};
     crate::limbs::tables!(8, 309, 155);
     layouts!(8, 142, 142: K512 512);
 }

@@ -13,11 +13,13 @@
 )]
 
 mod cuts;
+mod decisions;
 mod long_division;
 mod nearest;
 mod product;
 mod steps;
 mod sums;
+mod tables;
 
 #[cfg(feature = "alloc")]
 pub(crate) use cuts::unscale;
@@ -25,53 +27,25 @@ pub(crate) use cuts::{
     Far, Reciprocal, TEN, cut18, digits, far, is_zero, less, mul_wide, powers, reciprocals, select,
     split, split_far, sub_pair, unshift,
 };
+pub(crate) use decisions::{increments, last_digit};
 pub(crate) use long_division::{
     Divisor, Quotient, bits, divide, divide_by_word, divide_fixed_power, divide_power, divide_word,
     is_word, pair, shift_left, shift_right, unpair,
 };
-pub(crate) use nearest::{Limits, double, increments, last_digit, nearest, round};
+pub(crate) use nearest::{Limits, nearest, round};
 pub(crate) use product::{mul, mul_low};
 use steps::two_by_one;
-pub(crate) use steps::{add, inverse, inverse_pair, scale, sub, three_by_two, word};
+pub(crate) use steps::{add, double, inverse, inverse_pair, scale, sub, three_by_two, word};
 pub(crate) use sums::{Total, quotient};
+#[cfg(test)]
+pub(crate) use tables::tables;
+pub(crate) use tables::{Limbs, Tables};
 
 /// A number as its sign, coefficient and exponent.
 pub(crate) type Term<const N: usize> = (bool, [u64; N], i64);
 
 /// Low and high halves of a 2N-limb integer.
 pub(crate) type Pair<const N: usize> = ([u64; N], [u64; N]);
-
-/// Tables that every type with the same limb count shares.
-pub(crate) trait Tables<const N: usize> {
-    /// All powers of ten below 2^(128 N).
-    const TEN: &'static [Pair<N>];
-    /// All powers of ten below 2^(64 N), prepared for division.
-    const DIVISORS: &'static [Divisor<N>];
-}
-
-/// Implements [`Tables`].
-pub(crate) struct Limbs;
-
-/// Declare the tables of one limb count. The compiler rejects a table that
-/// is too long, and an assertion one that is too short.
-macro_rules! tables {
-    ($n:literal, $powers:literal, $divisors:literal) => {
-        impl $crate::limbs::Tables<$n> for $crate::limbs::Limbs {
-            const TEN: &'static [$crate::limbs::Pair<$n>] = &{
-                const TABLE: [$crate::limbs::Pair<$n>; $powers] = $crate::limbs::powers();
-                assert!($crate::limbs::scale(TABLE[$powers - 1].1, 10, 9).1 != 0);
-                TABLE
-            };
-            const DIVISORS: &'static [$crate::limbs::Divisor<$n>] =
-                &$crate::limbs::Divisor::table::<$divisors>();
-        }
-    };
-}
-#[cfg(test)]
-pub(crate) use tables;
-tables!(1, 39, 20);
-tables!(2, 78, 39);
-tables!(4, 155, 78);
 
 /// Odd divisors and their inverses modulo 2^64, for cuts of 1, 2, 4,
 /// 8 and 16 decimal places. Multiplying by 5 cancels one inverse.

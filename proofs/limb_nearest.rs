@@ -6,8 +6,8 @@ use vstd::{
     },
     array::ArrayAdditionalSpecFns,
     prelude::{
-        Seq, SpecAdd, SpecBitAnd, SpecBitOr, SpecEuclideanMod, SpecEuclideanOrRealDiv, SpecMul,
-        SpecNeg, SpecOrd, SpecShl, SpecShr, SpecSub, View, int, nat, verus,
+        Seq, SpecAdd, SpecBitOr, SpecEuclideanMod, SpecEuclideanOrRealDiv, SpecMul, SpecNeg,
+        SpecOrd, SpecSub, View, int, nat, verus,
     },
     slice::SliceAdditionalSpecFns,
 };
@@ -16,8 +16,8 @@ use crate::{
     Rounding, Status,
     limb_cuts::{covers_near, is_ten, sound_near, tens, units},
     limb_loops::whole,
-    limb_steps::{base, bit, bounded, positive, value, weight, zeros},
-    limb_sums::{joins, one_power},
+    limb_steps::{bounded, value, weight},
+    limb_sums::joins,
     nearest::{Limits, Rounded},
 };
 
@@ -90,82 +90,6 @@ pub(crate) open spec fn outcome<'a, const N: usize>(f: Limits<'a, N>, neg: bool,
         exists|k: int| #[trigger] long(f,neg,v,exp,r,k,z)
     }
 }
-
-pub proof fn start(c: int)
-    ensures c*weight(0) == c,
-{ one_power(); assert(c*1 == c); }
-
-pub proof fn doubled(x: u64, c: u64)
-    requires c <= 1,
-    ensures (x << 1 | c)+(x >> 63)*base() == 2*x+c, x >> 63 <= 1,
-{
-    assert((x << 1 | c) as u128+(x >> 63) as u128*18446744073709551616u128 == 2*(x as u128)+c as u128) by(bit_vector)
-        requires c <= 1;
-    assert(x >> 63 <= 1) by(bit_vector);
-}
-
-pub proof fn doubled_step(z: int, a: int, x: int, y: int, from: int, to: int, w: int)
-    requires y+to*base() == 2*x+from,
-    ensures y*w+to*(w*base()) == 2*(x*w)+from*w,
-{
-    assert((y+to*base())*w == (2*x+from)*w);
-    assert((y+to*base())*w == y*w+to*(w*base())) by(nonlinear_arith);
-    assert((2*x+from)*w == 2*(x*w)+from*w) by(nonlinear_arith);
-}
-
-/// Every weight is one more than a multiple of five, and all but the first
-/// are even.
-proof fn weight_residues(n: int) -> (k: (int,int))
-    requires 0 <= n,
-    ensures weight(n) == 5*k.0+1, n > 0 ==> weight(n) == 2*k.1,
-    decreases n,
-{
-    one_power();
-    if n == 0 { (0,0) } else {
-        let (a,_) = weight_residues(n-1);
-        assert(base() == 5*3689348814741910323+1);
-        let w = weight(n-1);
-        assert(w*base() == 5*(3689348814741910323*w)+w) by(nonlinear_arith) requires base() == 5*3689348814741910323+1;
-        assert(w*base() == 2*(9223372036854775808*w)) by(nonlinear_arith) requires base() == 2*9223372036854775808;
-        (3689348814741910323*w+a,9223372036854775808*w)
-    }
-}
-
-/// The end-around carry keeps the residue modulo five.
-pub proof fn folded(v: int, sum: int, c: int, x: int, s: int, d: int, i: int)
-    requires 0 <= i, v%5 == (sum+c)%5, sum+x+c == s+d*base(),
-    ensures (v+x*weight(i))%5 == (s+d)%5,
-{
-    let (k,_) = weight_residues(i);
-    assert(x*weight(i) == 5*(x*k)+x) by(nonlinear_arith) requires weight(i) == 5*k+1;
-    assert(d*base() == 5*(d*3689348814741910323)+d);
-}
-
-/// Even multiples keep the parity.
-proof fn same_parity(v: int, x: int, w: int, k: int)
-    requires w == 2*k,
-    ensures (v+x*w)%2 == v%2,
-{
-    let y = x*k;
-    assert(x*w == 2*y) by(nonlinear_arith) requires w == 2*k, y == x*k;
-}
-
-pub proof fn parity<const N: usize>(a: [u64; N], n: int)
-    requires 1 <= n <= N,
-    ensures value(a,n)%2 == a[0] as int%2,
-    decreases n,
-{
-    if n == 1 { crate::limb_steps::single(a); } else {
-        parity(a,n-1);
-        let (_,k) = weight_residues(n-1);
-        same_parity(value(a,n-1),a[n-1] as int,weight(n-1),k);
-        assert(value(a,n) == value(a,n-1)+a[n-1]*weight(n-1));
-    }
-}
-
-pub proof fn low_bit(x: u64)
-    ensures (x & 1 == 1) == (x%2 == 1),
-{ assert((x & 1 == 1) == (x%2 == 1)) by(bit_vector); }
 
 pub proof fn high_part(lo: int, hi: int, w: int)
     requires 0 <= lo < w, 0 <= hi,

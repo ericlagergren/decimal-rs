@@ -16,7 +16,10 @@ use vstd::{
 };
 
 #[cfg(verus_keep_ghost)]
-use crate::limb_steps::{self as math, base, bit, brought, inverts, value, weight};
+use crate::{
+    limb_decisions as decisions,
+    limb_steps::{self as math, base, bit, brought, inverts, value, weight},
+};
 
 /// Widen one word.
 #[cfg_attr(not(debug_assertions), inline(always))]
@@ -109,6 +112,34 @@ pub(crate) const fn sub<const N: usize>(
     #[cfg(verus_keep_ghost)]
     proof! { math::bounded(z,N as int); }
     (z, c)
+}
+
+/// Double, shifting in a low bit. Also return the bit shifted out.
+#[cfg_attr(not(debug_assertions), inline(always))]
+#[cfg_attr(verus_keep_ghost, verus_spec(z =>
+    ensures value(z.0,N as int)+bit(z.1)*weight(N as int) == 2*value(a,N as int)+bit(low),
+))]
+pub(crate) const fn double<const N: usize>(a: [u64; N], low: bool) -> ([u64; N], bool) {
+    let (mut z, mut c, mut i) = ([0; N], low as u64, 0);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= N, c <= 1, value(z,i as int)+c*weight(i as int) == 2*value(a,i as int)+bit(low),
+        decreases N-i,
+    ))]
+    while i < N {
+        #[cfg(verus_keep_ghost)]
+        proof_decl! { let ghost (old, from) = (z, c); }
+        z[i] = a[i] << 1 | c;
+        c = a[i] >> 63;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            decisions::doubled(a[i as int],from);
+            math::frame(old,z,i as int);
+            math::column(value(z,i as int),weight(i as int),2*a[i as int],z[i as int] as int,from as int,c as int);
+            assert((2*a[i as int])*weight(i as int) == 2*(a[i as int]*weight(i as int))) by(nonlinear_arith);
+        }
+        i += 1;
+    }
+    (z, c != 0)
 }
 
 /// Compute a × d + c, and the limb carried out.

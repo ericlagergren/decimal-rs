@@ -364,6 +364,10 @@ pub proof fn third(d:int, v2:int, e:int, g:int, v:int)
     assert(v*d == pow31()*(v2*d)+g*d) by(nonlinear_arith) requires v == pow31()*v2+g;
     let s = b*b-v*d;
     assert(b*b == pow31()*two97());
+    assert(s == pow31()*e2-g*d);
+    assert(h*(g*d) == two97()*e-e2*e-r*d);
+    assert(h*(pow31()*e2) == two97()*e+h*pow31()*p) by(nonlinear_arith)
+        requires e2 == 2*e+p, h == 36893488147419103232, 2*(h*pow31()) == two97();
     assert(h*s == h*pow31()*p+e2*e+r*d);
     assert(0 <= e2*e) by(nonlinear_arith) requires 0 < e2, 0 <= e;
     if p == 0 { assert(e2*e > 0) by(nonlinear_arith) requires e2 > 0, e > 0; }

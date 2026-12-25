@@ -23,42 +23,20 @@ use super::codec::{Finite, Tagged, decode, encode, infinity};
 use crate::{
     Rounding, Status,
     limbs::{
-        self, Far, Limbs, Limits, Pair, Reciprocal, Tables, accumulate, add, digits, far,
-        increments, is_zero, mul_wide, nearest, reciprocals, scale, split, split_far, sub, word,
+        self, Limits, Pair, accumulate, add, digits, increments, is_zero, mul_wide, nearest, scale,
+        split, split_far, sub, word,
     },
 };
 
 pub(super) mod edge;
+mod layout;
 pub(super) mod special;
+#[cfg(test)]
+use layout::layouts;
+pub(super) use layout::{K32, K64, K96, K128, K256, Layout};
 
-/// Parameters of one storage width, all derived from K.
-pub(super) trait Layout<const N: usize> {
-    /// Storage bits.
-    const K: u32;
-    /// Precision in digits.
-    const P: usize = (9 * Self::K / 32 - 2) as usize;
-    /// Exponent field, including the two bits of the combination field.
-    const W: u32 = Self::K / 16 + 6;
-    /// Largest adjusted exponent.
-    const EMAX: i64 = 3 << (Self::K / 16 + 3);
-    /// Largest biased quantum exponent.
-    const TOP: i64 = 2 * Self::EMAX - 1;
-    /// Negated smallest quantum exponent.
-    const BIAS: i64 = Self::EMAX + Self::P as i64 - 2;
-    /// Declets below the leading digit.
-    const DECLETS: u32 = (Self::P as u32 - 1) / 3;
-    /// Powers of ten, at least through 10^(2 P + 3).
-    const TEN: &'static [Pair<N>];
-    /// Reciprocals for cuts of at most P + 2 digits.
-    const CUT: &'static [Reciprocal<N>];
-    /// Reciprocals for cuts from [`Self::FIRST`] to 2 P - 1 digits.
-    const FAR: &'static [Far<N>];
-    /// Smallest cut in [`Self::FAR`], at most P.
-    const FIRST: usize;
-    /// One past the largest coefficient, as an immediate operand.
-    const LIMIT: [u64; N] = Self::TEN[Self::P].0;
-    /// Smallest coefficient with P digits.
-    const DECADE: [u64; N] = Self::TEN[Self::P - 1].0;
+/// Every layout in the form that [`limbs::round`] takes.
+trait Limited<const N: usize>: Layout<N> {
     /// The parameters and tables for [`limbs::round`].
     const LIMITS: Limits<'static, N> = {
         // The proofs of the limb kernel require these bounds.
@@ -74,48 +52,17 @@ pub(super) trait Layout<const N: usize> {
         }
     };
 }
-
-/// Widths with the same limb count share the tables. The first two numbers
-/// after the limb count are the smallest and the largest precision.
-macro_rules! layouts {
-    ($n:literal, $first:literal, $p:literal: $($name:ident $k:literal),+) => {
-        const _: () = {
-            const TEN: &[Pair<$n>] = <Limbs as Tables<$n>>::TEN;
-            const CUT: [Reciprocal<$n>; $p + 3] = reciprocals($p);
-            const FAR: [Far<$n>; 2 * $p - $first] = far($p, $first, TEN);
-            $(
-                impl Layout<$n> for $name {
-                    const K: u32 = $k;
-                    const TEN: &'static [Pair<$n>] = TEN;
-                    const CUT: &'static [Reciprocal<$n>] = &CUT;
-                    const FAR: &'static [Far<$n>] = &FAR;
-                    const FIRST: usize = $first;
-                }
-                const _: () = {
-                    let p = <$name as Layout<$n>>::P;
-                    assert!($k % 32 == 0 && ($k as u32).div_ceil(64) == $n);
-                    assert!($first <= p && p <= $p);
-                    // Exponents and their pairwise sums must fit signed i64.
-                    assert!(<$name as Layout<$n>>::W <= 62);
-                };
-            )+
-        };
-        $(
-            #[doc = concat!("The ", stringify!($k), "-bit formats.")]
-            pub(super) struct $name;
-        )+
-    };
-}
-layouts!(1, 7, 16: K32 32, K64 64);
-layouts!(2, 25, 34: K96 96, K128 128);
-layouts!(4, 70, 70: K256 256);
+impl<T: Layout<N>, const N: usize> Limited<N> for T {}
 
 /// Tables of the 256-bit formats, for other types with coefficients of at
 /// most 70 digits.
 #[cfg(feature = "alloc")]
 pub(crate) mod quad {
-    use super::{Far, K256, Layout, Pair, Reciprocal};
-    use crate::Rounding;
+    use super::{K256, Layout, Pair};
+    use crate::{
+        Rounding,
+        limbs::{Far, Reciprocal},
+    };
 
     /// Powers of ten through 10^143.
     pub(crate) const TEN: &[Pair<4>] = <K256 as Layout<4>>::TEN;
@@ -143,7 +90,8 @@ pub(crate) mod quad {
 /// Tables of the 128-bit formats.
 #[cfg(feature = "alloc")]
 pub(crate) mod double {
-    use super::{K128, Layout, Pair, Reciprocal};
+    use super::{K128, Layout, Pair};
+    use crate::limbs::Reciprocal;
     /// Powers of ten.
     pub(crate) const TEN: &[Pair<2>] = <K128 as Layout<2>>::TEN;
     /// Reciprocals for cuts of at most 36 digits.
@@ -1043,10 +991,7 @@ mod tests;
 #[cfg(test)]
 #[allow(long_running_const_eval)]
 mod boundary_width {
-    use super::{
-        Far, Finite, Layout, Limbs, Pair, Reciprocal, Tables, decode, encode, far, limbs,
-        reciprocals,
-    };
+    use super::{Finite, Layout, decode, encode, layouts, limbs};
     crate::limbs::tables!(7, 270, 135);
     layouts!(7, 115, 115: K416 416);
     // Check raw fields independently of the round trip, including steering.

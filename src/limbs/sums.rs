@@ -500,9 +500,10 @@ pub(crate) const fn quotient(n: &[u64], d: &[u64]) -> ([u64; 8], i64, bool) {
         } else {
             assert(up == u && down == w*pow(10,(-k) as nat));
         }
-        assert(0 < up && 0 < down && pow(10,80)*down <= up);
+        let least = pow(10,80);
+        assert(0 < up && 0 < down && 1 <= least && least*down <= up);
+        sums::enough(up,down,least);
         sums::limb_counts(a,p as int,b,q as int);
-        sums::enough(value(a,24),value(b,24),pow(10,80));
     }
     let (m, tail) = divide(a, p, b, q);
     (m, k, tail)

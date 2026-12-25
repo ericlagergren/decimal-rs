@@ -44,8 +44,10 @@ impl Format {
         requires contract::round_input(self, v),
         ensures contract::round_result(self, v, r, z),
     ))]
-    // The proof sits just above the default budget of ten.
+    // The proof sits just above the default budget of ten. A solver of its own
+    // keeps the cost independent of the other proofs.
     #[cfg_attr(verus_keep_ghost, verifier::rlimit(20))]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     pub(super) const fn round(self, v: Value, r: Rounding) -> (Word, Status) {
         let neg = v.neg;
         let low = self.etiny();
