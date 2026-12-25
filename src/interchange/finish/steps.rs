@@ -2,10 +2,10 @@
 //!
 //! [`places`] chooses the number of digits to drop, [`cut`] drops them and
 //! rounds once, and [`topped`] applies the upper exponent limit. [`round`]
-//! combines them.
+//! combines them. Verus checks this file for every layout.
 #![expect(
     clippy::indexing_slicing,
-    reason = "each table index is bounded by the precision, as documented at its use"
+    reason = "Verus checks every index in this file"
 )]
 
 use core::cmp::Ordering;
