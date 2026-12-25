@@ -110,8 +110,13 @@ impl Context {
         })
     }
 
-    /// Circular functions and their inverses for a long operand.
-    pub(super) fn long_trig(&mut self, x: &Decimal, kind: Trig) -> Option<Decimal> {
+    /// Circular functions and their inverses for a long operand. DIRECT is
+    /// false for the inverses, which then do not link the packed reciprocal.
+    pub(super) fn long_trig<const DIRECT: bool>(
+        &mut self,
+        x: &Decimal,
+        kind: Trig,
+    ) -> Option<Decimal> {
         if !self.is_long(x) {
             return None;
         }
@@ -139,6 +144,9 @@ impl Context {
                 });
             }
         };
+        if !DIRECT {
+            return None;
+        }
         if kind != Trig::Cos
             && let Some(z) = self.linear(x)
         {
