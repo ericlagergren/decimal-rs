@@ -100,9 +100,11 @@ macro_rules! layout {
 
 #[macro_use]
 mod define;
+pub(crate) mod context;
 mod divide;
 mod encoding;
 mod fast;
+mod gda;
 mod kernel;
 #[cfg(feature = "alloc")]
 pub(crate) use kernel::{double, quad};

@@ -9,8 +9,7 @@ use crate::{
     Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext,
     Numeric, Rounding, Scaled96, Scaled128, Scaled256, Status,
     bounded::{Value, Wide, greater, product_256, root_step, scale_256},
-    decompose::formats,
-    integer::extend,
+    traits::{decompose::formats, integer::extend},
 };
 #[cfg(feature = "alloc")]
 use crate::{Context, Decimal, Small};

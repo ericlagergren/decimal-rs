@@ -145,7 +145,7 @@ macro_rules! dpd {
             }
         }
 
-        impl crate::number::SealedOperand for Dpd<$t> {}
+        impl crate::traits::number::SealedOperand for Dpd<$t> {}
 
         impl DecimalOperand for Dpd<$t> {
             fn bounded(&self) -> Option<crate::interchange::Decoded> {

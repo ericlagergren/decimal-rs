@@ -5,6 +5,7 @@ pub(crate) mod arith;
 mod compact;
 mod gamma;
 mod gaussian;
+mod round;
 mod stirling;
 pub(crate) use compact::{try_sin_cos, try_trig};
 pub(crate) use gamma::gamma;
@@ -155,7 +156,7 @@ impl Input {
         if matches!(self.kind, Kind::Infinite) {
             return core::cmp::Ordering::Greater;
         }
-        crate::order::magnitude(self.wide(), rhs.wide())
+        crate::traits::order::magnitude(self.wide(), rhs.wide())
     }
 }
 

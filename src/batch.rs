@@ -262,7 +262,7 @@ macro_rules! arithmetic {
         fixed_ops!(const_batch_mul_add, const_mul_add, "Fuse a × b + c in constant expressions.", const; b => y, c => z);
     };
 }
-crate::decompose::formats!(arithmetic);
+crate::traits::decompose::formats!(arithmetic);
 
 /// Compile-time scales can differ on both inputs and on the output.
 macro_rules! mixed {

@@ -6,10 +6,9 @@ use crate::{
     Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Rounding,
     Scaled96, Scaled128, Scaled256,
     bounded::{Value, Wide, digits, scale_256},
-    decompose::formats,
     elementary::{self, Output},
     interchange::Decoded,
-    number::radians,
+    traits::{decompose::formats, number::radians},
 };
 
 /// Near an exactly representable anchor, the sign of an omitted term

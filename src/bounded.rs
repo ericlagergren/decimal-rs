@@ -166,7 +166,7 @@ impl Decoded {
 
     /// Orders all representations, including signed zeros and NaN diagnostics.
     pub(crate) const fn total_cmp(self, b: Self) -> Ordering {
-        crate::order::compare(self.wide(), self.kind, b.wide(), b.kind, true)
+        crate::traits::order::compare(self.wide(), self.kind, b.wide(), b.kind, true)
     }
 
     /// Numerical order collapses zeros and ignores different quantum exponents.

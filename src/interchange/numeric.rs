@@ -120,7 +120,7 @@ macro_rules! numeric {
                         Status::EMPTY,
                     ));
                 }
-                if let Some(v) = crate::number::extended(x) {
+                if let Some(v) = crate::traits::number::extended(x) {
                     return Ok(Self::result(Self::FORMAT.round(v, mode)));
                 }
                 #[cfg(feature = "alloc")]
