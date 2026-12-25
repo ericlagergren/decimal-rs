@@ -326,7 +326,7 @@ impl Context {
         {
             return z;
         }
-        if let Some(z) = self.long_trig(x, kind) {
+        if let Some(z) = self.long_trig::<DIRECT>(x, kind) {
             return z;
         }
         // The inverse functions lose the leading zeros in the same way.

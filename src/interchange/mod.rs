@@ -164,6 +164,8 @@ pair!(Bid96, Dpd96, Bits96, 12, 25, 1536, DECIMAL96);
 pair!(Bid128, Dpd128, u128, 14, 34, 6144, DECIMAL128);
 
 #[cfg(test)]
+mod reference;
+#[cfg(test)]
 mod tests;
 
 pair!(Bid256, Dpd256, Bits256, 22, 70, 1_572_864, DECIMAL256);

@@ -95,23 +95,14 @@ impl Format {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::{Format, Rounding, Status, Word};
     use crate::{
         bounded::{Value, Wide},
+        interchange::reference::MODES,
         traits::integer::extend,
     };
 
-    const MODES: [Rounding; 8] = [
-        Rounding::HalfEven,
-        Rounding::HalfUp,
-        Rounding::HalfDown,
-        Rounding::Down,
-        Rounding::Up,
-        Rounding::Floor,
-        Rounding::Ceiling,
-        Rounding::ZeroFiveUp,
-    ];
     const FORMATS: [(u32, u32, usize, i64); 4] = [
         (32, 8, 7, 96),
         (64, 10, 16, 384),
@@ -120,7 +111,7 @@ mod tests {
     ];
 
     /// Powers of ten, their neighbors, midpoints and both word sizes.
-    fn coefficients(p: u32) -> impl Iterator<Item = u128> {
+    pub(in crate::interchange) fn coefficients(p: u32) -> impl Iterator<Item = u128> {
         (0..p).flat_map(|k| {
             let ten = 10u128.pow(k);
             [
