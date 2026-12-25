@@ -111,7 +111,7 @@ pub(super) const fn native<const N: usize>(x: u128) -> [u64; N] {
     requires value(a,M as int) < weight(N as int),
     ensures value(z,N as int) == value(a,M as int),
 ))]
-pub(super) const fn resize<const M: usize, const N: usize>(a: [u64; M]) -> [u64; N] {
+pub(crate) const fn resize<const M: usize, const N: usize>(a: [u64; M]) -> [u64; N] {
     let (mut z, mut i) = ([0; N], 0);
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant i <= M, i <= N, forall|k: int| 0 <= k < i ==> z[k] == a[k],
