@@ -4,11 +4,14 @@
 #[path = "../src/bounded/division.rs"]
 mod division;
 mod limb_math;
+mod limb_align;
 mod limb_cuts;
 mod limb_decisions;
 mod limb_loops;
 mod limb_nearest;
 mod limb_rounding;
+#[path = "../src/limbs/align.rs"]
+mod align;
 #[path = "../src/limbs/nearest.rs"]
 mod nearest;
 #[path = "../src/limbs/cuts.rs"]

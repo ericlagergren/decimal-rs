@@ -12,6 +12,7 @@
     reason = "loops visit exactly the limbs of each array, and table bounds are documented"
 )]
 
+mod align;
 mod cuts;
 mod decisions;
 mod long_division;
@@ -21,6 +22,7 @@ mod steps;
 mod sums;
 mod tables;
 
+pub(crate) use align::{accumulate, append, combine, multiply, sum};
 #[cfg(feature = "alloc")]
 pub(crate) use cuts::unscale;
 pub(crate) use cuts::{
@@ -32,7 +34,7 @@ pub(crate) use long_division::{
     Divisor, Quotient, bits, divide, divide_by_word, divide_fixed_power, divide_power, divide_word,
     is_word, pair, shift_left, shift_right, unpair,
 };
-pub(crate) use nearest::{Limits, nearest, round};
+pub(crate) use nearest::{Limits, Rounded, nearest, round};
 pub(crate) use product::{mul, mul_low};
 use steps::two_by_one;
 pub(crate) use steps::{add, double, inverse, inverse_pair, scale, sub, three_by_two, word};
@@ -125,17 +127,6 @@ pub(crate) const fn strip_by_inverse<const N: usize>(
     (q, zeros)
 }
 
-/// Complement every limb if the flag is set.
-#[cfg_attr(not(debug_assertions), inline(always))]
-const fn flip<const N: usize>(a: [u64; N], flag: bool) -> [u64; N] {
-    let (mask, mut z, mut i) = (0u64.wrapping_sub(flag as u64), a, 0);
-    while i < N {
-        z[i] ^= mask;
-        i += 1;
-    }
-    z
-}
-
 /// The low N limbs of a wide number.
 pub(crate) const fn low_limbs<const N: usize>(a: [u64; 8]) -> [u64; N] {
     let (mut z, mut i) = ([0; N], 0);
@@ -154,32 +145,6 @@ pub(crate) const fn widen<const N: usize>(a: [u64; N]) -> [u64; 8] {
         i += 1;
     }
     z
-}
-
-/// Add b to or subtract it from a, as 2N-limb magnitudes. Return the
-/// magnitude of the result and whether it was negative. With one limb both
-/// operands must stay below 2^126.
-#[cfg_attr(not(debug_assertions), inline(always))]
-pub(crate) const fn accumulate<const N: usize>(
-    (lo, hi): ([u64; N], [u64; N]),
-    b: ([u64; N], [u64; N]),
-    subtract: bool,
-) -> ([u64; N], [u64; N], bool) {
-    if N == 1 {
-        // One signed word avoids the carries between limbs.
-        let x = lo[0] as i128 | (hi[0] as i128) << 64;
-        let y = b.0[0] as i128 | (b.1[0] as i128) << 64;
-        let z = x + if subtract { -y } else { y };
-        let m = z.unsigned_abs();
-        return (word(m as u64), word((m >> 64) as u64), z < 0);
-    }
-    let (lo, c) = add(lo, flip(b.0, subtract), subtract);
-    let (hi, c) = add(hi, flip(b.1, subtract), c);
-    // A subtraction without a carry is a negative number in two's complement.
-    let negative = subtract && !c;
-    let (lo, c) = add(flip(lo, negative), [0; N], negative);
-    let (hi, _) = add(flip(hi, negative), [0; N], c);
-    (lo, hi, negative)
 }
 
 /// Root of a perfect square. The residues modulo 64 and 63 reject 95% of
