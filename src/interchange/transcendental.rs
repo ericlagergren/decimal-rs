@@ -4,12 +4,14 @@
 //! must give the same representation and range conditions. A narrow
 //! interval alone says nothing about its position relative to a midpoint.
 
+use core::marker::PhantomData;
+
 use ruint::aliases::U1024 as Int;
 
 use super::{
-    Bits256, Decoded, Fields as Word,
-    finish::round_value,
-    kernel::{K32, K64, K96, K128, K256, Layout},
+    Bits256, Fields as Word,
+    finish::{Rounded, round_value},
+    kernel::Layout,
 };
 use crate::{
     Kind, Rounding, Status,
@@ -248,6 +250,21 @@ const fn fine_square(x: Word) -> Int {
 const UNIT: Bounds = Bounds::exact(ONE);
 
 impl Word {
+    /// Fields of a rounded number of at most four limbs.
+    #[inline(always)]
+    #[expect(clippy::indexing_slicing, reason = "both arrays have at least N limbs")]
+    const fn from_limbs<const N: usize>(x: Rounded<N>) -> Self {
+        if x.infinite {
+            return Self::special(x.neg, Kind::Infinite);
+        }
+        let (mut c, mut i) = ([0; 4], 0);
+        while i < N {
+            c[i] = x.coeff[i];
+            i += 1;
+        }
+        Self::new(x.neg, Bits256::from_limbs(c), x.e)
+    }
+
     /// Operand of the fast kernels, for a finite nonzero number.
     #[inline(always)]
     const fn arg(self) -> Arg {
@@ -271,50 +288,31 @@ const fn regular(x: Word) -> bool {
     matches!(x.kind, Kind::Finite) && !x.coeff.const_is_zero()
 }
 
-/// Precision and quantum exponents of a result.
+/// The elementary functions of one layout.
 ///
-/// The evaluation is the same for every format, so that a plain value keeps
-/// one copy of it for all of them. Only the final rounding depends on the
-/// layout.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Limits {
-    /// Significant digits, which also identify the format.
-    p: usize,
-    /// Smallest quantum exponent.
-    low: i64,
-    /// Largest quantum exponent.
-    high: i64,
+/// Each layout has its own copy, so that a program links the code and the
+/// tables of the formats that it uses.
+#[derive(Debug)]
+pub(super) struct Math<T, const N: usize>(PhantomData<T>);
+
+impl<T, const N: usize> Clone for Math<T, N> {
+    fn clone(&self) -> Self {
+        *self
+    }
 }
 
-impl Limits {
-    /// Limits of one storage width.
-    pub(super) const fn of<T: Layout<N>, const N: usize>() -> Self {
-        Self {
-            p: T::P,
-            low: -T::BIAS,
-            high: T::TOP - T::BIAS,
-        }
-    }
+impl<T, const N: usize> Copy for Math<T, N> {}
+
+impl<T: Layout<N>, const N: usize> Math<T, N> {
+    /// The functions of T.
+    pub(super) const NEW: Self = Self(PhantomData);
 
     /// Round once to the precision and the exponent range.
     ///
     /// A value with a tail has more digits than the precision.
     const fn round(self, v: &Value, r: Rounding) -> Answer {
-        /// Round to one or two limbs.
-        const fn compact<T: Layout<N>, const N: usize>(v: &Value, r: Rounding) -> Answer {
-            let (x, flags) = round_value::<T, N>(v, r);
-            (Decoded::rounded(x).math_word(), flags)
-        }
-        match self.p {
-            <K32 as Layout<1>>::P => compact::<K32, 1>(v, r),
-            <K64 as Layout<1>>::P => compact::<K64, 1>(v, r),
-            <K96 as Layout<2>>::P => compact::<K96, 2>(v, r),
-            <K128 as Layout<2>>::P => compact::<K128, 2>(v, r),
-            _ => {
-                let (x, flags) = round_value::<K256, 4>(v, r);
-                (Word::rounded(x), flags)
-            }
-        }
+        let (x, flags) = round_value::<T, N>(v, r);
+        (Word::from_limbs(x), flags)
     }
 
     /// Evaluate in the narrowest kernel for the precision and round once.
@@ -322,20 +320,21 @@ impl Limits {
     /// exact results and the ends of the exponent range.
     #[inline(never)]
     pub(super) const fn attempt(self, op: Op, r: Rounding) -> Option<Answer> {
-        /// Round one approximation.
-        #[inline(always)]
-        const fn finish<const N: usize>(f: Limits, z: Approx<N>, r: Rounding) -> Option<Answer> {
-            let v = some!(z.round(f.p, r));
-            if let Some(v) = f.accept(v) {
-                return Some(v);
-            }
-            f.outside(some!(z.interval()), r)
+        match T::P {
+            ..=16 => self.settle(some!(op.eval::<2>()), r),
+            17..=34 => self.settle(some!(op.eval::<3>()), r),
+            _ => self.settle(some!(op.eval::<5>()), r),
         }
-        match self.p {
-            ..=16 => finish(self, some!(op.eval::<2>()), r),
-            17..=34 => finish(self, some!(op.eval::<3>()), r),
-            _ => finish(self, some!(op.eval::<5>()), r),
+    }
+
+    /// Round one approximation.
+    #[inline(always)]
+    const fn settle<const W: usize>(self, z: Approx<W>, r: Rounding) -> Option<Answer> {
+        let v = some!(z.round(T::P, r));
+        if let Some(v) = self.accept(v) {
+            return Some(v);
         }
+        self.outside(some!(z.interval()), r)
     }
 
     /// Round both ends of an interval that reaches beyond the normal range.
@@ -357,20 +356,21 @@ impl Limits {
     /// Sine and cosine from one reduction and one table lookup.
     #[inline(never)]
     const fn attempt_pair(self, x: Arg, r: Rounding) -> Option<(Answer, Answer)> {
-        /// Round both components of one reduced angle.
-        #[inline(always)]
-        const fn pair<const N: usize>(f: Limits, x: Arg, r: Rounding) -> Option<(Answer, Answer)> {
-            let (s, c) = some!(Turns::<N>::radians(x)).pair();
-            Some((
-                some!(f.accept(some!(s.round(f.p, r)))),
-                some!(f.accept(some!(c.round(f.p, r)))),
-            ))
+        match T::P {
+            ..=16 => self.components::<2>(x, r),
+            17..=34 => self.components::<3>(x, r),
+            _ => self.components::<5>(x, r),
         }
-        match self.p {
-            ..=16 => pair::<2>(self, x, r),
-            17..=34 => pair::<3>(self, x, r),
-            _ => pair::<5>(self, x, r),
-        }
+    }
+
+    /// Round both components of one reduced angle.
+    #[inline(always)]
+    const fn components<const W: usize>(self, x: Arg, r: Rounding) -> Option<(Answer, Answer)> {
+        let (s, c) = some!(Turns::<W>::radians(x)).pair();
+        Some((
+            some!(self.accept(some!(s.round(T::P, r)))),
+            some!(self.accept(some!(c.round(T::P, r)))),
+        ))
     }
 
     /// Accept a full-precision result in the normal range. The interval
@@ -378,7 +378,7 @@ impl Limits {
     /// the lowest normal decade, because a tiny value can round up into it.
     #[inline(always)]
     const fn accept(self, (neg, c, exp): (bool, [u64; 4], i64)) -> Option<Answer> {
-        if exp <= self.low || exp > self.high {
+        if exp <= -T::BIAS || exp > T::TOP - T::BIAS {
             return None;
         }
         let x = Word::new(neg, Bits256::from_limbs(c), exp);
@@ -458,7 +458,7 @@ impl Limits {
     /// a witness two digits below full precision on that side. This
     /// also handles powers of ten, directed rounding and tiny results.
     const fn beside(self, x: Word, larger: bool, r: Rounding) -> Answer {
-        let k = self.p + 2 - x.precision();
+        let k = T::P + 2 - x.precision();
         let m = crate::bounded::scale_256(x.wide().m, k as u32);
         let n = if larger {
             m.wrapping_add(Wide::ONE)
@@ -484,7 +484,7 @@ const fn logarithm(m: Bounds, e: i64) -> (bool, Bounds) {
     }
 }
 
-impl Limits {
+impl<T: Layout<N>, const N: usize> Math<T, N> {
     /// Exact representable powers, poles and near-one arguments must
     /// be handled before the first interval division.
     const fn log(self, x: Word, op: Log, r: Rounding) -> Answer {
@@ -521,7 +521,7 @@ impl Limits {
                     core::cmp::Ordering::Less => {}
                 }
             }
-            if e < -(self.p as i64 + 2) {
+            if e < -(T::P as i64 + 2) {
                 // ln(1+x) < x and the relative error is below 2|x|.
                 return self.beside(x, x.neg, r);
             }
@@ -612,8 +612,8 @@ impl Limits {
         // 1 - tanh(x) < 2 exp(-2x) < 10^-(p + 1) for x > 1.25 (p + 4).
         if matches!(op, Exp::Tanh)
             && regular(x)
-            && x.exp > -(self.p as i64)
-            && x.magnitude(Word::finite(false, 5 * (self.p as u128 + 4) / 4, 0))
+            && x.exp > -(T::P as i64)
+            && x.magnitude(Word::finite(false, 5 * (T::P as u128 + 4) / 4, 0))
                 .is_gt()
         {
             return self.beside(Word::finite(x.neg, 1, 0), false, r);
@@ -646,7 +646,7 @@ impl Limits {
         let one = Word::finite(false, 1, 0);
         let hyperbolic = matches!(op, Exp::Sinh | Exp::Cosh | Exp::Tanh);
         // The even series start with a quadratic correction.
-        let p = self.p as i64;
+        let p = T::P as i64;
         if e < -(if hyperbolic { p / 2 + 3 } else { p + 2 }) {
             return match op {
                 Exp::Natural | Exp::Binary => self.beside(one, !x.neg, r),
@@ -672,7 +672,7 @@ impl Limits {
         if (e >= 2 && matches!(op, Exp::Tanh))
             || (matches!(op, Exp::MinusOne)
                 && x.neg
-                && x.magnitude(Word::finite(false, 3 * (self.p as u128 + 4), 0))
+                && x.magnitude(Word::finite(false, 3 * (T::P as u128 + 4), 0))
                     .is_gt())
         {
             return self.beside(Word::finite(x.neg, 1, 0), false, r);
@@ -729,7 +729,7 @@ const fn angle(a: Bounds, b: Bounds) -> Bounds {
     Bounds::around(elementary::angle(a.lo, b.lo), err)
 }
 
-impl Limits {
+impl<T: Layout<N>, const N: usize> Math<T, N> {
     /// The stored reciprocal of a full turn supplies 160 fractional
     /// digits after the exponent shift. A coefficient below 10^34
     /// amplifies the discarded tail by <10^34, so the angular error
@@ -761,11 +761,11 @@ impl Limits {
         }
         let e = order(x);
         if !HALF_TURNS
-            && e >= -(self.p as i64 / 2 + 3)
-            && self.p <= 16
+            && e >= -(T::P as i64 / 2 + 3)
+            && T::P <= 16
             && matches!(r, Rounding::HalfEven)
             && let Some(small) = x.compact()
-            && let Some(v) = elementary::try_trig(op, small, self.p)
+            && let Some(v) = elementary::try_trig(op, small, T::P)
         {
             return (v.math_word(), Status(Status::INEXACT.0 | Status::ROUNDED.0));
         }
@@ -777,7 +777,7 @@ impl Limits {
         if let Some(answer) = self.attempt(fast, r) {
             return answer;
         }
-        if e < -(self.p as i64 / 2 + 3) && (!HALF_TURNS || matches!(op, Trig::Cos) || e < -40) {
+        if e < -(T::P as i64 / 2 + 3) && (!HALF_TURNS || matches!(op, Trig::Cos) || e < -40) {
             if matches!(op, Trig::Cos) {
                 return self.beside(Word::finite(false, 1, 0), false, r);
             }
@@ -838,7 +838,7 @@ impl Limits {
                 return UNCERTAIN;
             };
             // A coefficient of up to 34 digits stays far enough from an axis.
-            if self.p > 34
+            if T::P > 34
                 && elementary::near_axis(reduced.1)
                 && let Some(offset) = elementary::axis_offset(x.elementary())
             {
@@ -874,7 +874,7 @@ impl Limits {
         };
         let answer = self.component::<false>(x, op, r, Some(m));
         if answer.1.contains(Status::INSUFFICIENT_STORAGE)
-            && let Some(pair) = x.elementary().large(self.p)
+            && let Some(pair) = x.elementary().large(T::P)
         {
             return large_answer(&pair, op, r);
         }
@@ -903,7 +903,7 @@ impl Limits {
             Trig::Cos if !sine => self.axis(cn, offset, Even::Sin, false, r),
             _ => {
                 let neg = if matches!(op, Trig::Sin) { sn } else { cn };
-                if offset.invisible(self.p) {
+                if offset.invisible(T::P) {
                     return self.beside(Word::finite(neg, 1, 0), false, r);
                 }
                 // An irrational square leaves no exact ties to resolve.
@@ -940,17 +940,17 @@ impl Limits {
     const fn pair(self, x: Word, r: Rounding, large: Option<Int>) -> (Answer, Answer) {
         if !matches!(x.kind, Kind::Finite)
             || x.coeff.const_is_zero()
-            || order(x) < -(self.p as i64 / 2 + 3)
+            || order(x) < -(T::P as i64 / 2 + 3)
         {
             return (
                 self.component::<false>(x, Trig::Sin, r, large),
                 self.component::<false>(x, Trig::Cos, r, large),
             );
         }
-        if self.p <= 16
+        if T::P <= 16
             && matches!(r, Rounding::HalfEven)
             && let Some(small) = x.compact()
-            && let Some((s, c)) = elementary::try_sin_cos(small, self.p)
+            && let Some((s, c)) = elementary::try_sin_cos(small, T::P)
         {
             let flags = Status(Status::INEXACT.0 | Status::ROUNDED.0);
             return ((s.math_word(), flags), (c.math_word(), flags));
@@ -961,7 +961,7 @@ impl Limits {
         let Some((q, a)) = elementary::radians(x.elementary(), large) else {
             return (UNCERTAIN, UNCERTAIN);
         };
-        if order(x) < -16 || (self.p > 34 && elementary::near_axis(a)) {
+        if order(x) < -16 || (T::P > 34 && elementary::near_axis(a)) {
             return (
                 self.component::<false>(x, Trig::Sin, r, large),
                 self.component::<false>(x, Trig::Cos, r, large),
@@ -993,7 +993,7 @@ impl Limits {
         };
         let (sin, cos) = self.pair(x, r, Some(m));
         if (sin.1 | cos.1).contains(Status::INSUFFICIENT_STORAGE)
-            && let Some(pair) = x.elementary().large(self.p)
+            && let Some(pair) = x.elementary().large(T::P)
         {
             return (
                 large_answer(&pair, Trig::Sin, r),
@@ -1053,7 +1053,7 @@ impl Limits {
             return answer;
         }
         let e = order(x);
-        if e < -(self.p as i64 / 2 + 3) && !matches!(op, Inverse::Acos) {
+        if e < -(T::P as i64 / 2 + 3) && !matches!(op, Inverse::Acos) {
             return self.beside(x, matches!(op, Inverse::Asin | Inverse::Atanh), r);
         }
         if e < -16 {
@@ -1116,7 +1116,7 @@ impl Limits {
     }
 }
 
-impl Limits {
+impl<T: Layout<N>, const N: usize> Math<T, N> {
     /// acos(1-d) = 2 asin(sqrt(d/2)) and acosh(1+d) = 2 asinh(sqrt(d/2)).
     /// With z = sqrt(2d), both equal z times the normalized odd series at
     /// the exact square d/2. The root and its scale cost <2 units.
@@ -1177,7 +1177,7 @@ impl Limits {
             pi.divide(word(2))
         } else {
             let (ey, ex) = (order(y), order(x));
-            if ey - ex < -(self.p as i64 + 1) && !x.neg {
+            if ey - ex < -(T::P as i64 + 1) && !x.neg {
                 // The ratio t is below 10^(-p-1) and the relative correction
                 // below t^2/3. A boundary b has at most p+1 digits, so an
                 // inexact ratio differs from it by |y-bx|/(bx) >= 10^(-2p-1)

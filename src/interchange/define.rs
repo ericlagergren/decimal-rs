@@ -23,7 +23,7 @@ macro_rules! interchange {
         }
         impl $name {
             const FORMAT: wide::Format256 = wide::Format256;
-            const MATH: Limits = Limits::of::<layout!(Bits256), _>();
+            const MATH: Math<layout!(Bits256), { layout!(count Bits256) }> = Math::NEW;
             /// Significant digits.
             pub const DIGITS: usize = $p;
             /// Least normal adjusted exponent.
@@ -171,7 +171,7 @@ macro_rules! interchange {
         }
 
         impl $name {
-            const MATH: Limits = Limits::of::<layout!($storage), _>();
+            const MATH: Math<layout!($storage), { layout!(count $storage) }> = Math::NEW;
             /// The endpoint decision has already checked the destination width.
             const fn math_result((x, f): (Fields, Status)) -> (Self, Status) {
                 match x.compact() {
