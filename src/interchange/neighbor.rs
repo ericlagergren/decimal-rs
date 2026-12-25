@@ -133,12 +133,24 @@ const fn special<T: Layout<N>, const N: usize>(a: Tagged<N>, down: bool) -> [u64
     if neg == down {
         return infinity::<T, N>(neg);
     }
-    let largest = Finite {
+    // Write a whole constant with wide stores. Callers that load the result
+    // as vectors would have to wait for single limbs.
+    match (neg, a.1) {
+        (false, false) => const { largest::<T, N>(false, false) },
+        (true, false) => const { largest::<T, N>(true, false) },
+        (false, true) => const { largest::<T, N>(false, true) },
+        (true, true) => const { largest::<T, N>(true, true) },
+    }
+}
+
+/// The finite number with the largest magnitude.
+const fn largest<T: Layout<N>, const N: usize>(neg: bool, dpd: bool) -> [u64; N] {
+    let x = Finite {
         neg,
         exp: T::TOP,
         coeff: sub(T::LIMIT, word(1), false).0,
     };
-    encode::<T, N>(largest, a.1)
+    encode::<T, N>(x, dpd)
 }
 
 /// The neighbor toward another number, where at least one of the two is an
