@@ -6,6 +6,9 @@ mod division;
 mod limb_math;
 mod limb_cuts;
 mod limb_loops;
+mod limb_nearest;
+#[path = "../src/limbs/nearest.rs"]
+mod nearest;
 #[path = "../src/limbs/cuts.rs"]
 mod cuts;
 mod limb_steps;

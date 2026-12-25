@@ -33,6 +33,7 @@ mathematical models.
 | Verus | [Limb division](../src/limbs/long_division.rs) | For every limb count up to 1,024: bit lengths and shifts. Division of 2N limbs returns the floor quotient and the shifted remainder whenever the quotient fits N limbs, through each of the one-limb, two-limb and general paths. Prepared powers of ten hold 10^k, are refused only when 10^k does not fit, and divide exactly. |
 | Verus | [Sums for means](../src/limbs/sums.rs) | For up to 2^64 terms and exponents within 2^61: a sum that accepts a term changes by exactly that term, at every finer exponent, and cannot overflow. The final difference has the exact magnitude and sign. For operands of up to 16 limbs, the quotient is the floor in its decimal unit, is at least 10^80 and fits eight limbs, and the tail tells whether it is inexact. |
 | Verus | [Limb cuts](../src/limbs/cuts.rs) | For up to 1,024 limbs: every table of powers or reciprocals that compiles is sound for its precision. A cut through a sound reciprocal returns the exact quotient and remainder for every dividend below the divisor times 10^p, for divisors of up to 2N limbs. For up to eight limbs, digit counts are exact for every value that the table of powers covers. |
+| Verus | [Limb rounding](../src/limbs/nearest.rs) | For up to eight limbs, in every rounding mode: an exact magnitude times a power of ten is rounded once to the precision, with the carry to the next power of ten, the exponent limits, and the ROUNDED, INEXACT and SUBNORMAL conditions. The digit count always selects a table entry that covers the magnitude. For any number of limbs, a quotient rounds by its remainder. |
 | Kani | [Standard library](../src/limbs/steps.rs) | The specifications that the limb proofs assume: overflowing_add and overflowing_sub for every pair of u64 and u128, div_ceil by 64 for every u32, and pow for ten up to 10^19. |
 | Verus | [Normal shortcuts](../src/interchange/fast.rs) | Given a full-precision quotient and a proper remainder, the reduced paths match the wide result relation, including exponent carry and the entire mask. |
 | Verus | [Value::scaled](../src/bounded/scaled.rs) | Checks the unsigned result and exact Range/Inexact error selection, including overflow on multiplication and rounding under the same cut contract. |
@@ -216,9 +217,22 @@ every quotient below 10^p. Near and far cuts share this lemma.
 The tables are built at compile time and check their bounds with `check`,
 which stops the build. Verus takes the condition for granted after each
 call, so the theorem is about tables that compile. The digit estimate is
-checked for each bit length up to 1,024. Verus does not check that the
-[rounding kernel](../src/interchange/kernel.rs) selects a table entry whose
-range covers its dividend.
+checked for each bit length up to 1,024. Rounding, below, selects an entry
+that covers its dividend. Other callers of the cuts are not checked.
+
+### Limb rounding
+
+The [rounding lemmas](limb_nearest.rs) define rounding on integers: the floor
+of v / 10^k, plus one if the remainder is nonzero and the mode moves away
+from zero. The postcondition of `round` states that definition, with the k
+for which the quotient has P digits. The last digit is taken modulo ten from
+the limbs, since 2^64 is one modulo five and even.
+
+`round` requires tables that reach the precision and a magnitude below
+10^(P + C - 1), where C is the length of the table of cuts. Each layout
+checks the lengths at compile time. Verus does not check that sums and
+products pass such a magnitude, the choice between infinity and the largest
+number after an overflow, or the encoding of the result.
 
 ### Exact terms and alignment
 
