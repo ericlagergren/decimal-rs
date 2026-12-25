@@ -197,7 +197,7 @@ macro_rules! product_ops {
                     return self.round(x.sum($word::finite(x.neg, 0, e).wide(), false), r);
                 }
                 if delta <= p as i64
-                    && let (Ok(q), Ok(m)) = crate::integer::truncating(x, y)
+                    && let (Ok(q), Ok(m)) = crate::traits::integer::truncating(x, y)
                     && crate::bounded::digits(q.m) <= p as i64
                 {
                     return self.round(m, r);
@@ -430,7 +430,7 @@ impl Format {
         if let Some((z, _)) = nan(&[x, y]) {
             return z;
         }
-        match crate::order::compare(x.wide(), x.kind, y.wide(), y.kind, false) {
+        match crate::traits::order::compare(x.wide(), x.kind, y.wide(), y.kind, false) {
             Ordering::Equal => Word { neg: y.neg, ..x },
             order => self.next(x, matches!(order, Ordering::Greater)),
         }

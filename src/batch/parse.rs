@@ -100,4 +100,4 @@ macro_rules! parsers {
         }
     };
 }
-crate::decompose::formats!(parsers);
+crate::traits::decompose::formats!(parsers);

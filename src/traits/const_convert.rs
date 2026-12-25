@@ -4,8 +4,8 @@ use crate::{
     Dpd64, Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Kind, Numeric,
     Rounding, Scaled96, Scaled128, Scaled256,
     bounded::{Value, scale_256},
-    decompose::formats,
     interchange::Fields,
+    traits::decompose::formats,
 };
 
 /// An exact, unpacked operand for constant expressions across bounded types.

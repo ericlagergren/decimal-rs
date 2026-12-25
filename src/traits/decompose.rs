@@ -5,7 +5,7 @@ use crate::{
     Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96,
     Scaled128, Scaled256,
     bounded::{Value, Wide, digits, div_small, scale_256},
-    inspect::zeros,
+    traits::inspect::zeros,
 };
 #[cfg(feature = "alloc")]
 use crate::{BigInt, BigUint, Decimal, Small};
@@ -97,9 +97,9 @@ const fn ratio(v: Value) -> Result<(Fixed256<0>, Fixed256<0>), ConversionError> 
         }
         let scale = (-v.e) as u32;
         if scale <= 38 && m.bit_len() <= 128 {
-            let (n, den) = crate::rational::decimal_ratio(crate::integer::short(m), scale);
-            m = crate::integer::extend(n);
-            d = crate::integer::extend(den);
+            let (n, den) = crate::rational::decimal_ratio(crate::traits::integer::short(m), scale);
+            m = crate::traits::integer::extend(n);
+            d = crate::traits::integer::extend(den);
         } else {
             let z = m.trailing_zeros();
             let twos = if z < scale as usize {

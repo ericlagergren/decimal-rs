@@ -56,7 +56,7 @@ macro_rules! op {
         op!(@forward $ty, $rhs, $trait, $name, $assign, $method);
     };
     (@write Decimal, $trait:ident, $name:ident, $method:ident, $x:ident, $y:ident) => {
-        crate::arithmetic::assign::$method($x, $y)
+        crate::decimal::arithmetic::assign::$method($x, $y)
     };
     (@write $ty:ident, $trait:ident, $name:ident, $method:ident, $x:ident, $y:ident) => {
         *$x = ops::$trait::$name(&*$x, $y)

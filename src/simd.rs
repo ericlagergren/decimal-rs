@@ -16,7 +16,7 @@ use core::arch::x86_64::{
     _mm256_packus_epi32, _mm256_set1_epi8, _mm256_set1_epi16, _mm256_set1_epi32, _mm256_xor_si256,
 };
 
-use crate::literal::{load, sign, sixteen};
+use crate::literal::parse::{load, sign, sixteen};
 
 /// Whether the build enables every feature of [`read`], which makes detection
 /// unnecessary.
