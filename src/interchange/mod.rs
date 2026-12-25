@@ -127,6 +127,7 @@ pub use reductions::{Accumulate, BorrowedDot, BorrowedSum, ExactDot, ExactSum};
 mod rounding;
 mod terms;
 mod transcendental;
+use transcendental::Limits;
 pub use transcendental::{DecimalExpRound, DecimalHyperbolicRound, DecimalTrigRound};
 
 /// Only the IEEE word types may feed decoded fields directly to the

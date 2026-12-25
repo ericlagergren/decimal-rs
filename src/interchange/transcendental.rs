@@ -6,7 +6,11 @@
 
 use ruint::aliases::U1024 as Int;
 
-use super::{Fields as Word, encoding::Format, wide::Format256};
+use super::{
+    Bits256, Decoded, Fields as Word,
+    finish::round_value,
+    kernel::{K32, K64, K96, K128, K256, Layout},
+};
 use crate::{
     Kind, Rounding, Status,
     bounded::{Value, Wide},
@@ -267,7 +271,52 @@ const fn regular(x: Word) -> bool {
     matches!(x.kind, Kind::Finite) && !x.coeff.const_is_zero()
 }
 
-impl Format {
+/// Precision and quantum exponents of a result.
+///
+/// The evaluation is the same for every format, so that a plain value keeps
+/// one copy of it for all of them. Only the final rounding depends on the
+/// layout.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Limits {
+    /// Significant digits, which also identify the format.
+    p: usize,
+    /// Smallest quantum exponent.
+    low: i64,
+    /// Largest quantum exponent.
+    high: i64,
+}
+
+impl Limits {
+    /// Limits of one storage width.
+    pub(super) const fn of<T: Layout<N>, const N: usize>() -> Self {
+        Self {
+            p: T::P,
+            low: -T::BIAS,
+            high: T::TOP - T::BIAS,
+        }
+    }
+
+    /// Round once to the precision and the exponent range.
+    ///
+    /// A value with a tail has more digits than the precision.
+    const fn round(self, v: &Value, r: Rounding) -> Answer {
+        /// Round to one or two limbs.
+        const fn compact<T: Layout<N>, const N: usize>(v: &Value, r: Rounding) -> Answer {
+            let (x, flags) = round_value::<T, N>(v, r);
+            (Decoded::rounded(x).math_word(), flags)
+        }
+        match self.p {
+            <K32 as Layout<1>>::P => compact::<K32, 1>(v, r),
+            <K64 as Layout<1>>::P => compact::<K64, 1>(v, r),
+            <K96 as Layout<2>>::P => compact::<K96, 2>(v, r),
+            <K128 as Layout<2>>::P => compact::<K128, 2>(v, r),
+            _ => {
+                let (x, flags) = round_value::<K256, 4>(v, r);
+                (Word::rounded(x), flags)
+            }
+        }
+    }
+
     /// Evaluate in the narrowest kernel for the precision and round once.
     /// None selects the interval evaluation below, which also handles
     /// exact results and the ends of the exponent range.
@@ -275,7 +324,7 @@ impl Format {
     pub(super) const fn attempt(self, op: Op, r: Rounding) -> Option<Answer> {
         /// Round one approximation.
         #[inline(always)]
-        const fn finish<const N: usize>(f: Format, z: Approx<N>, r: Rounding) -> Option<Answer> {
+        const fn finish<const N: usize>(f: Limits, z: Approx<N>, r: Rounding) -> Option<Answer> {
             let v = some!(z.round(f.p, r));
             if let Some(v) = f.accept(v) {
                 return Some(v);
@@ -293,8 +342,8 @@ impl Format {
     /// Truncation must agree as well, which excludes exact results.
     #[cold]
     const fn outside(self, (lo, hi): (Value, Value), r: Rounding) -> Option<Answer> {
-        let (a, _) = self.math_round(lo, Rounding::Down);
-        let (b, _) = self.math_round(hi, Rounding::Down);
+        let (a, _) = self.round(&lo, Rounding::Down);
+        let (b, _) = self.round(&hi, Rounding::Down);
         if !same(a, b) {
             return None;
         }
@@ -310,7 +359,7 @@ impl Format {
     const fn attempt_pair(self, x: Arg, r: Rounding) -> Option<(Answer, Answer)> {
         /// Round both components of one reduced angle.
         #[inline(always)]
-        const fn pair<const N: usize>(f: Format, x: Arg, r: Rounding) -> Option<(Answer, Answer)> {
+        const fn pair<const N: usize>(f: Limits, x: Arg, r: Rounding) -> Option<(Answer, Answer)> {
             let (s, c) = some!(Turns::<N>::radians(x)).pair();
             Some((
                 some!(f.accept(some!(s.round(f.p, r)))),
@@ -329,20 +378,11 @@ impl Format {
     /// the lowest normal decade, because a tiny value can round up into it.
     #[inline(always)]
     const fn accept(self, (neg, c, exp): (bool, [u64; 4], i64)) -> Option<Answer> {
-        if exp <= self.etiny() || exp > self.etop() {
+        if exp <= self.low || exp > self.high {
             return None;
         }
-        let x = Word::new(neg, super::Bits256::from_limbs(c), exp);
+        let x = Word::new(neg, Bits256::from_limbs(c), exp);
         Some((x, Status(Status::INEXACT.0 | Status::ROUNDED.0)))
-    }
-
-    /// A compact endpoint is narrowed only by its own rounding kernel.
-    const fn math_round(self, v: Value, r: Rounding) -> Answer {
-        if self.p == 70 {
-            return Format256.round(v, r);
-        }
-        let (x, f) = self.round(v, r);
-        (x.math_word(), f)
     }
 
     /// Round an inexact result. Its endpoints need not themselves be
@@ -361,8 +401,8 @@ impl Format {
 
     /// Require one representation and one set of range conditions.
     const fn agree(self, lo: Value, hi: Value, r: Rounding) -> Answer {
-        let (a, f) = self.math_round(lo, r);
-        let (b, g) = self.math_round(hi, r);
+        let (a, f) = self.round(&lo, r);
+        let (b, g) = self.round(&hi, r);
         let range = Status::OVERFLOW.0 | Status::SUBNORMAL.0 | Status::CLAMPED.0;
         if !same(a, b) || f.0 & range != g.0 & range {
             return UNCERTAIN;
@@ -425,7 +465,7 @@ impl Format {
         } else {
             m.wrapping_sub(Wide::ONE)
         };
-        self.math_round(Value::new(x.neg, n, x.exp - k as i64), r)
+        self.round(&Value::new(x.neg, n, x.exp - k as i64), r)
     }
 }
 
@@ -444,7 +484,7 @@ const fn logarithm(m: Bounds, e: i64) -> (bool, Bounds) {
     }
 }
 
-impl Format {
+impl Limits {
     /// Exact representable powers, poles and near-one arguments must
     /// be handled before the first interval division.
     const fn log(self, x: Word, op: Log, r: Rounding) -> Answer {
@@ -525,7 +565,7 @@ impl Format {
             // Keep relative precision when the logarithm is itself small.
             if let Some((below, d)) = small::near_one(x.wide().m, x.exp) {
                 let [a, b, c, d, ..] = d.into_limbs();
-                let d = Word::new(below, ruint::aliases::U256::from_limbs([a, b, c, d]), x.exp);
+                let d = Word::new(below, Bits256::from_limbs([a, b, c, d]), x.exp);
                 let ratio = small::growth(small::fixed(d.wide().m, d.exp), below, true);
                 let v = fine(d, ratio);
                 let v = match op {
@@ -563,7 +603,7 @@ impl Format {
         } else {
             return None;
         };
-        Some(self.math_round(v, r))
+        Some(self.round(&v, r))
     }
 
     /// Keep the decade separate even when the exponential would exceed
@@ -642,7 +682,7 @@ impl Format {
         if e >= 7 || x.magnitude(Word::finite(false, 6_000_000, 0)).is_gt() {
             let tiny = x.neg && matches!(op, Exp::Natural | Exp::Binary);
             let exponent = if tiny { -2_000_000 } else { 2_000_000 };
-            return self.math_round(Value::new(x.neg && odd, Wide::ONE, exponent), r);
+            return self.round(&Value::new(x.neg && odd, Wide::ONE, exponent), r);
         }
         let mut a = Bounds::decimal(x, 0);
         if matches!(op, Exp::Binary) {
@@ -689,7 +729,7 @@ const fn angle(a: Bounds, b: Bounds) -> Bounds {
     Bounds::around(elementary::angle(a.lo, b.lo), err)
 }
 
-impl Format {
+impl Limits {
     /// The stored reciprocal of a full turn supplies 160 fractional
     /// digits after the exponent shift. A coefficient below 10^34
     /// amplifies the discarded tail by <10^34, so the angular error
@@ -1076,7 +1116,7 @@ impl Format {
     }
 }
 
-impl Format {
+impl Limits {
     /// acos(1-d) = 2 asin(sqrt(d/2)) and acosh(1+d) = 2 asinh(sqrt(d/2)).
     /// With z = sqrt(2d), both equal z times the normalized odd series at
     /// the exact square d/2. The root and its scale cost <2 units.
@@ -1150,7 +1190,7 @@ impl Format {
                     v.e -= extra;
                     v.tail = true;
                 }
-                return self.math_round(v, r);
+                return self.round(&v, r);
             }
             if ey - ex < -17 && !x.neg {
                 // The quotient of two significands lies in (0.1, 10). Its

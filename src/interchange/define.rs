@@ -23,7 +23,7 @@ macro_rules! interchange {
         }
         impl $name {
             const FORMAT: wide::Format256 = wide::Format256;
-            const MATH: Format = wide::SPEC;
+            const MATH: Limits = Limits::of::<layout!(Bits256), _>();
             /// Significant digits.
             pub const DIGITS: usize = $p;
             /// Least normal adjusted exponent.
@@ -45,14 +45,14 @@ macro_rules! interchange {
             /// Signaling NaN.
             pub const SNAN: Self = Self::encode(Fields::special(false, Kind::Signaling));
             /// Largest finite number.
-            pub const MAX: Self = Self::encode(Fields::new(false, Fields::MAX, Self::MATH.etop()));
+            pub const MAX: Self = Self::encode(Fields::new(false, Fields::MAX, Self::EMAX - 69));
             /// Smallest finite number.
             pub const MIN: Self = Self::MAX.with_sign(true);
             /// Least positive normal number.
             pub const MIN_POSITIVE: Self = Self::encode(Fields::new(
                 false,
                 wide::maximum(0).wrapping_add(Bits256::ONE),
-                Self::MATH.etiny(),
+                Self::EMIN - 69,
             ));
             /// Distance to the successor of one.
             pub const EPSILON: Self = Self::encode(Fields::finite(false, 1, -69));
@@ -171,7 +171,7 @@ macro_rules! interchange {
         }
 
         impl $name {
-            const MATH: Format = Self::FORMAT;
+            const MATH: Limits = Limits::of::<layout!($storage), _>();
             /// The endpoint decision has already checked the destination width.
             const fn math_result((x, f): (Fields, Status)) -> (Self, Status) {
                 match x.compact() {
