@@ -119,6 +119,7 @@ mod kernel;
 pub(crate) use kernel::{double, quad};
 mod narrow;
 pub(crate) use narrow::split_group;
+mod neighbor;
 #[macro_use]
 mod numeric;
 mod reciprocal;

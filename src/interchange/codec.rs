@@ -1,7 +1,8 @@
 //! Both interchange encodings, for every storage width and every bit pattern.
 //!
-//! [`decode`] and [`encode`] handle the finite numbers of the limb kernel.
-//! The carriers [`Decoded`] and [`Fields`] also hold infinities and NaNs.
+//! [`decode`] and [`encode`] handle the finite numbers of the limb kernel,
+//! [`class`] and [`payload`] its special values. The carriers [`Decoded`] and
+//! [`Fields`] hold both.
 //!
 //! BID and DPD share the sign and the combination field, whose five bits
 //! 11110 mark an infinity and 11111 a NaN. The next bit then marks a
@@ -250,8 +251,39 @@ const fn read_bid<T: Layout<N>, const N: usize>(bits: [u64; N], comb: u64) -> (i
     (exp as i64, coeff)
 }
 
+/// Read the payload of a BID NaN. It takes the same bits as the declets, and
+/// one with P digits or more stands for zero.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn read_payload<T: Layout<N>, const N: usize>(bits: [u64; N]) -> [u64; N] {
+    let m = low_bits(bits, T::DECLETS * 10);
+    if below(&m, &T::DECADE) { m } else { [0; N] }
+}
+
+/// The sign and the class of every bit pattern.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn class<T: Layout<N>, const N: usize>(bits: &[u64; N]) -> (bool, Kind) {
+    let sign = (T::K - 1) % 64;
+    let high = bits[N - 1];
+    let kind = match (high >> (sign - 6)) & 63 {
+        63 => Kind::Signaling,
+        62 => Kind::Quiet,
+        60 | 61 => Kind::Infinite,
+        _ => Kind::Finite,
+    };
+    ((high >> sign) & 1 != 0, kind)
+}
+
+/// Read the payload of a NaN, ignoring reserved bits.
+pub(super) const fn payload<T: Layout<N>, const N: usize>((bits, dpd): Tagged<N>) -> [u64; N] {
+    if dpd {
+        read_declets::<T, N>(&bits, 0)
+    } else {
+        read_payload::<T, N>(bits)
+    }
+}
+
 /// Decode a finite number, treating a noncanonical coefficient as zero.
-/// None stands for an infinity or a NaN, which only the carriers hold.
+/// None stands for an infinity or a NaN.
 #[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn decode<T: Layout<N>, const N: usize>(
     (bits, dpd): Tagged<N>,
@@ -303,10 +335,7 @@ macro_rules! unpack {
         let (exp, $m) = if dpd {
             read_dpd::<$layout, _>(&bits, comb, nan)
         } else if nan {
-            // The payload takes the same bits as the declets.
-            let m = low_bits(bits, <$layout>::DECLETS * 10);
-            let valid = below(&m, &<$layout>::DECADE);
-            (0, if valid { m } else { [0; _] })
+            (0, read_payload::<$layout, _>(bits))
         } else {
             let (exp, m) = read_bid::<$layout, _>(bits, comb);
             // With one limb the short form is always canonical.

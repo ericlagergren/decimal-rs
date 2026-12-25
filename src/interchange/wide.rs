@@ -385,60 +385,6 @@ impl Format256 {
         }
         (z, flags)
     }
-
-    /// At a power of ten the predecessor can have an extra fractional place.
-    pub(super) const fn next(self, x: Fields, down: bool) -> Fields {
-        if matches!(x.kind, Kind::Quiet | Kind::Signaling) {
-            return Fields {
-                kind: Kind::Quiet,
-                ..x
-            };
-        }
-        let limit = POWERS[70];
-        if matches!(x.kind, Kind::Infinite) {
-            return if x.neg == down {
-                x
-            } else {
-                Fields::new(x.neg, Fields::MAX, self.etop())
-            };
-        }
-        if x.coeff.bit_len() == 0 {
-            return Fields::finite(down, 1, self.etiny());
-        }
-        let room = 70 - digits(x.wide().m);
-        let available = x.exp - self.etiny();
-        let shift = if room < available { room } else { available };
-        let mut e = x.exp - shift;
-        let mut m = scale_256(x.wide().m, shift as u32);
-        if x.neg == down {
-            m = m.wrapping_add(Wide::ONE);
-            if m.const_eq(&limit) {
-                if e == self.etop() {
-                    return Fields::special(x.neg, Kind::Infinite);
-                }
-                m = POWERS[69];
-                e += 1;
-            }
-        } else if m.const_eq(&POWERS[69]) && e > self.etiny() {
-            m = limit.wrapping_sub(Wide::ONE);
-            e -= 1;
-        } else {
-            m = m.wrapping_sub(Wide::ONE);
-        }
-        let [a, b, c, d, ..] = m.into_limbs();
-        Fields::new(x.neg, U::from_limbs([a, b, c, d]), e)
-    }
-
-    /// Equal numbers retain the source quantum and take the target sign.
-    pub(super) const fn toward(self, x: Fields, y: Fields) -> Fields {
-        if let Some((z, _)) = nan(&[x, y]) {
-            return z;
-        }
-        match crate::traits::order::compare(x.wide(), x.kind, y.wide(), y.kind, false) {
-            Ordering::Equal => Fields { neg: y.neg, ..x },
-            order => self.next(x, matches!(order, Ordering::Greater)),
-        }
-    }
 }
 impl Fields {
     /// Widen before multiplying. Both coefficients fit in 233 bits.
