@@ -576,6 +576,20 @@ mod proofs {
         assert!(u64::from(x.div_ceil(64)) == (u64::from(x) + 63) / 64);
     }
 
+    /// Scaling multiplies by powers of ten that fit a word.
+    #[kani::proof]
+    #[kani::unwind(21)]
+    fn powers_of_ten() {
+        let n: u32 = kani::any();
+        kani::assume(n <= 19);
+        let (mut z, mut i) = (1u128, 0);
+        while i < n {
+            z *= 10;
+            i += 1;
+        }
+        assert!(u128::from(10u64.pow(n)) == z);
+    }
+
     #[kani::proof]
     fn wrapped_pairs() {
         let (x, y): (u128, u128) = (kani::any(), kani::any());

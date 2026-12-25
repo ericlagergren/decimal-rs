@@ -31,7 +31,8 @@ mathematical models.
 | Verus | [Limb division steps](../src/limbs/steps.rs) | For every limb count N: sums, differences and products with one limb, with their carries. The word inverse for every divisor with its top bit set and the pair inverse for every such u128. The two-by-one and three-by-two quotients and one step of long division, for divisors of any length up to N limbs, return the Euclidean quotient and a proper remainder. |
 | Verus | [Limb products](../src/limbs/product.rs) | For every limb count, the 2N-limb product is exact and the truncated product is the remainder modulo 2^(64 N). |
 | Verus | [Limb division](../src/limbs/long_division.rs) | For every limb count up to 1,024: bit lengths and shifts. Division of 2N limbs returns the floor quotient and the shifted remainder whenever the quotient fits N limbs, through each of the one-limb, two-limb and general paths. Prepared powers of ten hold 10^k, are refused only when 10^k does not fit, and divide exactly. |
-| Kani | [Standard library](../src/limbs/steps.rs) | The specifications that the limb proofs assume: overflowing_add and overflowing_sub for every pair of u64 and u128, and div_ceil by 64 for every u32. |
+| Verus | [Sums for means](../src/limbs/sums.rs) | For up to 2^64 terms and exponents within 2^61: a sum that accepts a term changes by exactly that term, at every finer exponent, and cannot overflow. The final difference has the exact magnitude and sign. For operands of up to 16 limbs, the quotient is the floor in its decimal unit, is at least 10^80 and fits eight limbs, and the tail tells whether it is inexact. |
+| Kani | [Standard library](../src/limbs/steps.rs) | The specifications that the limb proofs assume: overflowing_add and overflowing_sub for every pair of u64 and u128, div_ceil by 64 for every u32, and pow for ten up to 10^19. |
 | Verus | [Normal shortcuts](../src/interchange/fast.rs) | Given a full-precision quotient and a proper remainder, the reduced paths match the wide result relation, including exponent carry and the entire mask. |
 | Verus | [Value::scaled](../src/bounded/scaled.rs) | Checks the unsigned result and exact Range/Inexact error selection, including overflow on multiplication and rounding under the same cut contract. |
 | Rust const evaluation | [DPD declets](declets.rs) | All 1,000 encodings and 1,024 decodings agree with a separate decoder driven by selector bits. Checks canonicalization of all 24 redundant encodings. |
@@ -190,6 +191,19 @@ one-limb division uses the native instruction. The choice is opaque to Verus,
 so it checks both paths. The table of powers in `Divisor::table` consists of
 verified entries, but its loop is only checked by the compiler. Digit counts,
 cuts by reciprocals, square roots and the type kernels remain outside.
+
+### Exact sums
+
+The [sum lemmas](limb_sums.rs) read both signed sums in units of any finer
+power of ten, so lowering the exponent changes neither. Each term is below
+2^top, which leaves the last limb for the carries. The quotient scales one
+operand by a power of ten from the bit lengths. Two rational bounds on the
+binary logarithm of ten, checked for one period and extended by induction,
+keep the quotient between 2^266 and 2^290.
+
+Verus checks neither the loops over the inputs, which decode each type and
+call these functions, nor the removal of trailing zeros and the final
+rounding. The windowed sums for distant exponents also remain outside.
 
 ### Exact terms and alignment
 

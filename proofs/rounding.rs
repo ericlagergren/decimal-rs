@@ -6,12 +6,15 @@ mod division;
 mod limb_math;
 mod limb_loops;
 mod limb_steps;
+mod limb_sums;
 #[path = "../src/limbs/long_division.rs"]
 mod long_division;
 #[path = "../src/limbs/product.rs"]
 mod product;
 #[path = "../src/limbs/steps.rs"]
 mod steps;
+#[path = "../src/limbs/sums.rs"]
+mod sums;
 #[path = "quotient.rs"]
 mod quotient_math;
 #[path = "terms.rs"]
