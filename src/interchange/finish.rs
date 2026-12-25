@@ -14,8 +14,8 @@ use super::{
     wide::Bits256,
 };
 use crate::{
-    bounded::{Value, compact::compact_digits},
-    limbs::{is_zero, sub},
+    bounded::{POWERS, Value, compact::compact_digits, greater},
+    limbs::is_zero,
     traits::integer::extend,
 };
 
@@ -87,17 +87,20 @@ impl Fields {
         v: &Value,
         r: Rounding,
     ) -> (Self, Status) {
-        let [a, b, c, d, high @ ..] = v.m.into_limbs();
-        let m = [a, b, c, d];
-        if !is_zero(&high) || !sub(m, const { resize(T::LIMIT) }, false).1 {
+        // The comparison leaves the low limbs in memory, so that they reach the
+        // word in one piece. The test of the tail also keeps its load apart from
+        // that of the sign. A load that spans two stores would stall.
+        if v.tail || !greater(POWERS[T::P], v.m) {
             return Self::round_long::<T, N>(v, r);
         }
         if v.e < Range::<T, N>::NORMAL || v.e > Range::<T, N>::HIGH {
             return Self::round_rare::<T, N>(v, r);
         }
-        // A tail follows more than P digits here.
-        debug_assert!(!v.tail);
-        (Self::new(v.neg, Bits256::from_limbs(m), v.e), Status::EMPTY)
+        let [a, b, c, d, ..] = v.m.into_limbs();
+        (
+            Self::new(v.neg, Bits256::from_limbs([a, b, c, d]), v.e),
+            Status::EMPTY,
+        )
     }
 
     /// Round an exact number of up to 128 bits, which fits.
