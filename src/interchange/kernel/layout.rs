@@ -85,3 +85,8 @@ pub(super) use layouts;
 layouts!(1, 7, 16: K32 32, K64 64);
 layouts!(2, 25, 34: K96 96, K128 128);
 layouts!(4, 70, 70: K256 256);
+
+// Verus shows the bodies of these constants only to this module.
+#[cfg(verus_keep_ghost)]
+#[path = "../../../proofs/limb_layouts.rs"]
+pub(crate) mod proofs;

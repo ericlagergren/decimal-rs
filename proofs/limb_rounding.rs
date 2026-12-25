@@ -171,7 +171,7 @@ pub proof fn one()
 { lemma_pow0(10); }
 
 /// Powers of ten grow.
-proof fn higher(n: int, m: int)
+pub proof fn higher(n: int, m: int)
     requires 0 <= n <= m,
     ensures 1 <= ten(n) <= ten(m), n < m ==> 10*ten(n) <= ten(m), ten(0) == 1, ten(1) == 10,
 {
