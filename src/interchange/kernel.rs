@@ -257,18 +257,14 @@ pub(super) const fn sum<T: Layout<N>, const N: usize>(
         exp: y.exp,
         m: (y.coeff, [0; N]),
     };
-    combine::<T, N>(x.neg, m, y, r, dpd)
+    let z = combine::<N>(x.neg, m, y, r);
+    round::<T, N>(z.neg, z.m, z.exp, r, dpd)
 }
 
-/// Add y to a magnitude with the same exponent and round once.
+/// Add y to a magnitude with the same exponent. Only the sign of a zero
+/// depends on the rounding mode.
 #[cfg_attr(not(debug_assertions), inline(always))]
-const fn combine<T: Layout<N>, const N: usize>(
-    neg: bool,
-    m: Pair<N>,
-    y: Exact<N>,
-    r: Rounding,
-    dpd: bool,
-) -> Option<([u64; N], Status)> {
+const fn combine<const N: usize>(neg: bool, m: Pair<N>, y: Exact<N>, r: Rounding) -> Exact<N> {
     let (lo, hi, negative) = accumulate(m, y.m, neg != y.neg);
     let neg = if neg != y.neg && is_zero(&lo) && is_zero(&hi) {
         // Exact cancellation is negative only when rounding down.
@@ -276,7 +272,11 @@ const fn combine<T: Layout<N>, const N: usize>(
     } else {
         neg != negative
     };
-    round::<T, N>(neg, (lo, hi), y.exp, r, dpd)
+    Exact {
+        neg,
+        exp: y.exp,
+        m: (lo, hi),
+    }
 }
 
 /// Multiply, rounding once. The first operand selects the encoding.
@@ -298,7 +298,8 @@ pub(super) const fn product<T: Layout<N>, const N: usize>(
     round::<T, N>(a.neg != b.neg, m, exp, r, dpd)
 }
 
-/// An unrounded finite number of at most 2 P digits.
+/// An unrounded finite number. An operand has at most 2 P digits and a sum at
+/// most 2 P + 2.
 #[derive(Clone, Copy)]
 struct Exact<const N: usize> {
     /// Sign, including on zeros.
@@ -372,8 +373,8 @@ const fn crop<T: Layout<N>, const N: usize>(y: Exact<N>, places: i64) -> Exact<N
     Exact { m, exp, ..y }
 }
 
-/// Add two exact numbers and round once. The second has at most the given
-/// number of digits.
+/// Add two exact numbers. The second has at most the given number of digits.
+/// Rounding once gives the result for the exact sum.
 ///
 /// If the operand with the larger exponent has more than 2 P + 1 digits
 /// once aligned, it is at least ten times the other. The sum then has more
@@ -385,8 +386,7 @@ const fn total<T: Layout<N>, const N: usize>(
     b: Exact<N>,
     b_digits: i64,
     r: Rounding,
-    dpd: bool,
-) -> Option<([u64; N], Status)> {
+) -> Exact<N> {
     let p = T::P as i64;
     let (x, mut y, bound) = if a.exp < b.exp {
         (b, a, b_digits)
@@ -410,7 +410,7 @@ const fn total<T: Layout<N>, const N: usize>(
         }
         m = raise::<T, N>(m, gap as usize);
     }
-    combine::<T, N>(x.neg, m, y, r, dpd)
+    combine::<N>(x.neg, m, y, r)
 }
 
 /// Compute a × b + c, rounding once. The first operand selects the
@@ -440,7 +440,8 @@ pub(super) const fn fused<T: Layout<N>, const N: usize>(
         exp: c.exp,
         m: (c.coeff, [0; N]),
     };
-    total::<T, N>(m, c, p, r, a.1)
+    let z = total::<T, N>(m, c, p, r);
+    round::<T, N>(z.neg, z.m, z.exp, r, a.1)
 }
 
 /// Add an exact product to an addend whose P digits, once padded, end at
@@ -526,7 +527,8 @@ pub(super) const fn products<T: Layout<N>, const N: usize>(
         return None;
     };
     y.neg ^= subtract;
-    total::<T, N>(x, y, 2 * T::P as i64, r, a.1)
+    let z = total::<T, N>(x, y, 2 * T::P as i64, r);
+    round::<T, N>(z.neg, z.m, z.exp, r, a.1)
 }
 
 /// Numerical order of a × b and c × d.
@@ -691,18 +693,14 @@ pub(super) const fn scaled<T: Layout<N>, const N: usize>(
     Some((encode::<T, N>(x, a.1), Status::EMPTY))
 }
 
-/// Set the exponent, rounding once if it increases. None also stands for a
-/// result with too many digits.
+/// Set the exponent, rounding once if it increases. Also return the
+/// conditions of that step. None stands for a result with too many digits.
 #[cfg_attr(not(debug_assertions), inline(always))]
-const fn rescale<T: Layout<N>, const N: usize>(
+const fn moved<T: Layout<N>, const N: usize>(
     x: Finite<N>,
     exp: i64,
     r: Rounding,
-    dpd: bool,
-) -> Option<([u64; N], Status)> {
-    if exp < 0 || exp > T::TOP {
-        return None;
-    }
+) -> Option<(Finite<N>, Status)> {
     let (gap, most) = (x.exp - exp, T::P as i64);
     let (mut coeff, mut flags) = (x.coeff, Status::EMPTY);
     if is_zero(&coeff) {
@@ -731,15 +729,33 @@ const fn rescale<T: Layout<N>, const N: usize>(
             nearest(x.neg, q, rem, &t.divisor, lost, true, r)
         };
     }
-    // A short coefficient can be subnormal below exponent P - 1.
-    if exp < most - 1 && !is_zero(&coeff) {
-        return None;
-    }
     let z = Finite {
         neg: x.neg,
         exp,
         coeff,
     };
+    Some((z, flags))
+}
+
+/// Set the exponent and encode the result. None also stands for an invalid
+/// result.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn rescale<T: Layout<N>, const N: usize>(
+    x: Finite<N>,
+    exp: i64,
+    r: Rounding,
+    dpd: bool,
+) -> Option<([u64; N], Status)> {
+    if exp < 0 || exp > T::TOP {
+        return None;
+    }
+    let Some((z, flags)) = moved::<T, N>(x, exp, r) else {
+        return None;
+    };
+    // A short coefficient can be subnormal below exponent P - 1.
+    if exp < T::P as i64 - 1 && !is_zero(&z.coeff) {
+        return None;
+    }
     Some((encode::<T, N>(z, dpd), flags))
 }
 
@@ -797,6 +813,56 @@ const fn strip<T: Layout<N>, const N: usize>(mut q: [u64; N], most: i64) -> ([u6
     (q, zeros)
 }
 
+/// A truncated quotient of P digits.
+struct Truncated<const N: usize> {
+    /// Quotient of the magnitudes, with the exponent above Etiny.
+    exp: i64,
+    /// Its digits.
+    coeff: [u64; N],
+    /// Remainder.
+    rem: [u64; N],
+    /// Divisor of the same scale as the remainder.
+    divisor: [u64; N],
+    /// Zeros appended to the dividend.
+    places: i64,
+}
+
+/// Divide two nonzero numbers without rounding, given the difference of their
+/// exponents.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn truncated<T: Layout<N>, const N: usize>(
+    x: [u64; N],
+    y: [u64; N],
+    exp: i64,
+) -> Truncated<N> {
+    // Align the leading digits, so that the quotient has P digits after one
+    // more comparison.
+    let len = digits((y, [0; N]), T::TEN) as i64 - digits((x, [0; N]), T::TEN) as i64;
+    let (mut x, mut y) = (x, y);
+    if len > 0 {
+        x = shift::<T, N>(x, len).0;
+    } else if len < 0 {
+        y = shift::<T, N>(y, -len).0;
+    }
+    let less = sub(x, y, false).1;
+    let m = limbs::mul(x, limbs::select(less, T::LIMIT, T::DECADE));
+    let limbs::Quotient {
+        quotient: coeff,
+        rem,
+        divisor,
+        ..
+    } = limbs::divide(m, y);
+    // Never negative.
+    let places = len + T::P as i64 - 1 + less as i64;
+    Truncated {
+        exp: exp - places,
+        coeff,
+        rem,
+        divisor,
+        places,
+    }
+}
+
 /// Divide, rounding once. The first operand selects the encoding.
 #[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn quotient<T: Layout<N>, const N: usize>(
@@ -816,26 +882,13 @@ pub(super) const fn quotient<T: Layout<N>, const N: usize>(
     if is_zero(&a.coeff) {
         return round::<T, N>(neg, (a.coeff, [0; N]), exp, r, dpd);
     }
-    // Align the leading digits, so that the quotient has P digits after one
-    // more comparison.
-    let len = digits((b.coeff, [0; N]), T::TEN) as i64 - digits((a.coeff, [0; N]), T::TEN) as i64;
-    let (mut x, mut y) = (a.coeff, b.coeff);
-    if len > 0 {
-        x = shift::<T, N>(x, len).0;
-    } else if len < 0 {
-        y = shift::<T, N>(y, -len).0;
-    }
-    let less = sub(x, y, false).1;
-    let m = limbs::mul(x, limbs::select(less, T::LIMIT, T::DECADE));
-    let limbs::Quotient {
-        quotient: mut q,
+    let Truncated {
+        mut exp,
+        coeff: mut q,
         rem,
         divisor,
-        ..
-    } = limbs::divide(m, y);
-    // Zeros appended to the dividend, which is never negative.
-    let places = len + T::P as i64 - 1 + less as i64;
-    let mut exp = exp - places;
+        places,
+    } = truncated::<T, N>(a.coeff, b.coeff, exp);
     if is_zero(&rem) {
         let (q, zeros) = strip::<T, N>(q, places);
         return round::<T, N>(neg, (q, [0; N]), exp + zeros, r, dpd);
@@ -853,21 +906,10 @@ pub(super) const fn quotient<T: Layout<N>, const N: usize>(
     Some((encode::<T, N>(x, dpd), flags))
 }
 
-/// Remainder of truncating division, which is exact. The first operand
-/// selects the encoding. None also stands for a quotient with more than P
-/// digits.
+/// Exact remainder of truncating division by a nonzero number. None stands
+/// for a quotient with more than P digits.
 #[cfg_attr(not(debug_assertions), inline(always))]
-pub(super) const fn remainder<T: Layout<N>, const N: usize>(
-    a: Tagged<N>,
-    b: Tagged<N>,
-) -> Option<([u64; N], Status)> {
-    let dpd = a.1;
-    let (Some(a), Some(b)) = (decode::<T, N>(a), decode::<T, N>(b)) else {
-        return None;
-    };
-    if is_zero(&b.coeff) {
-        return None;
-    }
+const fn reduced<T: Layout<N>, const N: usize>(a: Finite<N>, b: Finite<N>) -> Option<Finite<N>> {
     let (p, gap) = (T::P as i64, a.exp - b.exp);
     let mut z = a;
     if is_zero(&a.coeff) {
@@ -884,7 +926,7 @@ pub(super) const fn remainder<T: Layout<N>, const N: usize>(
                 z.exp = b.exp;
             } else if len - gap > 0 {
                 // The dividend is smaller than the divisor.
-                return exact_result::<T, N>(z, dpd);
+                return Some(z);
             } else {
                 y = shift::<T, N>(y, -gap).0;
             }
@@ -902,7 +944,31 @@ pub(super) const fn remainder<T: Layout<N>, const N: usize>(
             z.coeff = limbs::unshift(q.rem, q.shift);
         }
     }
-    exact_result::<T, N>(z, dpd)
+    Some(z)
+}
+
+/// Remainder of truncating division, which is exact. The first operand
+/// selects the encoding. None also stands for an invalid result.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn remainder<T: Layout<N>, const N: usize>(
+    a: Tagged<N>,
+    b: Tagged<N>,
+) -> Option<([u64; N], Status)> {
+    let dpd = a.1;
+    let (Some(a), Some(b)) = (decode::<T, N>(a), decode::<T, N>(b)) else {
+        return None;
+    };
+    if is_zero(&b.coeff) {
+        return None;
+    }
+    let Some(z) = reduced::<T, N>(a, b) else {
+        return None;
+    };
+    // The result can be subnormal below exponent P - 1.
+    if z.exp < T::P as i64 - 1 && !is_zero(&z.coeff) {
+        return None;
+    }
+    Some((encode::<T, N>(z, dpd), Status::EMPTY))
 }
 
 /// Square root, rounding once.
@@ -963,18 +1029,6 @@ pub(super) const fn sqrt<T: Layout<N>, const N: usize>(
     }
     x.coeff = q;
     Some((encode::<T, N>(x, dpd), flags))
-}
-
-/// Encode an exact result unless it can be subnormal.
-#[cfg_attr(not(debug_assertions), inline(always))]
-const fn exact_result<T: Layout<N>, const N: usize>(
-    x: Finite<N>,
-    dpd: bool,
-) -> Option<([u64; N], Status)> {
-    if x.exp < T::P as i64 - 1 && !is_zero(&x.coeff) {
-        return None;
-    }
-    Some((encode::<T, N>(x, dpd), Status::EMPTY))
 }
 
 #[cfg(test)]
