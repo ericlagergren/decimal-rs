@@ -7,7 +7,10 @@ mod limb_math;
 mod limb_cuts;
 mod limb_decisions;
 mod limb_loops;
+mod limb_nearest;
 mod limb_rounding;
+#[path = "../src/limbs/nearest.rs"]
+mod nearest;
 #[path = "../src/limbs/cuts.rs"]
 mod cuts;
 #[path = "../src/limbs/decisions.rs"]

@@ -78,6 +78,8 @@ pub proof fn parity<const N: usize>(q: [u64; N])
 {
     bounded(q,N as int);
     even_above(q,N as int);
+    let v = value(q,N as int);
+    congruent(v,v%10,2*(v/10),5);
     let x = q[0];
     assert((x & 1 == 1) == (x%2 == 1)) by(bit_vector);
 }

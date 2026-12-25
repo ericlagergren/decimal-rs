@@ -20,8 +20,8 @@ use super::codec::{Finite, Tagged, decode, encode, infinity};
 use crate::{
     Rounding, Status,
     limbs::{
-        self, Pair, accumulate, add, digits, increments, is_zero, mul_wide, scale, split,
-        split_far, sub, word,
+        self, Limits, Pair, accumulate, add, digits, increments, is_zero, mul_wide, nearest, scale,
+        split, split_far, sub, word,
     },
 };
 
@@ -29,6 +29,25 @@ mod layout;
 #[cfg(test)]
 use layout::layouts;
 pub(super) use layout::{K32, K64, K96, K128, K256, Layout};
+
+/// Every layout in the form that [`limbs::round`] takes.
+trait Limited<const N: usize>: Layout<N> {
+    /// The parameters and tables for [`limbs::round`].
+    const LIMITS: Limits<'static, N> = {
+        // The proofs of the limb kernel require these bounds.
+        assert!(Self::P > 0 && Self::P + Self::CUT.len() <= Self::TEN.len());
+        assert!(is_zero(&Self::TEN[Self::P].1));
+        Limits {
+            p: Self::P,
+            top: Self::TOP,
+            ten: Self::TEN,
+            cut: Self::CUT,
+            limit: Self::LIMIT,
+            decade: Self::DECADE,
+        }
+    };
+}
+impl<T: Layout<N>, const N: usize> Limited<N> for T {}
 
 /// Tables of the 256-bit formats, for other types with coefficients of at
 /// most 70 digits.
@@ -109,56 +128,23 @@ const fn round<T: Layout<N>, const N: usize>(
     r: Rounding,
     dpd: bool,
 ) -> Option<([u64; N], Status)> {
-    if is_zero(&m.1) && sub(m.0, T::LIMIT, false).1 {
-        // A short coefficient can be subnormal below exponent P - 1. The
-        // exponent of an exact product can be below Etiny.
-        if exp > T::TOP || exp < 0 {
-            return None;
-        }
-        let x = Finite {
-            neg,
-            exp,
-            coeff: m.0,
-        };
-        // The smallest normal coefficient at this quantum is 10^(P - 1 - exp).
-        let flags = if exp < T::P as i64 - 1
-            && !is_zero(&m.0)
-            && sub(m.0, T::TEN[T::P - 1 - exp as usize].0, false).1
-        {
-            Status::SUBNORMAL
-        } else {
-            Status::EMPTY
-        };
-        return Some((encode::<T, N>(x, dpd), flags));
-    }
-    // At most P + 2 digits are dropped. A full coefficient is normal at
-    // every exponent. At TOP only a carry can still cause overflow.
-    let cut = digits(m, T::TEN) - T::P;
-    let mut exp = exp + cut as i64;
-    if exp > T::TOP {
+    let Some(z) = limbs::round(neg, m, exp, r, &T::LIMITS) else {
+        return None;
+    };
+    if z.over {
         return Some(overflow::<T, N>(neg, r, dpd));
     }
-    if exp < 0 {
-        return None;
+    let x = Finite {
+        neg,
+        exp: z.exp,
+        coeff: z.coeff,
+    };
+    // A branch of its own for exact results keeps the encoding of each case
+    // apart, which is faster.
+    if z.flags.0 & Status::ROUNDED.0 == 0 {
+        return Some((encode::<T, N>(x, dpd), z.flags));
     }
-    let t = &T::CUT[cut];
-    let (mut q, rem) = split(m, t);
-    let mut flags = Status::ROUNDED;
-    if !is_zero(&rem) {
-        flags = Status(Status::ROUNDED.0 | Status::INEXACT.0);
-        let (gap, below) = sub(limbs::double(rem, false).0, t.divisor, false);
-        let tie = is_zero(&gap);
-        q = add(q, [0; N], increments(neg, &q, below, tie, r)).0;
-        if is_zero(&sub(q, T::LIMIT, false).0) {
-            q = T::DECADE;
-            exp += 1;
-            if exp > T::TOP {
-                return Some(overflow::<T, N>(neg, r, dpd));
-            }
-        }
-    }
-    let x = Finite { neg, exp, coeff: q };
-    Some((encode::<T, N>(x, dpd), flags))
+    Some((encode::<T, N>(x, dpd), z.flags))
 }
 
 /// Align the operand with the smaller exponent to at most P + 1 places
@@ -681,21 +667,18 @@ const fn rescale<T: Layout<N>, const N: usize>(
         coeff = m.0;
     } else {
         flags = Status(Status::ROUNDED.0 | Status::INEXACT.0);
-        let (q, below, tie) = if -gap > most {
+        coeff = if -gap > most {
             // Below a tenth of a unit.
-            ([0; N], true, false)
+            word(increments(x.neg, &[0; N], true, false, r) as u64)
         } else {
             let t = &T::CUT[-gap as usize];
             let (q, rem) = split((coeff, [0; N]), t);
-            if is_zero(&rem) {
+            let lost = !is_zero(&rem);
+            if !lost {
                 flags = Status::ROUNDED;
             }
-            let (gap, below) = sub(limbs::double(rem, false).0, t.divisor, false);
-            (q, below, is_zero(&gap))
+            nearest(x.neg, q, rem, &t.divisor, lost, true, r)
         };
-        let up = matches!(flags, Status(f) if f & Status::INEXACT.0 != 0)
-            && increments(x.neg, &q, below, tie, r);
-        coeff = add(q, [0; N], up).0;
     }
     // A short coefficient can be subnormal below exponent P - 1.
     if exp < most - 1 && !is_zero(&coeff) {
@@ -809,10 +792,7 @@ pub(super) const fn quotient<T: Layout<N>, const N: usize>(
     if exp < 0 || exp >= T::TOP {
         return None;
     }
-    let (twice, carry) = limbs::double(rem, false);
-    let (gap, below) = sub(twice, divisor, false);
-    let (below, tie) = (below & !carry, is_zero(&gap) & !carry);
-    q = add(q, [0; N], increments(neg, &q, below, tie, r)).0;
+    q = nearest(neg, q, rem, &divisor, true, false, r);
     if is_zero(&sub(q, T::LIMIT, false).0) {
         q = T::DECADE;
         exp += 1;

@@ -400,9 +400,7 @@ impl Context {
         self.flags |= Status::ROUNDED;
         if !is_zero(&rem) {
             self.flags |= Status::INEXACT;
-            let (gap, below) = limbs::sub(limbs::double(rem, false).0, t.divisor, false);
-            let up = limbs::increments(neg, &q, below, is_zero(&gap), self.rounding);
-            q = limbs::add(q, [0; 2], up).0;
+            q = limbs::nearest(neg, q, rem, &t.divisor, true, true, self.rounding);
             if q == TEN[self.p].0 {
                 q = TEN[self.p - 1].0;
                 exp += 1;

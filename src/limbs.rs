@@ -15,6 +15,7 @@
 mod cuts;
 mod decisions;
 mod long_division;
+mod nearest;
 mod product;
 mod steps;
 mod sums;
@@ -31,6 +32,7 @@ pub(crate) use long_division::{
     Divisor, Quotient, bits, divide, divide_by_word, divide_fixed_power, divide_power, divide_word,
     is_word, pair, shift_left, shift_right, unpair,
 };
+pub(crate) use nearest::{Limits, nearest, round};
 pub(crate) use product::{mul, mul_low};
 use steps::two_by_one;
 pub(crate) use steps::{add, double, inverse, inverse_pair, scale, sub, three_by_two, word};
