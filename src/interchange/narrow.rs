@@ -25,8 +25,8 @@ pub(crate) const fn split_group(m: u128) -> (u128, u64) {
 /// below 10^34. Also report whether any nonzero digit was lost.
 #[inline]
 const fn rounded(neg: bool, m: u128, k: usize, r: Rounding) -> (u128, bool) {
-    // The quotient of a short coefficient is always in range for split.
-    if k <= 18 && m < power(16).divisor {
+    // The quotient must be in range for split.
+    if k <= 18 && m < power(k + 16).divisor {
         let (q, rem) = split(m, k);
         if rem == 0 {
             return (q as u128, false);
