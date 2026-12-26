@@ -370,7 +370,7 @@ macro_rules! pair {
 
         impl $bid {
             #[cfg_attr(not(debug_assertions), inline(always))]
-            pub(crate) fn add_impl(self, b: Self, mode: Rounding) -> (Self, Status) {
+            pub(crate) const fn add_impl(self, b: Self, mode: Rounding) -> (Self, Status) {
                 numeric!(@same_add $word, self, b, mode)
             }
         }
