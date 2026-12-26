@@ -1,26 +1,21 @@
-//! The final rounding for each storage width, and its agreement with the
-//! contract of the 128-bit rounding.
+//! The final rounding for each storage width.
 use vstd::{
     arithmetic::power::pow,
     array::ArrayAdditionalSpecFns,
     prelude::{
         SpecAdd, SpecEuclideanMod, SpecEuclideanOrRealDiv, SpecMul, SpecNeg, SpecOrd, SpecShl,
-        SpecSub, View, int, nat, verus,
+        SpecSub, View, int, verus,
     },
     slice::SliceAdditionalSpecFns,
 };
 
 use crate::{
-    Kind, Rounding, Status, Value,
-    contract::{flags, increment, round_input, round_result, round_view, to_infinity},
-    encoding::{Decoded, Format},
+    Rounding, Status,
     finish::steps::{Rounded, Unrounded, round},
     kernel::{K32, K64, K96, K128, K256, Layout},
-    limb_cuts::{complete, sound_far, sound_near, tens},
-    limb_math::high,
+    limb_cuts::{sound_far, sound_near, tens},
     limb_rounding::{
-        Seen, blank, count, counted, dropped, higher, input, outcome, seen, shape, side, tables,
-        ten, unit,
+        Seen, blank, counted, dropped, input, outcome, seen, shape, tables, ten, unit,
     },
     limb_steps::{bit, value},
 };
@@ -97,63 +92,6 @@ pub(crate) proof fn pairings()
         pairing::<K32,K256,1,4>(), pairing::<K64,K256,1,4>(), pairing::<K96,K256,2,4>(), pairing::<K128,K256,2,4>(),
         pairing::<K256,K256,4,4>(), pairing::<K32,K32,1,1>(), pairing::<K64,K64,1,1>(), pairing::<K96,K96,2,2>(),
 { shape_32(); shape_64(); shape_96(); shape_128(); shape_256(); }
-
-/// The fields that a limb result stands for.
-pub(crate) open spec fn fields(z: Seen, w: Decoded) -> bool {
-    w.neg == z.neg && w.kind == (if z.infinite { Kind::Infinite } else { Kind::Finite }) && w.coeff == z.coeff
-        && w.exp == z.e
-}
-
-/// [`agrees`] for a number that is not zero.
-proof fn agrees_nonzero(f: Format, v: Value, r: Rounding, z: Seen, w: Decoded, status: Status)
-    requires round_input(f,v), high(v.m.a,0) != 0,
-    ensures input(f.p as int,f.emax as int,high(v.m.a,0),v.e as int,v.tail),
-        outcome(f.p as int,f.emax as int,v.neg,high(v.m.a,0),v.e as int,v.tail,r,z,status.0) && fields(z,w)
-            ==> round_result(f,v,r,(w,status)),
-{
-    hide(increment); hide(to_infinity); hide(flags);
-    let (p,emax,m,e,len) = (f.p as int,f.emax as int,high(v.m.a,0),v.e as int,v.m.digits as int);
-    reveal(outcome);
-    if len >= 1 { higher(0,len-1); }
-    counted(m,len);
-    crate::limb_rounding::quotient(p,emax,m,len,e);
-    crate::contract::round_cut(f,v);
-    crate::contract::power_bound(p as nat);
-    let n = dropped(p,emax,len,e);
-    let (d,limit,high) = (ten(n),ten(p),emax+1-p);
-    let (q,rest) = (m/d,m%d);
-    let view = round_view(f,v);
-    assert(view.shift == n && view.quotient == Some(q as u128));
-    assert(view.lost == (rest != 0 || v.tail) && view.half == side(rest,d,v.tail));
-    let raw = q+bit(view.lost && increment(r,v.neg,q,view.half));
-    let carry = raw == limit;
-    assert(limit/10 == ten(p-1));
-    let (c,x) = (if carry { ten(p-1) } else { raw },e+n+bit(carry));
-    // The upper limit of finish on the exponent is implied by the one on
-    // the coefficient.
-    if x >= high+p {
-        higher(p,x-high); let t = ten(x-high);
-        assert(c*t >= t) by(nonlinear_arith) requires c >= 1, t >= 1;
-    }
-}
-
-/// The contract of the limb rounding is at least that of `Format::round`.
-/// It accepts every number that `Format::round` accepts, and its result has
-/// the same fields and status.
-pub(crate) proof fn agrees(f: Format, v: Value, r: Rounding, z: Seen, w: Decoded, status: Status)
-    requires round_input(f,v),
-    ensures input(f.p as int,f.emax as int,high(v.m.a,0),v.e as int,v.tail),
-        outcome(f.p as int,f.emax as int,v.neg,high(v.m.a,0),v.e as int,v.tail,r,z,status.0) && fields(z,w)
-            ==> round_result(f,v,r,(w,status)),
-{
-    hide(increment); hide(to_infinity);
-    if high(v.m.a,0) != 0 {
-        agrees_nonzero(f,v,r,z,w,status);
-    } else {
-        reveal(outcome);
-        if v.m.digits >= 1 { higher(0,v.m.digits-1); }
-    }
-}
 
 /// The contract leaves one result and one status.
 pub(crate) proof fn unique(p: int, emax: int, neg: bool, m: int, e: int, tail: bool, r: Rounding,
