@@ -764,7 +764,7 @@ impl Interval<Decimal> {
         };
         Self::new(
             if self.contains_zero() {
-                Decimal::ZERO
+                directed(cx, Floor, |c| c.round(&Decimal::ZERO))?
             } else {
                 directed(cx, Floor, |c| c.mul(a, a))?
             },

@@ -138,6 +138,34 @@ mod big {
     }
 
     #[test]
+    fn exact_midpoint_exponent_limits() -> Test {
+        let mut cx = Context::UNLIMITED.with_exponents(-2, 2)?;
+        let large = Interval::singleton(Decimal::from(1000))?;
+        assert_eq!(
+            Ball::from_interval_with(large, &mut cx),
+            Err(ConversionError::Range)
+        );
+        assert!(cx.clear_status().contains(Status::OVERFLOW));
+
+        let tiny = Decimal::new(1, 3);
+        let ball = Ball::from_interval_with(Interval::singleton(tiny.clone())?, &mut cx)?;
+        assert_eq!(ball.into_parts(), (tiny, Decimal::ZERO));
+        assert_eq!(cx.status(), Status::SUBNORMAL);
+        Ok(())
+    }
+
+    #[test]
+    fn square_clamps_zero_bound() -> Test {
+        let mut cx = Context::new(4)?.with_exponents(-2, 2)?.with_clamp(true);
+        let input = Interval::new(Decimal::new(-10, 1), Decimal::new(10, 1))?;
+        let (lo, hi) = input.square_with(&mut cx)?.into_bounds();
+        assert_eq!(lo.exponent(), -1);
+        assert_eq!((lo, hi), (Decimal::ZERO, Decimal::ONE));
+        assert_eq!(cx.status(), Status::CLAMPED);
+        Ok(())
+    }
+
+    #[test]
     fn midpoint_error() -> Test {
         let mut cx = Context::new(3)?.with_rounding(Rounding::Floor);
         let input = Interval::new(Decimal::ONE, Decimal::new(101, 2))?;

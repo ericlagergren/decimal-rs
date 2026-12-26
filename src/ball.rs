@@ -182,7 +182,12 @@ impl Ball<Decimal> {
         let endpoints = [lo, hi];
         let mut work = cx.with_rounding(Rounding::HalfEven);
         work.clear_status();
-        let center = work.mean(&endpoints);
+        let center = match work.mean(&endpoints) {
+            // Exact division uses the library-wide limits. Apply the caller's
+            // exponent range even when both distances will be zero.
+            Ok(x) if work.exact => Ok(work.finish(x, false)),
+            result => result,
+        };
         cx.raise(work.status());
         let center = center?;
         if !center.is_finite() {
