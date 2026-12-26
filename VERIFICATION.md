@@ -176,7 +176,7 @@ overhead and can fluctuate with host load.
 
 These are historical single-crate results. See the updated [comparison with
 Go, rust_decimal and bigdecimal](comparison/README.md) for common workloads. Re-run on the intended target before drawing workload-level
-conclusions. The IEEE arithmetic methods currently decode to the shared kernel
+conclusions. The IEEE arithmetic methods decode to a shared limb kernel
 and repack. Large coefficients can benefit from future work on power-of-ten
 reuse and allocation costs.
 

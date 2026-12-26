@@ -5,7 +5,8 @@ to 21.33 ns on a shared host. This follow-up found no reproducible
 slowdown. The arithmetic kernel is unchanged across the API refactor.
 In the retained x86-64 binaries, the old Add implementation sets the
 rounding mode and jumps to add_round. The new implementation contains
-the specialized decoding and packing code directly. Both call Format::add.
+the specialized decoding and packing code directly. Both call the same
+out-of-line addition.
 The disassembly alone cannot establish a performance change.
 
 ## Results
