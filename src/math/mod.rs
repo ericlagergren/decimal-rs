@@ -222,12 +222,17 @@ impl Context {
         if self.certain(&v) {
             return v;
         }
-        // The error bound in `certain` covers at most 13 digits.
+        // The error bound in `certain` covers at most 13 digits. Round the
+        // digits alone. With an exponent beyond every context they would
+        // become an infinity or zero, and the conditions would be lost.
         let mut nearest = Self {
             p: v.precision().saturating_sub(13).max(1),
             ..Self::DEFAULT
         };
-        nearest.round(&v)
+        let e = v.exp;
+        let mut z = nearest.round(&Decimal { exp: 0, ..v });
+        z.exp += e;
+        z
     }
 
     /// Evaluate with `extra` places. If the rounding is not certain, repeat
