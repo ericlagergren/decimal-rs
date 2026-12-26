@@ -1,8 +1,9 @@
 # numkit
 
-numkit is a Rust library for decimal and rational arithmetic. You can keep
-prices in cents, exchange decimal floating-point values with another system,
-or carry an exact fraction until you decide how to round it.
+numkit is a Rust library for fixed-point and floating-point decimal
+arithmetic. It also supports exact fractions, intervals, complex numbers,
+dual numbers, elementary functions, and statistics.
+Enable the `alloc` feature for arbitrary-precision decimals and rationals.
 
 **In development.** There are no releases yet. Backward compatibility is
 not guaranteed. The crate uses Rust 2024 and requires Rust 1.94 or
