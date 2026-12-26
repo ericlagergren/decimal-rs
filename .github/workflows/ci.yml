@@ -106,7 +106,7 @@ jobs:
       # Check imports in doctests and verification-only modules too.
       - name: Reject glob imports
         run: |
-          if git grep -nE '::[[:space:]]*\*' -- '*.rs' 'README.md' 'SUPPORT.md'; then
+          if git grep -nE '::[[:space:]]*\*' -- '*.rs' 'README.md' 'SUPPORT.md' 'docs/guides/*.md'; then
             exit 1
           fi
       - name: Check core, alloc and std feature boundaries

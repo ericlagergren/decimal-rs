@@ -18,8 +18,10 @@ cargo test --locked -p numkit-real
 ```
 
 For a documentation change, check relative links and build both public
-API surfaces. The [crate root](crates/numkit/src/lib.rs) includes the README in doctests
-with `alloc` and the [reference](SUPPORT.md) in every doctest build.
+API surfaces. Every doctest build covers the [reference](SUPPORT.md)
+and the guides to [allocation](docs/guides/allocation.md) and
+[rounding](docs/guides/rounding.md). Enabling `alloc` also tests the
+[runtime precision guide](docs/guides/precision.md).
 
 ```sh
 python3 tools/links.py

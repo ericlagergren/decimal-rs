@@ -266,10 +266,18 @@ enum Kind {
     Signaling,
 }
 
-// Keep the README examples executable without duplicating the crate docs.
+// Keep each doctest failure tied to its guide and source line.
+#[cfg(doctest)]
+#[doc = include_str!("../../../docs/guides/allocation.md")]
+mod allocation_guide {}
+
+#[cfg(doctest)]
+#[doc = include_str!("../../../docs/guides/rounding.md")]
+mod rounding_guide {}
+
 #[cfg(all(doctest, feature = "alloc"))]
-#[doc = include_str!("../../../README.md")]
-mod readme {}
+#[doc = include_str!("../../../docs/guides/precision.md")]
+mod precision_guide {}
 
 // Run the reference examples with each feature selection.
 #[cfg(doctest)]

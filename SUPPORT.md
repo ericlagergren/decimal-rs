@@ -1,7 +1,7 @@
 # numkit reference
 
-Start with the [worked examples](README.md) for a first calculation. In this
-guide, *bounded* means a decimal with a fixed amount of storage, including
+Start with the [guides](docs/guides/README.md) for worked examples.
+A *bounded* decimal uses a fixed amount of storage. This includes decimal
 floating-point words. *Scale* counts decimal places. *Precision* limits
 the number of coefficient digits. For example, 12.300 has scale 3,
 exponent −3 and a five-digit coefficient, 12300. Its *quantum* is the value
