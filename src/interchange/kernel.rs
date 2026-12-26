@@ -347,6 +347,12 @@ const fn total<T: Layout<N>, const N: usize>(
     dpd: bool,
 ) -> Option<([u64; N], Status)> {
     let (neg, m, y) = aligned::<T, N>(a, b, b_digits);
+    // With like signs there is no cancellation or sign change.
+    if N > 1 && neg == y.neg {
+        let (lo, carry) = add(m.0, y.m.0, false);
+        let hi = add(m.1, y.m.1, carry).0;
+        return round::<T, N>(neg, (lo, hi), y.exp, r, dpd);
+    }
     let (neg, z) = limbs::combine(neg, m, y.neg, y.m, y.exp, r, &T::LIMITS);
     finish::<T, N>(neg, z, r, dpd)
 }
