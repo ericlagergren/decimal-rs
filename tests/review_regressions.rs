@@ -262,6 +262,26 @@ fn exact_powers_of_small_bases() {
     }
 }
 
+/// The logarithm splits off the power of ten. The leading zeros of its
+/// operand used to ask for 100,000 places, and each of these took seconds.
+#[test]
+fn tiny_operands_of_logarithms() {
+    for mode in [Rounding::Floor, Rounding::HalfEven, Rounding::Ceiling] {
+        let mut cx = Context::DEFAULT.with_rounding(mode);
+        assert_eq!(cx.log_base(&d("1E-3000"), &d("1E-100000")), d("0.03"));
+        assert_eq!(cx.log_base(&d("8E-150000"), &d("4E-100000")), d("1.5"));
+        assert_eq!(cx.pow(&d("4E-100000"), &d("1.5")), d("8E-150000"));
+        assert_eq!(cx.pow(&d("4E-100000"), &d("-1.5")), d("1.25E+149999"));
+    }
+    // (1 - 10^-70)^1100 is 1 - 1100E-70 and a small positive rest.
+    let nines = d(&format!("{}E-100000", "9".repeat(70)));
+    for (mode, last) in [(Rounding::Down, "890"), (Rounding::Up, "891")] {
+        let mut cx = Context::new(69).unwrap().with_rounding(mode);
+        let want = format!("{}{last}E-109923069", "9".repeat(66));
+        assert_eq!(cx.powi(&nines, 1100), d(&want), "{mode:?}");
+    }
+}
+
 /// A second evaluation covers the digits of the base as well.
 #[test]
 fn log_long_base() {
