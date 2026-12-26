@@ -4,13 +4,13 @@
 //! imaginary components. Keep the product rule and complex product distinct
 //! when sharing fused scalar operations between the two representations.
 
-use core::ops::{Add, Div, Mul, Neg, Sub};
+use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
 #[cfg(feature = "alloc")]
 use crate::{Context, Decimal, Rational};
 use crate::{
     ConversionError, DecimalArithmetic, DecimalExp, DecimalHyperbolic, DecimalInterchange,
-    DecimalRoots, DecimalTrig, Rounding,
+    DecimalRoots, DecimalTrig, Rounding, operators::accumulate,
 };
 
 /// Scalars for [`Dual`] and [`Complex`]. IEEE decimals fuse each pair
@@ -157,6 +157,44 @@ pub struct Complex<T> {
     pub im: T,
 }
 
+/// Forward borrowed operands and assignments to the operator on values.
+macro_rules! borrowed {
+    ($pair:ident, $trait:ident, $name:ident, $assign:ident, $method:ident, $($bound:tt)+) => {
+        impl<T: Clone + $($bound)+> $trait<&Self> for $pair<T> {
+            type Output = Self;
+            fn $name(self, rhs: &Self) -> Self {
+                self.$name(rhs.clone())
+            }
+        }
+
+        impl<T: Clone + $($bound)+> $trait<$pair<T>> for &$pair<T> {
+            type Output = $pair<T>;
+            fn $name(self, rhs: $pair<T>) -> $pair<T> {
+                self.clone().$name(rhs)
+            }
+        }
+
+        impl<T: Clone + $($bound)+> $trait for &$pair<T> {
+            type Output = $pair<T>;
+            fn $name(self, rhs: Self) -> $pair<T> {
+                self.clone().$name(rhs.clone())
+            }
+        }
+
+        impl<T: Clone + $($bound)+> $assign for $pair<T> {
+            fn $method(&mut self, rhs: Self) {
+                *self = self.clone().$name(rhs);
+            }
+        }
+
+        impl<T: Clone + $($bound)+> $assign<&Self> for $pair<T> {
+            fn $method(&mut self, rhs: &Self) {
+                *self = self.clone().$name(rhs.clone());
+            }
+        }
+    };
+}
+
 /// Both algebras add and negate components independently.
 macro_rules! linear {
     ($pair:ident, $x:ident, $y:ident) => {
@@ -187,6 +225,22 @@ macro_rules! linear {
                 Self::new(-self.$x, -self.$y)
             }
         }
+
+        impl<T: Clone + Neg<Output = T>> Neg for &$pair<T> {
+            type Output = $pair<T>;
+            fn neg(self) -> $pair<T> {
+                -self.clone()
+            }
+        }
+
+        borrowed!($pair, Add, add, AddAssign, add_assign, Add<Output = T>);
+        borrowed!($pair, Sub, sub, SubAssign, sub_assign, Sub<Output = T>);
+        borrowed!($pair, Mul, mul, MulAssign, mul_assign, PairScalar);
+        borrowed!($pair, Div, div, DivAssign, div_assign, PairScalar + Div<Output = T>);
+        accumulate!(
+            [T: PairScalar] $pair<T>, [];
+            Self::new(T::PAIR_ZERO, T::PAIR_ZERO), Self::new(T::PAIR_ONE, T::PAIR_ZERO)
+        );
     };
 }
 linear!(Dual, value, derivative);

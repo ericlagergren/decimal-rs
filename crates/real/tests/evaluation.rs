@@ -72,3 +72,44 @@ fn limits_and_domains() -> Result {
     assert_eq!(x.sqrt().enclose(1), Err(RealError::Limit));
     Ok(())
 }
+
+/// Borrowed operands, assignments and iterators build the same expressions.
+#[test]
+fn operators() -> Result {
+    let (a, b) = (Real::from(7), Real::from(2).sqrt());
+    macro_rules! same {
+        ($op:tt $assign:tt) => {
+            let want = (a.clone() $op b.clone()).enclose(20)?;
+            let mut x = a.clone();
+            x $assign &b;
+            let mut y = a.clone();
+            y $assign b.clone();
+            for z in [&a $op &b, a.clone() $op &b, &a $op b.clone(), x, y] {
+                assert_eq!(z.enclose(20)?, want);
+            }
+        };
+    }
+    same!(+ +=);
+    same!(- -=);
+    same!(* *=);
+    same!(/ /=);
+    assert_eq!((-&a).enclose(3)?.to_string(), "[-7, -7]");
+    let empty: [Real; 0] = [];
+    assert_eq!(
+        empty.iter().sum::<Real>().enclose(3)?,
+        Real::from(0).enclose(3)?
+    );
+    assert_eq!(
+        empty.iter().product::<Real>().enclose(3)?,
+        Real::from(1).enclose(3)?
+    );
+    let product: Real = (1..=5).map(Real::from).product();
+    assert!(product.enclose(3)?.contains(Decimal::from(120)));
+    // The operands form a balanced tree, well inside the nesting limit.
+    let sum: Real = (1..=1000).map(Real::from).sum();
+    assert!(sum.enclose(3)?.contains(Decimal::from(500_500)));
+    // Subtraction order is irrelevant here, but term order must not change.
+    let mixed: Real = [a.clone(), -a, b.clone()].iter().sum();
+    assert_eq!(mixed.enclose(9)?, b.enclose(9)?);
+    Ok(())
+}

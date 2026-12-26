@@ -24,7 +24,7 @@ NaN precedence, base restrictions and integer parity on negative bases.
 
 Reuse exact roots, integer powers and powers of ten. Refine other results
 within bounded storage. If the rounding remains uncertain, return quiet
-NaN and `INSUFFICIENT_STORAGE`. Compare GDA vectors and all eight modes
+NaN and `INSUFFICIENT_STORAGE`. Compare GDA vectors and all ten modes
 with independently rounded directed MPFR bounds. Include bases adjacent
 to one, cancellation, odd negative powers, subnormals, overflow, nested
 traps and mixed encodings. Measure stack use and report unresolved cases.
@@ -97,9 +97,6 @@ other suites and the [rounding proofs](../../proofs/README.md) cover all ten mod
 
 ## Open questions on fixed point
 
-- **Operators.** `Fixed*`, `Numeric` and `Scaled*` have no `+`, `-` or `Sum`,
-  and no `Neg`. Checked methods keep overflow and the rounding mode visible.
-  Reconsider only with a clear contract for overflow, as `DotNetDecimal` has.
 - **Unsigned and wider coefficients.** All fixed types are signed and stop
   at 256 bits. `Decimal` covers larger values with `alloc`. Add either only
   for a concrete storage format or caller.

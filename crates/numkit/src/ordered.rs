@@ -12,8 +12,9 @@ use core::{
 };
 
 use crate::{
-    ConversionError, DecimalArithmetic, DecimalFloat, DecimalInspect, DecimalInterchange,
-    ParseError,
+    ConversionError, DecimalArithmetic, DecimalConvert, DecimalFloat, DecimalInspect,
+    DecimalInterchange, ParseError,
+    operators::{accumulate, check, negate, one, operators, zero},
 };
 
 /// A finite decimal float with numerical equality, ordering and hashing.
@@ -117,6 +118,21 @@ impl<T: DecimalFloat + DecimalArithmetic> Finite<T> {
     }
 }
 
+// A nonfinite result has no representation and panics.
+operators! {
+    [T: DecimalFloat + DecimalArithmetic] Finite<T>, [];
+    + |a, b| check(a.try_add(b));
+    - |a, b| check(a.try_sub(b));
+    * |a, b| check(a.try_mul(b));
+    / |a, b| check(a.try_div(b));
+    % |a, b| check(a.try_rem(b));
+}
+negate!([T: DecimalFloat + DecimalArithmetic] Finite<T>, []; |a| Finite(check(a.0.try_neg())));
+accumulate!(
+    [T: DecimalFloat + DecimalArithmetic + DecimalConvert] Finite<T>, [];
+    Self(zero()), Self(one())
+);
+
 impl<T: DecimalFloat> AsRef<T> for Finite<T> {
     fn as_ref(&self) -> &T {
         &self.0
@@ -203,6 +219,21 @@ impl<T: DecimalFloat> Total<T> {
         self.0
     }
 }
+
+// Floating arithmetic returns infinities and NaNs instead of failing.
+operators! {
+    [T: DecimalFloat + DecimalArithmetic] Total<T>, [];
+    + |a, b| Total(check(a.0.try_add(&b.0)));
+    - |a, b| Total(check(a.0.try_sub(&b.0)));
+    * |a, b| Total(check(a.0.try_mul(&b.0)));
+    / |a, b| Total(check(a.0.try_div(&b.0)));
+    % |a, b| Total(check(a.0.try_rem(&b.0)));
+}
+negate!([T: DecimalFloat + DecimalArithmetic] Total<T>, []; |a| Total(check(a.0.try_neg())));
+accumulate!(
+    [T: DecimalFloat + DecimalArithmetic + DecimalConvert] Total<T>, [];
+    Self(zero()), Self(one())
+);
 
 impl<T: DecimalFloat> From<T> for Total<T> {
     fn from(value: T) -> Self {

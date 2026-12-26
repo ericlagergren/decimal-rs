@@ -2,7 +2,10 @@
 use alloc::vec::Vec;
 
 use super::{BASE, Coeff, Small};
-use crate::{BigUint, ConversionError, Decimal, MAX_EXPONENT, MAX_PRECISION};
+use crate::{
+    BigUint, ConversionError, Decimal, MAX_EXPONENT, MAX_PRECISION,
+    operators::{accumulate, check, operators},
+};
 
 /// Unsigned, arbitrary-precision integer in radix 10¹⁹.
 ///
@@ -117,6 +120,17 @@ impl DecimalUint {
         (Self(s), Self(r))
     }
 }
+
+// Unsigned underflow and zero divisors panic.
+operators! {
+    [] DecimalUint, [];
+    + |a, b| DecimalUint::add(a, b);
+    - |a, b| check(a.checked_sub(b).ok_or(ConversionError::Range));
+    * |a, b| DecimalUint::mul(a, b);
+    / |a, b| check(a.div_rem(b).ok_or(ConversionError::DivisionByZero)).0;
+    % |a, b| check(a.div_rem(b).ok_or(ConversionError::DivisionByZero)).1;
+}
+accumulate!([] DecimalUint, []; Self::new(0), Self::new(1));
 
 impl From<BigUint> for DecimalUint {
     fn from(n: BigUint) -> Self {

@@ -178,14 +178,21 @@ to canonical BID. The word types are `u32`, `u64`, `Bits96`, `u128` and `Bits256
 
 | Type | How to calculate | What happens at a limit |
 | --- | --- | --- |
-| `Fixed*`, `Numeric` | `checked_add`, `checked_sub`, `checked_mul`, `checked_div`, `checked_rem` | Overflow and zero divisors return errors. Products and quotients take a rounding mode. |
-| `Scaled*`, `Compact64` | Checked arithmetic with a preferred result scale | Exact sums preserve the finer scale when possible. Products and quotients can change scale to fit. |
-| `DotNetDecimal` | Operators or checked methods, nearest even when needed | Operators panic on overflow or a zero divisor. Use checked methods for fallible input. |
+| `Fixed*`, `Numeric` | Operators round to nearest even. `checked_mul` and `checked_div` take a rounding mode. | Operators panic on overflow or a zero divisor. Checked methods return errors. |
+| `Scaled*`, `Compact64` | The same operators and checked methods with a preferred result scale | Exact sums preserve the finer scale when possible. Products and quotients can change scale to fit. |
+| `DotNetDecimal` | Operators or checked methods, nearest even when needed | The same as `Fixed*`. |
 | BID and DPD | Operators use nearest even. `*_round` returns a value and flags. | Infinities and NaNs are valid results. A successful `try_*` can contain either. |
 | `Decimal` | Operators or a [context](#arbitrary-precision-and-context) | Exact expansion and working precision have separate limits. |
 
-Floating operators accept owned or borrowed values and support assignments,
-`Sum` and `Product`. For BID and DPD at the same width, the left operand
+Every numeric type implements `+`, `-`, `*`, `/`, their assignments, `Sum`
+and `Product` for owned and borrowed values. Signed types also implement
+negation. Integer coefficients, decimals and rationals add `%`. Types that
+cannot store infinities or NaNs panic where the checked method returns an
+error, in release builds too. A sum can overflow in an intermediate step even
+if the total fits. [`ExactSum`](#streaming-accumulation) checks only the
+total. An empty product panics if the scale cannot represent one.
+
+For BID and DPD at the same width, the left operand
 selects the result encoding. For mixed fixed scales use `checked_mul_to`
 or `checked_div_to` to specify the output scale. `Numeric` retains `P`.
 Use `checked_mul_div_to` for a product followed by division with a single
@@ -342,7 +349,8 @@ numerator and an unsigned denominator of the named width. Checked
 arithmetic reduces before checking the final range. Zero becomes 0/1,
 so converting a decimal loses its scale and any negative zero sign.
 With `alloc`, `Rational` grows each component independently beyond 128
-magnitude bits and supports `Sum` and `Product`.
+magnitude bits. Operators are exact on all five types. On the bounded ones
+they panic if a reduced component does not fit.
 
 ```rust
 use numkit::{Fixed64, Rational64, Rounding, Status};
@@ -431,6 +439,9 @@ and `try_mignitude` return the largest and smallest absolute values.
 - [`Ball<T>`](crates/numkit/src/ball.rs) stores a center and nonnegative radius. Converting
   interval results back to a ball can widen them. Use `try_interval` and
   `try_from_interval`, or `interval_with` and `from_interval_with` for `Decimal`.
+- Operators on both types round outward. They panic on overflow and when the
+  divisor contains zero. For `Decimal`, sums and products are exact and
+  quotients use `Context::DEFAULT`.
 
 ## Composite types
 
