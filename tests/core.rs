@@ -471,6 +471,38 @@ fn simplified_dialect() {
 }
 
 #[test]
+fn simplified_rescale_validates_the_original_exponent() {
+    use decimal::Simplified::Rescale;
+
+    let mut c = Context::new(2).unwrap();
+    // Both a fractional result and a value that would round to an integer
+    // are invalid. Neither operand should contribute rounding conditions.
+    for (x, y) in [("1", "1.23"), ("1.23", "1.01")] {
+        let z = c.simplified(Rescale(&d(x), &d(y)));
+        assert!(z.is_nan());
+        assert_eq!(c.clear_status(), Status::INVALID_OPERATION);
+    }
+    c.raise(Status::DIVISION_BY_ZERO);
+    assert!(c.simplified(Rescale(&Decimal::ONE, &d("1.23"))).is_nan());
+    assert_eq!(
+        c.clear_status(),
+        Status::DIVISION_BY_ZERO | Status::INVALID_OPERATION
+    );
+
+    // An integral exponent still gets the normal subset input rounding.
+    assert_eq!(c.simplified(Rescale(&d("1.23"), &d("-1.00"))), d("1.2"));
+    let lost = Status::LOST_DIGITS | Status::INEXACT | Status::ROUNDED;
+    assert_eq!(c.clear_status(), lost);
+
+    // The published GDA subset requires operand flags even on rejection.
+    let mut c = Context::new_gda(9).unwrap();
+    for (y, flags) in [("2.00100000000", Status::ROUNDED), ("2.000000001", lost)] {
+        assert!(c.simplified(Rescale(&d("222"), &d(y))).is_nan());
+        assert_eq!(c.clear_status(), flags | Status::INVALID_OPERATION);
+    }
+}
+
+#[test]
 fn integral_input_keeps_its_exponent_until_encoding() {
     let mut c = Context::DECIMAL64;
     for v in ["-0E+384", "1.23E+384", "1E+400"] {

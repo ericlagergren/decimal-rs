@@ -46,7 +46,10 @@ pub enum Simplified<'a> {
     CompareTotal(&'a Decimal, &'a Decimal),
     /// Quantize to the second operand's exponent.
     Quantize(&'a Decimal, &'a Decimal),
-    /// Set the exponent to the second operand.
+    /// Set the exponent to the second operand. A fractional exponent
+    /// signals InvalidOperation before operand rounding. Contexts with
+    /// [decNumber limits](Context::with_math_limits) also report operand
+    /// rounding conditions as required by the GDA subset.
     Rescale(&'a Decimal, &'a Decimal),
     /// Round to integer.
     Integral(&'a Decimal),
@@ -268,14 +271,16 @@ impl Context {
                     c.quantize(&a, -e)
                 }
             }
-            Simplified::Rescale(x, y) => {
-                let (a, b) = (arg(x), arg(y));
-                if !y.is_integer() {
-                    c.invalid()
-                } else {
-                    c.rescale(&a, &b)
+            Simplified::Rescale(x, y) if !y.is_integer() => {
+                // GDA res394 and res397–399 require the input flags even
+                // when rounding would have made the exponent integral.
+                if c.restricted {
+                    let _ = arg(x);
+                    let _ = arg(y);
                 }
+                c.invalid()
             }
+            Simplified::Rescale(x, y) => c.rescale(&arg(x), &arg(y)),
             Simplified::Integral(x) => c.integral_value(&arg(x)),
             Simplified::Reduce(x) => c.reduce(&arg(x)),
             Simplified::Trim(x) => x.trim(),

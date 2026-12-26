@@ -210,7 +210,9 @@ impl Context {
     }
 
     /// Requests the restricted mathematical-function range used by decNumber.
-    /// By default, [`Self::new`] allows wider exponents.
+    /// This also retains operand rounding flags on rejected
+    /// [`crate::Simplified::Rescale`] calls. [`Self::new`] defaults to
+    /// unrestricted mode and [`Self::new_gda`] to restricted mode.
     pub const fn with_math_limits(mut self, restricted: bool) -> Self {
         self.restricted = restricted;
         self
