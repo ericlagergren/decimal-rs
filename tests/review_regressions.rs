@@ -176,3 +176,68 @@ fn powers_beside_ten() {
         assert_eq!(z, want.parse().unwrap(), "{y}");
     }
 }
+
+/// Evaluate atan(y/x) in two directions and to nearest.
+fn wide_angles(y: &str, x: &str) -> [String; 3] {
+    let (y, x): (Scaled256, Scaled256) = (y.parse().unwrap(), x.parse().unwrap());
+    [Rounding::Down, Rounding::HalfEven, Rounding::Up]
+        .map(|mode| Decimal::from(y.try_atan2_round(&x, mode).unwrap()).to_string())
+}
+
+/// The quotient lies 10^-153 above a 77-digit number, relatively. The cubic
+/// term is larger for a ratio near 10^-46 but not near 10^-124.
+#[test]
+fn atan2_wide_quotient_near_boundary() {
+    let threes = "3".repeat(74);
+    let y = format!("1{threes}37");
+    let x = "10000000000000000000000000000000000000000000000000000000000000000000000000003E-76";
+    let at = |last: u8, e: i32| format!("1.{threes}3{last}E-{e}");
+    let y = |e: i32| format!("{y}E-{e}");
+    assert_eq!(wide_angles(&y(122), x), [at(2, 46), at(3, 46), at(3, 46)]);
+    assert_eq!(
+        wide_angles(&y(200), x),
+        [at(3, 124), at(3, 124), at(4, 124)]
+    );
+}
+
+/// The same distance above a midpoint of two 77-digit numbers.
+#[test]
+fn atan2_wide_quotient_near_midpoint() {
+    let y = "1166666666666666666666666666666666666666666666666666666666666666666666666667E-125";
+    let x = "10000000000000000000000000000000000000000000000000000000000000000000000000003E-76";
+    let below =
+        "1.1666666666666666666666666666666666666666666666666666666666666666666666666666E-50";
+    let above =
+        "1.1666666666666666666666666666666666666666666666666666666666666666666666666667E-50";
+    assert_eq!(wide_angles(y, x), [below, below, above]);
+}
+
+/// Long operands bring the quotient arbitrarily close to a short boundary.
+#[test]
+fn atan2_long_operands() {
+    let x = format!("1{}3", "0".repeat(99));
+    // y = 1333333333333333 x + 1
+    let y = format!("1333333333333333{}4000000000000000", "0".repeat(84));
+    for (e, want) in [
+        (55, ["1.333333333333332E-40", "1.333333333333333E-40"]),
+        (70, ["1.333333333333332E-55", "1.333333333333333E-55"]),
+        (200, ["1.333333333333333E-185", "1.333333333333334E-185"]),
+    ] {
+        let y = d(&format!("{y}E-{e}"));
+        for (mode, want) in [Rounding::Down, Rounding::Up].into_iter().zip(want) {
+            let mut cx = Context::DEFAULT.with_rounding(mode);
+            assert_eq!(cx.atan2(&y, &d(&x)), d(want), "{mode:?} {e}");
+        }
+    }
+}
+
+/// A second evaluation covers the digits of the base as well.
+#[test]
+fn log_long_base() {
+    let base = |n: u8| d(&format!("{n}.{}1", "0".repeat(300)));
+    let mut cx = Context::new(16).unwrap().with_rounding(Rounding::Down);
+    assert_eq!(cx.log_base(&d("100"), &base(10)), d("1.999999999999999"));
+    // Just below the tie between one and two.
+    let mut cx = Context::new(1).unwrap();
+    assert_eq!(cx.log_base(&d("8"), &base(4)), Decimal::ONE);
+}

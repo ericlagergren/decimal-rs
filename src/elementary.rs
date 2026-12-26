@@ -1214,6 +1214,37 @@ pub(crate) const fn angle(a: Int, b: Int) -> Int {
     }
 }
 
+/// Whether t^3/3 exceeds the part of t = a/b that the inexact quotient v
+/// discarded, so that atan(t) lies below v although t lies above it. The
+/// next term of the series is too small to matter.
+///
+/// Only 77-digit operands need this test. The quotient of p-digit operands
+/// is at least 10^-(2p+1) away, relatively, from an inexact boundary with
+/// p+1 digits. For p <= 38 that is more than t^2/3 < 10^-90.
+const fn cubic_crosses(a: Value, b: Value, v: Value) -> bool {
+    // With t = a/b * 10^k and v = q * 10^(k-s), the discarded part is
+    // r/b * 10^(k-s) for the remainder r = a * 10^s - q*b. Clear the
+    // denominators to compare 3 r b^2 < a^3 * 10^(2k+s).
+    let k = a.e - b.e;
+    let s = k - v.e;
+    let shift = 2 * k + s;
+    if shift < -231 {
+        // The cube has at most 231 digits and the remainder is not zero.
+        return false;
+    }
+    let (n, d) = (extend(a.m), extend(b.m));
+    let r = product(n, ten(s)).wrapping_sub(product(extend(v.m), d));
+    let left = product(product(r, word(3)), product(d, d));
+    // The right side is a * 10^s * (tb)^2, below 10^(163-90+154).
+    let cube = product(product(n, n), n);
+    let right = if shift < 0 {
+        quotient(cube.wrapping_sub(Int::ONE), ten(-shift))
+    } else {
+        product(cube, ten(shift)).wrapping_sub(Int::ONE)
+    };
+    !lt(right, left)
+}
+
 /// Polar angle with signed axes and infinite arguments. Divide at
 /// decimal precision before choosing a fixed scale for a small ratio.
 pub(crate) const fn atan2(y: Input, x: Input) -> Output {
@@ -1255,6 +1286,9 @@ pub(crate) const fn atan2(y: Input, x: Input) -> Output {
                 v.m = crate::bounded::scale_256(v.m, extra as u32).wrapping_sub(Wide::ONE);
                 v.e -= extra;
                 v.tail = true;
+            } else if x.precision == 77 && cubic_crosses(y.wide(), x.wide(), v) {
+                // At least 84 digits remain, so the unit is also discarded.
+                v.m = v.m.wrapping_sub(Wide::ONE);
             }
             return Output::Finite(v);
         }

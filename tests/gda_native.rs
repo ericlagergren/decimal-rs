@@ -135,10 +135,8 @@ where
                 binary!(add add sub sub mul mul div div rem rem div_int div_int
                     rem_near rem_near quantize_like quantize_like scaleb_like scaleb
                     next_toward next_toward max max min min max_mag max_mag min_mag min_mag);
-                // Powers are slow, above all at 70 digits. Take a part of the
-                // pairs, each in one of the modes.
-                let step = if T::DIGITS > 34 { 64 } else { 8 };
-                if (3 * i + j) % (8 * step) == k * step {
+                // Powers are slow. Take every eighth pair in one of the modes.
+                if (3 * i + j) % 64 == 8 * k {
                     let power = |c: &mut InterchangeContext| c.record(x.power(y, c.rounding));
                     // The format has no limits on mathematical functions.
                     let c = c.with_math_limits(false);
