@@ -4,6 +4,7 @@
 //!
 //! These tests need no external files. The published test vectors run
 //! separately, in `dectest.rs`.
+#![cfg(test)]
 
 use numkit::{Context, Decimal, Rounding, Status};
 

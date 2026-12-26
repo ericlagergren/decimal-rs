@@ -1,4 +1,5 @@
 //! Compare all four operations to unrestricted integer cross products.
+#![cfg(test)]
 
 use num_integer::Integer;
 use numkit::{BigInt, BigUint, ConversionError, Rational};

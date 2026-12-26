@@ -1,4 +1,5 @@
 //! Subdivision must make strict progress and keep closed coverage.
+#![cfg(test)]
 
 use numkit::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DecimalMean, DotNetDecimal,

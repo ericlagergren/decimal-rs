@@ -1,4 +1,5 @@
 //! Conversions round once and agree with the exact arbitrary-precision path.
+#![cfg(test)]
 
 use core::fmt::Debug;
 

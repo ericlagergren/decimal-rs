@@ -1,6 +1,7 @@
 //! Run the General Decimal Arithmetic operations of the ten IEEE words
 //! against the arbitrary-precision context with the same limits. The model
 //! and specification tests check that context independently.
+#![cfg(test)]
 
 use std::ops::Neg;
 

@@ -1,4 +1,5 @@
 //! Rounding boundaries and an independent interval oracle for IEEE functions.
+#![cfg(test)]
 
 use core::{fmt::Debug, str::FromStr};
 

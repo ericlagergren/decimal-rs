@@ -1,4 +1,5 @@
 //! Unique rounding from finite closed intervals.
+#![cfg(test)]
 use numkit::{Bid32, Bid64, ConversionError, Dpd32, Fixed32, Interval, Numeric, Rounding};
 
 type Tenths = Fixed32<1>;

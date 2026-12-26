@@ -1,4 +1,5 @@
 //! Public trait contracts shared by algorithms with different bounds.
+#![cfg(test)]
 
 use core::{fmt::Debug, str::FromStr};
 

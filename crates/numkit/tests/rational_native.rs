@@ -1,4 +1,5 @@
 //! Native sums, comparisons and decimal rounding against 1024-bit integers.
+#![cfg(test)]
 use core::cmp::Ordering;
 
 use numkit::{

@@ -1,4 +1,5 @@
 //! Ranges, bounds and moments of the random distributions.
+#![cfg(test)]
 
 use numkit::{
     Bid32, Bid64, Bid256, DecimalInterchange, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128,

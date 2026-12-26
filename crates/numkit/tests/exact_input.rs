@@ -1,4 +1,5 @@
 //! Check the difference between numerical and quantum-preserving conversion.
+#![cfg(test)]
 
 use numkit::{
     Bid32, Bid64, Bid128, ConversionError, DecimalInterchange, Dpd32, Dpd64, Dpd128, Rounding,

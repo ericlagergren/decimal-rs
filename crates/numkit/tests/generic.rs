@@ -1,4 +1,5 @@
 //! Contracts shared by the decimal representations.
+#![cfg(test)]
 
 use core::{fmt::Debug, str::FromStr};
 

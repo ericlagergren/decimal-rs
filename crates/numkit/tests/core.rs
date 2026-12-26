@@ -1,4 +1,5 @@
 //! Arithmetic, conversion and rounding regressions.
+#![cfg(test)]
 
 use numkit::{BigInt, BigUint, Context, ConversionError, Decimal, Rounding, Status};
 

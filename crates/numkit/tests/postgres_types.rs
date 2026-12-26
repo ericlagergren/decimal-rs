@@ -1,4 +1,5 @@
 //! The driver traits hand the unchanged field to the codec.
+#![cfg(test)]
 
 use bytes::BytesMut;
 use numkit::{Bid64, Decimal, Fixed64, Numeric, Scaled128};

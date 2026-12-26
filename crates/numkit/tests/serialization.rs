@@ -1,4 +1,5 @@
 //! Text in human-readable formats and bytes in all others.
+#![cfg(test)]
 
 use core::fmt::Debug;
 

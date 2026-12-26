@@ -1,4 +1,5 @@
 //! Run with DEC_TEST_DIR pointing at the extracted GDA test archive.
+#![cfg(test)]
 
 use std::{collections::BTreeMap, env, fmt, fs, ops::Neg};
 

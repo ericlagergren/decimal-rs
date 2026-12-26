@@ -1,4 +1,5 @@
 //! Generated values are valid, reach the difficult cases and shrink to zero.
+#![cfg(test)]
 
 #[cfg(feature = "arbitrary")]
 mod fuzzing {

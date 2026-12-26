@@ -1,4 +1,5 @@
 //! Exact iterator reductions and rational serialization across widths.
+#![cfg(test)]
 
 #[cfg(feature = "alloc")]
 #[test]

@@ -1,6 +1,7 @@
 //! Elementary functions next to zeros, extrema and poles, where the
 //! 128-place workspace alone loses the leading digits of 70- and 77-digit
 //! results. References come from mpmath with 400 digits.
+#![cfg(test)]
 
 use core::{fmt::Debug, str::FromStr};
 

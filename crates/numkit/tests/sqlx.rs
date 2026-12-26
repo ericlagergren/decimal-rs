@@ -1,4 +1,5 @@
 //! Parameters carry the unchanged NUMERIC field. Reading a row needs a server.
+#![cfg(test)]
 
 use numkit::{Bid64, Decimal, Fixed64, Numeric, Scaled128};
 use sqlx::{

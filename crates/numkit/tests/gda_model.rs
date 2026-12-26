@@ -6,6 +6,7 @@
 //! every pairing of the operands below runs in all eight rounding modes, with
 //! and without clamping. That reaches each boundary between normal, subnormal,
 //! overflowing and folded-down results many times over.
+#![cfg(test)]
 
 use numkit::{Context, Decimal, Rounding, Status};
 
