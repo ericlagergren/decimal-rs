@@ -2,7 +2,9 @@
 
 use super::Rational;
 use crate::{
-    BigUint, ConversionError, Decimal, MAX_PRECISION, Rounding, Small, Status, coeff::fives,
+    BigUint, Context, ConversionError, Decimal, MAX_PRECISION, Rounding, Small, Status,
+    bounded::{Value, Wide},
+    coeff::fives,
 };
 
 impl Rational {
@@ -98,5 +100,34 @@ impl Rational {
             return Err(ConversionError::Range);
         }
         Ok((Decimal::raw(n.neg, q, -scale), flags))
+    }
+
+    /// Preserve a guard digit and the exact sticky bit for every bounded
+    /// format. The largest coefficient, 2^255, has 77 decimal digits.
+    /// Truncating the magnitude at 78 digits leaves every possible cut
+    /// position and its first discarded digit intact. A nonzero remainder
+    /// distinguishes a tie from an answer just above it. Never round this
+    /// prefix to nearest or lose the tail before the destination chooses
+    /// its scale, including subnormal and carry cases.
+    pub(crate) fn bounded_quotient(&self) -> Result<Value, ConversionError> {
+        let mut cx = Context {
+            p: 78,
+            rounding: Rounding::Down,
+            ..Context::DEFAULT
+        };
+        let prefix = self.to_decimal(&mut cx);
+        if !prefix.is_finite() || cx.status().intersects(Status::OVERFLOW | Status::UNDERFLOW) {
+            return Err(ConversionError::Range);
+        }
+        let m = match prefix.coeff {
+            Small(n) => Wide::from(n),
+            c => Wide::try_from_le_slice(&c.big().to_bytes_le()).ok_or(ConversionError::Range)?,
+        };
+        Ok(Value {
+            neg: prefix.neg,
+            m,
+            e: prefix.exp,
+            tail: cx.status().contains(Status::INEXACT),
+        })
     }
 }

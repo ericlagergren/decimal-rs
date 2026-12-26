@@ -267,6 +267,35 @@ macro_rules! bounded {
                     Err(e)=>Err(e)
                 }
             }
+            #[cfg(feature = "alloc")]
+            /// Round an arbitrary-precision fraction once to this format.
+            /// Returns destination flags, including IEEE overflow and underflow.
+            /// For bounded fractions use [`Self::from_rational_round`].
+            ///
+            /// # Errors
+            ///
+            /// Rejects fixed-point overflow and unsupported intermediate ranges.
+            pub fn from_big_rational_round(x:&crate::Rational,mode:crate::Rounding)->Result<(Self,crate::Status),ConversionError>{
+                Self::finish_reduction(x.bounded_quotient()?, mode)
+            }
+
+            #[cfg(feature = "alloc")]
+            /// Convert an arbitrary-precision fraction without changing its value.
+            ///
+            /// # Errors
+            ///
+            /// Rejects overflow and results that require rounding nonzero digits.
+            pub fn from_big_rational_exact(x:&crate::Rational)->Result<Self,ConversionError>{
+                let (y, flags) = Self::from_big_rational_round(x,crate::Rounding::HalfEven)?;
+                if flags.contains(crate::Status::OVERFLOW) {
+                    Err(ConversionError::Range)
+                } else if flags.contains(crate::Status::INEXACT) {
+                    Err(ConversionError::Inexact)
+                } else {
+                    Ok(y)
+                }
+            }
+
             /// Reduced numerator and positive denominator in signed 256-bit integers.
             ///
             /// # Errors
