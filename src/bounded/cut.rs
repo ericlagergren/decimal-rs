@@ -31,19 +31,6 @@ impl Value {
         (Wide::from_limbs(q), lost, side)
     }
 
-    /// Discard digits selected to leave at most 34 significant digits. Only
-    /// tests still need this.
-    #[cfg(any(test, verus_keep_ghost))]
-    #[inline]
-    #[cfg_attr(verus_keep_ghost, verus_spec(z =>
-        requires n >= 0, high(self.m.a,0) / pow(10,n as nat) <= u128::MAX,
-        ensures cut(high(self.m.a,0), self.tail, n as nat, z.0 as vstd::prelude::int, z.1, z.2),
-    ))]
-    pub(crate) const fn cut_significand(self, n: i64) -> (u128, bool, Ordering) {
-        let (q, lost, half) = self.cut(n);
-        (limbs::low(q.into_limbs()), lost, half)
-    }
-
     /// Whether the exact input is zero, including discarded digits.
     #[inline]
     #[cfg_attr(verus_keep_ghost, verus_spec(z =>
