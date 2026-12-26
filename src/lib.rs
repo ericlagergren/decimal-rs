@@ -37,6 +37,7 @@ extern crate alloc;
 #[doc(hidden)]
 #[path = "dec.rs"]
 pub mod __dec;
+mod ball;
 pub mod batch;
 mod bounded;
 mod cancel;
@@ -49,6 +50,9 @@ mod interchange;
 mod interval;
 mod limbs;
 mod literal;
+mod ordered;
+mod pairs;
+mod polynomial;
 mod roots;
 
 pub mod bid;
@@ -72,6 +76,8 @@ mod reduction;
 #[cfg(target_arch = "x86_64")]
 mod simd;
 mod status;
+#[cfg(feature = "alloc")]
+mod surd;
 mod traits;
 
 /// Short name for [`Bid32`].
@@ -84,6 +90,7 @@ pub use Bid96 as d96;
 pub use Bid128 as d128;
 /// Short name for [`Bid256`].
 pub use Bid256 as d256;
+pub use ball::Ball;
 #[doc(inline)]
 pub use bid::{Bid32, Bid64, Bid96, Bid128, Bid256};
 #[cfg(feature = "alloc")]
@@ -123,6 +130,9 @@ pub use interval::{Interval, IntervalEndpoint, IntervalTarget};
 pub use midpoint::Rounding;
 #[cfg(feature = "alloc")]
 pub use num_bigint::{BigInt, BigUint};
+pub use ordered::{Finite, Total};
+pub use pairs::{Complex, Dual, PairScalar};
+pub use polynomial::Polynomial;
 #[cfg(feature = "alloc")]
 pub use rational::Rational;
 pub use rational::{
@@ -135,6 +145,8 @@ pub use reduction::{
 };
 pub use roots::{DecimalPolynomialRoot, RootBracket, RootStop};
 pub use status::Status;
+#[cfg(feature = "alloc")]
+pub use surd::QuadraticSurd;
 pub use traits::{
     capabilities::{
         DecimalClassify, DecimalEncoding, DecimalFixed, DecimalFloat, DecimalInterchange,

@@ -121,6 +121,33 @@ Use [`Interval<T>`](src/interval.rs) to keep finite lower and upper bounds
 through a calculation. For example, dividing a dollar by three at a
 two-place fixed scale gives `[0.33, 0.34]`.
 
+## Types for calculations and collections
+
+| Task | Type | Availability |
+| --- | --- | --- |
+| Use decimal floats as map keys, treating 1 and 1.00 as equal | [`Finite<T>`](src/ordered.rs) | Default |
+| Order decimal floats by sign, quantum and NaN diagnostics | [`Total<T>`](src/ordered.rs) | Default |
+| Track a center and an absolute error bound | [`Ball<T>`](src/ball.rs) | Default |
+| Evaluate a function and its first derivative together | [`Dual<T>`](src/pairs.rs) | Default |
+| Work with real and imaginary components | [`Complex<T>`](src/pairs.rs) | Default |
+| Reuse a slice of coefficients for evaluation and root finding | [`Polynomial`](src/polynomial.rs) | Default |
+| Choose the working precision of interval or ball arithmetic | `Interval<Decimal>`, `Ball<Decimal>` | `alloc` |
+| Keep a real quadratic expression such as 1 + √2 exact | [`QuadraticSurd`](src/surd.rs) | `alloc` |
+
+For example, a balance of 100 grows for two periods at rate `r`. Seed the
+rate with a derivative of one to measure sensitivity to the rate.
+
+```rust
+use decimal::{Dual, d128, dec};
+let rate = Dual::variable(dec!(0.05 as d128));
+let growth = Dual::constant(d128::ONE) + rate;
+let balance = Dual::constant(dec!(100 as d128)) * growth * growth;
+assert_eq!(balance.value, dec!(110.25 as d128));
+assert_eq!(balance.derivative, dec!(210 as d128));
+```
+
+See the [API guide](SUPPORT.md#composite-types) for arithmetic and equality rules.
+
 ## Try it
 
 The first example uses the `alloc` feature. The next two use the default build.
