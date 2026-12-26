@@ -15,7 +15,7 @@ for path in sys.argv[1:]:
 for (group, work), libs in sorted(runs.items()):
     ops = [op for op in OPS if any(op in row for row in libs.values())]
     print(f"### {group}, {work}\n\n| | {' | '.join(ops)} |\n|---|{'---:|' * len(ops)}")
-    for lib in sorted(libs, key=lambda x: (not x.startswith("decimal-rs"), x)):
+    for lib in sorted(libs, key=lambda x: (not x.startswith(("numkit", "decimal-rs")), x)):
         # The median within each process, then across processes.
         cells = [median(median(v) for v in libs[lib][op].values()) for op in ops]
         print(f"| {lib} | {' | '.join(f'{x:.1f}' for x in cells)} |")

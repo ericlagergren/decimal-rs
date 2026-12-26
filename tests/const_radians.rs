@@ -1,5 +1,5 @@
 //! Radian and half-turn methods work in ordinary constant expressions.
-use decimal::{Bid64, Bid128, ConversionError, Dpd256, Fixed64, Rounding, Scaled128, Status};
+use numkit::{Bid64, Bid128, ConversionError, Dpd256, Fixed64, Rounding, Scaled128, Status};
 
 #[test]
 fn components() -> Result<(), Box<dyn std::error::Error>> {

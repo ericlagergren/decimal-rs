@@ -4,7 +4,7 @@ mod common;
 use std::{cmp::Reverse, collections::BTreeMap, fmt::Write};
 
 use common::Result;
-use decimal::{DecimalConvert, Fixed64, Rounding, Scaled128};
+use numkit::{DecimalConvert, Fixed64, Rounding, Scaled128};
 
 type Hours = Fixed64<3>;
 const SAMPLE: &str = include_str!("data/usage.txt");

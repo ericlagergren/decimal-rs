@@ -2,7 +2,7 @@
 
 use core::iter::repeat_with;
 
-use decimal::{
+use numkit::{
     ConversionError, DecimalConvert, Fixed32, Fixed64, Fixed128, Rounding, batch::BatchError,
 };
 

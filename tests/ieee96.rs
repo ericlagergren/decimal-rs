@@ -1,7 +1,5 @@
 //! IEEE 754 Table 3.6 evaluated at k=96.
-use decimal::{
-    Bid96 as B, Bits96, Dpd, Dpd96 as D, ExactDot, ExactSum, Rounding::HalfEven, Status,
-};
+use numkit::{Bid96 as B, Bits96, Dpd, Dpd96 as D, ExactDot, ExactSum, Rounding::HalfEven, Status};
 
 #[test]
 fn wire() {
@@ -64,7 +62,7 @@ fn arithmetic_and_flags() {
 #[cfg(feature = "alloc")]
 #[test]
 fn compare_with_arbitrary_precision() {
-    use decimal::{Context, Rounding};
+    use numkit::{Context, Rounding};
     let inputs = [
         "1.000000000000000000000001",
         "-9.999999999999999999999999",

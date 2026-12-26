@@ -6,7 +6,7 @@
 //! the text of the number through unchanged, so no digit is lost.
 //!
 //! ```
-//! use decimal::{Decimal, Fixed64, json_number::{self, JsonNumber}};
+//! use numkit::{Decimal, Fixed64, json_number::{self, JsonNumber}};
 //! use serde::{Deserialize, Serialize};
 //!
 //! #[derive(Serialize, Deserialize)]
@@ -212,7 +212,7 @@ pub mod shortest {
     }
 }
 
-/// Use `#[serde(with = "decimal::json_number::option", default)]` for an
+/// Use `#[serde(with = "numkit::json_number::option", default)]` for an
 /// optional field. Null maps to `None`, and `default` allows
 /// the field to be absent.
 pub mod option {

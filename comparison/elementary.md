@@ -1,7 +1,7 @@
 # Elementary functions
 
 These measurements compare
-[18d57f4](https://github.com/ericlagergren/decimal-rs/commit/18d57f4)
+[18d57f4](https://github.com/ericlagergren/numkit/commit/18d57f4)
 with the word kernels and the binary workspace. Both builds used Rust 1.97.0,
 Cargo's release profile and the `alloc` feature on a shared two-CPU x86-64
 virtual machine (Intel Xeon, 2.6 GHz). Each operation cycled through 64

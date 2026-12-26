@@ -178,14 +178,14 @@ macro_rules! allocation {
             /// matches its charge.
             ///
             /// ```
-            /// use decimal::Fixed64;
+            /// use numkit::Fixed64;
             /// type Cents = Fixed64<2>;
             /// // Spread a $5.00 discount over three invoice lines.
             /// let lines: [Cents; 3] = ["19.99".parse()?, "5.01".parse()?, "8.00".parse()?];
             /// let mut shares = [Cents::ZERO; 3];
             /// Cents::from_raw(500).allocate_into(&lines, &mut shares)?;
             /// assert_eq!(shares.map(Cents::raw), [303, 76, 121]);
-            /// # Ok::<(), decimal::ConversionError>(())
+            /// # Ok::<(), numkit::ConversionError>(())
             /// ```
             ///
             /// The time grows with the number of shares times the number of
@@ -232,11 +232,11 @@ macro_rules! allocation {
             ///
             /// ```
             /// use core::num::NonZeroUsize;
-            /// use decimal::Fixed64;
+            /// use numkit::Fixed64;
             /// let bill: Fixed64<2> = "10.00".parse()?;
             /// let shares = bill.allocate_evenly(NonZeroUsize::MIN.saturating_add(2));
             /// assert!(shares.map(Fixed64::raw).eq([334, 333, 333]));
-            /// # Ok::<(), decimal::ConversionError>(())
+            /// # Ok::<(), numkit::ConversionError>(())
             /// ```
             pub fn allocate_evenly(self, count: NonZeroUsize) -> EvenShares<Self> {
                 let x = self.mixed_term();

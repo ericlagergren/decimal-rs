@@ -1,6 +1,6 @@
 //! Arithmetic, conversion and rounding regressions.
 
-use decimal::{BigInt, BigUint, Context, ConversionError, Decimal, Rounding, Status};
+use numkit::{BigInt, BigUint, Context, ConversionError, Decimal, Rounding, Status};
 
 fn d(s: &str) -> Decimal {
     s.parse().unwrap()
@@ -312,7 +312,7 @@ fn elementary_functions() {
 
 #[test]
 fn continued_fractions_and_series() {
-    use decimal::{Factors, Term};
+    use numkit::{Factors, Term};
     let mut c = Context::default();
     let terms = core::iter::repeat_n(
         Term {
@@ -420,7 +420,7 @@ fn nullable_operand() {
 
 #[test]
 fn context_precision_bounds() {
-    use decimal::{MAX_PRECISION, Simplified};
+    use numkit::{MAX_PRECISION, Simplified};
 
     assert!(Context::new(0).is_err());
     assert_eq!(Context::new(1).unwrap().precision(), 1);
@@ -429,10 +429,7 @@ fn context_precision_bounds() {
     let mut c = Context::new(MAX_PRECISION).unwrap();
     assert_eq!(c.precision(), MAX_PRECISION);
     assert_eq!(c.rounding, Rounding::HalfEven);
-    assert_eq!(
-        c.exponents(),
-        (-decimal::MAX_EXPONENT, decimal::MAX_EXPONENT)
-    );
+    assert_eq!(c.exponents(), (-numkit::MAX_EXPONENT, numkit::MAX_EXPONENT));
     assert_eq!(c.exp(&d("-Infinity")), Decimal::ZERO);
     assert_eq!(c.ln(&Decimal::ONE), Decimal::ZERO);
     assert_eq!(
@@ -472,7 +469,7 @@ fn wide_math_operands() {
 
     // A representable tiny quantum is preserved, even past decNumber's input limit.
     let x = d("1e-1000000000");
-    let z = c.simplified(decimal::Simplified::Quantize(&x, &x));
+    let z = c.simplified(numkit::Simplified::Quantize(&x, &x));
     assert_eq!(z, x);
     assert_eq!(z.exponent(), x.exponent());
     assert_eq!(c.status(), Status::EMPTY);
@@ -480,7 +477,7 @@ fn wide_math_operands() {
 
 #[test]
 fn simplified_dialect() {
-    use decimal::Simplified;
+    use numkit::Simplified;
     let mut c = Context::new(9).unwrap().with_rounding(Rounding::HalfUp);
     let delta = d("77e-9");
     assert_eq!(
@@ -514,7 +511,7 @@ fn simplified_dialect() {
 
 #[test]
 fn simplified_rescale_validates_the_original_exponent() {
-    use decimal::Simplified::Rescale;
+    use numkit::Simplified::Rescale;
 
     let mut c = Context::new(2).unwrap();
     let lost = Status::LOST_DIGITS | Status::INEXACT | Status::ROUNDED;

@@ -15,11 +15,11 @@ For the original 123.45 + 2.50 workload the [retained binaries](retained.csv)
 gave a median paired ratio of 0.980, with a nominal 95% sign interval of
 0.957–0.991 over 96 blocks. A ratio above one means the later build took
 more time. Fresh builds using a smaller driver gave the following results.
-The baseline was [e9bbdd7](https://github.com/ericlagergren/decimal-rs/commit/e9bbdd76613f1ab2922ea51844f101c7588e61dd)
+The baseline was [e9bbdd7](https://github.com/ericlagergren/numkit/commit/e9bbdd76613f1ab2922ea51844f101c7588e61dd)
 in both comparisons. [Refactor data](refactor.csv) is from
-[4390761](https://github.com/ericlagergren/decimal-rs/commit/439076153ce59fff3fb6862639faf4614e1bf817)
+[4390761](https://github.com/ericlagergren/numkit/commit/439076153ce59fff3fb6862639faf4614e1bf817)
 and [later data](later.csv) from
-[24ed1d1](https://github.com/ericlagergren/decimal-rs/commit/24ed1d1141a9aec993d5aef41160b19ef0c1bdc8).
+[24ed1d1](https://github.com/ericlagergren/numkit/commit/24ed1d1141a9aec993d5aef41160b19ef0c1bdc8).
 
 | Case | Refactor ratio | Interval | Later ratio | Interval |
 | --- | ---: | ---: | ---: | ---: |

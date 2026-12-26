@@ -14,13 +14,13 @@ use crate::{
 /// four bits. The picture `S9(7)V99` has nine digits and scale two:
 ///
 /// ```
-/// use decimal::{Fixed64, PackedDecimal};
+/// use numkit::{Fixed64, PackedDecimal};
 /// let field = PackedDecimal::signed(9, 2)?;
 /// let mut bytes = [0; 5];
 /// field.write(&Fixed64::<2>::from_raw(-12345), &mut bytes)?;
 /// assert_eq!(bytes, [0x00, 0x00, 0x12, 0x34, 0x5d]);
 /// assert_eq!(field.read(&bytes)?.to_string(), "-123.45");
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 ///
 /// Copy the raw bytes of the record. A transfer that translates EBCDIC to

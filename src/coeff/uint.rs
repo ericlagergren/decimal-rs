@@ -11,14 +11,14 @@ use crate::{BigUint, ConversionError, Decimal, MAX_EXPONENT, MAX_PRECISION};
 /// This type shares its representation and algorithms with [`Decimal`].
 ///
 /// ```
-/// use decimal::{DecimalUint, Decimal};
+/// use numkit::{DecimalUint, Decimal};
 /// let n = DecimalUint::from_limbs_le(vec![1, 1])?;
 /// let (q,r) = n.div_rem(&DecimalUint::new(10)).unwrap();
 /// assert_eq!(r, DecimalUint::new(1));
 /// assert_eq!(q, DecimalUint::new(1_000_000_000_000_000_000));
 /// let d = Decimal::from_coefficient(false, n, -2)?;
 /// assert_eq!(d.coefficient_limbs().as_slice(), &[1, 1]);
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DecimalUint(Coeff);

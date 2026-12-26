@@ -89,7 +89,7 @@ impl InterchangeContext {
     /// [`Status::INVALID_OPERATION`].
     ///
     /// ```
-    /// use decimal::{Bid64, InterchangeContext, Status};
+    /// use numkit::{Bid64, InterchangeContext, Status};
     /// let mut cx = InterchangeContext::default();
     /// assert!(cx.parse::<Bid64>("1E+999999999999999999999").is_infinite());
     /// assert!(cx.clear_status().contains(Status::OVERFLOW));

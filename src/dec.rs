@@ -8,7 +8,7 @@ use crate::ConversionError;
 /// arbitrary-precision `Decimal`, which needs the `alloc` feature.
 ///
 /// ```
-/// use decimal::{Fixed64, Numeric, d64, dec};
+/// use numkit::{Fixed64, Numeric, d64, dec};
 ///
 /// const FEE: Fixed64<2> = dec!(19.99 as Fixed64<2>);
 /// assert_eq!(FEE.raw(), 1999);
@@ -22,7 +22,7 @@ use crate::ConversionError;
 /// has three decimal places:
 ///
 /// ```compile_fail
-/// use decimal::{Fixed64, dec};
+/// use numkit::{Fixed64, dec};
 /// let x = dec!(1.005 as Fixed64<2>);
 /// ```
 ///
@@ -32,7 +32,7 @@ use crate::ConversionError;
     feature = "alloc",
     doc = r#"
 ```
-use decimal::{Decimal, dec};
+use numkit::{Decimal, dec};
 
 let rate = dec!(0.0750);
 assert_eq!(rate.to_string(), "0.0750");

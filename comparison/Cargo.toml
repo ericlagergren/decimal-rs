@@ -1,5 +1,5 @@
 [package]
-name = "decimal-comparison"
+name = "numkit-comparison"
 edition.workspace = true
 rust-version.workspace = true
 version = "0.0.0"
@@ -7,7 +7,7 @@ publish = false
 
 [dependencies]
 bigdecimal = { version = "=0.4.11", default-features = false }
-decimal = { path = "..", features = ["alloc"] }
+numkit = { path = "..", features = ["alloc"] }
 rust_decimal = { version = "=1.43.0", default-features = false }
 
 [lints]

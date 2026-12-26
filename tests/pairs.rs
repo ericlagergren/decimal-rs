@@ -1,5 +1,5 @@
 //! First derivative and complex arithmetic, including cancellation and range limits.
-use decimal::{Complex, ConversionError, Dpd128, Dual, d32, d64, d128, dec};
+use numkit::{Complex, ConversionError, Dpd128, Dual, d32, d64, d128, dec};
 
 type Result = core::result::Result<(), ConversionError>;
 
@@ -94,7 +94,7 @@ fn extreme_exponents() -> Result {
 #[cfg(feature = "alloc")]
 #[test]
 fn exact_rational_pairs() -> Result {
-    use decimal::Rational as R;
+    use numkit::Rational as R;
     let x = Dual::variable(R::new(1, 3)?);
     let y = x.clone() * x.clone();
     assert_eq!(y, Dual::new(R::new(1, 9)?, R::new(2, 3)?));
@@ -115,7 +115,7 @@ fn exact_rational_pairs() -> Result {
 #[cfg(feature = "alloc")]
 #[test]
 fn decimal_pairs() -> Result {
-    use decimal::Decimal as D;
+    use numkit::Decimal as D;
     let x = Dual::variable(D::from(4));
     let y = x.clone() * x.clone();
     assert_eq!(y, Dual::new(D::from(16), D::from(8)));

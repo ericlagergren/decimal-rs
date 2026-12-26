@@ -23,8 +23,8 @@ These short coefficients and one host give no estimate for arbitrary inputs.
 ## Reproducing the comparison
 
 Use [the benchmark](../benches/mixed.rs) as the main file of a separate
-Rust 2024 release binary with a path dependency on decimal, default
-features. The baseline was [e9bbdd7](https://github.com/ericlagergren/decimal-rs/commit/e9bbdd76613f1ab2922ea51844f101c7588e61dd).
+Rust 2024 release binary with a path dependency on numkit, default
+features. The baseline was [e9bbdd7](https://github.com/ericlagergren/numkit/commit/e9bbdd76613f1ab2922ea51844f101c7588e61dd).
 In the baseline copy, replace the right operand `black_box(y)` in the
 timed mixed expression with `<$lhs>::from(black_box(y))`. Leave the
 same-encoding control unchanged. Both versions check each result's raw

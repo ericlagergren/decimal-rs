@@ -36,7 +36,7 @@ For other precisions or rounding modes, call the methods on
 a context directly.
 
 ```
-use decimal::{Context, Decimal, Status};
+use numkit::{Context, Decimal, Status};
 
 let mut ctx = Context::DECIMAL128;
 let x: Decimal = "1.00".parse()?;
@@ -44,7 +44,7 @@ let third = ctx.div(&x, &Decimal::from(3));
 
 assert_eq!(third.to_string(), "0.3333333333333333333333333333333333");
 assert!(ctx.status().contains(Status::INEXACT));
-# Ok::<(), decimal::ParseError>(())
+# Ok::<(), numkit::ParseError>(())
 ```
 
 # Cargo features
@@ -63,7 +63,7 @@ arithmetic on its bounded implementation.
 The elementary arithmetic operations round once. Transcendental
 functions use guard digits. Results near a rounding boundary or
 a pole can require more precision than the working context has.
-See the [verification notes](https://github.com/ericlagergren/decimal-rs/blob/main/VERIFICATION.md).
+See the [verification notes](https://github.com/ericlagergren/numkit/blob/main/VERIFICATION.md).
 
 ### Native coefficient access
 

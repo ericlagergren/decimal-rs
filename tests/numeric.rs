@@ -1,5 +1,5 @@
 //! NUMERIC precision applies at every destination boundary.
-use decimal::{
+use numkit::{
     ConversionError as Error, DecimalConvert, ExactDot, ExactSum, Fixed256, Numeric,
     PostgresNumeric, Rounding::HalfEven, Scaled96,
 };
@@ -82,7 +82,7 @@ fn minimal_signed_storage() {
 
     fn check<const P: i16>()
     where
-        (): decimal::NumericPrecision<P>,
+        (): numkit::NumericPrecision<P>,
     {
         let bytes = size_of::<Numeric<P, 0>>();
         let limit = U256::from(10).pow(U256::from(P as u16));
@@ -153,9 +153,9 @@ fn odd_width_sign_extension_and_arithmetic() -> Result<(), Error> {
 /// Compare against the original wide kernels, including their error variants.
 fn compare_kernels<const P: i16, const S: i16>()
 where
-    (): decimal::NumericPrecision<P>,
+    (): numkit::NumericPrecision<P>,
 {
-    use decimal::Rounding;
+    use numkit::Rounding;
     let limit = Numeric::<P, S>::MAX;
     let mut values = vec![limit, Numeric::MIN, Numeric::ZERO];
     for i in [

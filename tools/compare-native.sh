@@ -22,10 +22,10 @@ build_native_crate() {
     mkdir "$dir"
     git archive "$revision" | tar -xf - -C "$dir"
     if [[ ${3:-} == --tables ]]; then
-        (cd "$dir" && cargo build --quiet --release --locked -p decimal --lib --features large-dpd-tables)
+        (cd "$dir" && cargo build --quiet --release --locked --lib --features large-dpd-tables)
         flags+=(--cfg 'feature="large-dpd-tables"')
     else
-        (cd "$dir" && cargo build --quiet --release --locked -p decimal --lib)
+        (cd "$dir" && cargo build --quiet --release --locked --lib)
     fi
     while IFS= read -r dep; do
         flags+=("-Ldependency=$dep")

@@ -4,7 +4,7 @@
 
 use std::ops::Neg;
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Context, ConversionError, Decimal, DecimalDivRem,
     DecimalInterchange, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, InterchangeContext, Rounding, Status,
 };

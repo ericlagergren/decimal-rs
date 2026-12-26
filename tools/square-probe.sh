@@ -2,7 +2,7 @@
 # Apply only in a disposable checkout. Both versions get the same public shim.
 set -eu
 dir=$1
-cp "$(dirname "$0")/square-native.rs" "$dir/examples/square_native.rs"
+bash "$(dirname "$0")/copy-probe.sh" "$dir" "$(dirname "$0")/square-native.rs" square_native
 if [[ ! -f "$dir/src/coeff/radix/square.rs" ]]; then
     cat >> "$dir/src/coeff/radix.rs" <<'RS'
 mod square {

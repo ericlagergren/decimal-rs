@@ -14,7 +14,7 @@ use crate::{BigInt, BigUint, Decimal, Small};
 /// reduction rounds the input to a working precision.
 ///
 /// ```
-/// use decimal::{DecimalDecompose, d64};
+/// use numkit::{DecimalDecompose, d64};
 /// let x = "-12.30".parse::<d64>()?;
 /// let (i, f) = x.try_split()?;
 /// assert_eq!(i, "-12".parse::<d64>()?);

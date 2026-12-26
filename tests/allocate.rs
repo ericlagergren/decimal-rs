@@ -2,7 +2,7 @@
 
 use core::num::NonZeroUsize;
 
-use decimal::{ConversionError, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric};
+use numkit::{ConversionError, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric};
 
 /// Sort by the discarded fraction, then by position.
 fn reference(amount: i128, weights: &[u128]) -> Vec<i128> {

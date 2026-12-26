@@ -2,7 +2,7 @@
 
 use core::fmt::Debug;
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, DecimalInterchange, DotNetDecimal, Dpd32,
     Dpd64, Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96,
     Scaled128, Scaled256, deserialize_exact,
@@ -239,7 +239,7 @@ fn exact_words() {
 #[cfg(feature = "alloc")]
 #[test]
 fn arbitrary_precision() {
-    use decimal::{Decimal, MAX_EXPONENT};
+    use numkit::{Decimal, MAX_EXPONENT};
 
     for s in [
         "0",
@@ -284,7 +284,7 @@ fn arbitrary_precision() {
 #[cfg(feature = "alloc")]
 #[test]
 fn decimal_binary_coefficient_limit() {
-    use decimal::Decimal;
+    use numkit::Decimal;
 
     // Postcard encodes a byte slice as its length followed by the bytes.
     // The coefficient alone exceeds ceil(10_000_000 * log2(10) / 8) by one.
@@ -306,7 +306,7 @@ fn decimal_binary_coefficient_limit() {
 #[test]
 #[ignore = "converts ten million digits between decimal and binary, run in release mode"]
 fn decimal_binary_last_byte() {
-    use decimal::{Decimal, MAX_PRECISION};
+    use numkit::{Decimal, MAX_PRECISION};
 
     let mut digits = "9".repeat(MAX_PRECISION);
     let x: Decimal = digits.parse().unwrap();

@@ -1,7 +1,7 @@
 //! Standalone Rust driver. See README.md for build instructions.
 #[cfg(not(any(baseline, plain)))]
-use decimal::DecimalBuffer;
-use decimal::{Context, Decimal};
+use numkit::DecimalBuffer;
+use numkit::{Context, Decimal};
 use std::{
     ffi::{CStr, CString, c_char},
     hint::black_box,

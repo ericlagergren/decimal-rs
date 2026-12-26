@@ -1,5 +1,5 @@
 //! Apply a sensor's gain and offset without losing a small residual.
-use decimal::{Bid32, Dpd32, ParseError, Rounding, Status};
+use numkit::{Bid32, Dpd32, ParseError, Rounding, Status};
 
 fn main() -> Result<(), ParseError> {
     // The sensor sends big-endian DPD. The receiver uses BID arithmetic.

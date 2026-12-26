@@ -2,7 +2,7 @@
 
 use std::{hint::black_box, time::Instant};
 
-use decimal::{
+use numkit::{
     Compact64, DecimalArithmetic, DecimalFused, DecimalRoots, DotNetDecimal, Fixed32, Fixed64,
     Fixed96, Fixed128, Fixed256, Numeric, Rounding, Scaled96, Scaled128, Scaled256, d32, d64, d128,
 };
@@ -25,7 +25,7 @@ fn measure<T: core::fmt::Debug>(name: &str, mut f: impl FnMut() -> T) {
 }
 
 /// Measure narrow and wide columns with the same input values.
-fn numeric_layout() -> Result<(), decimal::ConversionError> {
+fn numeric_layout() -> Result<(), numkit::ConversionError> {
     macro_rules! column {
         ($p:literal) => {{
             type Cell = Numeric<$p, 2>;
@@ -40,7 +40,7 @@ fn numeric_layout() -> Result<(), decimal::ConversionError> {
             });
             let a = Cell::from_i128(49)?;
             measure(concat!("Numeric ", stringify!($p), " exact dot"), || {
-                let mut dot = decimal::ExactDot::<Cell>::new();
+                let mut dot = numkit::ExactDot::<Cell>::new();
                 for _ in 0..5 {
                     dot.add_product(black_box(a), black_box(a))?;
                 }
@@ -107,14 +107,14 @@ fn scaled_division() {
 
 /// Compare the small table, packed windows, and the near-pole retry.
 /// Keep the exponent and input conversion outside the measurement.
-fn radian_reduction() -> Result<(), decimal::ConversionError> {
-    let last = decimal::Bid256::parse_exact("1e32840")?;
+fn radian_reduction() -> Result<(), numkit::ConversionError> {
+    let last = numkit::Bid256::parse_exact("1e32840")?;
     measure("Bid256 sin_cos table", || {
         black_box(last).sin_cos_round(Rounding::HalfEven)
     });
     #[cfg(feature = "alloc")]
     {
-        use decimal::{Bid256, Dpd256};
+        use numkit::{Bid256, Dpd256};
         let next = Bid256::parse_exact("1e32841")?;
         measure("Bid256 sin_cos packed", || {
             black_box(next).sin_cos_round(Rounding::HalfEven)
@@ -151,7 +151,7 @@ fn radian_reduction() -> Result<(), decimal::ConversionError> {
 /// Include both nearby exponents and a span covering the entire format.
 #[cfg(feature = "alloc")]
 fn adaptive_reductions() {
-    use decimal::{ExactDot, ExactSum};
+    use numkit::{ExactDot, ExactSum};
     macro_rules! check {
         ($ty:ty) => {{
             type B = $ty;
@@ -165,21 +165,21 @@ fn adaptive_reductions() {
                     for term in black_box([x, y, -x]) {
                         sum.push(term)?;
                     }
-                    Ok::<_, decimal::ConversionError>(sum.finish_round(Rounding::HalfEven))
+                    Ok::<_, numkit::ConversionError>(sum.finish_round(Rounding::HalfEven))
                 });
                 measure(&format!("{format} exact dot {name}"), || {
                     let mut dot = ExactDot::<B>::new();
                     for term in black_box([x, y, -x]) {
                         dot.add_product(term, term.try_abs()?)?;
                     }
-                    Ok::<_, decimal::ConversionError>(dot.finish_round(Rounding::HalfEven))
+                    Ok::<_, numkit::ConversionError>(dot.finish_round(Rounding::HalfEven))
                 });
             }
         }};
     }
-    check!(decimal::Bid96);
-    check!(decimal::Bid128);
-    check!(decimal::Bid256);
+    check!(numkit::Bid96);
+    check!(numkit::Bid128);
+    check!(numkit::Bid256);
 }
 
 /// Scan a working set larger than the inner caches. Report one batch per iteration.
@@ -210,14 +210,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "alloc")]
     adaptive_reductions();
     scaled_division();
-    let x = decimal::Interval::new("-1.25".parse::<d64>()?, "1.5".parse()?)?;
-    let y = decimal::Interval::new("2.75".parse::<d64>()?, "3.0".parse()?)?;
+    let x = numkit::Interval::new("-1.25".parse::<d64>()?, "1.5".parse()?)?;
+    let y = numkit::Interval::new("2.75".parse::<d64>()?, "3.0".parse()?)?;
     measure("interval d64 mul", || black_box(x).try_mul(black_box(y)));
     measure("interval d64 div", || black_box(x).try_div(black_box(y)));
     measure("interval d64 fma", || {
         black_box(x).try_mul_add(black_box(y), black_box(x))
     });
-    let z = decimal::Interval::new(Fixed64::<2>::from_raw(-125), Fixed64::from_raw(150))?;
+    let z = numkit::Interval::new(Fixed64::<2>::from_raw(-125), Fixed64::from_raw(150))?;
     measure("interval Fixed64 square", || black_box(z).try_square());
     let x = "123.45".parse::<d64>()?;
     measure("d64 l1", || d64::norm_l1(black_box(&[x; 16])));
@@ -288,7 +288,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("d32 add", || black_box(d32::ONE) + black_box(d32::ONE));
     measure("d64 add", || black_box(x) + black_box(y));
     measure("d64 generic add", || black_box(x).try_add(&black_box(y)));
-    let mut cx = decimal::InterchangeContext::default();
+    let mut cx = numkit::InterchangeContext::default();
     measure("d64 context add", || {
         let z = cx.add(black_box(x), black_box(y));
         (z, cx.clear_status())
@@ -355,7 +355,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("d64 sequential sum 8", || {
         black_box(data).into_iter().sum::<d64>()
     });
-    let mut mean = decimal::ExactSum::<d128>::new();
+    let mut mean = numkit::ExactSum::<d128>::new();
     for term in [d128::MAX, d128::ONE, d128::MIN] {
         mean.push(term)?;
     }
@@ -363,21 +363,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         black_box(&mean).mean_round(Rounding::HalfEven)
     });
     measure("d64 exact sum 8", || {
-        let mut acc = decimal::ExactSum::<d64>::new();
+        let mut acc = numkit::ExactSum::<d64>::new();
         for t in black_box(data) {
             acc.push(t)?;
         }
-        Ok::<_, decimal::ConversionError>(acc.finish_round(Rounding::HalfEven))
+        Ok::<_, numkit::ConversionError>(acc.finish_round(Rounding::HalfEven))
     });
     measure("d64 exact dot 8", || {
-        let mut acc = decimal::ExactDot::<d64>::new();
+        let mut acc = numkit::ExactDot::<d64>::new();
         for t in black_box(data) {
             acc.add_product(t, t)?;
         }
-        Ok::<_, decimal::ConversionError>(acc.finish_round(Rounding::HalfEven))
+        Ok::<_, numkit::ConversionError>(acc.finish_round(Rounding::HalfEven))
     });
     measure("Fixed64 exact dot 8", || {
-        let mut acc = decimal::ExactDot::<Fixed64<2>>::new();
+        let mut acc = numkit::ExactDot::<Fixed64<2>>::new();
         for n in black_box([100, 20, 50, 10, -40, 70, 80, 90]) {
             let v = Fixed64::from_raw(n);
             acc.add_product(v, v)?;
@@ -444,7 +444,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let carry = Scaled96::new(999995, 3)?;
     numeric_layout()?;
     measure("Numeric precision carry", || {
-        <Numeric<5, 2> as decimal::DecimalConvert>::try_from_rounded(
+        <Numeric<5, 2> as numkit::DecimalConvert>::try_from_rounded(
             black_box(&carry),
             Rounding::HalfEven,
         )
@@ -452,7 +452,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let mut buf = [0u8; 32];
         let x = Numeric::<76, 2>::MIN;
-        let codec = decimal::ArrowDecimal::new(32, 76, 2, decimal::ByteOrder::Little)?;
+        let codec = numkit::ArrowDecimal::new(32, 76, 2, numkit::ByteOrder::Little)?;
         codec.write(black_box(&x), &mut buf)?;
         let original = buf;
         measure("Arrow Decimal256 write", || {
@@ -464,7 +464,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     {
         let mut buf = [0; 32];
-        let codec = decimal::ParquetDecimal::new(decimal::ParquetStorage::Bytes, 76, 2)?;
+        let codec = numkit::ParquetDecimal::new(numkit::ParquetStorage::Bytes, 76, 2)?;
         let x = Numeric::<76, 2>::MIN;
         let mut original = [0; 32];
         let bytes = codec.write(&x, &mut original)?;
@@ -479,27 +479,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut buf = [0; 42];
         let mut original = [0; 42];
         let x = Scaled256::MIN;
-        let bytes = decimal::write_cbor_decimal(&x, &mut original)?;
+        let bytes = numkit::write_cbor_decimal(&x, &mut original)?;
         measure("CBOR tag 4 write", || {
-            decimal::write_cbor_decimal(black_box(&x), black_box(&mut buf))
+            numkit::write_cbor_decimal(black_box(&x), black_box(&mut buf))
                 .map(|b| black_box(b).len())
         });
         measure("CBOR tag 4 read", || {
-            decimal::read_cbor_decimal(black_box(bytes))
+            numkit::read_cbor_decimal(black_box(bytes))
         });
     }
     compare!(Compact64);
     compare!(Scaled96);
     compare!(Fixed64<2>);
     compare!(d64);
-    compare!(decimal::Bid96);
-    compare!(decimal::Dpd96);
-    compare!(decimal::Bid256);
-    compare!(decimal::Dpd256);
+    compare!(numkit::Bid96);
+    compare!(numkit::Dpd96);
+    compare!(numkit::Bid256);
+    compare!(numkit::Dpd256);
     let a = "9.999999999999999999999999999999999999999999999999999999999999999999997"
-        .parse::<decimal::Bid256>()?;
+        .parse::<numkit::Bid256>()?;
     let b = "3.141592653589793238462643383279502884197169399375105820974944592307816"
-        .parse::<decimal::Dpd256>()?;
+        .parse::<numkit::Dpd256>()?;
     measure("Bid256 full mul", || black_box(a) * black_box(a));
     measure("Dpd256 full div", || black_box(b) / black_box(a));
     measure("Bid256 full fma", || {
@@ -507,8 +507,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     measure("Bid256 full sqrt", || black_box(a).try_sqrt());
     measure("Bid256 to DPD", || black_box(a).to_dpd_bits());
-    let a = "9.999999999999999999999997".parse::<decimal::Bid96>()?;
-    let b = "3.141592653589793238462643".parse::<decimal::Dpd96>()?;
+    let a = "9.999999999999999999999997".parse::<numkit::Bid96>()?;
+    let b = "3.141592653589793238462643".parse::<numkit::Dpd96>()?;
     measure("Bid96 full mul", || black_box(a) * black_box(a));
     measure("Dpd96 full div", || black_box(b) / black_box(a));
     measure("Bid96 full sqrt", || black_box(a).try_sqrt());
@@ -556,7 +556,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         black_box(a).try_mul_add(&black_box(b), &black_box(a))
     });
     {
-        use decimal::PostgresNumeric;
+        use numkit::PostgresNumeric;
         let v = Fixed128::<4>::from_raw(-1234500);
         let mut buf = [0; 48];
         let bytes = v.write_pg_numeric(&mut buf)?;
@@ -616,7 +616,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Numeric::<19, 2>::const_from_rounded(black_box(operand).const_operand(), Rounding::HalfEven)
     });
     measure("Numeric from BID128 trait", || {
-        <Numeric<19, 2> as decimal::DecimalConvert>::try_from_rounded(
+        <Numeric<19, 2> as numkit::DecimalConvert>::try_from_rounded(
             &black_box(operand),
             Rounding::HalfEven,
         )

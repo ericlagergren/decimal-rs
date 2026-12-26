@@ -7,7 +7,7 @@
 
 use std::{env, hint::black_box, time::Instant};
 
-use decimal::{Context, Decimal, DotNetDecimal, Fixed64, Rounding};
+use numkit::{Context, Decimal, DotNetDecimal, Fixed64, Rounding};
 
 fn measure<T: std::fmt::Display>(mut operation: impl FnMut() -> T) {
     let value = operation().to_string();
@@ -54,7 +54,7 @@ fn main() {
         }};
     }
     match lib.as_str() {
-        "decimal" => run!(Decimal, a, b, c.add(a, b), c.mul(a, b), c.div(a, b)),
+        "numkit" => run!(Decimal, a, b, c.add(a, b), c.mul(a, b), c.div(a, b)),
         "bigdecimal" => run!(bigdecimal::BigDecimal, a, b, a + b, a * b, a / b),
         "rust_decimal" => run!(
             rust_decimal::Decimal,

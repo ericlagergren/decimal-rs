@@ -199,7 +199,7 @@ macro_rules! declare {
 /// evaluation or an explicit context is requested.
 ///
 /// ```
-/// use decimal::Bid64;
+/// use numkit::Bid64;
 /// let x = ["3".parse()?, "-4".parse()?];
 /// assert_eq!(Bid64::norm_l2_exact(&x)?, "5".parse::<Bid64>()?);
 /// assert_eq!(Bid64::norm_l1_exact(&x)?, "7".parse::<Bid64>()?);

@@ -23,12 +23,12 @@ use crate::{
 /// The driver supplies the type OID, framing and null handling separately.
 ///
 /// ```
-/// use decimal::{Fixed64, PostgresNumeric};
+/// use numkit::{Fixed64, PostgresNumeric};
 /// let value = Fixed64::<2>::from_raw(-12345);
 /// let mut buffer = [0; 48];
 /// let bytes = value.write_pg_numeric(&mut buffer)?;
 /// assert_eq!(Fixed64::<2>::from_pg_numeric(bytes)?, value);
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 pub trait PostgresNumeric: Sized {
     /// Encode into a caller buffer and return the initialized prefix.
@@ -311,7 +311,7 @@ mod unbounded {
         /// [`Self::postgres_text`] to round an excess scale.
         ///
         /// ```
-        /// use decimal::Decimal;
+        /// use numkit::Decimal;
         /// let x: Decimal = "-123.4500".parse()?;
         /// let field = x.to_pg_numeric()?;
         /// assert_eq!(field, [0, 2, 0, 0, 0x40, 0, 0, 4, 0, 123, 0x11, 0x94]);

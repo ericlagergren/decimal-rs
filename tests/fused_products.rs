@@ -1,7 +1,7 @@
 //! Single-rounding and comparison cases for every representation.
 use core::{cmp::Ordering, fmt::Debug, str::FromStr};
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid128, Compact64, ConversionError, DecimalFused, DecimalMath, DotNetDecimal,
     Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext,
     Rounding, Scaled96, Scaled128, Scaled256, Status,
@@ -38,7 +38,7 @@ fn shared_api() -> Result {
     parity::<Scaled128>()?;
     parity::<Scaled256>()?;
     #[cfg(feature = "alloc")]
-    parity::<decimal::Decimal>()?;
+    parity::<numkit::Decimal>()?;
     Ok(())
 }
 
@@ -130,7 +130,7 @@ fn fixed_extremes() -> Result {
 #[cfg(feature = "alloc")]
 #[test]
 fn rounded_against_exact_context() -> Result {
-    use decimal::{Context, Decimal};
+    use numkit::{Context, Decimal};
     let mut seed = 1381u64;
     let mut sample = || {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);

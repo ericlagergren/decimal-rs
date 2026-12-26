@@ -29,14 +29,14 @@ for features in "" alloc std serde alloc,serde std,serde; do
     if [[ -n "$tables" ]]; then
       flags="${flags:+$flags,}$tables"
     fi
-    lint -p decimal --all-targets --no-default-features --features "$flags"
-    lint -p decimal --all-targets --no-default-features --features "${flags:+$flags,}num-traits"
+    lint -p numkit --all-targets --no-default-features --features "$flags"
+    lint -p numkit --all-targets --no-default-features --features "${flags:+$flags,}num-traits"
   done
 done
 
 # Each integration also has to build without the others.
 for feature in arbitrary bytemuck ctutils diesel postgres-types proptest rand serde_json sqlx zeroize; do
-  lint -p decimal --all-targets --no-default-features --features "$feature"
+  lint -p numkit --all-targets --no-default-features --features "$feature"
 done
 
 client=(--manifest-path tools/noalloc/Cargo.toml --release)

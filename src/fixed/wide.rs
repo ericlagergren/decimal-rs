@@ -17,10 +17,10 @@ use crate::{
 /// A signed 256-bit coefficient multiplied by `10^(-S)`.
 ///
 /// ```
-/// use decimal::{Fixed256, Rounding};
+/// use numkit::{Fixed256, Rounding};
 /// let x = Fixed256::<2>::from_i128(125);
 /// assert_eq!(x.checked_mul(x, Rounding::HalfEven)?.to_string(), "1.56");
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 #[repr(transparent)]

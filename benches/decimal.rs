@@ -6,7 +6,7 @@
 
 use std::{hint::black_box, time::Instant};
 
-use decimal::{
+use numkit::{
     Bid64, Bid128, Context, Decimal, DecimalBuffer, DotNetDecimal, Fixed64, Fixed96, Fixed128,
     Rounding,
 };
@@ -71,7 +71,7 @@ fn functions() {
 
 /// Binary messages of a small and of a full-width value.
 fn postgres() {
-    use decimal::PostgresNumeric;
+    use numkit::PostgresNumeric;
 
     macro_rules! numeric {
         ($t:ty, $raw:expr) => {
@@ -177,7 +177,7 @@ fn main() {
         large_ctx.rem_near(black_box(&numerator), black_box(&divisor))
     });
     let one = Decimal::from(1);
-    let large = Decimal::from(decimal::BigUint::from(2u8).pow(512));
+    let large = Decimal::from(numkit::BigUint::from(2u8).pow(512));
     for (name, divisor) in [
         ("small", Decimal::from(8)),
         ("repeating", Decimal::from(3)),

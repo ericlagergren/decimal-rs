@@ -1,7 +1,7 @@
 //! Ordinary quotes, large offsets and widely separated exponents.
 use std::hint::black_box;
 
-use decimal::{Bid128, ExactCovariance, ExactVariance, Fixed64, Fixed128, Population};
+use numkit::{Bid128, ExactCovariance, ExactVariance, Fixed64, Fixed128, Population};
 
 #[path = "batch/measure.rs"]
 mod measure;

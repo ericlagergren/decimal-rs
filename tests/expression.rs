@@ -1,6 +1,6 @@
 //! Operators in a context must keep local rounding and report traps once.
 
-use decimal::{Context, Decimal, Fixed64, Rounding, Status};
+use numkit::{Context, Decimal, Fixed64, Rounding, Status};
 
 #[test]
 fn deferred_traps_are_local() {

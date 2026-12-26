@@ -1,7 +1,7 @@
 //! Exact decomposition across signed endpoints and exponent limits.
 use core::{fmt::Debug, str::FromStr};
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid128, Compact64, ConversionError, DecimalMath, DotNetDecimal, Dpd32, Dpd64,
     Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Scaled96, Scaled128, Scaled256,
 };
@@ -55,7 +55,7 @@ fn parity() -> Result {
         DotNetDecimal
     );
     #[cfg(feature = "alloc")]
-    check::<decimal::Decimal>()?;
+    check::<numkit::Decimal>()?;
     Ok(())
 }
 #[test]
@@ -117,7 +117,7 @@ fn exact_limits() -> Result {
 #[cfg(feature = "alloc")]
 #[test]
 fn differential() -> Result {
-    use decimal::Decimal;
+    use numkit::Decimal;
     let mut n = 73u64;
     for scale in 0..=76 {
         for _ in 0..4 {

@@ -322,13 +322,13 @@ const fn split(a: Value, b: Value, rule: Rule) -> Pair<Value> {
 /// is always exact. When requesting just one output the other may overflow.
 ///
 /// ```
-/// use decimal::{DecimalDivRem, Fixed64};
+/// use numkit::{DecimalDivRem, Fixed64};
 /// type Cents = Fixed64<2>;
 /// let amount = Cents::from_raw(-101);
 /// let unit = Cents::from_raw(25);
 /// let (q, r) = amount.try_div_rem_euclid(&unit)?;
 /// assert_eq!((q.raw(), r.raw()), (-500, 24));
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 pub trait DecimalDivRem: Sized {
     /// Truncate the quotient toward zero and return the signed remainder.

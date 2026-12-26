@@ -12,6 +12,7 @@ on:
       - src/coeff/wide/**
       - proofs/coeff_*.py
       - tools/coeff-native.rs
+      - tools/copy-probe.sh
       - tools/paired.py
       - tools/coeff-probe.rs
       - tools/coeff-kernels.rs
@@ -81,9 +82,9 @@ jobs:
           fi
           for dir in before after; do
             git -C "$dir" rev-parse HEAD
-            cp after/tools/coeff-native.rs "$dir/examples/coeff_native.rs"
+            bash after/tools/copy-probe.sh "$dir" after/tools/coeff-native.rs coeff_native
             # Use the same probe in both throwaway checkouts. No production API.
-            cp after/tools/coeff-kernels.rs "$dir/examples/coeff_kernels.rs"
+            bash after/tools/copy-probe.sh "$dir" after/tools/coeff-kernels.rs coeff_kernels
             for backend in radix wide; do
               cat after/tools/coeff-probe.rs >> "$dir/src/coeff/$backend.rs"
             done
@@ -94,9 +95,9 @@ jobs:
             exe="$dir/target/release/examples/coeff_kernels"
             size -A "$exe" > "$dir-size.txt"
             # Record emitted instances, stack adjustments and call sites on each CPU.
-            nm -SC "$exe" | awk '/decimal::coeff::/' > "$dir-symbols.txt"
+            nm -SC "$exe" | awk '/(numkit|decimal)::coeff::/' > "$dir-symbols.txt"
             objdump -dC --no-show-raw-insn "$exe" | awk '
-              /^[[:xdigit:]]+ </ {keep = /decimal::coeff::/}
+              /^[[:xdigit:]]+ </ {keep = /(numkit|decimal)::coeff::/}
               keep
             ' > "$dir-kernels.txt"
           done

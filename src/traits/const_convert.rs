@@ -15,7 +15,7 @@ use crate::{
 /// also accepts arbitrary precision inputs when allocation is enabled.
 ///
 /// ```
-/// use decimal::{ConversionError, Fixed64, Numeric, Rounding};
+/// use numkit::{ConversionError, Fixed64, Numeric, Rounding};
 /// const MILLS: Fixed64<3> = Fixed64::from_raw(12345);
 /// const CENTS: Result<Numeric<8,2>, ConversionError> =
 ///     Numeric::const_from_rounded(MILLS.const_operand(), Rounding::HalfEven);

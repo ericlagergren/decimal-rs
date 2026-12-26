@@ -10,13 +10,13 @@
 //! constant-evaluable.
 //!
 //! ```
-//! use decimal::{Fixed64, Rounding};
+//! use numkit::{Fixed64, Rounding};
 //! let prices = [Fixed64::<3>::from_raw(1255), Fixed64::from_raw(2500)];
 //! let units = [Fixed64::<0>::from_raw(3), Fixed64::from_raw(2)];
 //! let mut cents = [Fixed64::<2>::ZERO; 2];
 //! Fixed64::batch_mul_to(&prices, &units, &mut cents, Rounding::HalfEven)?;
 //! assert_eq!(cents.map(Fixed64::raw), [376, 500]);
-//! # Ok::<(), decimal::batch::BatchError>(())
+//! # Ok::<(), numkit::batch::BatchError>(())
 //! ```
 
 use core::fmt;

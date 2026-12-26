@@ -369,7 +369,7 @@ decimal!(Rational256);
 #[cfg(feature = "alloc")]
 decimal!(Rational);
 
-/// Use `#[serde(deserialize_with = "decimal::deserialize_exact")]` on
+/// Use `#[serde(deserialize_with = "numkit::deserialize_exact")]` on
 /// a BID or DPD field to reject loss of numerical precision. The default
 /// deserializer rounds strings to nearest, ties to even. Formats that are not
 /// human-readable carry the raw bits, which never round.

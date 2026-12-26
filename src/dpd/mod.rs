@@ -5,7 +5,7 @@
 //! declets. Sign changes preserve those bits on both forms.
 //!
 //! ```
-//! use decimal::{Bid64, Dpd64, Rounding, Status};
+//! use numkit::{Bid64, Dpd64, Rounding, Status};
 //!
 //! let x = "1.25".parse::<Dpd64>()?;
 //! assert_eq!((x + x).to_string(), "2.50");
@@ -13,7 +13,7 @@
 //! let (z, flags) = x.div_round(Dpd64::ZERO, Rounding::HalfEven);
 //! assert!(z.is_infinite());
 //! assert_eq!(flags, Status::DIVISION_BY_ZERO);
-//! # Ok::<(), decimal::ParseError>(())
+//! # Ok::<(), numkit::ParseError>(())
 //! ```
 
 #[cfg(feature = "alloc")]
@@ -38,7 +38,7 @@ pub use crate::interchange::{Dpd32, Dpd64, Dpd96, Dpd128, Dpd256};
 /// `u32`, `u64`, [`crate::Bits96`], `u128` or [`crate::Bits256`] word for the corresponding width.
 ///
 /// ```
-/// use decimal::{Dpd, d64};
+/// use numkit::{Dpd, d64};
 ///
 /// let raw = Dpd(d64::ONE.to_dpd_bits());
 /// assert_eq!((-raw).decode(), -d64::ONE);

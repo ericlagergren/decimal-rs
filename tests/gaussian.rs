@@ -1,5 +1,5 @@
 //! Independent Gaussian reference values from tools/gaussian.py.
-use decimal::{Dpd128, Fixed64, Scaled128, d64, d256};
+use numkit::{Dpd128, Fixed64, Scaled128, d64, d256};
 type Result = core::result::Result<(), Box<dyn std::error::Error>>;
 
 #[test]
@@ -21,7 +21,7 @@ fn reference_values() -> Result {
         check!(d256);
         #[cfg(feature = "alloc")]
         {
-            use decimal::{Context, Decimal};
+            use numkit::{Context, Decimal};
             let a = x.parse::<Decimal>()?;
             for digits in [7, 34, 100] {
                 let mut cx = Context::new(digits)?;
@@ -59,7 +59,7 @@ fn tails_and_special_values() -> Result {
 #[cfg(feature = "alloc")]
 #[test]
 fn guarded_limits() -> Result {
-    use decimal::{Context, Decimal, Rounding, Status};
+    use numkit::{Context, Decimal, Rounding, Status};
     let mut cx = Context::new(5)?.with_rounding(Rounding::Floor);
     let huge = "1e10000000".parse::<Decimal>()?;
     assert_eq!(cx.erf(&huge), "0.99999".parse()?);

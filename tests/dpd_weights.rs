@@ -1,7 +1,7 @@
 //! Verify every positional weight with a single-declet reference. The
 //! decimal32 decoder keeps its original two-declet implementation.
 
-use decimal::{Bid64, Bid128, Dpd32, Dpd64, Dpd128};
+use numkit::{Bid64, Bid128, Dpd32, Dpd64, Dpd128};
 
 #[test]
 fn every_weight_including_aliases() {

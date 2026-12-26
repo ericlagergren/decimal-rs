@@ -82,13 +82,13 @@ impl Rational {
     /// word first, without allocation. Zero yields an empty iterator.
     ///
     /// ```
-    /// use decimal::Rational;
+    /// use numkit::Rational;
     ///
     /// let x = Rational::new(-((1i128 << 64) + 5), 11)?;
     /// assert!(x.is_sign_negative());
     /// assert!(x.numerator_limbs().eq([5, 1]));
     /// assert!(x.denominator_limbs().eq([11]));
-    /// # Ok::<(), decimal::ConversionError>(())
+    /// # Ok::<(), numkit::ConversionError>(())
     /// ```
     pub fn numerator_limbs(&self) -> impl DoubleEndedIterator<Item = u64> + ExactSizeIterator + '_ {
         match &self.0 {

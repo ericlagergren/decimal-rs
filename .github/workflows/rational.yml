@@ -57,7 +57,7 @@ jobs:
             fi
             echo "Base comparison"
             (cd baseline/comparison/rational && cargo run --locked --release > raw.csv && python3 summarize.py < raw.csv)
-            (cd baseline/comparison/rational && cargo clean --release -p decimal -p rational-comparison)
+            (cd baseline/comparison/rational && cargo clean --release -p numkit -p rational-comparison)
           fi
           echo "Candidate comparison"
           cd comparison/rational

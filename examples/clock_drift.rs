@@ -2,7 +2,7 @@
 mod common;
 
 use common::Result;
-use decimal::{Context, Decimal, Fixed128, Status};
+use numkit::{Context, Decimal, Fixed128, Status};
 
 const SAMPLE: &str = include_str!("data/pulses.txt");
 type Seconds = Fixed128<9>;

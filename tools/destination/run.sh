@@ -9,6 +9,11 @@ if [[ -z "${TARGET:-}" ]]; then
     cargo build --release --locked --lib --features alloc
     TARGET="${CARGO_TARGET_DIR:-target}/release"
 fi
+lib="$TARGET/libnumkit.rlib"
+# TARGET can point to the release directory of a pre-rename baseline.
+if [[ ! -f "$lib" && -f "$TARGET/libdecimal.rlib" ]]; then
+    lib="$TARGET/libdecimal.rlib"
+fi
 flags=()
 while IFS= read -r dep; do
     flags+=("-Ldependency=$dep")
@@ -25,7 +30,7 @@ for mode in time count; do
         cflags+=(-DCOUNT)
     fi
     "${CC:-cc}" -O3 -Wall -Wextra -I"$MPD/include" "${cflags[@]}" -c "$dir/mpdecimal.c" -o "$out/mpdecimal.o"
-    rustc --edition 2024 -O -Dwarnings --extern "decimal=$TARGET/libdecimal.rlib" "${flags[@]}" \
+    rustc --edition 2024 -O -Dwarnings --extern "numkit=$lib" "${flags[@]}" \
         "$dir/main.rs" -C "link-arg=$out/mpdecimal.o" -C "link-arg=$MPD/lib/libmpdec.a" \
         -C link-arg=-lm -o "$out/$mode"
 done

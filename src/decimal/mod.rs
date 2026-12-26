@@ -43,19 +43,19 @@ pub const MAX_PRECISION: usize = 10_000_000;
 /// whose rounded operations follow its precision instead.
 ///
 /// ```
-/// use decimal::{Context, Decimal};
+/// use numkit::{Context, Decimal};
 ///
 /// let x: Decimal = "1e9999999".parse()?;
 /// // The operator would return ten million digits.
 /// let sum = Context::DEFAULT.add(&x, &Decimal::ONE);
 /// assert_eq!(sum.precision(), 16);
-/// # Ok::<(), decimal::ParseError>(())
+/// # Ok::<(), numkit::ParseError>(())
 /// ```
 ///
 /// # Examples
 ///
 /// ```
-/// use decimal::Decimal;
+/// use numkit::Decimal;
 ///
 /// let x: Decimal = "1.00".parse()?;
 /// let y = Decimal::ONE;
@@ -64,7 +64,7 @@ pub const MAX_PRECISION: usize = 10_000_000;
 /// assert_eq!(x.mantissa(), Some(100));
 /// assert_eq!(x.exponent(), -2);
 /// assert_eq!(x.adjusted(), 0);
-/// # Ok::<(), decimal::ParseError>(())
+/// # Ok::<(), numkit::ParseError>(())
 /// ```
 #[derive(Clone, Debug)]
 #[must_use]
@@ -136,7 +136,7 @@ impl Decimal {
     /// appends zeros to the integer part.
     ///
     /// ```
-    /// use decimal::Decimal;
+    /// use numkit::Decimal;
     ///
     /// assert_eq!(Decimal::new(1230, 2).to_string(), "12.30");
     /// assert_eq!(Decimal::new(12, -2), Decimal::from(1200));

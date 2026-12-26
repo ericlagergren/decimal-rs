@@ -1,7 +1,7 @@
 //! Norms remain finite when individual squares overflow or underflow.
 use core::{fmt::Debug, str::FromStr};
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DecimalMath, DotNetDecimal,
     Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
     InterchangeContext, Numeric, Rounding, Scaled96, Scaled128, Scaled256, Status,
@@ -50,7 +50,7 @@ fn parity() -> Result {
     }
     check!(Bid32,Bid64,Bid96,Bid128,Bid256,Dpd32,Dpd64,Dpd96,Dpd128,Dpd256,Fixed32<2>,Fixed64<2>,Fixed96<2>,Fixed128<2>,Fixed256<2>,Numeric<5,2>,Compact64,Scaled96,Scaled128,Scaled256,DotNetDecimal);
     #[cfg(feature = "alloc")]
-    common::<decimal::Decimal>()?;
+    common::<numkit::Decimal>()?;
     Ok(())
 }
 #[test]
@@ -116,7 +116,7 @@ fn tie_modes() -> Result {
 #[cfg(feature = "alloc")]
 #[test]
 fn wide_rms_against_integer_inequalities() -> Result {
-    use decimal::BigUint;
+    use numkit::BigUint;
     type F = Fixed256<0>;
     let mut seed = 927u64;
     for _ in 0..128 {
@@ -157,7 +157,7 @@ fn wide_rms_against_integer_inequalities() -> Result {
 #[cfg(feature = "alloc")]
 #[test]
 fn custom_context() -> Result {
-    use decimal::{Context, Decimal};
+    use numkit::{Context, Decimal};
     let mut cx = Context::new(2)?.with_rounding(Rounding::Ceiling);
     let xs = [Decimal::from(3), Decimal::from(4)];
     assert_eq!(cx.rms(&xs)?, Decimal::new(36, 1));

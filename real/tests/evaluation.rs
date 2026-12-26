@@ -1,7 +1,7 @@
 //! Real arithmetic, adaptive precision and domain handling.
 
-use decimal::{Context, Decimal, QuadraticSurd, Rational};
-use decimal_real::{ComputableReal, Real, RealError};
+use numkit::{Context, Decimal, QuadraticSurd, Rational};
+use numkit_real::{ComputableReal, Real, RealError};
 
 type Result = core::result::Result<(), Box<dyn std::error::Error>>;
 
@@ -61,7 +61,7 @@ fn limits_and_domains() -> Result {
     );
     assert_eq!(Real::from(2).enclose(usize::MAX), Err(RealError::Limit));
     assert_eq!(
-        Real::from(1).enclose_with_limit(1, decimal::MAX_PRECISION + 1),
+        Real::from(1).enclose_with_limit(1, numkit::MAX_PRECISION + 1),
         Err(RealError::Limit)
     );
     let mut x = Real::from(1);

@@ -1,5 +1,5 @@
 //! Const evaluation and bit-for-bit differential tests of values and conditions.
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Rounding, Status,
 };
 
@@ -78,7 +78,7 @@ macro_rules! check {
 }
 
 #[test]
-fn both_encodings() -> Result<(), decimal::ParseError> {
+fn both_encodings() -> Result<(), numkit::ParseError> {
     check!(Bid32);
     check!(Bid64);
     check!(Bid96);

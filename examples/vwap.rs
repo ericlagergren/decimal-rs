@@ -1,5 +1,5 @@
 //! Report the volume-weighted average price of a partially filled order.
-use decimal::{ConversionError, Rounding, Scaled128};
+use numkit::{ConversionError, Rounding, Scaled128};
 
 fn average_price(fills: &[(&str, &str)]) -> Result<Scaled128, ConversionError> {
     let mut shares = Scaled128::default();

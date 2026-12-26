@@ -1,7 +1,7 @@
 //! Dense cohorts, grid crossings, sign changes and exact endpoint distances.
 use core::{fmt::Debug, str::FromStr};
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid128, Compact64, ConversionError, DecimalMath, DotNetDecimal, Dpd32, Dpd64,
     Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Scaled96, Scaled128, Scaled256, Ulps,
 };
@@ -55,15 +55,15 @@ fn parity() -> Result {
     check!(
         Bid32,
         Bid64,
-        decimal::Bid96,
+        numkit::Bid96,
         Bid128,
-        decimal::Bid256,
+        numkit::Bid256,
         Dpd32,
         Dpd64,
-        decimal::Dpd96,
+        numkit::Dpd96,
         Dpd128,
-        decimal::Dpd256,
-        decimal::Numeric<5, 2>,
+        numkit::Dpd256,
+        numkit::Numeric<5, 2>,
         Fixed32<2>,
         Fixed64<2>,
         Fixed96<2>,
@@ -76,7 +76,7 @@ fn parity() -> Result {
         DotNetDecimal
     );
     #[cfg(feature = "alloc")]
-    grid::<decimal::Decimal>()?;
+    grid::<numkit::Decimal>()?;
     Ok(())
 }
 
@@ -170,7 +170,7 @@ fn repeated_neighbors() -> Result {
 #[cfg(feature = "alloc")]
 #[test]
 fn default_grid() -> Result {
-    use decimal::{BigUint, Context, Decimal, DecimalFloat};
+    use numkit::{BigUint, Context, Decimal, DecimalFloat};
     let x = "1.00000000000000000000000".parse::<Decimal>()?;
     assert_eq!(x.next_up_by(1)?, x.next_up());
     let y = "1.00000000000000001".parse::<Decimal>()?;
@@ -178,7 +178,7 @@ fn default_grid() -> Result {
     assert_eq!(y.quantum()?, Decimal::new(1, 17));
     let tiny = Decimal::from_parts(false, BigUint::from(1u8), Context::DEFAULT.etiny())?;
     assert_eq!(Decimal::ZERO.next_up_by(1)?, tiny);
-    let high = Decimal::from_parts(false, BigUint::from(1u8), decimal::MAX_EXPONENT)?;
+    let high = Decimal::from_parts(false, BigUint::from(1u8), numkit::MAX_EXPONENT)?;
     let n = high.ulp_distance(&tiny)?;
     assert_eq!(tiny.next_up_by_wide(n)?, high);
     Ok(())

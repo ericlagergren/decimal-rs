@@ -19,11 +19,11 @@ use crate::{BigInt, BigUint, ConversionError, cancel};
 /// Use checked division to handle a zero divisor without panicking.
 ///
 /// ```
-/// use decimal::Rational;
+/// use numkit::Rational;
 /// let third = Rational::new(1,3)?;
 /// let sixth = Rational::new(1,6)?;
 /// assert_eq!(&third + &sixth, Rational::new(1,2)?);
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[must_use]
@@ -955,7 +955,7 @@ impl Rational {
     /// Raise to a signed integer power by repeated squaring. Zero to zero is one.
     ///
     /// ```
-    /// use decimal::{ConversionError, Rational};
+    /// use numkit::{ConversionError, Rational};
     /// let x = Rational::new(-3, 2)?;
     /// assert_eq!(x.checked_powi(-3)?, Rational::new(-8, 27)?);
     /// assert_eq!(x.checked_powi(i32::MAX), Err(ConversionError::Range));

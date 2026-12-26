@@ -1,7 +1,7 @@
 //! Compare packed output to scalar Display into a reused string.
 use std::{fmt::Write, hint::black_box};
 
-use decimal::{Fixed64, batch};
+use numkit::{Fixed64, batch};
 
 #[path = "batch/measure.rs"]
 mod measure;

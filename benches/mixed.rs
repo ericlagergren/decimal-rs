@@ -1,7 +1,7 @@
 //! Same-width arithmetic across BID and DPD encodings.
 use std::{hint::black_box, time::Instant};
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid128, DecimalConvert, DecimalOperand, Dpd32, Dpd64, Dpd128, Fixed64, Fixed256,
 };
 
@@ -52,7 +52,7 @@ fn cents<T: DecimalOperand>(label: &str, x: &T) {
     sample(label, convert);
 }
 
-fn main() -> Result<(), decimal::ParseError> {
+fn main() -> Result<(), numkit::ParseError> {
     println!("left,operation,iterations,ns");
     cents("Bid64,operand_to_cents", &"123.45".parse::<Bid64>()?);
     cents(

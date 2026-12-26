@@ -1,6 +1,6 @@
 //! The partition order and the choice of a streaming or slice API must
 //! not affect the coefficient, quantum or final conditions.
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64,
     Dpd96, Dpd128, Dpd256, ExactCovariance, ExactVariance, Fixed32, Fixed64, Fixed96, Fixed128,
     Fixed256, Numeric,

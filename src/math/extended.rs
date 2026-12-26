@@ -74,7 +74,8 @@ impl Context {
 
     /// Try a word kernel first. Otherwise use extra precision for
     /// cancellation, and never leak internal Inexact or Rounded conditions
-    /// to the caller.
+    /// to the caller. A second evaluation needs places for the digits of every
+    /// operand in `args`.
     fn guarded(
         &mut self,
         args: &[&Decimal],
@@ -91,11 +92,11 @@ impl Context {
         }
         let mut work = Self { p, ..Self::DEFAULT };
         let mut z = f(&mut work);
-        // Dividing two rounded logarithms can give a short exact
-        // quotient like 0.5. There are no guard digits for certain()
-        // to inspect, even though the true ratio may lie on either side.
-        let short =
-            z.is_finite() && z.precision() <= self.p + 1 && work.flags.contains(Status::INEXACT);
+        // A quotient of approximations can have too few digits for
+        // the rounding test, even when it appears exact.
+        let short = z.is_finite()
+            && z.precision() < self.p + 14
+            && (!z.is_zero() || work.flags.contains(Status::INEXACT));
         // A storage limit can also return NaN, which passes certain().
         if work.flags.contains(Status::INSUFFICIENT_STORAGE) || short || !self.certain(&z) {
             let mut wide = Self {

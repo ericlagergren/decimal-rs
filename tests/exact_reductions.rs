@@ -1,6 +1,6 @@
 //! Permutations, partial reductions, capacity boundaries and final rounding.
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid128, ConversionError, Dpd32, Dpd64, Dpd128, ExactDot, ExactSum, Fixed32,
     Fixed64, Fixed96, Fixed128, Fixed256, Rounding, Status,
 };
@@ -161,7 +161,7 @@ fn merge_up_to_term_limit() {
 #[cfg(feature = "alloc")]
 #[test]
 fn arbitrary_precision_oracle() {
-    use decimal::{Context, Decimal};
+    use numkit::{Context, Decimal};
     macro_rules! compare {
         ($t:ty,$ctx:ident) => {{
             let mut seed = 0x582d9ab248137c1d_u128;
@@ -259,8 +259,8 @@ fn exact_window_edges() -> Result<(), ConversionError> {
             assert!(flags.contains(Status::UNDERFLOW | Status::INEXACT));
         }};
     }
-    check!(decimal::Bid96);
-    check!(decimal::Dpd96);
+    check!(numkit::Bid96);
+    check!(numkit::Dpd96);
     check!(Bid128);
     check!(Dpd128);
     Ok(())

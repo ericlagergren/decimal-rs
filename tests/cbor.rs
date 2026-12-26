@@ -1,5 +1,5 @@
 //! CBOR tag 4 and large signed mantissas.
-use decimal::{
+use numkit::{
     ConversionError as Error, Scaled256 as D, read_cbor_decimal as read,
     write_cbor_decimal as write,
 };

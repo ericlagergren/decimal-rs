@@ -3,8 +3,8 @@ mod common;
 mod feeds;
 
 use common::Result;
-use decimal::{Context, Decimal, Fixed64, Rounding, Status};
 use feeds::{Date, leap};
+use numkit::{Context, Decimal, Fixed64, Rounding, Status};
 
 const SAMPLE: &str = include_str!("data/bills-2025.csv");
 const HEADER: &str = r#""auction_date","issue_date","maturity_date","high_discnt_rate","price_per100","high_investment_rate""#;

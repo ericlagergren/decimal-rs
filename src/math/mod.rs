@@ -25,12 +25,12 @@ impl Context {
     /// [`Status::INVALID_OPERATION`]. Signed zero keeps its sign.
     ///
     /// ```
-    /// use decimal::{Context, Decimal, Rounding};
+    /// use numkit::{Context, Decimal, Rounding};
     ///
     /// let mut ctx = Context::new(3)?.with_rounding(Rounding::Ceiling);
     /// assert_eq!(ctx.sqrt(&Decimal::from(2)), Decimal::new(141, 2));
     /// assert_eq!(ctx.sqrt(&Decimal::new(400, 2)).to_string(), "2.0");
-    /// # Ok::<(), decimal::InvalidContext>(())
+    /// # Ok::<(), numkit::InvalidContext>(())
     /// ```
     pub fn sqrt(&mut self, x: &impl DecimalOperand) -> Decimal {
         self.sqrt_with(&x.as_decimal(), Rounding::HalfEven)

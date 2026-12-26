@@ -13,7 +13,7 @@ use vstd::prelude::verus_spec;
 ///
 /// ```
 /// # #[cfg(feature = "alloc")] {
-/// use decimal::{Context, Decimal, Status};
+/// use numkit::{Context, Decimal, Status};
 ///
 /// let mut ctx = Context::new(2)?;
 /// let x = Decimal::new(120, 2);

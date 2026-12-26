@@ -1,5 +1,5 @@
 //! Thresholds, independent axes, capacity fallback and late failures.
-use decimal::{
+use numkit::{
     Bid128 as D, Bid256, ConversionError, ExactCovariance, ExactVariance, Population, Rounding,
 };
 
@@ -30,7 +30,7 @@ fn across_windows() {
             variance.push(x).unwrap();
             cov.push(x, y).unwrap();
         }
-        let bits = |(v, f): (D, decimal::Status)| (v.to_bits(), f);
+        let bits = |(v, f): (D, numkit::Status)| (v.to_bits(), f);
         for population in [Population::Entire, Population::Sample] {
             for mode in [
                 Rounding::HalfEven,

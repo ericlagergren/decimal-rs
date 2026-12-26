@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, env, fmt, fs, ops::Neg};
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Bits96, Bits256, Context, Decimal, DecimalDivRem,
     DecimalExpRound, DecimalInterchange, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, InterchangeContext,
     MAX_PRECISION, Rounding, Status,
@@ -188,7 +188,7 @@ fn run(cx: &mut TestContext, op: &str, args: &[&str], want: &str, ext: bool) -> 
     let c = &mut cx.inner;
     let [x, y, third] = &operands;
     if !ext {
-        use decimal::Simplified;
+        use numkit::Simplified;
         let operation = match op {
             "add" => Simplified::Add(x, y),
             "subtract" => Simplified::Sub(x, y),
@@ -226,7 +226,7 @@ fn run(cx: &mut TestContext, op: &str, args: &[&str], want: &str, ext: bool) -> 
     {
         macro_rules! copy {
             ($t:ty) => {{
-                let bits = decimal::Dpd(<$t>::from_str_radix(&args[0][1..], 16).unwrap());
+                let bits = numkit::Dpd(<$t>::from_str_radix(&args[0][1..], 16).unwrap());
                 let raw = match op {
                     "copyabs" => bits.with_sign(false),
                     "copynegate" => -bits,
@@ -375,7 +375,7 @@ struct Case<'a> {
 }
 
 impl Case<'_> {
-    fn context(&self, decnumber: bool) -> Result<TestContext, decimal::InvalidContext> {
+    fn context(&self, decnumber: bool) -> Result<TestContext, numkit::InvalidContext> {
         let work = if decnumber && self.precision > MAX_PRECISION {
             assert!(self.precision <= TestContext::DECNUMBER_MAX_PRECISION);
             assert!(!self.clamp && !matches!(self.op.as_str(), "tosci" | "toeng"));

@@ -47,12 +47,12 @@ pub trait DecimalInterpolate: Sized {
 /// or sorting is needed. An exact knot retains its original representation.
 ///
 /// ```
-/// use decimal::{Fixed64, LinearTable};
+/// use numkit::{Fixed64, LinearTable};
 /// let f = Fixed64::<1>::from_raw;
 /// let points = [(f(0), f(0)), (f(20), f(60)), (f(50), f(90))];
 /// let table = LinearTable::new(&points)?;
 /// assert_eq!(table.at(&f(30))?, f(70));
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub struct LinearTable<'a, T>(&'a [(T, T)]);

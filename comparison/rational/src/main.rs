@@ -1,7 +1,7 @@
 extern crate alloc;
 #[cfg(test)]
-use decimal::BigInt;
-use decimal::BigUint;
+use numkit::BigInt;
+use numkit::BigUint;
 use malachite_base::num::arithmetic::traits::Gcd;
 use malachite_nz::natural::Natural;
 
@@ -15,7 +15,7 @@ mod lehmer;
 
 use std::{ffi::CString, hint::black_box, time::Instant};
 
-use decimal::{Rational as R, Rational32, Rational64, Rational128, Rational256};
+use numkit::{Rational as R, Rational32, Rational64, Rational128, Rational256};
 use malachite_q::Rational as M;
 
 unsafe extern "C" {
@@ -201,10 +201,10 @@ fn main() {
             }
             normal!("Malachite", m);
             match op {
-                0 => rust(&mut tasks, "decimal", &d, &want, |x, y| x + y),
-                1 => rust(&mut tasks, "decimal", &d, &want, |x, y| x - y),
-                2 => rust(&mut tasks, "decimal", &d, &want, |x, y| x * y),
-                _ => rust(&mut tasks, "decimal", &d, &want, |x, y| {
+                0 => rust(&mut tasks, "numkit", &d, &want, |x, y| x + y),
+                1 => rust(&mut tasks, "numkit", &d, &want, |x, y| x - y),
+                2 => rust(&mut tasks, "numkit", &d, &want, |x, y| x * y),
+                _ => rust(&mut tasks, "numkit", &d, &want, |x, y| {
                     x.checked_div(y).unwrap()
                 }),
             }

@@ -1,7 +1,7 @@
 //! Time borrowed fields with the same exactness policy in both loops.
 use std::hint::black_box;
 
-use decimal::Fixed64;
+use numkit::Fixed64;
 
 #[path = "batch/measure.rs"]
 mod measure;

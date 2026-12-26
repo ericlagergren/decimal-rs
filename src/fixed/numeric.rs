@@ -27,7 +27,7 @@ impl<const N: usize, Size: ArraySize<ArrayType<i64> = [i64; N]>> BinCount for Si
 /// The crate provides exactly the implementations for 1 through 76.
 ///
 /// ```
-/// use decimal::{Numeric, NumericPrecision};
+/// use numkit::{Numeric, NumericPrecision};
 ///
 /// const fn zero<const P: i16>() -> Numeric<P, 2>
 /// where
@@ -142,7 +142,7 @@ macro_rules! narrow {
 /// four sign-extended words, independent of the storage width.
 ///
 /// ```
-/// use decimal::{ConversionError, DecimalConvert, Numeric, Rounding, Scaled96};
+/// use numkit::{ConversionError, DecimalConvert, Numeric, Rounding, Scaled96};
 /// type Price = Numeric<5, 2>;
 /// let value: Scaled96 = "999.995".parse()?;
 /// assert_eq!(Price::try_from_rounded(&value, Rounding::HalfEven),
@@ -151,7 +151,7 @@ macro_rules! narrow {
 /// ```
 ///
 /// ```compile_fail
-/// let _ = decimal::Numeric::<77, 0>::ZERO;
+/// let _ = numkit::Numeric::<77, 0>::ZERO;
 /// ```
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 #[repr(transparent)]

@@ -7,7 +7,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-decimal = { path = "../..", features = ["alloc"] }
+numkit = { path = "../..", features = ["alloc"] }
 malachite-q = "=0.15.0"
 malachite-base = "=0.15.0"
 malachite-nz = "=0.15.0"

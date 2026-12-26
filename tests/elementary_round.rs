@@ -1,5 +1,5 @@
 //! Final rounding on bounded elementary intermediates.
-use decimal::{
+use numkit::{
     ConversionError, Fixed64,
     Rounding::{Ceiling, Down, Floor, HalfEven, Up},
     Scaled128,
@@ -54,7 +54,7 @@ fn tiny_corrections() -> Result<(), ConversionError> {
 /// See tools/check_atan2.py for exact bounds on these rounding decisions.
 #[test]
 fn atan2_inexact_tiny_quotients() -> Result<(), ConversionError> {
-    use decimal::{DecimalArithmetic, Scaled256 as T};
+    use numkit::{DecimalArithmetic, Scaled256 as T};
 
     let x: T = format!("1{}3e-76", "0".repeat(75)).parse()?;
     for (scale, last) in [(122, 3), (153, 4), (1076, 4)] {
@@ -82,7 +82,7 @@ fn atan2_inexact_tiny_quotients() -> Result<(), ConversionError> {
 
 /// The IEEE formats use a separate kernel and 70-digit significands.
 #[test]
-fn atan2_tiny_interchange_ratio() -> Result<(), decimal::ParseError> {
+fn atan2_tiny_interchange_ratio() -> Result<(), numkit::ParseError> {
     macro_rules! check {
         ($t:ty) => {{
             let x: $t = format!("1{}3e-69", "0".repeat(68)).parse()?;
@@ -92,8 +92,8 @@ fn atan2_tiny_interchange_ratio() -> Result<(), decimal::ParseError> {
             assert_eq!(y.atan2_round(x, Floor).0, value(2)?);
         }};
     }
-    check!(decimal::Bid256);
-    check!(decimal::Dpd256);
+    check!(numkit::Bid256);
+    check!(numkit::Dpd256);
     Ok(())
 }
 
@@ -101,7 +101,7 @@ fn atan2_tiny_interchange_ratio() -> Result<(), decimal::ParseError> {
 /// lies just above 2N-2 in units of the destination quantum.
 #[test]
 fn atan2_tiny_fixed_ratio() -> Result<(), ConversionError> {
-    use decimal::Fixed256;
+    use numkit::Fixed256;
     type T = Fixed256<122>;
     let x: T = format!("1{}1e-122", "0".repeat(75)).parse()?;
     let y: T = "2e-92".parse()?;
@@ -128,15 +128,15 @@ fn matching_defaults() -> Result<(), Box<dyn std::error::Error>> {
             assert_eq!(x.try_pow_round(&y,HalfEven),x.try_pow(&y));
         })+};
     }
-    check!(decimal::Fixed32<2>,Fixed64<2>,decimal::Fixed96<2>,decimal::Fixed128<2>,
-        decimal::Fixed256<2>,decimal::Numeric<12,2>,decimal::Compact64,decimal::Scaled96,
-        Scaled128,decimal::Scaled256,decimal::DotNetDecimal);
+    check!(numkit::Fixed32<2>,Fixed64<2>,numkit::Fixed96<2>,numkit::Fixed128<2>,
+        numkit::Fixed256<2>,numkit::Numeric<12,2>,numkit::Compact64,numkit::Scaled96,
+        Scaled128,numkit::Scaled256,numkit::DotNetDecimal);
     Ok(())
 }
 
 #[test]
 fn binary_powers() -> Result<(), ConversionError> {
-    type T = decimal::Fixed128<2>;
+    type T = numkit::Fixed128<2>;
     let two = T::from_raw(200);
     for k in 0..=120 {
         let x = T::from_raw((1i128 << k) * 100);
@@ -194,10 +194,10 @@ fn pair_matches_components() -> Result<(), Box<dyn std::error::Error>> {
         }
         check!(
             Fixed64<9>,
-            decimal::Fixed128<18>,
-            decimal::Fixed256<40>,
+            numkit::Fixed128<18>,
+            numkit::Fixed256<40>,
             Scaled128,
-            decimal::DotNetDecimal
+            numkit::DotNetDecimal
         );
     }
     Ok(())
@@ -207,7 +207,7 @@ fn pair_matches_components() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(feature = "alloc")]
 #[test]
 fn context_pair_matches_components() -> Result<(), Box<dyn std::error::Error>> {
-    use decimal::{Context, Decimal};
+    use numkit::{Context, Decimal};
     // Close to a zero of the cosine, the sine and neither.
     let quarter = "1.5707963267948966192313216916397514420985846996875529104874722961";
     let half = "3.14159265358979323846264338327950288419716939937510582097494459230781640628";

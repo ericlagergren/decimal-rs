@@ -66,7 +66,7 @@ impl Write for Field<'_> {
 /// the whole row fits before committing it.
 ///
 /// ```
-/// use decimal::{Fixed64, batch};
+/// use numkit::{Fixed64, batch};
 /// let values = [Fixed64::<2>::from_raw(-50), Fixed64::from_raw(123)];
 /// let mut buf = [0; 32];
 /// let mut offsets = [0; 3];

@@ -1,6 +1,6 @@
 //! Exercise packing across every declet and each decimal group boundary.
 
-use decimal::{Bid32, Bid64, Bid128, Dpd32, Dpd64, Dpd128};
+use numkit::{Bid32, Bid64, Bid128, Dpd32, Dpd64, Dpd128};
 
 #[test]
 fn every_declet_at_each_position() {

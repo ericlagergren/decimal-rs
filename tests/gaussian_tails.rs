@@ -1,6 +1,6 @@
 //! Decimal128 Gaussian tails. Reference values generated with mpmath 1.3.0
 //! using nstr(erfc(mpf(x)), 34) at both 150 and 250 decimal digits.
-use decimal::{Bid128, Dpd128};
+use numkit::{Bid128, Dpd128};
 
 const TAILS: [(&str, &str); 8] = [
     ("8", "1.122429717298292707996788844317028e-29"),
@@ -45,7 +45,7 @@ fn const_tail() {
         Ok(x) => x,
         Err(_) => unreachable!(),
     };
-    const VALUE: Result<Bid128, decimal::ConversionError> = ARG.const_try_erfc();
+    const VALUE: Result<Bid128, numkit::ConversionError> = ARG.const_try_erfc();
     assert_eq!(VALUE.unwrap(), TAILS[6].1.parse::<Bid128>().unwrap());
 }
 
@@ -53,7 +53,7 @@ fn const_tail() {
 #[cfg(feature = "alloc")]
 #[test]
 fn long_tails() {
-    use decimal::{Context, Decimal, Rounding};
+    use numkit::{Context, Decimal, Rounding};
 
     for (arg, answer) in [
         (

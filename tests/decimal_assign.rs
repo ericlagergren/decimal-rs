@@ -3,7 +3,7 @@
 
 use core::cmp::Ordering;
 
-use decimal::Decimal;
+use numkit::Decimal;
 
 fn compare(x: &Decimal, y: &Decimal) {
     macro_rules! check {
@@ -81,7 +81,7 @@ fn word_boundaries_and_reversed_borrows() {
 
 #[test]
 fn remainder_assignment_observes_exponent_limits() {
-    use decimal::{BigUint, MAX_EXPONENT, MAX_PRECISION};
+    use numkit::{BigUint, MAX_EXPONENT, MAX_PRECISION};
 
     for exp in [MAX_EXPONENT, -MAX_EXPONENT - MAX_PRECISION as i64] {
         let x = Decimal::from_parts(false, BigUint::from(10u8).pow(39), exp).unwrap();
@@ -125,7 +125,7 @@ fn inline_product_carries_and_promotion() {
 
 #[test]
 fn inline_product_exponent_limits() {
-    use decimal::{BigUint, MAX_EXPONENT};
+    use numkit::{BigUint, MAX_EXPONENT};
 
     for exp in [
         MAX_EXPONENT - 75,
@@ -165,7 +165,7 @@ fn inline_quotient_guards_and_exact_zeros() {
 
 #[test]
 fn inline_quotient_normalization_and_scale_limits() {
-    use decimal::{BigUint, MAX_EXPONENT};
+    use numkit::{BigUint, MAX_EXPONENT};
     for d in [
         u64::MAX as u128,
         1 << 64,

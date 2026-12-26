@@ -1,5 +1,5 @@
 //! A signed overflow can still yield an exact result at a coarser scale.
-use decimal::{Compact64, ConversionError, Scaled96, Scaled128, Scaled256};
+use numkit::{Compact64, ConversionError, Scaled96, Scaled128, Scaled256};
 
 #[test]
 fn exact_after_carry() -> Result<(), ConversionError> {
