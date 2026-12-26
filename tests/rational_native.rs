@@ -1,7 +1,7 @@
 //! Native sums, comparisons and decimal rounding against 1024-bit integers.
 use core::cmp::Ordering;
 
-use decimal::{
+use numkit::{
     ConversionError, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Rational32, Rational64,
     Rational128, Rounding, Status,
 };
@@ -315,7 +315,7 @@ fn narrow_order() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn rounds_once_to_ieee() -> Result<(), Box<dyn std::error::Error>> {
-    use decimal::{
+    use numkit::{
         Bid32, Bid64, Bid96, Bid128, Bid256, BigInt, BigUint, Context, Decimal, Rational256,
     };
     type Word = Uint<256, 4>;

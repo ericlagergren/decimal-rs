@@ -1,7 +1,7 @@
 //! Compare the non-fused fast path with the exact product plus a
 //! same-quantum zero through fused multiply-add.
 
-use decimal::{Bid32, Bid64, Bid128, Dpd32, Dpd64, Dpd128, Rounding, Status};
+use numkit::{Bid32, Bid64, Bid128, Dpd32, Dpd64, Dpd128, Rounding, Status};
 
 #[test]
 fn product_rounding_and_flags() {

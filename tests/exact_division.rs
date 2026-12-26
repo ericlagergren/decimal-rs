@@ -1,6 +1,6 @@
 //! Terminating, repeating and out-of-range arbitrary-precision quotients.
 
-use decimal::{BigUint, Context, Decimal, ExactDivisionError, MAX_EXPONENT, Status};
+use numkit::{BigUint, Context, Decimal, ExactDivisionError, MAX_EXPONENT, Status};
 
 #[test]
 fn exact_and_preferred_exponent() {
@@ -144,7 +144,7 @@ fn exact_at_smallest_exponent() {
 
 #[test]
 fn denominator_beyond_precision_limit() {
-    let power = BigUint::from(1u8) << (decimal::MAX_PRECISION + 1);
+    let power = BigUint::from(1u8) << (numkit::MAX_PRECISION + 1);
     // Check the residual factor before applying the precision limit.
     assert_eq!(
         Decimal::ONE.checked_div_exact(&Decimal::from(&power * 3u8)),

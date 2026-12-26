@@ -30,13 +30,13 @@ only `core`. With `alloc`, narrowing accepts either `Rational` or `&Rational`
 and checks the inline storage limit before copying any components.
 
 ```rust
-use decimal::{Rational32, Rational64, Rational256};
+use numkit::{Rational32, Rational64, Rational256};
 
 let x = Rational32::new(i32::MIN, u32::MAX)?;
 let wide = Rational256::from(x);
 let middle = Rational64::try_from(wide)?;
 assert_eq!(Rational32::try_from(middle)?, x);
-# Ok::<(), decimal::ConversionError>(())
+# Ok::<(), numkit::ConversionError>(())
 ```
 
 Use `Rational::is_sign_negative` with `numerator_limbs` and

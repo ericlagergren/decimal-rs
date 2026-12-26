@@ -26,12 +26,12 @@ use crate::{Context, Decimal};
 /// No intermediate product, sum or normalized weight is rounded.
 ///
 /// ```
-/// use decimal::Fixed64;
+/// use numkit::Fixed64;
 /// type F = Fixed64<0>;
 /// let x = [F::from_raw(10), F::from_raw(30)];
 /// let w = [F::from_raw(3), F::from_raw(1)];
 /// assert_eq!(F::weighted_mean_exact(&x,&w)?.raw(),15);
-/// # Ok::<(),decimal::ConversionError>(())
+/// # Ok::<(),numkit::ConversionError>(())
 /// ```
 pub trait DecimalWeightedMean: Sized {
     /// Weighted mean, with ties to even.

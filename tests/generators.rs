@@ -3,7 +3,7 @@
 #[cfg(feature = "arbitrary")]
 mod fuzzing {
     use arbitrary::{Arbitrary, Unstructured};
-    use decimal::{
+    use numkit::{
         Bid32, Bid64, Bid128, Compact64, DecimalInterchange, DotNetDecimal, Dpd64, Dpd256, Fixed32,
         Fixed256, Numeric, Scaled96, Scaled256,
     };
@@ -119,7 +119,7 @@ mod fuzzing {
     #[cfg(feature = "alloc")]
     #[test]
     fn arbitrary_precision() {
-        use decimal::Decimal;
+        use numkit::Decimal;
 
         let x = draw::<Decimal>();
         assert!(x.iter().any(|x| x.is_infinite()));
@@ -140,7 +140,7 @@ mod fuzzing {
 
 #[cfg(feature = "proptest")]
 mod properties {
-    use decimal::{Bid64, Bid256, DotNetDecimal, Dpd128, Fixed64, Numeric, Rounding, Scaled128};
+    use numkit::{Bid64, Bid256, DotNetDecimal, Dpd128, Fixed64, Numeric, Rounding, Scaled128};
     use proptest::{
         arbitrary::any,
         prop_assert, prop_assert_eq, proptest,

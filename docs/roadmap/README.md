@@ -5,7 +5,7 @@ format with one explicit rounding decision. The second is to make numerical
 guarantees testable for each operation. Both must work alongside the
 existing allocation-free decimal kernels.
 
-The first milestone builds on [ac33ae7](https://github.com/ericlagergren/decimal-rs/commit/ac33ae7306ca43b14deb5630568621dd5c1bf45b).
+The first milestone builds on [ac33ae7](https://github.com/ericlagergren/numkit/commit/ac33ae7306ca43b14deb5630568621dd5c1bf45b).
 Later milestones are proposed, with prerequisites and acceptance tests in
 each workstream. Names for proposed APIs may change.
 

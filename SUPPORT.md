@@ -120,7 +120,7 @@ For example, this computes a norm in cents and converts it to decimal64
 without an allocator.
 
 ```rust
-use decimal::{ConversionError, DecimalConvert, DecimalRoots, Fixed64, d64};
+use numkit::{ConversionError, DecimalConvert, DecimalRoots, Fixed64, d64};
 
 fn norm<T: DecimalRoots>(x: &T, y: &T) -> Result<T, ConversionError> {
     x.try_hypot(y)
@@ -376,7 +376,7 @@ All fixed and runtime scales and DotNetDecimal have const
 mode, plus `const_cmp_products`. The generic traits remain runtime APIs.
 
 ```rust
-use decimal::{ConversionError, Fixed64, Rounding};
+use numkit::{ConversionError, Fixed64, Rounding};
 type Cents = Fixed64<2>;
 const X: Cents = Cents::from_raw(5);
 const Y: Cents = Cents::from_raw(10);
@@ -557,8 +557,8 @@ denominators and values outside the requested width.
 
 Decimals are JSON strings by default, because many parsers read numbers as
 binary floats. If an API requires numbers, enable `serde_json` and put
-`#[serde(with = "decimal::json_number")]` on the field. Use
-`decimal::json_number::option` for an `Option` and wrap the elements of
+`#[serde(with = "numkit::json_number")]` on the field. Use
+`numkit::json_number::option` for an `Option` and wrap the elements of
 a collection in `JsonNumber`. Every digit is preserved in both
 directions, without the global effects of the `arbitrary_precision` feature
 of `serde_json`.
@@ -568,7 +568,7 @@ return an error on output. Do not go through `serde_json::Value`, which
 stores numbers as `f64`. Serde does the same to fields under
 `#[serde(flatten)]` or in an untagged enum. Strings and integers are exact
 there, but a number such as `0.05` is an error. If those numbers have at most
-15 digits, use `decimal::json_number::shortest` to accept them.
+15 digits, use `numkit::json_number::shortest` to accept them.
 
 ## Decimal literals
 
@@ -632,7 +632,7 @@ a host mutex to grant exclusive access. The accumulator itself needs only core.
 ```rust
 use std::sync::Mutex;
 
-use decimal::{Bid256, BorrowedDot, Rounding};
+use numkit::{Bid256, BorrowedDot, Rounding};
 
 const WORDS: usize = BorrowedDot::<Bid256>::WORDS;
 static BINS: Mutex<[i64; WORDS]> = Mutex::new([0; WORDS]);
@@ -643,7 +643,7 @@ dot.add_product(Bid256::MAX, Bid256::MAX)?;
 dot.add_product(Bid256::ONE, Bid256::ONE)?;
 dot.add_product(Bid256::MIN, Bid256::MAX)?;
 assert_eq!(dot.finish_round(Rounding::HalfEven).0, Bid256::ONE);
-# Ok::<(), decimal::ConversionError>(())
+# Ok::<(), numkit::ConversionError>(())
 ```
 
 Those bin counts also bound the length of each heap buffer with `alloc`.
@@ -763,7 +763,7 @@ also requires the stored exponent and sign of zero to survive.
 `parse_round` returns the rounded value or a conversion error.
 
 ```rust
-use decimal::{ConversionError, Fixed64, Rounding};
+use numkit::{ConversionError, Fixed64, Rounding};
 type Cents = Fixed64<2>;
 const PRICE: Result<Cents, ConversionError> = Cents::const_parse_exact("12.340");
 const TIE: Result<Cents, ConversionError> =
@@ -777,7 +777,7 @@ with flags, `parse_exact` for an unchanged numerical value, and
 `parse_quantum` for unchanged value and exponent. An exact subnormal is
 accepted by both strict methods. Both allow explicit infinities and NaNs.
 Use `is_finite()` for a finite-only field. With Serde, opt into exact input
-with `#[serde(deserialize_with = "decimal::deserialize_exact")]`.
+with `#[serde(deserialize_with = "numkit::deserialize_exact")]`.
 
 ### Arrow decimal scalars
 
@@ -811,7 +811,7 @@ For explicit rounding use `try_sqrt_round` on fixed-point numbers, and
 method is also const. Generic code can continue to use `DecimalRoots`.
 
 ```rust
-use decimal::{ConversionError, Fixed64};
+use numkit::{ConversionError, Fixed64};
 type Cents = Fixed64<2>;
 const ROOT: Result<Cents, ConversionError> = Cents::from_raw(200).try_sqrt();
 assert_eq!(ROOT, Ok(Cents::from_raw(141)));

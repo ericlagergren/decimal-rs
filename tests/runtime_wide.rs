@@ -1,5 +1,5 @@
 //! Exercise all four signed limbs and the exact-to-rounded transition.
-use decimal::{ConversionError, Fixed256, Rounding, Scaled256 as D};
+use numkit::{ConversionError, Fixed256, Rounding, Scaled256 as D};
 #[test]
 fn alignment_and_cancellation() -> Result<(), ConversionError> {
     let six = D::from_i128(6, 0);

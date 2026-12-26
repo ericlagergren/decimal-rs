@@ -1,7 +1,7 @@
 //! Split a charge or refund so the shares always add back to the original amount.
 use core::num::NonZeroUsize;
 
-use decimal::{ConversionError, Fixed64};
+use numkit::{ConversionError, Fixed64};
 
 type Cents = Fixed64<2>;
 

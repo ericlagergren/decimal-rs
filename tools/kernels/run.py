@@ -7,6 +7,7 @@ import subprocess as sp
 import sys
 import tempfile
 import time
+import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -19,10 +20,12 @@ def run(*cmd, **kwargs):
 
 
 def build(src, root, alloc, plans=False):
+    # The same driver also measures revisions from before the crate rename.
+    package = tomllib.loads((src / 'Cargo.toml').read_text())['package']['name']
     lib = root / 'target/release'
     flags = ['--features', 'alloc'] if alloc else []
     sp.run(['cargo', 'build', '--locked', '--no-default-features', '--release',
-            '--lib', '-p', 'decimal', *flags], cwd=src, check=True,
+            '--lib', '-p', package, *flags], cwd=src, check=True,
            env=dict(os.environ, CARGO_TARGET_DIR=str(root / 'target')))
     paths = {f.parent for ext in ['*.rlib', '*.so'] for f in lib.rglob(ext)}
     flags = ['--cfg', 'feature="alloc"'] if alloc else []
@@ -32,7 +35,7 @@ def build(src, root, alloc, plans=False):
         flags += ['--cfg', 'bounded_storage']
     command = ['rustc', '--edition=2024', '-Dwarnings', '-O', *flags,
                *[f'-Ldependency={d}' for d in sorted(paths)],
-               '--extern', f'decimal={lib}/libdecimal.rlib']
+               '--extern', f'numkit={lib}/lib{package}.rlib']
     for counted in [False, True]:
         name = root / ('counted' if counted else 'probe')
         sp.run(command + [HERE / 'probe.rs'] + (['--cfg', 'count'] if counted else []) +

@@ -3,7 +3,7 @@
 
 use core::cmp::Ordering;
 
-use decimal::{Context, Decimal, DecimalBuffer, DecimalDestination, Rounding};
+use numkit::{Context, Decimal, DecimalBuffer, DecimalDestination, Rounding};
 
 fn check(out: &mut impl DecimalDestination, ctx: Context, x: &Decimal, y: &Decimal, z: &Decimal) {
     macro_rules! compare {

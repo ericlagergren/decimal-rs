@@ -1,6 +1,6 @@
 //! JSON numbers keep every digit and never become a binary float.
 
-use decimal::{
+use numkit::{
     Bid64, Decimal, Dpd128, Fixed64, Numeric, Scaled128,
     json_number::{self, JsonNumber},
 };

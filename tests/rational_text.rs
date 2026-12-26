@@ -1,7 +1,7 @@
 //! Exact decimal conversion, repeating cycles and explicit work limits.
 #![cfg(feature = "alloc")]
 
-use decimal::{
+use numkit::{
     BigInt, BigUint,
     ConversionError::{self, Invalid, Range},
     MAX_PRECISION, Rational as R,

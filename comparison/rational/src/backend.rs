@@ -1,5 +1,5 @@
 //! Include both conversions when evaluating a different integer backend.
-use decimal::BigUint;
+use numkit::BigUint;
 use malachite_base::num::arithmetic::traits::Gcd;
 use malachite_nz::natural::Natural;
 

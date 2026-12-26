@@ -1,7 +1,7 @@
 //! Prepare a nullable JSON field for a NUMERIC(20, 2) column without rounding its value.
 use std::error::Error;
 
-use decimal::{Context, ConversionError, Decimal, Status};
+use numkit::{Context, ConversionError, Decimal, Status};
 
 fn amount(field: &[u8]) -> Result<Option<String>, Box<dyn Error>> {
     // Read the original token before a JSON decoder can convert it to f64.

@@ -1,7 +1,7 @@
 //! Standalone comparison of the concrete bounded math kernels.
 use std::{hint::black_box, time::Instant};
 
-use decimal::{Bid128, Bid256, Fixed128, Numeric};
+use numkit::{Bid128, Bid256, Fixed128, Numeric};
 fn sample<T>(name: &str, mut f: impl FnMut() -> T) {
     let mut samples = [0.; 9];
     for t in &mut samples {

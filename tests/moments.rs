@@ -1,7 +1,7 @@
 //! Centered moments tested against pair differences and large translations.
 use core::{fmt::Debug, str::FromStr};
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DecimalMath, DotNetDecimal,
     Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
     InterchangeContext, Numeric,
@@ -60,7 +60,7 @@ fn every_format() -> Test {
     check::<Dpd128>()?;
     check::<Dpd256>()?;
     #[cfg(feature = "alloc")]
-    check::<decimal::Decimal>()?;
+    check::<numkit::Decimal>()?;
     Ok(())
 }
 
@@ -158,7 +158,7 @@ fn pair_difference_oracle() {
 #[cfg(feature = "alloc")]
 #[test]
 fn arbitrary_context() -> Test {
-    use decimal::{Context, Decimal};
+    use numkit::{Context, Decimal};
     let a: Decimal = "1000000000000000000000000000000000000000001".parse()?;
     let b: Decimal = "1000000000000000000000000000000000000000003".parse()?;
     let xs = [a.clone(), a, b];
@@ -230,7 +230,7 @@ fn compare_with_integer_square_boundaries() -> Test {
 #[cfg(feature = "alloc")]
 #[test]
 fn context_root_avoids_double_rounding() -> Test {
-    use decimal::{Context, Decimal};
+    use numkit::{Context, Decimal};
     let xs = [Decimal::from(0), Decimal::from(2)];
     let mut cx = Context::new(8)?.with_rounding(Rounding::Ceiling);
     assert_eq!(cx.std_dev(&xs, Sample)?, "1.4142136".parse()?);

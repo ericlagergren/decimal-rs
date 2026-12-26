@@ -1,5 +1,5 @@
 //! Unique rounding from finite closed intervals.
-use decimal::{Bid32, Bid64, ConversionError, Dpd32, Fixed32, Interval, Numeric, Rounding};
+use numkit::{Bid32, Bid64, ConversionError, Dpd32, Fixed32, Interval, Numeric, Rounding};
 
 type Tenths = Fixed32<1>;
 type Integer = Fixed32<0>;
@@ -122,7 +122,7 @@ fn magnitude_and_mignitude_are_independent() {
 
 #[test]
 fn minimum_coefficient_at_a_finer_scale() {
-    use decimal::Scaled128;
+    use numkit::Scaled128;
 
     let small = Scaled128::new(i128::MIN, 1);
     let large = Scaled128::new(i128::MAX, 0);
@@ -142,7 +142,7 @@ fn minimum_coefficient_at_a_finer_scale() {
 
 #[test]
 fn tied_magnitudes_keep_the_lower_endpoints_scale() {
-    use decimal::Scaled128;
+    use numkit::Scaled128;
 
     let x = Interval::new(Scaled128::new(-100, 2), Scaled128::new(1, 0)).unwrap();
     assert_eq!(x.try_magnitude().unwrap().scale(), 2);

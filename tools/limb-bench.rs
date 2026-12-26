@@ -1,7 +1,7 @@
 //! Focused public API comparison against the immediate PR parent. Widths count 19-digit words.
 use std::{hint::black_box, time::Instant};
 
-use decimal::{Context, Decimal};
+use numkit::{Context, Decimal};
 
 fn text(n: usize, s: &mut u64) -> String {
     (0..19 * n)

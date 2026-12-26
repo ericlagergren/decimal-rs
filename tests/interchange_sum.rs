@@ -1,7 +1,7 @@
 //! Multiplying by one with exponent zero preserves the exact input and
 //! gives an independent comparison via the general fused rounding path.
 
-use decimal::{Bid32, Bid64, Bid128, Dpd32, Dpd64, Dpd128, Rounding, Status};
+use numkit::{Bid32, Bid64, Bid128, Dpd32, Dpd64, Dpd128, Rounding, Status};
 
 #[test]
 fn aligned_sums_and_differences() {

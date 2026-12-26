@@ -28,11 +28,11 @@ use crate::{
 /// 36 bytes including the scale. Use [`Self::raw`] for portable limb order.
 ///
 /// ```
-/// use decimal::{Scaled128, Scaled256};
+/// use numkit::{Scaled128, Scaled256};
 /// let price = Scaled128::new(125, 2);
 /// let total: Scaled256 = price.checked_widening_mul(Scaled128::new(12, 0))?;
 /// assert_eq!(total.to_string(), "15.00");
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 #[derive(Clone, Copy, Default)]
 #[cfg_attr(feature = "diesel", derive(diesel::expression::AsExpression, diesel::deserialize::FromSqlRow), diesel(sql_type = diesel::sql_types::Numeric))]

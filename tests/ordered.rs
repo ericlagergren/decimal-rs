@@ -5,7 +5,7 @@ use std::{
     str::FromStr,
 };
 
-use decimal::{
+use numkit::{
     ConversionError, DecimalFloat, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Finite, ParseError, Total,
     d32, d64, d96, d128, d256,
 };
@@ -79,7 +79,7 @@ fn decimal_keys() -> Result<(), ConversionError> {
     keys::<Dpd128>()?;
     keys::<Dpd256>()?;
     #[cfg(feature = "alloc")]
-    keys::<decimal::Decimal>()?;
+    keys::<numkit::Decimal>()?;
     Ok(())
 }
 
@@ -116,11 +116,11 @@ fn finite_arithmetic() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn promoted_coefficients() -> Result<(), ConversionError> {
-    type F = Finite<decimal::Decimal>;
+    type F = Finite<numkit::Decimal>;
     let a = "123456789123456789123456789123456789123456789".parse::<F>()?;
     let b = "123456789123456789123456789123456789123456789.000".parse::<F>()?;
     assert_eq!(a, b);
     assert_eq!(hash(&a), hash(&b));
-    assert_eq!(a.try_div(&b)?.into_inner(), decimal::Decimal::ONE);
+    assert_eq!(a.try_div(&b)?.into_inner(), numkit::Decimal::ONE);
     Ok(())
 }

@@ -1,7 +1,7 @@
 //! Standalone consumer. Build against each release rlib with rustc -O --edition=2024.
 use std::{hint::black_box, time::Instant};
 
-use decimal::{Fixed64, Fixed128, Rounding};
+use numkit::{Fixed64, Fixed128, Rounding};
 
 fn sample<T>(label: &str, f: impl Fn() -> T) {
     let mut n = 1024;

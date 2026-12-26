@@ -1,5 +1,5 @@
 //! Exercise all const division paths, including mixed and extreme scales.
-use decimal::{
+use numkit::{
     Compact64, ConversionError as Error, DecimalFixed, DotNetDecimal, Fixed32, Fixed64, Fixed96,
     Fixed128, Fixed256, Numeric, Rounding, Scaled96, Scaled128, Scaled256,
 };

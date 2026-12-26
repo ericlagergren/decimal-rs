@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, env, fmt, fs, ops::Neg};
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Bits96, Bits256, Context, Decimal, DecimalDivRem,
     DecimalExpRound, DecimalInterchange, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, InterchangeContext,
     Rounding, Status,
@@ -56,7 +56,7 @@ fn run(c: &mut Context, op: &str, args: &[&str], want: &str, ext: bool) -> Optio
     }
     let [x, y, third] = &operands;
     if !ext {
-        use decimal::Simplified;
+        use numkit::Simplified;
         let operation = match op {
             "add" => Simplified::Add(x, y),
             "subtract" => Simplified::Sub(x, y),
@@ -94,7 +94,7 @@ fn run(c: &mut Context, op: &str, args: &[&str], want: &str, ext: bool) -> Optio
     {
         macro_rules! copy {
             ($t:ty) => {{
-                let bits = decimal::Dpd(<$t>::from_str_radix(&args[0][1..], 16).unwrap());
+                let bits = numkit::Dpd(<$t>::from_str_radix(&args[0][1..], 16).unwrap());
                 let raw = match op {
                     "copyabs" => bits.with_sign(false),
                     "copynegate" => -bits,

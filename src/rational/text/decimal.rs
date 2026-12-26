@@ -69,11 +69,11 @@ impl Rational {
     /// counted by [`Self::parse_decimal_with_limit`].
     ///
     /// ```
-    /// use decimal::Rational;
+    /// use numkit::Rational;
     /// assert_eq!(Rational::parse_decimal("1.25e-3")?, Rational::new(1, 800)?);
     /// assert_eq!(Rational::parse_decimal("-0.1(6)")?, Rational::new(-1, 6)?);
     /// assert_eq!(Rational::parse_decimal("0.(9)")?, Rational::ONE);
-    /// # Ok::<(), decimal::ConversionError>(())
+    /// # Ok::<(), numkit::ConversionError>(())
     /// ```
     pub fn parse_decimal(s: &str) -> Result<Self, ConversionError> {
         Self::parse_decimal_with_limit(s, MAX_PRECISION)
@@ -151,10 +151,10 @@ impl Rational {
     /// ends at its last nonzero digit and a recurring expansion never ends.
     ///
     /// ```
-    /// use decimal::Rational;
+    /// use numkit::Rational;
     /// let x = Rational::new(-7, 6)?;
     /// assert!(x.decimal_digits().take(4).eq([1, 6, 6, 6]));
-    /// # Ok::<(), decimal::ConversionError>(())
+    /// # Ok::<(), numkit::ConversionError>(())
     /// ```
     pub fn decimal_digits(&self) -> impl Iterator<Item = u8> + use<> {
         let denominator = self.denominator();
@@ -175,11 +175,11 @@ impl Rational {
     /// one period cannot fit the digit budget.
     ///
     /// ```
-    /// use decimal::Rational;
+    /// use numkit::Rational;
     /// let x = Rational::new(22, 7)?;
     /// assert_eq!(x.to_repeating_decimal(7)?, "3.(142857)");
     /// assert!(x.to_repeating_decimal(6).is_err());
-    /// # Ok::<(), decimal::ConversionError>(())
+    /// # Ok::<(), numkit::ConversionError>(())
     /// ```
     pub fn to_repeating_decimal(&self, max_digits: usize) -> Result<String, ConversionError> {
         let limit = max_digits.min(MAX_PRECISION);

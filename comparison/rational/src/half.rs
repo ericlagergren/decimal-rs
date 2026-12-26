@@ -1,6 +1,6 @@
 //! Experimental recursive half-GCD. Keep it in the comparison crate
 //! until both native runners justify a production crossover.
-use decimal::{BigInt as I, BigUint as U};
+use numkit::{BigInt as I, BigUint as U};
 use num_integer::Integer;
 
 use super::lehmer;

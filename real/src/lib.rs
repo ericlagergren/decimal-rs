@@ -9,7 +9,7 @@ use core::{
     ops::{Add, Div, Mul, Neg, Sub},
 };
 
-use decimal::{Context, ConversionError, Decimal, Interval, QuadraticSurd, Rational, Rounding};
+use numkit::{Context, ConversionError, Decimal, Interval, QuadraticSurd, Rational, Rounding};
 
 mod series;
 
@@ -63,11 +63,11 @@ pub trait ComputableReal {
 /// operations are supported. Errors are reported during evaluation.
 ///
 /// ```
-/// use decimal_real::Real;
+/// use numkit_real::Real;
 /// let x = Real::from(2).sqrt();
 /// assert_eq!(x.enclose(5)?.to_string(), "[1.41421, 1.41422]");
 /// assert!(!x.enclose(100)?.is_singleton());
-/// # Ok::<(), decimal_real::RealError>(())
+/// # Ok::<(), numkit_real::RealError>(())
 /// ```
 #[derive(Clone)]
 #[must_use]

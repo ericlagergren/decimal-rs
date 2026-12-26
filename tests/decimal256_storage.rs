@@ -1,5 +1,5 @@
 //! Compare dense, sparse and adaptive states at the exponent limits.
-use decimal::{
+use numkit::{
     Bid256, BorrowedDot, BorrowedSum, ConversionError, Dpd256, Rounding, SparseDot, SparseSum,
 };
 
@@ -131,7 +131,7 @@ macro_rules! compare {
                 a.merge(&b).unwrap();
                 x.merge(&y).unwrap();
                 assert_eq!((a.len(), x.len(), b.len(), y.len()), (3, 3, 1, 1));
-                let bits = |(v, f): (T, decimal::Status)| (v.to_bits(), f);
+                let bits = |(v, f): (T, numkit::Status)| (v.to_bits(), f);
                 for r in MODES {
                     assert_eq!(bits(s.finish_round(r)), bits(a.finish_round(r)));
                     assert_eq!(bits(d.finish_round(r)), bits(x.finish_round(r)));

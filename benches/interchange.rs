@@ -2,7 +2,7 @@
 
 use std::{hint::black_box, time::Instant};
 
-use decimal::{Bid32, Bid64, Bid128, DecimalRoots, Dpd32, Dpd64, Dpd128};
+use numkit::{Bid32, Bid64, Bid128, DecimalRoots, Dpd32, Dpd64, Dpd128};
 
 /// Double the batch size until timing overhead is small. Return the
 /// iterations and elapsed nanoseconds of the last batch only.
@@ -156,8 +156,8 @@ macro_rules! width {
         }
 
         for (case, s) in [("exact", $full), ("tail", concat!($full, "501"))] {
-            let bid = || <$bid>::parse_round(black_box(s), decimal::Rounding::HalfEven);
-            let dpd = || <$dpd>::parse_round(black_box(s), decimal::Rounding::HalfEven);
+            let bid = || <$bid>::parse_round(black_box(s), numkit::Rounding::HalfEven);
+            let dpd = || <$dpd>::parse_round(black_box(s), numkit::Rounding::HalfEven);
             let (b, bf) = bid()?;
             let (d, df) = dpd()?;
             assert_eq!((b.to_bits(), bf), (d.to_bid_bits(), df));

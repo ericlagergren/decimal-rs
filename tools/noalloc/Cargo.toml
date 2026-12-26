@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 # Exercise the published defaults so accidentally enabling alloc breaks the link.
-decimal = { path = "../.." }
+numkit = { path = "../.." }
 serde = { version = "1.0.230", default-features = false, optional = true }
 
 [profile.release]
@@ -17,6 +17,6 @@ panic = "abort"
 
 [features]
 # Link both optional integrations and deserialize borrowed input.
-serde = ["decimal/serde", "dep:serde", "decimal/num-traits"]
+serde = ["numkit/serde", "dep:serde", "numkit/num-traits"]
 # Run the same operations under a counting allocator on the host.
-count = ["decimal/alloc"]
+count = ["numkit/alloc"]

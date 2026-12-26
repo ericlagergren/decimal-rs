@@ -1,7 +1,7 @@
 //! Runtime-scale arithmetic across scale and coefficient boundaries.
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use decimal::{ConversionError, DecimalArithmetic, DecimalConvert, Rounding, Scaled96, Scaled128};
+use numkit::{ConversionError, DecimalArithmetic, DecimalConvert, Rounding, Scaled96, Scaled128};
 
 fn hash(x: impl Hash) -> u64 {
     let mut h = DefaultHasher::new();
@@ -72,7 +72,7 @@ macro_rules! cases {
             assert_eq!(small.checked_mul(n(1, 1)?, Rounding::Up)?, n(1, i32::MAX)?);
             #[cfg(feature = "alloc")]
             {
-                use decimal::Decimal;
+                use numkit::Decimal;
                 assert_eq!(T::try_from(&Decimal::from(z))?, z);
                 assert_eq!(T::round_from(&Decimal::from(min), Rounding::HalfEven)?, min);
             }

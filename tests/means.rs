@@ -1,7 +1,7 @@
 //! Exact accumulation and one final quotient.
 use core::{fmt::Debug, str::FromStr};
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid128, Compact64, ConversionError, DecimalMath, DotNetDecimal, Dpd32, Dpd64,
     Dpd128, ExactSum, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Rounding,
     Scaled96, Scaled128, Scaled256, Status,
@@ -40,15 +40,15 @@ fn parity() -> Result {
     check!(
         Bid32,
         Bid64,
-        decimal::Bid96,
+        numkit::Bid96,
         Bid128,
-        decimal::Bid256,
+        numkit::Bid256,
         Dpd32,
         Dpd64,
-        decimal::Dpd96,
+        numkit::Dpd96,
         Dpd128,
-        decimal::Dpd256,
-        decimal::Numeric<5, 2>,
+        numkit::Dpd256,
+        numkit::Numeric<5, 2>,
         Fixed32<2>,
         Fixed64<2>,
         Fixed96<2>,
@@ -61,7 +61,7 @@ fn parity() -> Result {
         DotNetDecimal
     );
     #[cfg(feature = "alloc")]
-    common::<decimal::Decimal>()?;
+    common::<numkit::Decimal>()?;
     Ok(())
 }
 #[test]
@@ -130,7 +130,7 @@ fn sparse_cancellation_and_merge() -> Result {
 #[cfg(feature = "alloc")]
 #[test]
 fn against_exact_integer_sum() -> Result {
-    use decimal::{Context, Decimal};
+    use numkit::{Context, Decimal};
     let mut state = 57u64;
     for _ in 0..128 {
         let xs: [Dpd64; 7] = core::array::from_fn(|_| {

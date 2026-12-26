@@ -19,13 +19,13 @@ use crate::{Context, Decimal};
 /// leaves them unchanged.
 ///
 /// ```
-/// use decimal::{DecimalPolynomial, Fixed64};
+/// use numkit::{DecimalPolynomial, Fixed64};
 /// type T = Fixed64<2>;
 /// let x = T::from_raw(150);
 /// let coefficients = [200, -300, 100].map(T::from_raw);
 /// let (value, slope) = x.try_polyval_with_derivative(&coefficients)?;
 /// assert_eq!((value.raw(), slope.raw()), (100, 300));
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 pub trait DecimalPolynomial: Sized {
     /// Evaluate a polynomial with ties to even. Arbitrary precision uses

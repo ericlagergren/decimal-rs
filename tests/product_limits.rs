@@ -1,5 +1,5 @@
 //! Check scale-only dispatch against full-width mixed multiplication.
-use decimal::{Fixed32, Fixed64, Fixed96, Fixed128, Rounding};
+use numkit::{Fixed32, Fixed64, Fixed96, Fixed128, Rounding};
 
 #[test]
 fn boundaries() {

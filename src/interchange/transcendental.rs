@@ -1318,7 +1318,7 @@ operations! {
     /// of ordinary real logarithms signal invalid operation.
     ///
     /// ```
-    /// use decimal::{Bid64, DecimalExpRound, Rounding, Status};
+    /// use numkit::{Bid64, DecimalExpRound, Rounding, Status};
     ///
     /// fn bounds<T: DecimalExpRound>(x: T) -> (T, T) {
     ///     (x.ln_round(Rounding::Floor).0, x.ln_round(Rounding::Ceiling).0)
@@ -1326,7 +1326,7 @@ operations! {
     /// let (lo, hi) = bounds("2".parse::<Bid64>()?);
     /// assert_eq!(lo.next_up(), hi);
     /// assert_eq!(Bid64::ONE.ln_round(Rounding::Down), (Bid64::ZERO, Status::EMPTY));
-    /// # Ok::<(), decimal::ParseError>(())
+    /// # Ok::<(), numkit::ParseError>(())
     /// ```
     DecimalExpRound {
         /// Natural exponential with directed rounding and flags.

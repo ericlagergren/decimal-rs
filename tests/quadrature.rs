@@ -1,5 +1,5 @@
 //! Single-rounding sample integration.
-use decimal::{
+use numkit::{
     ConversionError, Dpd64, Fixed32, Fixed64, Fixed256, InterchangeContext,
     Quadrature::{Simpson, Trapezoid},
     Rounding, Status, d64,
@@ -77,7 +77,7 @@ fn flags_invalid_and_cancellation() -> Result {
 #[cfg(feature = "alloc")]
 #[test]
 fn precision() -> Result {
-    use decimal::{Context, Decimal, DecimalQuadrature};
+    use numkit::{Context, Decimal, DecimalQuadrature};
     let y = [Decimal::ZERO, Decimal::ONE, Decimal::ZERO];
     let mut cx = Context::new(3)?;
     assert_eq!(cx.integrate(&y, &Decimal::ONE, Simpson)?, "1.33".parse()?);

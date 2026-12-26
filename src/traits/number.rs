@@ -26,7 +26,7 @@ pub trait SealedOperand {}
 ///
 /// ```
 /// # #[cfg(feature = "alloc")] {
-/// use decimal::{Context, Decimal, DecimalOperand, Fixed64, d32};
+/// use numkit::{Context, Decimal, DecimalOperand, Fixed64, d32};
 ///
 /// fn norm(x: &impl DecimalOperand, y: &impl DecimalOperand) -> Decimal {
 ///     let mut ctx = Context::DECIMAL128;
@@ -48,10 +48,10 @@ pub trait SealedOperand {}
 /// ```compile_fail,E0277
 /// # extern crate alloc;
 /// struct External;
-/// impl decimal::DecimalOperand for External {
+/// impl numkit::DecimalOperand for External {
 ///     # #[cfg(feature = "alloc")]
-///     # fn as_decimal(&self) -> alloc::borrow::Cow<'_, decimal::Decimal> {
-///     #     alloc::borrow::Cow::Owned(decimal::Decimal::ZERO)
+///     # fn as_decimal(&self) -> alloc::borrow::Cow<'_, numkit::Decimal> {
+///     #     alloc::borrow::Cow::Owned(numkit::Decimal::ZERO)
 ///     # }
 /// }
 /// ```
@@ -123,7 +123,7 @@ macro_rules! functions {
 /// scale. Guard digits do not guarantee correct rounding near a tie.
 ///
 /// ```
-/// use decimal::{ConversionError, DecimalMath, Fixed64, d64};
+/// use numkit::{ConversionError, DecimalMath, Fixed64, d64};
 ///
 /// fn diagonal<T: DecimalMath>(a: &T, b: &T) -> Result<T, ConversionError> {
 ///     a.try_hypot(b)
@@ -201,7 +201,7 @@ pub trait DecimalConvert: DecimalOperand + Sized {
     /// and NaN payloads too wide for the destination.
     ///
     /// ```
-    /// use decimal::{ConversionError, DecimalConvert, Fixed64, d32};
+    /// use numkit::{ConversionError, DecimalConvert, Fixed64, d32};
     ///
     /// let x = "1.25".parse::<d32>()?;
     /// assert_eq!(Fixed64::<2>::try_from_exact(&x)?.raw(), 125);
@@ -220,7 +220,7 @@ pub trait DecimalConvert: DecimalOperand + Sized {
     /// must provide a representation available in the current build.
     ///
     /// ```
-    /// use decimal::{DecimalConvert, Dpd64, Fixed64, Rounding};
+    /// use numkit::{DecimalConvert, Dpd64, Fixed64, Rounding};
     ///
     /// let price = "1.245".parse::<Dpd64>()?;
     /// let cents = Fixed64::<2>::try_from_rounded(&price, Rounding::HalfEven)?;

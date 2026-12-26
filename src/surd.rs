@@ -11,11 +11,11 @@ use crate::{Context, ConversionError, Decimal, Interval, Rational};
 /// hashing independent of the choice of radicand without integer factorization.
 ///
 /// ```
-/// use decimal::{QuadraticSurd, Rational};
+/// use numkit::{QuadraticSurd, Rational};
 /// let two = Rational::from_integer(2);
 /// let x = QuadraticSurd::sqrt(two.clone())?;
 /// assert_eq!(x.checked_mul(&x)?, QuadraticSurd::from(two));
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 #[must_use]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

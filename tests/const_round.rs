@@ -1,5 +1,5 @@
 //! Compile-time rounding and exponent limits.
-use decimal::{
+use numkit::{
     Bid64, ConversionError, Dpd256, Fixed64, Fixed256, Numeric, Rounding, Scaled128, Status,
 };
 

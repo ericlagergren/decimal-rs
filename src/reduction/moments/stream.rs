@@ -362,13 +362,13 @@ accumulator!(
     /// a larger N or use slice reductions. No operation allocates.
     ///
     /// ```
-    /// use decimal::{ExactVariance, Fixed64, Population};
+    /// use numkit::{ExactVariance, Fixed64, Population};
     /// type T = Fixed64<2>;
     /// let mut state = ExactVariance::<T>::new();
     /// state.push(T::from_raw(100))?;
     /// state.push(T::from_raw(104))?;
     /// assert_eq!(state.std_dev_exact(Population::Entire)?.raw(), 2);
-    /// # Ok::<(),decimal::ConversionError>(())
+    /// # Ok::<(),numkit::ConversionError>(())
     /// ```
     ExactVariance,2
 );

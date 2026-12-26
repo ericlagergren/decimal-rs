@@ -19,13 +19,13 @@ use crate::{
 /// rounding. A singleton represents the supplied decimal exactly.
 ///
 /// ```
-/// use decimal::{Fixed64, Interval};
+/// use numkit::{Fixed64, Interval};
 /// type Cents = Fixed64<2>;
 /// let dollar = Interval::singleton(Cents::from_raw(100))?;
 /// let three = Interval::singleton(Cents::from_raw(300))?;
 /// let share = dollar.try_div(three)?;
 /// assert_eq!(share.bounds(), (Cents::from_raw(33), Cents::from_raw(34)));
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[must_use]
@@ -268,12 +268,12 @@ impl<T: DecimalArithmetic + DecimalConvert> Interval<T> {
     /// Rejects overflow of either endpoint, including IEEE saturation.
     ///
     /// ```
-    /// use decimal::{Fixed64, Interval, Rounding};
+    /// use numkit::{Fixed64, Interval, Rounding};
     /// type Mills = Fixed64<3>;
     /// type Cents = Fixed64<2>;
     /// let x = Interval::new(Mills::from_raw(333), Mills::from_raw(334))?;
     /// assert_eq!(x.try_round_to::<Cents>(Rounding::HalfEven)?, Some(Cents::from_raw(33)));
-    /// # Ok::<(), decimal::ConversionError>(())
+    /// # Ok::<(), numkit::ConversionError>(())
     /// ```
     pub fn try_round_to<D: IntervalTarget>(
         self,
@@ -558,7 +558,7 @@ impl<T: IntervalEndpoint + DecimalMean> Interval<T> {
     /// Propagates errors from [`Self::try_midpoint`].
     ///
     /// ```
-    /// use decimal::{Fixed64, Interval};
+    /// use numkit::{Fixed64, Interval};
     /// type Cents = Fixed64<2>;
     /// let x = Interval::new(Cents::ZERO, Cents::from_raw(3))?;
     /// assert_eq!(x.try_midpoint()?.raw(), 2);
@@ -566,7 +566,7 @@ impl<T: IntervalEndpoint + DecimalMean> Interval<T> {
     /// let (a, b) = x.try_bisect()?.unwrap();
     /// assert_eq!(a.hull(b), x);
     /// assert!(b.try_bisect()?.is_none());
-    /// # Ok::<(), decimal::ConversionError>(())
+    /// # Ok::<(), numkit::ConversionError>(())
     /// ```
     pub fn try_bisect(self) -> Result<Option<(Self, Self)>, ConversionError> {
         let mid = self.try_midpoint()?;
@@ -649,7 +649,7 @@ pub(crate) fn directed(
 /// An exact context rejects nonterminating quotients and irrational roots.
 ///
 /// ```
-/// use decimal::{Context, Decimal, Interval};
+/// use numkit::{Context, Decimal, Interval};
 /// let mut cx = Context::new(5)?;
 /// let two = Interval::singleton(Decimal::from(2))?;
 /// let root = two.sqrt_with(&mut cx)?;

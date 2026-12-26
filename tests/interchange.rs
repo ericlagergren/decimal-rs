@@ -1,6 +1,6 @@
 //! The two encodings must agree on the value, quantum and diagnostics.
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid128, ConversionError, DecimalConvert, Dpd, Dpd32, Dpd64, Dpd128, Fixed64,
     Rounding, Status,
 };
@@ -108,7 +108,7 @@ fn literal_boundaries() {
         assert!(s.parse::<Dpd64>().is_err(), "{s}");
         assert!(s.parse::<Fixed64<2>>().is_err(), "{s}");
         #[cfg(feature = "alloc")]
-        assert!(s.parse::<decimal::Decimal>().is_err(), "{s}");
+        assert!(s.parse::<numkit::Decimal>().is_err(), "{s}");
     }
     assert_eq!("-SnAn001".parse::<Dpd64>().unwrap().to_string(), "-sNaN1");
     assert_eq!("+nAn".parse::<Bid64>().unwrap().to_string(), "NaN");
@@ -141,5 +141,5 @@ fn decimal_strings() {
     check::<Dpd64>();
     check::<Dpd128>();
     #[cfg(feature = "alloc")]
-    check::<decimal::Decimal>();
+    check::<numkit::Decimal>();
 }

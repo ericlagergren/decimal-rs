@@ -1,7 +1,7 @@
 //! Digit positions, exact scale fit, parity and special values.
 use core::{fmt::Debug, str::FromStr};
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid128, Compact64, DecimalMath, Digits, DotNetDecimal, Dpd32, Dpd64, Dpd128,
     Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Scaled96, Scaled128, Scaled256,
 };
@@ -79,7 +79,7 @@ fn parity() -> Result {
         DotNetDecimal
     );
     #[cfg(feature = "alloc")]
-    queries::<decimal::Decimal>()?;
+    queries::<numkit::Decimal>()?;
     Ok(())
 }
 
@@ -128,7 +128,7 @@ fn differential_fit() {
 fn multiple_blocks() -> Result {
     let s = format!("123{}", "0".repeat(71));
     let x = s.parse::<Scaled256>()?;
-    let y = s.parse::<decimal::Decimal>()?;
+    let y = s.parse::<numkit::Decimal>()?;
     assert!(x.digits().eq(y.digits()));
     assert_eq!(x.trailing_zeros(), 71);
     assert_eq!(y.trailing_zeros(), 71);

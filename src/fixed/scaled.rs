@@ -29,11 +29,11 @@ use crate::{
 /// and division take a rounding mode, with exact alternatives available.
 ///
 /// ```
-/// use decimal::{Scaled96, Rounding};
+/// use numkit::{Scaled96, Rounding};
 /// let a: Scaled96 = "1.20".parse()?;
 /// let b = Scaled96::new(3, 0)?;
 /// assert_eq!(a.checked_div_to(b, 2, Rounding::HalfEven)?.to_string(), "0.40");
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 #[derive(Clone, Copy, Debug, Default)]
 #[cfg_attr(feature = "diesel", derive(diesel::expression::AsExpression, diesel::deserialize::FromSqlRow), diesel(sql_type = diesel::sql_types::Numeric))]
@@ -938,11 +938,11 @@ scaled!(Scaled128, 39, narrow, i32, 2, 127);
 /// Every bit pattern is valid. Arithmetic follows [`Scaled96`].
 ///
 /// ```
-/// use decimal::Compact64;
+/// use numkit::Compact64;
 /// let amount = Compact64::new(1250, 2)?;
 /// assert_eq!(amount.to_string(), "12.50");
 /// assert_eq!(Compact64::from_bits(amount.to_bits()), amount);
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 #[derive(Clone, Copy, Debug, Default)]
 #[repr(transparent)]

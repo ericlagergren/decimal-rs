@@ -1,7 +1,7 @@
 //! Small, dependency-free timings for reusable mathematical operations.
 use std::{hint::black_box, time::Instant};
 
-use decimal::{DecimalPolynomial, DecimalPolynomialRoot, LinearTable, Quadrature, d64};
+use numkit::{DecimalPolynomial, DecimalPolynomialRoot, LinearTable, Quadrature, d64};
 
 fn run<T>(name: &str, mut f: impl FnMut() -> T) {
     let mut samples = [0u128; 9];

@@ -1,5 +1,5 @@
 //! A small integer oracle and exceptional cases for both encodings at every width.
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Rounding, Status,
 };
 

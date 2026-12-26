@@ -45,12 +45,12 @@ impl Quadrature {
 /// flags describe arithmetic on the supplied data, not quadrature error.
 ///
 /// ```
-/// use decimal::{DecimalQuadrature, Fixed64, Quadrature};
+/// use numkit::{DecimalQuadrature, Fixed64, Quadrature};
 /// type T = Fixed64<2>;
 /// // Integral of x³ from 0 to 2 at step 1.
 /// let y = [0,100,800].map(T::from_raw);
 /// assert_eq!(T::try_integrate(&y,T::from_raw(100),Quadrature::Simpson)?.raw(),400);
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 pub trait DecimalQuadrature: Sized {
     /// Integrate using half-even rounding.

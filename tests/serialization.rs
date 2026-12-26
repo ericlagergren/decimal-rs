@@ -2,7 +2,7 @@
 
 use core::fmt::Debug;
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, DecimalInterchange, DotNetDecimal, Dpd32,
     Dpd64, Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96,
     Scaled128, Scaled256, deserialize_exact,
@@ -239,7 +239,7 @@ fn exact_words() {
 #[cfg(feature = "alloc")]
 #[test]
 fn arbitrary_precision() {
-    use decimal::{Decimal, MAX_EXPONENT};
+    use numkit::{Decimal, MAX_EXPONENT};
 
     for s in [
         "0",

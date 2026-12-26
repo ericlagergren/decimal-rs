@@ -1,7 +1,7 @@
 //! One driver for both PR revisions. Widths count digits in the selected radix.
 use std::{hint::black_box, time::Instant};
 
-use decimal::{binary_probe, decimal_probe};
+use numkit::{binary_probe, decimal_probe};
 
 fn words(n: usize, seed: &mut u64, limit: u64) -> Vec<u64> {
     (0..n)
@@ -84,6 +84,6 @@ fn main() {
             }
         }};
     }
-    run!(decimal_probe, "radix", decimal::DecimalUint::RADIX - 1);
+    run!(decimal_probe, "radix", numkit::DecimalUint::RADIX - 1);
     run!(binary_probe, "binary", u64::MAX);
 }

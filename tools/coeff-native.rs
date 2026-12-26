@@ -1,7 +1,7 @@
 //! Public-API driver. Compile this same file against both revisions.
 use std::{hint::black_box, time::Instant};
 
-use decimal::{BigUint, Context, Decimal};
+use numkit::{BigUint, Context, Decimal};
 
 fn input(n: usize, seed: &mut u64) -> Decimal {
     let mut words: Vec<u32> = (0..n * 2)

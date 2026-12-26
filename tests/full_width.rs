@@ -1,5 +1,5 @@
 //! Independent integer vectors for the full-width limb paths.
-use decimal::{ConversionError, Fixed256, Rounding, Scaled256};
+use numkit::{ConversionError, Fixed256, Rounding, Scaled256};
 
 const A: [u64; 4] = [
     0xffffffffffffff9b,
@@ -78,7 +78,7 @@ fn four_word_runtime() {
 
 #[test]
 fn compact_product_limits() -> Result<(), ConversionError> {
-    use decimal::{Fixed64, Fixed96};
+    use numkit::{Fixed64, Fixed96};
     const ONE: Fixed64<8> = Fixed64::from_raw(100_000_000);
     const MIN: Result<Fixed64<8>, ConversionError> = Fixed64::MIN.checked_mul(ONE, EVEN);
     assert_eq!(MIN?, Fixed64::MIN);
@@ -123,7 +123,7 @@ fn compact_product_limits() -> Result<(), ConversionError> {
 /// kernel for constant expressions.
 #[test]
 fn compact_product_widths() -> Result<(), ConversionError> {
-    use decimal::{Fixed96, Fixed128};
+    use numkit::{Fixed96, Fixed128};
     let raws = [
         0,
         1,

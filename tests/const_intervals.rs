@@ -1,5 +1,5 @@
 //! Concrete IEEE entry points retain the two-endpoint rounding check.
-use decimal::{Bid64, Bid128, ConversionError, Dpd256, Fixed128, Rounding, Status};
+use numkit::{Bid64, Bid128, ConversionError, Dpd256, Fixed128, Rounding, Status};
 
 #[test]
 fn flags_and_quantum() -> Result<(), Box<dyn std::error::Error>> {

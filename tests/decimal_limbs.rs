@@ -4,7 +4,7 @@
 
 use std::cmp::Ordering;
 
-use decimal::{BigUint, Context, Decimal, Rounding, Status};
+use numkit::{BigUint, Context, Decimal, Rounding, Status};
 
 const MODES: [Rounding; 8] = [
     Rounding::HalfEven,

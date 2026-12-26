@@ -37,5 +37,5 @@ Malachite-roundtrip measures a possible GCD backend with the current public
 BigUint representation. Both input conversions and the output conversion
 are timed. Malachite alone takes native Natural operands. The adapter targets
 the benchmark runners with Malachite's default 64-bit limbs. It adds no
-dependency or feature to decimal. The comparison does not measure the cost of
+dependency or feature to numkit. The comparison does not measure the cost of
 migrating every arithmetic operation or changing the public API.

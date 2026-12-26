@@ -13,6 +13,7 @@ on:
       - src/coeff/radix/**
       - proofs/radix_*.py
       - tools/radix-native.rs
+      - tools/copy-probe.sh
       - tools/paired.py
       - tools/limb-bench.rs
       - .github/workflows/radix.yml
@@ -89,7 +90,7 @@ jobs:
           if [[ "$FOCUSED" == true ]]; then driver=limb-bench; fi
           for dir in before after; do
             git -C "$dir" rev-parse HEAD
-            cp "after/tools/$driver.rs" "$dir/examples/radix_native.rs"
+            bash after/tools/copy-probe.sh "$dir" "after/tools/$driver.rs" radix_native
             (cd "$dir" && cargo build --release --features alloc --locked --example radix_native)
           done
           cpu=$(python3 -c 'import os;print(min(os.sched_getaffinity(0)))')
@@ -97,7 +98,7 @@ jobs:
             before/target/release/examples/radix_native after/target/release/examples/radix_native | tee medians.csv
           if [[ -d original ]]; then
             git -C original rev-parse HEAD | tee main-sha.txt
-            cp after/tools/radix-native.rs original/examples/radix_native.rs
+            bash after/tools/copy-probe.sh original after/tools/radix-native.rs radix_native
             (cd original && cargo build --release --features alloc --locked --example radix_native)
             mkdir main-results
             cd main-results

@@ -31,7 +31,7 @@ impl Decimal {
     /// range have distinct errors. No rounding fallback is performed.
     ///
     /// ```
-    /// use decimal::{Decimal, ExactDivisionError};
+    /// use numkit::{Decimal, ExactDivisionError};
     /// let one = Decimal::from(1);
     /// assert_eq!(one.checked_div_exact(&Decimal::from(8))?, Decimal::new(125, 3));
     /// assert_eq!(one.checked_div_exact(&Decimal::from(3)), Err(ExactDivisionError::NonTerminating));
@@ -101,14 +101,14 @@ impl Context {
     /// toward negative infinity.
     ///
     /// ```
-    /// use decimal::{Context, Decimal};
+    /// use numkit::{Context, Decimal};
     ///
     /// let mut ctx = Context::DEFAULT;
     /// let x: Decimal = "1.20".parse()?;
     /// let y: Decimal = "0.3".parse()?;
     /// assert_eq!(ctx.add(&x, &y).to_string(), "1.50");
     /// assert_eq!(ctx.add(&x, &-&x).to_string(), "0.00");
-    /// # Ok::<(), decimal::ParseError>(())
+    /// # Ok::<(), numkit::ParseError>(())
     /// ```
     pub fn add(&mut self, x: &impl DecimalOperand, y: &impl DecimalOperand) -> Decimal {
         self.sum(&x.as_decimal(), &y.as_decimal(), false)
@@ -327,7 +327,7 @@ impl Context {
     /// times zero, raises [`Status::INVALID_OPERATION`] before addition.
     ///
     /// ```
-    /// use decimal::{Context, Decimal};
+    /// use numkit::{Context, Decimal};
     ///
     /// let mut ctx = Context::new(3)?;
     /// let (x, y, z) = (Decimal::from(999), Decimal::from(2), Decimal::from(-1997));
@@ -335,7 +335,7 @@ impl Context {
     ///
     /// let rounded = ctx.mul(&x, &y);
     /// assert_eq!(ctx.add(&rounded, &z), Decimal::from(3));
-    /// # Ok::<(), decimal::InvalidContext>(())
+    /// # Ok::<(), numkit::InvalidContext>(())
     /// ```
     pub fn fma(
         &mut self,
@@ -707,7 +707,7 @@ impl Context {
     /// the result is NaN and [`Status::INVALID_OPERATION`] is raised.
     ///
     /// ```
-    /// use decimal::{Context, Decimal, Rounding};
+    /// use numkit::{Context, Decimal, Rounding};
     ///
     /// let mut ctx = Context::DEFAULT.with_rounding(Rounding::HalfEven);
     /// let x = Decimal::new(1245, 3);
