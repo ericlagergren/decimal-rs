@@ -380,6 +380,14 @@ with separate bit budgets for numerator magnitude and denominator.
 `limit_denominator` minimizes absolute error under a denominator cap.
 `simplest_between` minimizes the denominator inside a closed interval.
 
+With `alloc`, use `Rational::to_decimal_scale(scale, mode)` for a fixed
+number of places. It rounds once and returns the decimal and status flags.
+Converting to a limited number of significant digits first can change the
+answer at a midpoint. Use `decimal_places()` to find the length of the
+nonrepeating prefix and whether the expansion terminates. `Rational`
+also supports `Sum` and `Product` over owned and borrowed values. All five
+widths use the same [Serde format](SUPPORT.md#rational-serialization).
+
 The canonical zero is 0/1. Conversion preserves numerical value and drops
 decimal scale and the sign of zero. Bounded decimal inputs have the same
 expansion limits as `to_ratio`. The signed continued fraction iterator can
@@ -561,6 +569,8 @@ See the [GDA results](VERIFICATION.md#simplified-arithmetic) for one conflicting
 reference value and its exact rounding check.
 
 ## Development
+
+The [feature roadmap](docs/roadmap/README.md) tracks upcoming work and its tests.
 
 The root package is the library. The `comparison` workspace member
 keeps benchmark dependencies out of the library's dependency graph.

@@ -153,6 +153,9 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   Ordinary parsing rounds to nearest even.
   `parse_round` returns flags, `parse_exact` preserves the numerical value,
   and `parse_quantum` also preserves the exponent and trailing zeros.
+  The `engineering()` display adapter writes exact GDA engineering notation
+  without allocation, using an exponent divisible by three when needed.
+  Width and sign flags are supported. Precision is ignored.
   Raw access includes `from_bits`, `to_bits`,
   big- and little-endian bytes, `from_bid_bits`, `to_bid_bits`,
   `from_dpd_bits`, `to_dpd_bits`, `canonical` and `is_canonical`.
@@ -227,7 +230,7 @@ On the IEEE words these operations differ or need `alloc`:
 
 | Operation | IEEE words |
 | --- | --- |
-| power, to-engineering-string | Convert to `Decimal`. `try_pow` reports no conditions |
+| power | Convert to `Decimal` for conditions. `try_pow` reports no conditions |
 | square-root, exp, ln, log10 | Take a rounding mode. GDA always uses `Rounding::HalfEven` |
 | ln and log10 of zero | Raise `DIVISION_BY_ZERO` as in IEEE 754. GDA raises nothing |
 | `try_rem_near`, `scaleb` with an `i32` | IEEE 754 operations without the GDA limits. Use `InterchangeContext::rem_near` and `scaleb_like` |
@@ -535,6 +538,21 @@ scale or to another type in the last row. A value that does not fit exactly
 is an error. BID and DPD words do not identify their encoding or width.
 Readers must use the same type as the writer.
 
+### Rational serialization
+
+Rationals of every width use the same representation. Human-readable
+formats store the reduced fraction as a string, dropping the denominator
+for an integer. Input accepts the same syntax as `FromStr`.
+
+Binary formats use a byte string. The high bit of the first byte indicates
+a negative value. Its low seven bits count the numerator bytes. A count of
+127 introduces an eight-byte big-endian length for counts of 127 or more.
+The unsigned magnitudes of numerator and denominator follow in big-endian
+order without leading zero bytes. The denominator occupies the rest of the
+string. For example, −2/3 is `81 02 03` and zero is `00 01`. Decoding rejects
+unreduced fractions, negative zero, redundant bytes, invalid lengths, zero
+denominators and values outside the requested width.
+
 ### JSON numbers
 
 Decimals are JSON strings by default, because many parsers read numbers as
@@ -649,6 +667,12 @@ lower bound of zero when the input straddles zero. `try_sqrt` requires a
 nonnegative domain. IEEE endpoints also support `try_exp` and `try_ln` with
 directed rounding. Unrepresentable finite bounds or undecidable elementary
 rounding produce an error. No operation silently clips the domain.
+
+`try_magnitude` and `try_mignitude` give the largest and smallest absolute
+values. `try_round_to::<D>(mode)` checks whether the entire interval rounds
+to the same number with the same sign in a fixed-scale or IEEE destination.
+It returns `Ok(None)` for disagreement and an error for overflow. It cannot
+infer the exactness or flags of an unknown value inside the interval.
 
 ## Large radian arguments
 

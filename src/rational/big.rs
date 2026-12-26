@@ -782,7 +782,7 @@ impl crate::Decimal {
 
 impl Rational {
     /// Integers for direct division, retaining inline magnitudes.
-    fn operands(&self) -> (crate::Decimal, crate::Decimal) {
+    pub(super) fn operands(&self) -> (crate::Decimal, crate::Decimal) {
         let p = self.parts();
         (
             crate::Decimal::raw(p.neg, p.n.decimal(), 0),

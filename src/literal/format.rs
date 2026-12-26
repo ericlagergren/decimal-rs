@@ -6,7 +6,7 @@ use crate::{
     Kind, Rounding,
     bounded::{Value, Wide},
     fixed::rescaled,
-    interchange::{Decoded, split_group},
+    interchange::{Decoded, Fields, split_group},
     limbs::{self, Limbs, Tables},
 };
 
@@ -385,6 +385,43 @@ fn streamed_exponential(x: Value, f: &mut fmt::Formatter<'_>, marker: char) -> f
     let mut suffix = Buffer::default();
     write!(suffix, "{marker}{e}")?;
     write_digits(f, x.neg, d.text()?, 1, p, suffix.text()?)
+}
+
+/// Exact engineering notation for a decoded interchange word.
+pub(crate) struct Engineering(pub(crate) Fields);
+
+impl fmt::Display for Engineering {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let x = self.0;
+        if x.kind != Kind::Finite {
+            return x.display(f, None);
+        }
+        let mut digits = Buffer::default();
+        digits.integer(x.wide().m)?;
+        let d = digits.text()?;
+        let adjusted = x.exp + d.len() as i64 - 1;
+        let mut suffix = Buffer::default();
+        let exponent = if x.exp <= 0 && adjusted >= -6 {
+            0
+        } else if x.coeff.is_zero() {
+            // Round the exponent up so zero keeps its original quantum.
+            (adjusted + 2).div_euclid(3) * 3
+        } else {
+            adjusted.div_euclid(3) * 3
+        };
+        if exponent != 0 {
+            write!(suffix, "E{exponent:+}")?;
+        }
+        let fraction = (exponent - x.exp).max(0) as usize;
+        write_digits(
+            f,
+            x.neg,
+            d,
+            adjusted - exponent + 1,
+            fraction,
+            suffix.text()?,
+        )
+    }
 }
 
 /// Stream padding and zero runs, including precisions larger than the

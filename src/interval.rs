@@ -39,12 +39,40 @@ pub struct Interval<T> {
 pub trait IntervalEndpoint: DecimalArithmetic + DecimalConvert + Copy + sealed::Directed {}
 impl<T: DecimalArithmetic + DecimalConvert + Copy + sealed::Directed> IntervalEndpoint for T {}
 
+/// A destination with monotone numerical rounding for [`Interval::try_round_to`].
+///
+/// Sealed to the IEEE decimal words, compile-time `Fixed*` types and
+/// [`crate::Numeric`]. Runtime-scale types can be inputs, but the scale
+/// selected when a coefficient overflows can change the rounding grid.
+pub trait IntervalTarget: IntervalEndpoint + sealed::Round {}
+impl<T: IntervalEndpoint + sealed::Round> IntervalTarget for T {}
+
 /// Keep all outward rounding in the existing decimal kernels.
 mod sealed {
     use crate::{
-        Compact64, ConversionError, DecimalFixed, DecimalInterchange, DotNetDecimal, Fixed32,
-        Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Rounding, Scaled96, Scaled128, Scaled256,
+        Compact64, ConversionError, DecimalConvert, DecimalFixed, DecimalInterchange,
+        DecimalOperand, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric,
+        Rounding, Scaled96, Scaled128, Scaled256,
     };
+
+    /// Reject overflow even if the requested mode saturates to a finite word.
+    pub trait Round: DecimalConvert {
+        /// Round an endpoint onto the destination grid.
+        fn round_bound(x: &impl DecimalOperand, mode: Rounding) -> Result<Self, ConversionError> {
+            Self::try_from_rounded(x, mode)
+        }
+    }
+    impl<T: DecimalInterchange> Round for T {
+        fn round_bound(x: &impl DecimalOperand, mode: Rounding) -> Result<Self, ConversionError> {
+            super::finite(Self::try_from_with_status(x, mode)?)
+        }
+    }
+    impl<const S: i16> Round for Fixed32<S> {}
+    impl<const S: i16> Round for Fixed64<S> {}
+    impl<const S: i16> Round for Fixed96<S> {}
+    impl<const S: i16> Round for Fixed128<S> {}
+    impl<const S: i16> Round for Fixed256<S> {}
+    impl<const P: i16, const S: i16> Round for Numeric<P, S> where (): crate::NumericPrecision<P> {}
 
     /// Endpoints are finite and all operations are fallible.
     pub trait Directed: Sized {
@@ -225,6 +253,40 @@ impl<T: IntervalEndpoint> Interval<T> {
         self.lo == self.hi
     }
 
+    /// Return a common rounded value, or `None` if more precision is needed.
+    ///
+    /// Between consecutive destination numbers the nearest modes switch
+    /// once at the midpoint, including their tie rules. The four directed
+    /// modes and [`Rounding::ZeroFiveUp`] each choose one neighbor throughout
+    /// the open gap. All eight modes preserve exact values, so rounding is
+    /// monotone and agreement at the closed endpoints suffices.
+    ///
+    /// Opposite zero signs in the destination count as disagreement. Equal
+    /// values can have different quanta. The lower endpoint supplies the
+    /// result's quantum. This check does not determine the status flags
+    /// or exactness of a value inside the interval.
+    ///
+    /// # Errors
+    ///
+    /// Rejects overflow of either endpoint, including IEEE saturation.
+    ///
+    /// ```
+    /// use decimal::{Fixed64, Interval, Rounding};
+    /// type Mills = Fixed64<3>;
+    /// type Cents = Fixed64<2>;
+    /// let x = Interval::new(Mills::from_raw(333), Mills::from_raw(334))?;
+    /// assert_eq!(x.try_round_to::<Cents>(Rounding::HalfEven)?, Some(Cents::from_raw(33)));
+    /// # Ok::<(), decimal::ConversionError>(())
+    /// ```
+    pub fn try_round_to<D: IntervalTarget>(
+        self,
+        mode: Rounding,
+    ) -> Result<Option<D>, ConversionError> {
+        let lo = D::round_bound(&self.lo, mode)?;
+        let hi = D::round_bound(&self.hi, mode)?;
+        Ok((lo == hi && lo.is_sign_negative() == hi.is_sign_negative()).then_some(lo))
+    }
+
     /// Membership includes both boundaries.
     pub fn contains(self, x: T) -> bool {
         self.lo <= x && x <= self.hi
@@ -262,6 +324,30 @@ impl<T: IntervalEndpoint> Interval<T> {
     /// The width can exceed the finite range even when both endpoints fit.
     pub fn try_width(self) -> Result<T, ConversionError> {
         self.hi.sum_bound(self.lo, true, Ceiling)
+    }
+
+    /// Largest absolute value in the interval.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a signed minimum with no positive counterpart.
+    pub fn try_magnitude(self) -> Result<T, ConversionError> {
+        Ok(max(self.lo.try_abs()?, self.hi.try_abs()?))
+    }
+
+    /// Smallest absolute value in the interval.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a singleton at an unrepresentable magnitude.
+    pub fn try_mignitude(self) -> Result<T, ConversionError> {
+        if self.contains_zero() {
+            Ok(T::ORIGIN)
+        } else if self.hi < T::ORIGIN {
+            self.hi.try_abs()
+        } else {
+            Ok(self.lo)
+        }
     }
 
     /// Reflect about zero.

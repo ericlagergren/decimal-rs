@@ -20,6 +20,15 @@ macro_rules! numeric {
     }};
     ($name:ident,$storage:ident,$fields:ident,$p:literal,$ctx:ident) => {
         impl $name {
+            /// Display in engineering notation without allocating. When an
+            /// exponent is needed it is a multiple of three. Output is exact,
+            /// so a formatter precision is ignored. Width and sign are honored.
+            ///
+            /// For example, `1.23E+4` becomes `12.3E+3`.
+            pub const fn engineering(self) -> impl fmt::Display {
+                literal::format::Engineering(self.fields().math_word())
+            }
+
             /// Compares representations using the decimal total order.
             pub const fn total_cmp(&self, b: &Self) -> Ordering {
                 if let Some(z) = kernel::total_order::<layout!($storage), _>(self.tagged(), b.tagged()) {

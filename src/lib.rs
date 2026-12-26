@@ -15,8 +15,7 @@
 //! bounds, primitive conversions and fused multiply-add where supported.
 //! Enable `postgres-types`, `sqlx` or `diesel` to use decimals as NUMERIC
 //! parameters and columns. Enable `serde_json` for exact JSON numbers.
-//! The `arbitrary` and `proptest` features generate difficult inputs for all
-//! numeric types.
+//! The `arbitrary` and `proptest` features generate difficult decimal inputs.
 //! Enable `rand` for uniform random numbers.
 //! The `bytemuck`, `ctutils` and `zeroize` features implement the traits of
 //! those packages for the fixed-width types.
@@ -120,7 +119,7 @@ pub use interchange::{
     Bits96, Bits256, DecimalExpRound, DecimalHyperbolicRound, DecimalTrigRound,
     context::InterchangeContext,
 };
-pub use interval::{Interval, IntervalEndpoint};
+pub use interval::{Interval, IntervalEndpoint, IntervalTarget};
 pub use midpoint::Rounding;
 #[cfg(feature = "alloc")]
 pub use num_bigint::{BigInt, BigUint};
@@ -168,12 +167,13 @@ pub mod prelude {
         DecimalPolynomial, DecimalPolynomialRoot, DecimalQuadrature, DecimalRoots, DecimalRound,
         DecimalSpacing, DecimalSpecial, DecimalTrig, DecimalTrigRound, DecimalWeightedMean, Digits,
         DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128,
-        Fixed256, InterchangeContext, Interval, IntervalEndpoint, Numeric, NumericPrecision,
-        Population, Rounding, Scaled96, Scaled128, Scaled256, Status, Ulps, d32, d64, d96, d128,
-        d256, dec,
+        Fixed256, InterchangeContext, Interval, IntervalEndpoint, IntervalTarget, Numeric,
+        NumericPrecision, Population, Rational32, Rational64, Rational128, Rational256,
+        RationalContext, RationalRounding, Rounding, Scaled96, Scaled128, Scaled256, Status, Ulps,
+        d32, d64, d96, d128, d256, dec,
     };
     #[cfg(feature = "alloc")]
-    pub use crate::{Context, Decimal};
+    pub use crate::{Context, Decimal, Rational};
 }
 
 /// Classification of the coefficient and exponent fields.
