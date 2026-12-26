@@ -398,7 +398,7 @@ const _: () = {
 
 /// Scale both operands to 34 digits. Cancel the divisor's extra
 /// places from the remainder, and offset the two shifts in k.
-#[inline]
+#[cfg_attr(not(debug_assertions), inline(always))]
 #[expect(
     clippy::indexing_slicing,
     reason = "padding uses at most 33 places and the compact shift at most 36"

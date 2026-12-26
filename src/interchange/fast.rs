@@ -94,7 +94,7 @@ const fn trim_quotient(a: u128, shift: usize) -> (u128, usize) {
 
 /// Round once from a proper remainder. An exact quotient can return directly
 /// when no exponent adjustment is necessary.
-#[inline]
+#[cfg_attr(not(debug_assertions), inline(always))]
 #[cfg_attr(verus_keep_ghost, verus_spec(z =>
     requires term_math::operand(a), term_math::operand(b),
         parts.2 <= 67, 0 < parts.0 < newton::limit(), parts.1 < b.coeff,
