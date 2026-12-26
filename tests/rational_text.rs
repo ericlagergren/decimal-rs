@@ -151,3 +151,26 @@ fn exact_round_trips() -> Result<(), ConversionError> {
     assert_eq!(x.to_repeating_decimal(343)?, long);
     Ok(())
 }
+
+/// Digits are read in groups of 19 and joined in halves. This used to take
+/// quadratic time, 16 seconds for four million digits in a release build.
+#[test]
+fn long_operands() -> Result<(), ConversionError> {
+    // 10^k - 1 is all nines, and zeros at either end move the groups.
+    for k in [1, 18, 19, 20, 38, 39, 607, 608, 609, 1217, 5000] {
+        let n = BigUint::from(10u8).pow(k as u32) - 1u8;
+        let nines = "9".repeat(k);
+        for text in [nines.clone(), format!("-000{nines}"), format!("+{nines}/1")] {
+            let sign = if text.starts_with('-') { -1 } else { 1 };
+            let want = R::from_ratio(BigInt::from(n.clone()) * sign, BigUint::from(1u8))?;
+            assert_eq!(text.parse::<R>()?, want, "{k}");
+        }
+        let small = R::from_ratio(BigInt::from(n.clone()), &n + 1u8)?;
+        assert_eq!(R::parse_decimal(&format!("0.{nines}"))?, small, "{k}");
+        assert_eq!(R::parse_decimal(&format!("0.({nines})"))?, R::ONE, "{k}");
+        assert_eq!(format!("{nines}/1{}", "0".repeat(k)).parse::<R>()?, small);
+    }
+    let long = "7".repeat(300_000);
+    assert!(long.parse::<R>()?.is_integer());
+    Ok(())
+}

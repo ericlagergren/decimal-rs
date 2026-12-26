@@ -65,15 +65,23 @@ impl fmt::Display for super::Rational {
     }
 }
 
+/// Read decimal digits of any length. The parser of `BigUint` takes
+/// quadratic time, but grouping digits and joining the groups in halves
+/// follows the cost of multiplication.
+#[cfg(feature = "alloc")]
+fn integer(digits: &str) -> Result<crate::BigUint, ConversionError> {
+    crate::Coeff::from_text(digits.as_bytes(), digits.len())
+        .map(|n| n.big())
+        .ok_or(ConversionError::Invalid)
+}
+
 #[cfg(feature = "alloc")]
 impl FromStr for super::Rational {
     type Err = ConversionError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let (neg, a, b) = split(s)?;
-        let n = a
-            .parse::<crate::BigInt>()
-            .map_err(|_| ConversionError::Invalid)?;
-        let d = b.parse().map_err(|_| ConversionError::Invalid)?;
+        let n = crate::BigInt::from(integer(a)?);
+        let d = integer(b)?;
         Self::from_ratio(if neg { -n } else { n }, d)
     }
 }

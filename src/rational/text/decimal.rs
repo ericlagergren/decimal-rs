@@ -6,6 +6,7 @@ use num_bigint::Sign;
 use num_integer::Integer;
 use num_traits::ToPrimitive;
 
+use super::integer;
 use crate::{
     BigInt, BigUint,
     ConversionError::{self, Invalid, Range},
@@ -122,12 +123,12 @@ impl Rational {
         let mut n = if whole.is_empty() && frac.is_empty() {
             BigUint::ZERO
         } else {
-            BigUint::parse_bytes([whole, frac].concat().as_bytes(), 10).ok_or(Invalid)?
+            integer(&[whole, frac].concat())?
         };
         let ten = BigUint::from(10u8);
         let mut d = BigUint::from(1u8);
         if !period.is_empty() {
-            let cycle = BigUint::parse_bytes(period.as_bytes(), 10).ok_or(Invalid)?;
+            let cycle = integer(period)?;
             if cycle != BigUint::ZERO {
                 d = ten.pow(period.len() as u32) - 1u8;
                 n = n * &d + cycle;
