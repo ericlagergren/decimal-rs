@@ -65,7 +65,47 @@ fn fraction(seed: &mut u64, bits: u32) -> [u64; 4] {
     words
 }
 
+/// Exercise both exponent parities and the early return for short squares.
+/// Generate the same inputs on each run, outside the timed loop.
+fn square_roots() -> Result<(), ConversionError> {
+    let mut seed = 0xf791_2e65;
+    macro_rules! roots {
+        ($ty:ident) => {{
+            for case in ["full", "short", "square"] {
+                let mut inputs = Vec::with_capacity(COUNT);
+                for i in 0..COUNT {
+                    let mut text = match case {
+                        "square" => (next(&mut seed) % 3000 + 1).pow(2).to_string(),
+                        "short" => (next(&mut seed) % 99999 + 1).to_string(),
+                        _ => {
+                            let mut s = (next(&mut seed) % 9 + 1).to_string();
+                            for _ in 1..decimal::$ty::DIGITS {
+                                s.push(char::from(b'0' + (next(&mut seed) % 10) as u8));
+                            }
+                            s
+                        }
+                    };
+                    if case != "square" && i % 2 == 0 {
+                        text.push_str("e-1");
+                    }
+                    let x = decimal::$ty::parse_exact(&text)?;
+                    inputs.push((x, x));
+                }
+                let name = format!("{}/sqrt/{case}", stringify!($ty));
+                measure(&name, &inputs, |x, _| Ok(x.sqrt()))?;
+            }
+        }};
+    }
+    roots!(Bid32);
+    roots!(Bid64);
+    roots!(Bid96);
+    roots!(Bid128);
+    roots!(Bid256);
+    Ok(())
+}
+
 fn main() -> Result<(), ConversionError> {
+    square_roots()?;
     // Time repeated finalization of a sparse summary separately
     // from constructing it. Counts are per query, not per row.
     for (name, gap) in [("variance/dense", 0), ("variance/sparse", 300)] {

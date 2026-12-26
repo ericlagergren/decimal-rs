@@ -103,3 +103,47 @@ fn quantizing_rounds_once() {
     }
     check!(Bid32 Bid64 Bid96 Bid128);
 }
+
+/// Exercise both scale choices, scaled dividends near 2^128 and divisors
+/// near 2^64. Check signed results, preferred exponents and flags.
+#[test]
+fn division_scales() {
+    macro_rules! check {
+        ($($t:ident)+) => {$({
+            let m = $t::model();
+            let ten = U256::from(10);
+            let low = ten.pow(U256::from($t::DIGITS - 1));
+            let max = low * ten - U256::ONE;
+            let boundary = U256::ONE << 64usize;
+            for d in [
+                U256::ONE,
+                U256::from(2),
+                U256::from(37),
+                ten.pow(U256::from(13)),
+                ten.pow(U256::from(14)),
+                boundary - U256::ONE,
+                boundary,
+                boundary + U256::ONE,
+                low - U256::ONE,
+                low,
+                max,
+            ] {
+                if d > max {
+                    continue;
+                }
+                for (a, b) in [(max, d), (d, max), (low, d), (d, low), (d, d), (U256::ONE, d)] {
+                    for e in [m.etiny(), -2, m.etop()] {
+                        let x = Number::finite(true, a, e);
+                        let y = Number::finite(false, b, -1);
+                        let (a, b): ($t, $t) = (m.write(x), m.write(y));
+                        for r in MODES {
+                            let label = (x, y, r);
+                            same!(m $t label, m.divide(x, y, r), a.div_round(b, r), a.const_div_round(b, r));
+                        }
+                    }
+                }
+            }
+        })+};
+    }
+    check!(Bid32 Bid64 Bid96 Bid128 Bid256);
+}

@@ -789,31 +789,71 @@ const fn truncated<T: Layout<N>, const N: usize>(
     y: [u64; N],
     exp: i64,
 ) -> Truncated<N> {
-    // Align the leading digits, so that the quotient has P digits after one
-    // more comparison.
-    let len = digits((y, [0; N]), T::TEN) as i64 - digits((x, [0; N]), T::TEN) as i64;
-    let (mut x, mut y) = (x, y);
-    if len > 0 {
-        x = shift::<T, N>(x, len).0;
-    } else if len < 0 {
-        y = shift::<T, N>(y, -len).0;
-    }
-    let less = sub(x, y, false).1;
-    let m = limbs::mul(x, limbs::select(less, T::LIMIT, T::DECADE));
-    let limbs::Quotient {
-        quotient: coeff,
-        rem,
-        divisor,
-        ..
-    } = limbs::divide(m, y);
-    // Never negative.
-    let places = len + T::P as i64 - 1 + less as i64;
+    // Full coefficients are already aligned. For shorter ones, compare at
+    // a common length to choose the last place without a trial division.
+    let full = !sub(x, T::DECADE, false).1 & !sub(y, T::DECADE, false).1;
+    let (dx, dy) = if full {
+        (T::P, T::P)
+    } else {
+        (digits((x, [0; N]), T::TEN), digits((y, [0; N]), T::TEN))
+    };
+    let (m, d, places) = if N == 1 {
+        // Pad both words independently, avoiding a branch on their relative
+        // lengths. The common scale cancels in the remainder comparison.
+        let a = x[0] * limbs::TEN[T::P - dx];
+        let b = y[0] * limbs::TEN[T::P - dy];
+        let k = T::P - 1 + (a < b) as usize;
+        let m = limbs::mul(word(a), word(limbs::TEN[k]));
+        (m, word(b), k + dy - dx)
+    } else if is_zero(&sub(x, word(1), false).0) {
+        // For a reciprocal the scaled dividend is already in the table.
+        // Only an exact power of ten needs the smaller shift.
+        let less = sub(T::TEN[dy - 1].0, y, false).1;
+        let k = T::P - 1 + dy - 1 + less as usize;
+        (T::TEN[k], y, k)
+    } else if dx > dy {
+        // Align the divisor for the comparison only. Appending at most P - 1
+        // places to x keeps a short divisor eligible for word division.
+        let b = shift::<T, N>(y, (dx - dy) as i64).0;
+        let k = T::P - 1 + dy - dx + sub(x, b, false).1 as usize;
+        (shift::<T, N>(x, k as i64), y, k)
+    } else {
+        let a = if dx == dy {
+            x
+        } else {
+            shift::<T, N>(x, (dy - dx) as i64).0
+        };
+        let less = sub(a, y, false).1;
+        let m = limbs::mul(a, limbs::select(less, T::LIMIT, T::DECADE));
+        (m, y, T::P - 1 + dy - dx + less as usize)
+    };
+    let z = if T::P <= 9 {
+        // With at most 2P decimal digits, the dividend fits in one word.
+        limbs::Quotient {
+            quotient: word(m.0[0] / d[0]),
+            rem: word(m.0[0] % d[0]),
+            divisor: d,
+            shift: 0,
+        }
+    } else if N == 2 && is_zero(&m.1) {
+        // Short decimal96 and decimal128 dividends fit a native pair.
+        let (n, b) = (limbs::pair(m.0), limbs::pair(d));
+        let q = n / b;
+        limbs::Quotient {
+            quotient: limbs::unpair(q),
+            rem: limbs::unpair(n - q * b),
+            divisor: d,
+            shift: 0,
+        }
+    } else {
+        limbs::divide(m, d)
+    };
     Truncated {
-        exp: exp - places,
-        coeff,
-        rem,
-        divisor,
-        places,
+        exp: exp - places as i64,
+        coeff: z.quotient,
+        rem: z.rem,
+        divisor: z.divisor,
+        places: places as i64,
     }
 }
 
@@ -833,8 +873,11 @@ pub(super) const fn quotient<T: Layout<N>, const N: usize>(
     if is_zero(&b.coeff) {
         return None;
     }
-    if is_zero(&a.coeff) {
+    if is_zero(&a.coeff) || is_zero(&sub(b.coeff, word(1), false).0) {
         return round::<T, N>(neg, (a.coeff, [0; N]), exp, r, dpd);
+    }
+    if is_zero(&sub(a.coeff, b.coeff, false).0) {
+        return round::<T, N>(neg, (word(1), [0; N]), exp, r, dpd);
     }
     let Truncated {
         mut exp,
@@ -963,10 +1006,8 @@ pub(super) const fn sqrt<T: Layout<N>, const N: usize>(
     let places = 2 * T::P as i64 - len;
     let places = places - ((unbiased - places) & 1);
     let m = mul_wide(x.coeff, &T::TEN[places as usize]);
-    let mut q = limbs::root(m);
+    let (mut q, rem) = limbs::decimal_root(m);
     x.exp = ((unbiased - places) >> 1) + T::BIAS;
-    // The remainder is at most 2 q, which fits.
-    let rem = sub(m.0, limbs::mul_low(q, q), false).0;
     let mut flags = Status::EMPTY;
     if is_zero(&rem) {
         let (z, zeros) = strip::<T, N>(q, ideal - x.exp);
