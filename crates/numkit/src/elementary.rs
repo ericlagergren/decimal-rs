@@ -674,9 +674,12 @@ const fn power_beside(x: &Input, y: &Input, neg: bool) -> Option<Value> {
         {
             continue;
         }
+        // A repeating reciprocal, as in 3.0…01^-3, gets all digits that fit.
+        // `reciprocal` returns one more than the precision.
         let near = Input {
             coeff: short,
             exp: x.exp + drop,
+            precision: LONGEST - 1,
             ..*x
         };
         // `quartic_tail` needs a last term below its 90 places. That holds from
@@ -731,21 +734,18 @@ const fn quartic_tail(d: Wide, drop: i64, below: bool, y: &Input) -> Option<Valu
     })
 }
 
-/// An exact power without a tail, for a base with few digits.
+/// An exact power of a base with few digits, or the first digits of its
+/// reciprocal.
 const fn whole_power(x: &Input, y: &Input, neg: bool) -> Option<Value> {
     if x.exp == 0 && x.coeff.const_eq(&Wide::ONE) {
         return Some(Value::new(neg, Wide::ONE, 0));
     }
-    let v = match integral(*y) {
+    match integral(*y) {
         Some((_, Some(n))) => integer_power(x, n, y.neg, neg),
         // With an exponent above 2^32, only a power of ten can still be exact,
         // and it is out of range.
         Some((_, None)) => None,
         None => fractional_power(x, y),
-    };
-    match v {
-        Some(v) if !v.tail => Some(v),
-        _ => None,
     }
 }
 
@@ -820,6 +820,13 @@ const fn binomial(q: Int, yq: Int, below: bool, reciprocal: bool) -> (Int, bool)
 
 /// Multiply v by (1 ± d / base)^y. None unless the quotient and its product
 /// with y are below 10^-16.
+///
+/// A repeating v has a tail, and y is then negative. The result is low by
+/// less than two units of its last digit, near 10^-152. This must not take it
+/// below a boundary where the first two terms end, so the third has to be
+/// larger. They end there only if d makes up for the factors of the base
+/// other than 2 and 5, which keeps d away from 10^-77. The smallest third
+/// term found is 32 units, for 0.5625…045^-0.5 in `Scaled256`.
 ///
 /// With q for the signed quotient, the result is v + vyq (1 + r). The product
 /// vyq is exact up to one division, and only r is approximate.

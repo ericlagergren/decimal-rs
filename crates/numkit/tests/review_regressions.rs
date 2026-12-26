@@ -265,6 +265,49 @@ fn powers_beside_short_numbers() {
     }
 }
 
+/// The power of the short number repeats, but the first two terms of the
+/// result end. For 0.6 (1 + d) with d = 10^-69 / 3, the inverse cube is
+/// (1 - 3d) / 0.216, which has 70 digits, and 6d² / 0.216 more.
+#[test]
+fn powers_beside_repeating_reciprocals() {
+    let zeros = |n: usize| "0".repeat(n);
+    let cases = [
+        (format!("0.6{}2", zeros(68)), "-3"),
+        (format!("3.{}1", zeros(68)), "-3"),
+        (format!("5.{}7", zeros(68)), "-3"),
+        (format!("9.{}18", zeros(67)), "-0.5"),
+        (format!("36.{}72", zeros(66)), "-1.5"),
+    ];
+    for (x, y) in cases {
+        let (a, b): (Bid256, Bid256) = (x.parse().unwrap(), y.parse().unwrap());
+        for mode in [
+            Rounding::Down,
+            Rounding::Up,
+            Rounding::HalfEven,
+            Rounding::HalfDown,
+            Rounding::ZeroFiveUp,
+        ] {
+            let want = Context::DECIMAL256.with_rounding(mode).pow(&d(&x), &d(y));
+            let z = Decimal::from(a.pow_round(b, mode).0);
+            assert_eq!(z, want, "{x}^{y} {mode:?}");
+        }
+    }
+    let power = |x: &str, y: &str, mode| {
+        let (x, y): (Bid256, Bid256) = (x.parse().unwrap(), y.parse().unwrap());
+        Decimal::from(x.pow_round(y, mode).0)
+    };
+    let z = power(&format!("0.6{}2", zeros(68)), "-3", Rounding::Down);
+    assert_eq!(z, d(&format!("4.{}625", "629".repeat(22))));
+
+    // The longest operands, where the third term is only 32 units of 10^-152.
+    let x: Scaled256 = format!("0.5625{}45", "0".repeat(71)).parse().unwrap();
+    let y: Scaled256 = "-0.5".parse().unwrap();
+    for (mode, last) in [(Rounding::Down, 8), (Rounding::Up, 9)] {
+        let z = Decimal::from(x.try_pow_round(&y, mode).unwrap());
+        assert_eq!(z, d(&format!("1.{}2{last}", "3".repeat(74))));
+    }
+}
+
 /// Exponents that are not integers, or too long for an exact power. The
 /// context evaluates them again with more digits until the rounding is clear.
 #[test]
