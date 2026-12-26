@@ -1,5 +1,9 @@
 # decimal
 
+> [!NOTE]
+> This crate is still in development and has no releases yet.
+> Backward compatibility is not guaranteed.
+
 Decimal arithmetic for Rust, with checked fixed point, decimal floating point
 and optional arbitrary precision. Choose a type for storage and a rounding
 policy for calculations. The [API guide](SUPPORT.md) compares the formats.
