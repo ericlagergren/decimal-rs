@@ -330,16 +330,23 @@ impl<T: IntervalEndpoint> Interval<T> {
     ///
     /// # Errors
     ///
-    /// Rejects a signed minimum with no positive counterpart.
+    /// Rejects an unrepresentable largest magnitude.
     pub fn try_magnitude(self) -> Result<T, ConversionError> {
-        Ok(max(self.lo.try_abs()?, self.hi.try_abs()?))
+        match (self.lo.try_abs(), self.hi.try_abs()) {
+            (Ok(a), Ok(b)) => Ok(max(a, b)),
+            // A minimum coefficient at a finer scale can have the smaller
+            // magnitude. Compare without negating it and keep only the
+            // result for the farther endpoint.
+            (_, b) if self.lo.total_cmp_abs(&self.hi).is_lt() => b,
+            (a, _) => a,
+        }
     }
 
     /// Smallest absolute value in the interval.
     ///
     /// # Errors
     ///
-    /// Rejects a singleton at an unrepresentable magnitude.
+    /// Rejects an unrepresentable smallest magnitude.
     pub fn try_mignitude(self) -> Result<T, ConversionError> {
         if self.contains_zero() {
             Ok(T::ORIGIN)
@@ -365,15 +372,11 @@ impl<T: IntervalEndpoint> Interval<T> {
     ///
     /// Rejects an unrepresentable magnitude.
     pub fn try_abs(self) -> Result<Self, ConversionError> {
+        if self.contains_zero() {
+            return Self::new(T::ORIGIN, self.try_magnitude()?);
+        }
         let (a, b) = (self.lo.try_abs()?, self.hi.try_abs()?);
-        Self::new(
-            if self.contains_zero() {
-                T::ORIGIN
-            } else {
-                min(a, b)
-            },
-            max(a, b),
-        )
+        Self::new(min(a, b), max(a, b))
     }
 
     /// Enclose the sum.
