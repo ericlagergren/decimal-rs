@@ -55,12 +55,14 @@ impl Grouping {
     }
 
     /// Choose other characters, with three digits in every group. Returns
-    /// `None` if they are equal or could belong to a number.
+    /// `None` if they are equal, if either could belong to a number, or if
+    /// [`parse`](Self::parse) would read the point as the separator, as with
+    /// a narrow space and a space.
     #[must_use]
     pub fn new(separator: char, point: char) -> Option<Self> {
         let reserved = |c: char| c.is_alphanumeric() || matches!(c, '+' | '-');
-        (separator != point && !reserved(separator) && !reserved(point))
-            .then_some(Self::raw(separator, point, 3))
+        let style = Self::raw(separator, point, 3);
+        (!style.separates(point) && !reserved(separator) && !reserved(point)).then_some(style)
     }
 
     /// Format with the digits of [`fmt::Display`]. Width, alignment, fill,
