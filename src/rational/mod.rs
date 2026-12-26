@@ -1092,7 +1092,11 @@ impl Parts {
         }
     }
 }
+#[cfg(any(feature = "alloc", feature = "serde"))]
+mod integrations;
 mod ops;
+#[cfg(feature = "alloc")]
+mod scale;
 mod text;
 
 mod context;

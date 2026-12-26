@@ -9,16 +9,16 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 use crate::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64,
-    Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Kind, Numeric, Scaled96,
-    Scaled128, Scaled256,
+    Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Kind, Numeric,
+    Rational32, Rational64, Rational128, Rational256, Scaled96, Scaled128, Scaled256,
     bounded::{Value, Wide},
 };
 
 /// Payload for formats that are not human-readable.
 ///
 /// IEEE words, [`Compact64`] and [`DotNetDecimal`] are their raw bits in
-/// big-endian order. All other types share the layout read by [`Header`].
-trait Binary: Sized {
+/// big-endian order. Other decimals share the layout read by [`Header`].
+pub(crate) trait Binary: Sized {
     /// Write a single byte string.
     fn write<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error>;
 
@@ -169,7 +169,7 @@ where
     type Value = T;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a decimal string or byte string")
+        f.write_str("a numeric string or byte string")
     }
 
     fn visit_str<E: de::Error>(self, s: &str) -> Result<T, E> {
@@ -342,9 +342,15 @@ decimal!(Fixed256<S>);
 decimal!(Numeric<P,S> where P);
 decimal!(DotNetDecimal);
 #[cfg(feature = "alloc")]
-use crate::Decimal;
+use crate::{Decimal, Rational};
 #[cfg(feature = "alloc")]
 decimal!(Decimal);
+decimal!(Rational32);
+decimal!(Rational64);
+decimal!(Rational128);
+decimal!(Rational256);
+#[cfg(feature = "alloc")]
+decimal!(Rational);
 
 /// Use `#[serde(deserialize_with = "decimal::deserialize_exact")]` on
 /// a BID or DPD field to reject loss of numerical precision. The default
