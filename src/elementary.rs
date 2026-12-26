@@ -486,6 +486,70 @@ const fn multiplied(x: &Input, y: &Input, digits: u64) -> Option<Value> {
     })
 }
 
+/// A power of a finite nonzero operand, with a sticky tail for a reciprocal.
+///
+/// Fixed scales pad the coefficient with zeros, so that 2 is 2 × 10^30 in
+/// `Fixed256<30>`. Drop them first, or a short power looks too long. With no
+/// zeros left, the coefficient has a terminating reciprocal only if it is a
+/// power of two or five. Invert it before the power, since 0.8^73 has 66
+/// digits but 125^73 has 154. Every power with at most 153 digits is then
+/// exact, which includes the midpoints of every format.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "at most 99 zeros are restored, within the table"
+)]
+const fn integer_power(x: &Input, n: u32, invert: bool, neg: bool) -> Option<Value> {
+    use crate::bounded::{POWERS, digits};
+    let mut v = Value::new(neg, x.coeff, x.exp);
+    v.strip(77);
+    let zeros = v.e - x.exp;
+    let inverse = if invert { terminating(v.m) } else { None };
+    if let Some((m, k)) = inverse {
+        (v.m, v.e) = (m, -v.e - k);
+    }
+    let Some(m) = exact_power(v.m, n) else {
+        return None;
+    };
+    v.e *= n as i64;
+    if invert && inverse.is_none() {
+        return Some(reciprocal(neg, m, v.e, x.precision));
+    }
+    v.m = m;
+    // The zeros select the exponent of a floating result. No format holds
+    // 100 digits, so more of them would only be rounded off.
+    let room = 100 - digits(m);
+    if !invert && zeros > 0 && room > 0 {
+        let pad = zeros * n as i64;
+        let pad = if pad < room { pad } else { room };
+        v.m = m.wrapping_mul(POWERS[pad as usize]);
+        v.e -= pad;
+    }
+    Some(v)
+}
+
+/// Find a and k with 1 / m = a × 10^-k, for a power of two or five.
+const fn terminating(m: Wide) -> Option<(Wide, i64)> {
+    let twos = m.bit_len() - 1;
+    let (base, k) = if m.const_eq(&Wide::ONE.wrapping_shl(twos)) {
+        (5, twos as u32)
+    } else {
+        let (mut rest, mut fives) = (m, 0);
+        while !rest.const_eq(&Wide::ONE) {
+            let (q, r) = crate::bounded::div_small(rest, 5);
+            if r != 0 {
+                return None;
+            }
+            rest = q;
+            fives += 1;
+        }
+        (2, fives)
+    };
+    match exact_power(Wide::from_limbs_slice(&[base]), k) {
+        Some(a) => Some((a, k as i64)),
+        None => None,
+    }
+}
+
 /// Digits of 1 / (m × 10^e) with a sticky tail.
 ///
 /// A reciprocal can lie exactly on a fixed-scale midpoint. Keep the integer
@@ -601,14 +665,9 @@ pub(crate) const fn pow(x: Input, y: Input) -> Output {
     let order = x.magnitude(Decoded::finite(false, 1, 0));
     if let Some((_, Some(p))) = n
         && p <= 512
-        && let Some(m) = exact_power(x.coeff, p)
+        && let Some(z) = integer_power(&x, p, y.neg, neg)
     {
-        let e = x.exp * p as i64;
-        return Output::Finite(if y.neg {
-            reciprocal(neg, m, e, x.precision)
-        } else {
-            Value::new(neg, m, e)
-        });
+        return Output::Finite(z);
     }
     if order.is_eq() {
         return integer(neg, 1);
