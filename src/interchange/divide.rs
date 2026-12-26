@@ -19,7 +19,7 @@ use crate::{dispatch, kernel::shape_128, limb_rounding::ten, newton, short_divis
 
 /// Divide two nonzero numbers. None stands for a result next to the exponent
 /// limits.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 #[cfg_attr(verus_keep_ghost, verus_spec(z =>
     requires dispatch::regular(a,b), dispatch::valid(a), dispatch::valid(b), short_division::table(powers),
     ensures dispatch::direct(a,b,mode,z),
@@ -57,7 +57,7 @@ const fn divided(
 
 /// Divide, rounding once. None stands for an infinity, a NaN, a zero divisor
 /// or a result next to the exponent limits.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 #[cfg_attr(verus_keep_ghost, verus_spec(z =>
     requires dispatch::valid(a), dispatch::valid(b), short_division::table(powers),
     ensures dispatch::selected(a,b,mode,z),
