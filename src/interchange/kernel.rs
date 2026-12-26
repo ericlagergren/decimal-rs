@@ -304,15 +304,21 @@ const fn aligned<T: Layout<N>, const N: usize>(
     b_digits: i64,
 ) -> (bool, Pair<N>, Exact<N>) {
     let p = T::P as i64;
-    let (x, mut y, bound) = if a.exp < b.exp {
-        (b, a, b_digits)
+    let (x, mut y) = if a.exp < b.exp {
+        // A single addend shifted by at most P + 1 places fits without
+        // counting digits. Its high half is zero.
+        let gap = b.exp - a.exp;
+        if b_digits == p && gap <= p + 1 {
+            return (b.neg, shift::<T, N>(b.m.0, gap), a);
+        }
+        (b, a)
     } else {
-        (a, b, 2 * p)
+        (a, b)
     };
     let mut gap = x.exp - y.exp;
     let mut m = x.m;
     if gap > 0 {
-        if bound + gap > 2 * p + 1 {
+        if gap > 1 {
             let len = digits(m, T::TEN) as i64;
             if len + gap > 2 * p + 1 {
                 let most = if len > p { 1 } else { p + 2 - len };
