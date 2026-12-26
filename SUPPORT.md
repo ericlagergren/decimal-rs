@@ -870,7 +870,8 @@ General Decimal Arithmetic specification.
 
 Powers that end within the working precision round correctly in every mode,
 including midpoints. This covers fractional exponents such as 4^1.5 and
-32^−0.2.
+32^−0.2. A base next to such a number rounds in the correct direction too, as
+in 3.000…01^5, where only the square of the small difference decides.
 
 These methods round the computed approximation directly to the destination.
 A directed result is **not a certified bound** on the mathematical value.

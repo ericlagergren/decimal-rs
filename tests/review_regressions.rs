@@ -90,6 +90,8 @@ fn powers_ignore_the_cohort() {
             let short: $t = "2".parse().unwrap();
             let long: $t = $long.parse().unwrap();
             assert_eq!(short, long);
+            // The powers of two outgrow the short types, and the coefficients
+            // with zeros outgrow the 153 digits of an exact power.
             for n in (-40..=40).filter(|&n| n != 0) {
                 for mode in [Rounding::Floor, Rounding::Ceiling, Rounding::HalfEven] {
                     let (a, b) = (short.try_powi_round(n, mode), long.try_powi_round(n, mode));
@@ -180,6 +182,99 @@ fn reciprocal_power_near_one() {
     let low: Bid256 = format!("0.{}", "9".repeat(69)).parse().unwrap();
     assert_eq!(x.pow_round(-x, Rounding::Down).0, low);
     assert_eq!(x.pow_round(-x, Rounding::Up).0, low.next_up());
+}
+
+/// The longest operands, with 77 digits and d = 10^-76. In (1+d)^(2-d) the
+/// quadratic terms cancel too, which leaves 1 + 2d - 3d³/2.
+#[test]
+fn quadratic_terms_that_cancel() {
+    let one = |digit: u8| -> Scaled256 { format!("1.{}{digit}", "0".repeat(75)).parse().unwrap() };
+    let two: Scaled256 = format!("1.{}", "9".repeat(76)).parse().unwrap();
+    assert_eq!(one(1).try_pow_round(&two, Rounding::Down), Ok(one(1)));
+    assert_eq!(one(1).try_pow_round(&two, Rounding::HalfEven), Ok(one(2)));
+    assert_eq!(one(1).try_pow_round(&two, Rounding::Up), Ok(one(2)));
+}
+
+/// Bases beside a short number, with a last digit too small for its square
+/// to show in 128 places. Repeated multiplication is exact.
+#[test]
+fn powers_beside_short_numbers() {
+    let modes = [
+        Rounding::HalfEven,
+        Rounding::Down,
+        Rounding::Up,
+        Rounding::ZeroFiveUp,
+    ];
+    for short in ["1", "2", "3", "7", "1.5", "100", "0.03"] {
+        // The series starts at a distance of 10^-16. The last digit then moves
+        // to the end of the coefficient.
+        for places in [15, 16, 17, 18, 19, 25, 40, 55, 63, 66, 67] {
+            for sign in ["", "-"] {
+                let x = d(short) + d(&format!("{sign}1E-{places}"));
+                let y = Bid256::try_from(&x).unwrap();
+                let mut exact = x.clone();
+                for n in 2..=8 {
+                    exact *= &x;
+                    for mode in modes {
+                        let mut cx = Context::DECIMAL256.with_rounding(mode);
+                        let z = y.try_powi_round(n, mode).unwrap();
+                        assert_eq!(Decimal::from(z), cx.round(&exact), "{x}^{n} {mode:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Exponents that are not integers, or too long for an exact power. The
+/// context evaluates them again with more digits until the rounding is clear.
+#[test]
+fn powers_with_long_exponents() {
+    let last = |s: &str, zeros: usize, digit: u8| format!("{s}{}{digit}", "0".repeat(zeros));
+    let cases = [
+        // The exponent is almost one or two, which cancels the third term.
+        (last("1.", 64, 1), last("1.", 64, 7)),
+        (format!("0.{}", "9".repeat(67)), last("2.", 65, 5)),
+        // (1 + d)^(2 - d) leaves about d³, and (1 + d)^(0.5 + d/8) less.
+        (last("1.", 65, 1), format!("1.{}", "9".repeat(66))),
+        (last("1.", 63, 8), last("0.5", 63, 1)),
+        // An integer above 2^32, and a denominator above it.
+        (last("1.", 67, 3), "530000000000".into()),
+        (last("1.", 58, 1), "0.000000000005".into()),
+        // The power of the short number is exact, but not one.
+        (last("4.", 67, 3), "1.5".into()),
+        (last("32.", 66, 3), "-1.2".into()),
+        (last("1", 68, 1), "2.5".into()),
+        // Distances where the series begins, and its largest terms.
+        (last("1.", 17, 2), "0.4".into()),
+        (last("25.", 20, 3), "-0.5".into()),
+        (format!("0.{}6", "9".repeat(18)), "1.5".into()),
+        (last("1.", 16, 9), "9.7".into()),
+        (last("1.", 40, 1), last("7", 21, 3)),
+    ];
+    for (x, y) in cases {
+        let (a, b): (Bid256, Bid256) = (x.parse().unwrap(), y.parse().unwrap());
+        for mode in [Rounding::Floor, Rounding::HalfEven, Rounding::Ceiling] {
+            let mut cx = Context::DECIMAL256.with_rounding(mode);
+            let want = cx.pow(&d(&x), &d(&y));
+            assert_eq!(
+                Decimal::from(a.pow_round(b, mode).0),
+                want,
+                "{x}^{y} {mode:?}"
+            );
+        }
+    }
+    // Known digits for one of each, in case both evaluations agree on an error.
+    let power = |x: &str, y: &str, mode| {
+        let (x, y): (Bid256, Bid256) = (x.parse().unwrap(), y.parse().unwrap());
+        Decimal::from(x.pow_round(y, mode).0)
+    };
+    let x = format!("0.{}", "9".repeat(67));
+    let z = power(&x, &last("2.", 65, 5), Rounding::Down);
+    assert_eq!(z, d(&format!("0.{}7999", "9".repeat(66))));
+    // 8 + 3E-68 and 1.9E-137, which rounding up has to notice.
+    let z = power(&last("4.", 67, 1), "1.5", Rounding::Up);
+    assert_eq!(z, d(&format!("8.{}31", "0".repeat(67))));
 }
 
 /// The third term of (1 - 10^-70)^y decides these, near 10^-140.
