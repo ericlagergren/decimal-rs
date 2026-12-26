@@ -1,7 +1,11 @@
 //! Wrong results found by differential review against exact references.
 #![allow(clippy::unwrap_used, reason = "literals in this file are valid")]
 
-use numkit::{Bid32, Context, Decimal, Rounding, Scaled256, Status};
+use numkit::{
+    Bid32, Bid64, Bid128, Bid256, Compact64, Context, Decimal, DotNetDecimal, Dpd64, Dpd128,
+    Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Rounding, Scaled96, Scaled128,
+    Scaled256, Status,
+};
 
 /// Parse a literal in a test.
 fn d(s: &str) -> Decimal {
@@ -42,6 +46,155 @@ fn exp_m1_directed() {
         let (z, f) = x.parse::<Bid32>().unwrap().exp_m1_round(Rounding::Down);
         assert_eq!(z, "-0.9999999".parse().unwrap());
         assert!(!f.contains(Status::INSUFFICIENT_STORAGE));
+    }
+}
+
+/// Zeros in the coefficient of the base used to hide a short exact power,
+/// and the error of its logarithm then chose the rounding.
+#[test]
+fn powers_of_padded_bases() {
+    use Rounding::{Ceiling, Down, Floor, HalfDown, HalfEven, HalfUp, Up};
+    macro_rules! check {
+        ($t:ty, $x:literal ^ $n:literal, $($mode:ident)+ => $want:literal) => {
+            let x: $t = $x.parse().unwrap();
+            $(let z = x.try_powi_round($n, $mode).unwrap();
+            assert_eq!(z.to_string(), $want, "{x}^{} {:?}", $n, $mode);)+
+        };
+    }
+    // Exact results do not depend on the mode.
+    check!(Fixed64<9>, "3" ^ 18, Floor Ceiling HalfEven => "387420489.000000000");
+    check!(Fixed128<18>, "8" ^ 9, Down Up => "134217728.000000000000000000");
+    check!(Fixed256<30>, "2" ^ 10, Floor Up => "1024.000000000000000000000000000000");
+    check!(Fixed256<30>, "-2" ^ 11, Down Ceiling => "-2048.000000000000000000000000000000");
+    check!(DotNetDecimal, "2.0000000000000000000000000000" ^ 60, Floor Up => "1152921504606846976.0000000000");
+    // Halfway results.
+    check!(Fixed128<18>, "0.5" ^ 19, HalfEven HalfDown Floor => "0.000001907348632812");
+    check!(Fixed128<18>, "0.5" ^ 19, HalfUp Ceiling => "0.000001907348632813");
+    check!(Fixed128<18>, "1.5" ^ 19, HalfEven HalfUp => "2216.837820053100585938");
+    check!(Fixed128<18>, "1.5" ^ 19, HalfDown => "2216.837820053100585937");
+    check!(Bid64, "0.0500000000000000" ^ 23, HalfEven HalfDown => "1.192092895507812E-30");
+    check!(Dpd64, "0.0500000000000000" ^ 23, HalfEven HalfDown => "1.192092895507812E-30");
+    check!(Bid64, "0.0500000000000000" ^ 23, HalfUp => "1.192092895507813E-30");
+    // Reciprocals that terminate. 125^73 has 154 digits, but 0.8^73 only 66.
+    check!(Fixed96<12>, "0.5" ^ -53, Floor Up => "9007199254740992.000000000000");
+    check!(Numeric<38, 10>, "0.25" ^ -43, Down Ceiling => "77371252455336267181195264.0000000000");
+    check!(Bid256, "1.2500000000000000000000000000000" ^ -73, Down Up =>
+        "8.42498333348457493583344221469363458551160763204392890034487820288E-8");
+}
+
+/// Equal operands of every width have equal powers.
+#[test]
+fn powers_ignore_the_cohort() {
+    macro_rules! check {
+        ($($t:ty: $long:literal),+ $(,)?) => {$(
+            let short: $t = "2".parse().unwrap();
+            let long: $t = $long.parse().unwrap();
+            assert_eq!(short, long);
+            for n in (-40..=40).filter(|&n| n != 0) {
+                for mode in [Rounding::Floor, Rounding::Ceiling, Rounding::HalfEven] {
+                    let (a, b) = (short.try_powi_round(n, mode), long.try_powi_round(n, mode));
+                    assert_eq!(a, b, "{}^{n} {mode:?}", stringify!($t));
+                }
+            }
+        )+};
+    }
+    check!(
+        Bid32: "2.000000", Bid64: "2.000000000000000", Dpd64: "2.000000000000000",
+        Bid128: "2.000000000000000000000000000000000",
+        Dpd128: "2.000000000000000000000000000000000",
+        Bid256: "2.00000000000000000000000000000000000000000000000000",
+        Compact64: "2.00000000000000", Scaled96: "2.00000000000000000000000000",
+        Scaled128: "2.00000000000000000000000000000000000",
+        Scaled256: "2.000000000000000000000000000000000000000000000000000000000000000",
+    );
+    // The zeros still select the exponent of the result.
+    let x: Bid64 = "2.000000000000000".parse().unwrap();
+    let z = x.try_powi_round(30, Rounding::Floor).unwrap();
+    assert_eq!(z.to_string(), "1073741824.000000");
+}
+
+/// A fractional power is rational only if its base is a perfect power. The
+/// error of the logarithm used to choose the rounding of these results.
+#[test]
+fn fractional_powers_that_end() {
+    use Rounding::{Ceiling, Down, Floor, HalfDown, HalfEven, HalfUp, Up};
+    macro_rules! check {
+        ($t:ty, $x:literal ^ $y:literal, $($mode:ident)+ => $want:literal) => {
+            let (x, y): ($t, $t) = ($x.parse().unwrap(), $y.parse().unwrap());
+            $(let z = x.try_pow_round(&y, $mode).unwrap();
+            assert_eq!(z.to_string(), $want, "{x}^{y} {:?}", $mode);)+
+        };
+    }
+    check!(Fixed64<9>, "4" ^ "1.5", Floor Ceiling HalfEven => "8.000000000");
+    check!(Fixed64<9>, "4" ^ "-1.5", Down Up => "0.125000000");
+    check!(Fixed128<18>, "32" ^ "0.2", Floor Up => "2.000000000000000000");
+    check!(Fixed128<18>, "0.00032" ^ "-1.2", Floor Up => "15625.000000000000000000");
+    check!(Fixed256<30>, "1000000" ^ "2.5", Down Up => "1000000000000000.000000000000000000000000000000");
+    check!(Numeric<38, 10>, "1.4641" ^ "0.75", Floor Ceiling => "1.3310000000");
+    check!(Bid64, "1E-300" ^ "0.35", Down Up => "1.000000000000000E-105");
+    check!(Dpd128, "65536" ^ "0.0625", Down Up => "2.000000000000000000000000000000000");
+    // Halfway: 0.125, 3.375 and 1 / 8.
+    check!(Fixed32<2>, "0.25" ^ "1.5", HalfEven HalfDown => "0.12");
+    check!(Fixed32<2>, "0.25" ^ "1.5", HalfUp => "0.13");
+    check!(Fixed32<2>, "2.25" ^ "1.5", HalfEven HalfUp => "3.38");
+    check!(Fixed32<2>, "4" ^ "-1.5", HalfEven HalfDown => "0.12");
+    // Not a perfect power, although 27^(2/3) is one of its neighbors.
+    check!(Fixed64<9>, "27" ^ "0.666666667", HalfEven => "9.000000010");
+}
+
+/// The logarithm times the exponent can vanish in the workspace.
+#[test]
+fn powers_beside_one() {
+    use Rounding::{Ceiling, Floor, HalfEven};
+    let half: Bid64 = "0.5".parse().unwrap();
+    let tiny = Bid64::MIN_POSITIVE_SUBNORMAL;
+    for (y, low, high) in [
+        (tiny, "0.9999999999999999", "1.000000000000000"),
+        (-tiny, "1.000000000000000", "1.000000000000001"),
+    ] {
+        let power = |mode| half.pow_round(y, mode);
+        let inexact = Status::INEXACT | Status::ROUNDED;
+        assert_eq!(power(Floor).0.to_string(), low);
+        assert_eq!(power(Ceiling).0.to_string(), high);
+        assert_eq!(power(HalfEven).0.to_string(), "1.000000000000000");
+        assert_eq!(power(Floor).1, inexact);
+    }
+}
+
+/// The first correction is positive even when it is below 10^-128.
+#[test]
+fn powers_of_neighbors_of_one() {
+    let x: Bid256 = format!("1.{}1", "0".repeat(58)).parse().unwrap();
+    let y = "1.0000000001".parse().unwrap();
+    let low: Bid256 = format!("{x}0000000001").parse().unwrap();
+    assert_eq!(x.pow_round(y, Rounding::Down).0, low);
+    assert_eq!(x.pow_round(y, Rounding::Up).0, low.next_up());
+    let tiny: Bid256 = format!("1.{}1", "0".repeat(68)).parse().unwrap();
+    assert_eq!(tiny.pow_round(tiny, Rounding::Up).0, tiny.next_up());
+}
+
+/// (1+d)^(-1-d) = 1-d+d^3/2+... . The quadratic terms cancel.
+#[test]
+fn reciprocal_power_near_one() {
+    let x: Bid256 = format!("1.{}1", "0".repeat(68)).parse().unwrap();
+    let low: Bid256 = format!("0.{}", "9".repeat(69)).parse().unwrap();
+    assert_eq!(x.pow_round(-x, Rounding::Down).0, low);
+    assert_eq!(x.pow_round(-x, Rounding::Up).0, low.next_up());
+}
+
+/// The third term of (1 - 10^-70)^y decides these, near 10^-140.
+#[test]
+fn powers_beside_ten() {
+    let nines: Bid256 = "9".repeat(70).parse().unwrap();
+    for (y, mode, last, e) in [
+        ("3", Rounding::Down, "7", 209),
+        ("3", Rounding::Up, "8", 209),
+        ("2.5", Rounding::HalfEven, "8", 174),
+        ("0.5", Rounding::HalfEven, "9", 34),
+    ] {
+        let z = nines.try_pow_round(&y.parse().unwrap(), mode).unwrap();
+        let want = format!("9.{}{last}E+{e}", "9".repeat(68));
+        assert_eq!(z, want.parse().unwrap(), "{y}");
     }
 }
 
@@ -96,6 +249,57 @@ fn atan2_long_operands() {
             let mut cx = Context::DEFAULT.with_rounding(mode);
             assert_eq!(cx.atan2(&y, &d(&x)), d(want), "{mode:?} {e}");
         }
+    }
+}
+
+/// The seed of the logarithm and the arctangent has fewer correct bits than
+/// the iteration assumed. At some precisions the last digits were wrong.
+#[test]
+fn seed_of_long_inverses() {
+    type Function = fn(&mut Context, &Decimal) -> Decimal;
+    let functions: [(Function, &str); 3] = [
+        (|c, x| c.ln(x), "6.4"),
+        (|c, x| c.log10(x), "6.4"),
+        (|c, x| c.atan(x), "0.37"),
+    ];
+    for (f, x) in functions {
+        let mut cx = Context::new(6350).unwrap();
+        let wide = f(&mut Context::new(6390).unwrap(), &d(x));
+        assert_eq!(f(&mut cx, &d(x)), cx.round(&wide), "{x}");
+    }
+}
+
+/// The second evaluation of these powers has about 6350 places.
+#[test]
+fn exact_powers_of_small_bases() {
+    for (p, mode, x, y, want) in [
+        (16, Rounding::Down, "1.21E-2070", "1.5", "1.331E-3105"),
+        (7, Rounding::Ceiling, "6.4E-2059", "-0.5", "1.25E+1029"),
+        (70, Rounding::Ceiling, "1.6E-599", "-2.5", "9.765625E+1496"),
+        (16, Rounding::Down, "1.024E-2067", "1.2", "4.096E-2481"),
+    ] {
+        let mut cx = Context::new(p).unwrap().with_rounding(mode);
+        assert_eq!(cx.pow(&d(x), &d(y)), d(want), "{x}^{y}");
+    }
+}
+
+/// The logarithm splits off the power of ten. The leading zeros of its
+/// operand used to ask for 100,000 places, and each of these took seconds.
+#[test]
+fn tiny_operands_of_logarithms() {
+    for mode in [Rounding::Floor, Rounding::HalfEven, Rounding::Ceiling] {
+        let mut cx = Context::DEFAULT.with_rounding(mode);
+        assert_eq!(cx.log_base(&d("1E-3000"), &d("1E-100000")), d("0.03"));
+        assert_eq!(cx.log_base(&d("8E-150000"), &d("4E-100000")), d("1.5"));
+        assert_eq!(cx.pow(&d("4E-100000"), &d("1.5")), d("8E-150000"));
+        assert_eq!(cx.pow(&d("4E-100000"), &d("-1.5")), d("1.25E+149999"));
+    }
+    // (1 - 10^-70)^1100 is 1 - 1100E-70 and a small positive rest.
+    let nines = d(&format!("{}E-100000", "9".repeat(70)));
+    for (mode, last) in [(Rounding::Down, "890"), (Rounding::Up, "891")] {
+        let mut cx = Context::new(69).unwrap().with_rounding(mode);
+        let want = format!("{}{last}E-109923069", "9".repeat(66));
+        assert_eq!(cx.powi(&nines, 1100), d(&want), "{mode:?}");
     }
 }
 
