@@ -108,6 +108,7 @@ where
         })
         .collect::<Vec<_>>();
     for (k, mode) in MODES.into_iter().enumerate() {
+        let mut powers = 0;
         let cx = InterchangeContext::new(mode);
         let c = general.with_rounding(mode);
         for (i, (s, x, a)) in all.iter().enumerate() {
@@ -122,11 +123,19 @@ where
             assert_eq!(x.is_normal(), c.is_normal(a), "{s}");
             assert_eq!(x.is_subnormal(), c.is_subnormal(a), "{s}");
             for (j, (t, y, b)) in all.iter().enumerate() {
+                let (y, args) = (*y, [*s, *t]);
+                // Powers are slow. Take every eighth pair in one of the modes.
+                if (3 * i + j) % 64 == 8 * k {
+                    let power = |c: &mut InterchangeContext| c.record(x.power(y, c.rounding));
+                    // The format has no limits on mathematical functions.
+                    let c = c.with_math_limits(false);
+                    powers += 1;
+                    check("pow", &args, power, |c| c.pow(a, b), cx, c);
+                }
                 // Every pair rounds half-even and in one or two of the other modes.
                 if mode != Rounding::HalfEven && (i + j + k) % 4 != 0 {
                     continue;
                 }
-                let (y, args) = (*y, [*s, *t]);
                 macro_rules! binary {
                     ($($name:ident $other:ident)*) => {$(
                         check(stringify!($name), &args, |c| c.$name(x, y), |c| c.$other(a, b), cx, c);
@@ -135,13 +144,6 @@ where
                 binary!(add add sub sub mul mul div div rem rem div_int div_int
                     rem_near rem_near quantize_like quantize_like scaleb_like scaleb
                     next_toward next_toward max max min min max_mag max_mag min_mag min_mag);
-                // Powers are slow. Take every eighth pair in one of the modes.
-                if (3 * i + j) % 64 == 8 * k {
-                    let power = |c: &mut InterchangeContext| c.record(x.power(y, c.rounding));
-                    // The format has no limits on mathematical functions.
-                    let c = c.with_math_limits(false);
-                    check("pow", &args, power, |c| c.pow(a, b), cx, c);
-                }
                 if mode == Rounding::HalfEven {
                     // These never round.
                     binary!(compare compare compare_signal compare_signal shift shift
@@ -149,6 +151,7 @@ where
                 }
             }
         }
+        assert!(powers > 0, "no powers tested for {mode:?}");
     }
     // Conversions share the syntax and the treatment of long exponents.
     let long = "9".repeat(60);
