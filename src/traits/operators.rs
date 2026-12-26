@@ -95,8 +95,8 @@ macro_rules! op {
 /// Reduce left to right. Starting with the first operand preserves
 /// its quantum and avoids rounding a single arbitrary-precision input.
 macro_rules! arithmetic {
-    ($ty:ident $(, $rhs:ident, $same_add:ident)?) => {
-        arithmetic!(@ops $ty $(, $rhs, $same_add)?);
+    ($ty:ident $(, $rhs:ident, $same:ident)?) => {
+        arithmetic!(@ops $ty $(, $rhs, $same)?);
 
         impl Sum for $ty {
             fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
@@ -138,28 +138,34 @@ macro_rules! arithmetic {
         op!(Decimal, Div, div, DivAssign, div_assign);
         op!(Decimal, Rem, rem, RemAssign, rem_assign);
     };
-    (@ops $ty:ident, $other:ident, $same_add:ident) => {
-        arithmetic!(@pair $ty, $ty, $same_add);
-        arithmetic!(@pair $ty, $other, add_round);
+    (@ops $ty:ident, $other:ident, $same:ident) => {
+        arithmetic!(@pair $ty, $ty, $same);
+        arithmetic!(@pair $ty, $other, general);
     };
-    (@pair $ty:ident, $rhs:ident, $add:ident) => {
+    (@pair $ty:ident, $rhs:ident, bid) => {
+        arithmetic!(@methods $ty, $rhs, add_impl, sub_impl, mul_impl, div_impl);
+    };
+    (@pair $ty:ident, $rhs:ident, general) => {
+        arithmetic!(@methods $ty, $rhs, add_round, sub_round, mul_round, div_round);
+    };
+    (@methods $ty:ident, $rhs:ident, $add:ident, $sub:ident, $mul:ident, $div:ident) => {
         op!($ty, $rhs, Add, add, AddAssign, add_assign, $add);
-        op!($ty, $rhs, Sub, sub, SubAssign, sub_assign, sub_round);
-        op!($ty, $rhs, Mul, mul, MulAssign, mul_assign, mul_round);
-        op!($ty, $rhs, Div, div, DivAssign, div_assign, div_round);
+        op!($ty, $rhs, Sub, sub, SubAssign, sub_assign, $sub);
+        op!($ty, $rhs, Mul, mul, MulAssign, mul_assign, $mul);
+        op!($ty, $rhs, Div, div, DivAssign, div_assign, $div);
         op!($ty, $rhs, Rem, rem, RemAssign, rem_assign, rem_round);
     };
 }
 
 #[cfg(feature = "alloc")]
 arithmetic!(Decimal);
-arithmetic!(Bid32, Dpd32, add_impl);
-arithmetic!(Bid64, Dpd64, add_impl);
-arithmetic!(Bid96, Dpd96, add_impl);
-arithmetic!(Bid128, Dpd128, add_impl);
-arithmetic!(Bid256, Dpd256, add_impl);
-arithmetic!(Dpd32, Bid32, add_round);
-arithmetic!(Dpd64, Bid64, add_round);
-arithmetic!(Dpd96, Bid96, add_round);
-arithmetic!(Dpd128, Bid128, add_round);
-arithmetic!(Dpd256, Bid256, add_round);
+arithmetic!(Bid32, Dpd32, bid);
+arithmetic!(Bid64, Dpd64, bid);
+arithmetic!(Bid96, Dpd96, bid);
+arithmetic!(Bid128, Dpd128, bid);
+arithmetic!(Bid256, Dpd256, bid);
+arithmetic!(Dpd32, Bid32, general);
+arithmetic!(Dpd64, Bid64, general);
+arithmetic!(Dpd96, Bid96, general);
+arithmetic!(Dpd128, Bid128, general);
+arithmetic!(Dpd256, Bid256, general);
