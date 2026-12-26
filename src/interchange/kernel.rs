@@ -202,6 +202,15 @@ pub(super) const fn product<T: Layout<N>, const N: usize>(
         return None;
     }
     let neg = a.neg != b.neg;
+    // Two one-word coefficients have an exact two-word product. Avoid
+    // widening it again if neither rounding nor subnormal flags are needed.
+    if N > 1 && limbs::is_word(&a.coeff) && limbs::is_word(&b.coeff) {
+        let coeff = limbs::unpair(a.coeff[0] as u128 * b.coeff[0] as u128);
+        if exp >= T::P as i64 - 1 && exp <= T::TOP && sub(coeff, T::LIMIT, false).1 {
+            let z = Finite { neg, exp, coeff };
+            return Some((encode::<T, N>(z, dpd), Status::EMPTY));
+        }
+    }
     let z = limbs::multiply(neg, a.coeff, b.coeff, exp, r, &T::LIMITS);
     finish::<T, N>(neg, z, r, dpd)
 }
