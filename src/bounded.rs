@@ -1,6 +1,9 @@
-//! Compact products have at most 78 digits. Their sums keep 81 positions
-//! and a sticky bit. Fixed256 products use a separate full-width FMA finish
-//! so that the compact alignment limit never applies to 154-digit products.
+//! Working values for arithmetic that must fit fixed storage.
+//!
+//! Compact products need at most 78 decimal digits. Alignment keeps 81
+//! positions and a sticky bit for discarded digits. Fixed256 products can
+//! reach 154 digits, so their fused multiply-add uses a separate full-width
+//! finish to preserve cancellation before rounding.
 
 mod accumulate;
 pub(crate) mod compact;

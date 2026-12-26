@@ -1,4 +1,8 @@
-//! Exact regular continued fractions and denominator-bounded approximation.
+//! Regular continued fractions, convergents and denominator limits.
+//!
+//! The closest fraction under a denominator cap may lie between successive
+//! convergents. Compare the candidate errors exactly and resolve ties by
+//! denominator, then numerator.
 
 use core::{cmp::Ordering, iter::FusedIterator};
 

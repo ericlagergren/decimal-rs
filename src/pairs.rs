@@ -1,4 +1,8 @@
-//! First derivatives and complex arithmetic over pairs of scalars.
+//! Two-component arithmetic over a shared scalar interface.
+//!
+//! Dual stores a value and first derivative. Complex stores real and
+//! imaginary components. Keep the product rule and complex product distinct
+//! when sharing fused scalar operations between the two representations.
 
 use core::ops::{Add, Div, Mul, Neg, Sub};
 

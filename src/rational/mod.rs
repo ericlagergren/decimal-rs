@@ -1,5 +1,9 @@
-//! Canonical rationals. Use unsigned magnitudes throughout so that even
-//! the most negative input can cancel before the destination range check.
+//! Reduced fractions with a signed numerator and a positive denominator.
+//!
+//! Work on unsigned magnitudes so the signed minimum survives negation during
+//! cancellation. Reduce before testing whether the result fits. A separate
+//! context permits explicit approximation under component bit limits. The
+//! allocation-backed type can promote each component independently.
 use core::cmp::Ordering;
 
 use crate::{

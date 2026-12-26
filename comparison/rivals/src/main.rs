@@ -1,3 +1,8 @@
+//! Compare Rust decimal crates on matching operand sets.
+//!
+//! The check command emits results for judge.py. The bench command times
+//! shuffled workloads for report.py. Interpret each group using its scale,
+//! rounding rule and overflow behavior as described in the package README.
 use std::{
     cell::RefCell,
     fmt::{Display, Write},

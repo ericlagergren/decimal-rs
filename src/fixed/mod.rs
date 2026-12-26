@@ -1,40 +1,46 @@
-//! Fixed-point decimal types.
+//! Finite decimals measured in units of `10^(-scale)`.
 //!
-//! The const parameter `S` counts decimal places. Negative values round to
-//! multiples of powers of ten, so `Fixed64<-3>` stores thousands. A signed
-//! coefficient `n` represents `n × 10^(-S)`. Addition and
-//! subtraction check the result at that scale. Multiplication
-//! and division take an explicit [`Rounding`] mode.
+//! # Where does the scale live?
 //!
-//! Mixed scales can round directly to a different output scale.
+//! - [`Fixed32`], [`Fixed64`], [`Fixed96`], [`Fixed128`] and [`Fixed256`]
+//!   store a signed integer. The type supplies the scale. A raw 12 means
+//!   0.12 in `Fixed64<2>` and 12,000 in `Fixed64<-3>`.
+//! - [`Numeric`] also limits the number of decimal digits. For example,
+//!   `Numeric<5, 2>` can hold 999.99. Generic code over precision `P` needs
+//!   the bound `(): NumericPrecision<P>`.
+//! - [`Compact64`], [`Scaled96`], [`Scaled128`] and [`Scaled256`] carry a
+//!   signed scale with each value. [`DotNetDecimal`] uses the four words
+//!   of .NET `System.Decimal`, including a separate sign and scale 0 to 28.
 //!
-//! ```
-//! use numkit::{Fixed64, Rounding};
-//! let price: Fixed64<4> = "1.2300".parse()?;
-//! let units: Fixed64<3> = "1.004".parse()?;
-//! let cents: Fixed64<2> = price.checked_mul_to(units, Rounding::HalfEven)?;
-//! assert_eq!(cents.raw(), 123);
-//! # Ok::<(), numkit::ConversionError>(())
-//! ```
+//! # Round into the destination
 //!
-//! [`DotNetDecimal`] stores its scale alongside the coefficient.
-//! Its 96 magnitude bits are distinct from the signed 96-bit
-//! representation of [`Fixed96`].
-//!
-//! # Examples
+//! Parsing requires an exact fit. Choose `parse_round` to allow rounding
+//! or `parse_quantum` to require the input exponent as well. For a product
+//! with different input scales, `checked_mul_to` rounds once at the scale
+//! of the result.
 //!
 //! ```
 //! use numkit::{ConversionError, Fixed64, Rounding};
 //!
 //! type Cents = Fixed64<2>;
-//!
-//! let amount = Cents::from_raw(125);
-//! let two = Cents::from_raw(200);
-//! assert_eq!(amount.checked_div(two, Rounding::HalfEven)?.raw(), 62);
-//! assert_eq!(amount.checked_div(two, Rounding::HalfUp)?.raw(), 63);
-//! assert_eq!("1.001".parse::<Cents>(), Err(ConversionError::Inexact));
+//! let rate: Fixed64<4> = "0.0425".parse()?;
+//! let hours: Fixed64<3> = "2.000".parse()?;
+//! let cost: Cents = rate.checked_mul_to(hours, Rounding::HalfEven)?;
+//! assert_eq!(cost.raw(), 8);
+//! assert_eq!("0.085".parse::<Cents>(), Err(ConversionError::Inexact));
 //! # Ok::<(), ConversionError>(())
 //! ```
+//!
+//! Checked operations report overflow and zero divisors. [`DotNetDecimal`]
+//! also offers operators that panic on those errors. To distribute whole
+//! units while preserving a total, see [`Fixed64::allocate_into`] and
+//! [`Fixed64::allocate_evenly`].
+//!
+//! # Exchange data
+//!
+//! Use [`ArrowDecimal`], [`ParquetDecimal`], [`PackedDecimal`],
+//! [`PostgresNumeric`] or [`read_cbor_decimal`] for individual fields.
+//! Supply the schema, buffers and record framing in the calling code.
 
 use core::{cmp::Ordering, fmt, str::FromStr};
 

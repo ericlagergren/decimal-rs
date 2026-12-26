@@ -1,6 +1,9 @@
-//! Enclosures from convergent series. Bounds include both truncation and
-//! rounding error. The exponential and trigonometric functions use up to
-//! 32 halvings (|x| <= 2^31), the logarithm at most 64 square roots.
+//! Series enclosures include both truncation and arithmetic error.
+//!
+//! Reduce exponential and trigonometric arguments to magnitude at most one
+//! half with up to 32 halvings. Logarithms allow up to 64 square roots.
+//! Account for the remainder before undoing reduction so the restored
+//! interval still encloses the exact value.
 
 use numkit::{Context, Decimal};
 

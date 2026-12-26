@@ -1,9 +1,9 @@
-//! Vector instructions for x86-64, the only module with unsafe code.
+//! Optional x86-64 kernels behind safe entry points.
 //!
-//! Each kernel has a safe `const fn` with the same results elsewhere in the
-//! crate, which serves constant expressions, other targets and older CPUs. A
-//! kernel returns None if the CPU lacks an instruction or if the input needs
-//! that general code, so callers never have to check either condition.
+//! This module isolates the unsafe instructions. Return None when the
+//! required feature is absent or the input needs the general implementation.
+//! Callers then use the same safe scalar code as constant evaluation and
+//! other targets.
 #![expect(
     unsafe_code,
     reason = "a masked load and calls that depend on the features of the CPU"

@@ -1,4 +1,8 @@
-//! Sticky arithmetic conditions and their set operations.
+//! Conditions raised by decimal operations and collected by contexts.
+//!
+//! Combine conditions as a bit set. A context retains them until cleared.
+//! Its trap mask selects which conditions to report when the caller checks
+//! the result, independently of which conditions were recorded.
 
 use core::{fmt, ops};
 

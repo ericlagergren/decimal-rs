@@ -1,24 +1,31 @@
-//! Binary integer decimal (BID) interchange values.
+//! Decimal floating point with a binary integer coefficient (BID).
 //!
-//! Operators round to nearest with ties to even. The
-//! `*_round` methods also return the raised [`Status`](crate::Status) flags.
-//! Use [`Bid64::from_bits`] for a raw BID word and
-//! [`Bid64::from_dpd_bits`] for a DPD word.
+//! Use [`Bid32`], [`Bid64`] or [`Bid128`] for IEEE 754 decimal interchange.
+//! [`Bid96`] and [`Bid256`] extend the layout to 25 and 70 significant digits.
+//! The short names [`crate::d32`] through [`crate::d256`] denote the same types.
 //!
-//! # Examples
+//! Operators use the precision of the word and round to nearest with ties
+//! to even. A `*_round` method lets you choose a direction and inspect the
+//! [`Status`](crate::Status) of that one operation. To accumulate flags across
+//! several operations, use [`crate::InterchangeContext`].
 //!
 //! ```
-//! use numkit::{d64, Rounding, Status};
+//! use numkit::{Bid32, Rounding, Status, dec};
 //!
-//! let x: d64 = "12.30".parse()?;
-//! let bits = x.to_dpd_bits();
-//! assert_eq!(d64::from_dpd_bits(bits).to_string(), "12.30");
-//!
-//! let (quotient, flags) = x.div_round(d64::ZERO, Rounding::HalfEven);
-//! assert!(quotient.is_infinite());
-//! assert_eq!(flags, Status::DIVISION_BY_ZERO);
-//! # Ok::<(), numkit::ParseError>(())
+//! let three = dec!(3 as Bid32);
+//! let (lo, flags) = Bid32::ONE.div_round(three, Rounding::Floor);
+//! let (hi, _) = Bid32::ONE.div_round(three, Rounding::Ceiling);
+//! assert_eq!(lo.to_string(), "0.3333333");
+//! assert_eq!(hi.to_string(), "0.3333334");
+//! assert!(flags.contains(Status::INEXACT));
 //! ```
+//!
+//! # Read a wire value
+//!
+//! [`Bid64::from_bits`] interprets a BID word as supplied. Use
+//! [`Bid64::from_dpd_bits`] for [densely packed input](crate::dpd).
+//! [`Bid64::to_bits`] returns the stored word, while [`Bid64::to_bid_bits`]
+//! produces a canonical encoding. Choose an explicit byte order for transport.
 
 #[doc(inline)]
 pub use crate::interchange::{Bid32, Bid64, Bid96, Bid128, Bid256};

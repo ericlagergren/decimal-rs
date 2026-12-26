@@ -1,4 +1,8 @@
-//! Exact real quadratic extensions of the rationals.
+//! Exact real values of the form a + b√d with rational components.
+//!
+//! Simplify rational roots before combining terms. An operation requiring
+//! independent radicals exceeds this representation. Callers can switch to
+//! outward decimal enclosures when they need a numerical bound.
 
 use core::ops::Neg;
 

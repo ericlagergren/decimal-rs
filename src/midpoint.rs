@@ -1,5 +1,8 @@
-//! Decisions shared by compact fixed-point operations. The same source
-//! is verified independently of the allocation-backed arithmetic.
+//! Rounding decisions shared by the compact fixed-point kernels.
+//!
+//! Compare a proper remainder with its complement to locate the midpoint
+//! without doubling a full-width integer. Keep this logic independent of
+//! allocation so the verifier can check the production functions directly.
 
 use core::cmp::Ordering;
 

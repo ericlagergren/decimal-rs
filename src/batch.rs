@@ -1,23 +1,34 @@
-//! Checked operations on parallel slices, with caller-owned results.
+//! Parse, calculate and format columns in caller-provided buffers.
 //!
-//! All lengths must agree. On a scalar error, only rows strictly before the
-//! reported index have been written. IEEE arithmetic writes a value and
-//! status per row, even for exceptional results, and continues.
+//! Start with the associated `batch_*` method on the input type, such as
+//! [`Fixed64::batch_mul_to`](crate::Fixed64::batch_mul_to). The destination
+//! slice determines the output scale. For formatting, [`format()`] writes
+//! adjacent fields and records the byte offsets separating them.
 //!
-//! Use the associated methods on the input type. The output slice selects
-//! the destination scale. Runtime and const variants call their respective
-//! scalar kernels. Methods without a separate const variant are themselves
-//! constant-evaluable.
+//! # Recover a partial result
+//!
+//! A [`BatchError::Length`] leaves the whole destination alone. On
+//! [`BatchError::Row`], the index names the first failing row. The preceding
+//! rows are ready to use and the failing row and everything after it keep
+//! their previous values.
 //!
 //! ```
-//! use numkit::{Fixed64, Rounding};
-//! let prices = [Fixed64::<3>::from_raw(1255), Fixed64::from_raw(2500)];
-//! let units = [Fixed64::<0>::from_raw(3), Fixed64::from_raw(2)];
-//! let mut cents = [Fixed64::<2>::ZERO; 2];
-//! Fixed64::batch_mul_to(&prices, &units, &mut cents, Rounding::HalfEven)?;
-//! assert_eq!(cents.map(Fixed64::raw), [376, 500]);
-//! # Ok::<(), numkit::batch::BatchError>(())
+//! use numkit::{ConversionError, Fixed64, batch::BatchError};
+//!
+//! type Cents = Fixed64<2>;
+//! let fields = ["1.20", "0.005", "3.00"];
+//! let mut out = [Cents::from_raw(-1); 3];
+//! let result = Cents::batch_parse_exact(&fields, &mut out);
+//! assert_eq!(result, Err(BatchError::Row {
+//!     index: 1,
+//!     error: ConversionError::Inexact,
+//! }));
+//! assert_eq!(out.map(Cents::raw), [120, -1, -1]);
 //! ```
+//!
+//! For BID and DPD arithmetic, a division by zero or other exceptional
+//! result produces a value and [`Status`] for that row. Processing continues.
+//! See [`FormatError`] for the separate capacity rules on text output.
 
 use core::fmt;
 

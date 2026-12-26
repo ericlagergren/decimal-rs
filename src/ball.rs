@@ -1,4 +1,8 @@
-//! Closed, symmetric enclosures represented by a center and an absolute radius.
+//! Symmetric bounds in center-radius form.
+//!
+//! Arithmetic passes through closed intervals. Reconstruct the radius from
+//! the larger distance to the rounded midpoint so both endpoints stay inside.
+//! This conversion may enlarge the represented set.
 
 use core::fmt;
 

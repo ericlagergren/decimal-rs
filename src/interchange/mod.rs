@@ -1,6 +1,9 @@
-//! IEEE decimal interchange arithmetic. Each word type selects its
-//! encoding at compile time. The kernels see the same unpacked fields, so
-//! neither representation passes through the other during arithmetic.
+//! BID and DPD words share arithmetic on decoded decimal fields.
+//!
+//! The word type selects the codec. Decode each operand in its own encoding,
+//! apply the common arithmetic and finish in the left operand's format. Raw
+//! word access must preserve redundant bits. Canonicalization and arithmetic
+//! may choose a different encoding of the same number.
 
 use core::{cmp::Ordering, fmt, ops, str::FromStr};
 

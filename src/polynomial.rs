@@ -1,4 +1,7 @@
-//! Borrowed polynomials in descending degree order.
+//! A borrowed coefficient slice for repeated evaluation and root searches.
+//!
+//! Coefficients run from the highest power to the constant term. Evaluation,
+//! derivatives and bracketing delegate to the same traits as direct slice calls.
 
 use crate::{
     ConversionError, DecimalClassify, DecimalPolynomial, DecimalPolynomialRoot, RootBracket,

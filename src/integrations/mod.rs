@@ -1,5 +1,9 @@
-//! Traits from other crates, each behind a feature named after its package.
-//! Derived traits are on the type definitions instead.
+//! Optional trait implementations grouped by dependency.
+//!
+//! Each module follows the Cargo feature named for its upstream crate.
+//! Layout derives live with the corresponding type definitions. Database
+//! drivers share the PostgreSQL scalar conversion rules so an exactness
+//! failure has the same meaning across drivers.
 
 #[cfg(feature = "arbitrary")]
 mod arbitrary;

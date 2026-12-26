@@ -1,4 +1,7 @@
-//! Exact unsigned reduction shared by decimal and rational arithmetic.
+//! Reduce unsigned components before narrowing a decimal or rational result.
+//!
+//! Cancellation works on magnitudes, including the magnitude of the most
+//! negative signed input. The caller handles the result sign.
 
 /// The 64 possible odd residues below 128 in each dimension.
 /// Compute by Euclid so the lookup is independent of the binary kernel.

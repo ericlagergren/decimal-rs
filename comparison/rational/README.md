@@ -1,41 +1,42 @@
-# Native rational comparison
+# Compare exact rational arithmetic
 
-Run in this directory on Linux with libgmp-dev, libflint-dev, a C compiler, Python 3.11+ and stable Rust.
+Run from `comparison/rational/` on Linux with stable Rust, Python 3.11
+or later, a C compiler, `libgmp-dev` and `libflint-dev`. The standalone
+executable links the C libraries. The main numkit crate has no such
+dependency.
 
 ```sh
 python3 generate.py > corpus.tsv
+cargo test --release --locked
 cargo run --release --locked > raw.csv
 python3 summarize.py < raw.csv
 ```
 
-The standalone executable is the only component linking the C libraries. All four
-libraries see the same seeded 32 pairs of reduced signed fractions per cell.
-Both magnitudes have the indicated bit length. The fixed types participate only
-where all results are guaranteed to fit. Every result is checked against Python
-Fraction before timing. Construction, parsing and formatting are excluded.
-GMP and FLINT reuse a destination. The -new variants initialize and clear
-a temporary per operation. Rust produces owned results.
+## Read a timing cell
 
-Each cell reports the median ns/op of eleven batches after calibrating each
-implementation to at least 1.5 ms per batch. Starting order and direction vary.
-Base and candidate execute sequentially. Use repeated runs for small differences.
-Independent pairs, shared denominators, reciprocals and identical values measure
-different paths and should be analyzed separately.
+[The generator](generate.py) supplies 32 seeded pairs of reduced signed
+fractions per cell. Both component magnitudes have the indicated bit
+length. Bounded types enter only when every result fits. Python Fraction
+provides the expected results before timing. Group independent pairs,
+shared denominators, reciprocals and identical operands separately.
 
-The gcd rows use positive random integers of the indicated width. They
-compare the production Lehmer source with a recursive half-GCD prototype,
-Malachite Natural, FLINT fmpz and GMP mpz. All results are checked
-against Python math.gcd. The prototype uses signed matrices of arbitrary
-precision. Inside a recursive call, prefixes up to 8,192 bits accumulate
-the transformation using the production Lehmer blocks and two unsigned
-columns. The outer loop finishes directly with Lehmer at 2,048 bits.
-Both cutoffs are experimental. The native workflow times each revision's
-own half.rs with the same inputs and timing harness.
-Run `cargo test --release --locked` here for the matrix and GCD tests.
+[The harness](src/main.rs) calibrates each implementation to at least
+1.5 ms and takes the median ns/op across eleven batches. It varies starting
+order and direction. Construction, parsing and formatting are outside the
+clock. GMP and FLINT reuse a destination. The `-new` variants initialize
+and clear a temporary per call. Rust returns owned values. Revisions run
+sequentially, so repeat small differences.
 
-Malachite-roundtrip measures a possible GCD backend with the current public
-BigUint representation. Both input conversions and the output conversion
-are timed. Malachite alone takes native Natural operands. The adapter targets
-the benchmark runners with Malachite's default 64-bit limbs. It adds no
-dependency or feature to numkit. The comparison does not measure the cost of
-migrating every arithmetic operation or changing the public API.
+## Read the integer rows
+
+Positive inputs of the stated width are checked against Python `math.gcd`.
+The [experimental implementation](src/half.rs) uses signed matrices,
+production Lehmer blocks for prefixes up to 8,192 bits and a 2,048-bit
+outer cutoff. Both thresholds are experimental. The native job runs each
+revision's implementation with the same harness and inputs.
+
+The [Malachite adapter](src/backend.rs) includes both input conversions
+from `BigUint` and the output conversion in `Malachite-roundtrip`. The
+native row starts with `Natural` operands. This assumes the runner's default
+64-bit limbs. The comparison isolates one backend operation, leaving a
+full representation change unmeasured.

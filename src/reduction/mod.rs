@@ -1,4 +1,9 @@
-//! Once-rounded finite reductions shared by all decimal representations.
+//! Finite slice statistics with a single final rounding.
+//!
+//! The bounded kernels can reread occupied exponent windows to limit storage.
+//! The allocation-backed path aligns exact sums within the expansion budget.
+//! Keep division and root extraction ahead of final rounding, especially for
+//! a standard deviation whose variance would round to zero.
 
 #[cfg(feature = "alloc")]
 mod big;

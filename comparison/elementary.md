@@ -1,35 +1,36 @@
-# Elementary functions
+# Elementary function timings
 
-These measurements compare
-[18d57f4](https://github.com/ericlagergren/numkit/commit/18d57f4)
-with the word kernels and the binary workspace. Both builds used Rust 1.97.0,
-Cargo's release profile and the `alloc` feature on a shared two-CPU x86-64
-virtual machine (Intel Xeon, 2.6 GHz). Each operation cycled through 64
-pseudorandom operands of full precision, four beyond decimal256. Binaries
-alternated for three rounds, and the tables give the fastest. Sizes of 10,000
-digits and above ran one to three times. Other load on the host can still shift
-results by several percent, and more at the largest sizes.
+These tables compare [18d57f4](https://github.com/ericlagergren/numkit/commit/18d57f4)
+with the introduction of binary workspaces and word kernels. They report
+the **fastest** of three alternating rounds. The largest cases, from
+10,000 digits, ran only one to three times. Treat small differences
+cautiously on a shared machine.
 
-## Method
+Run `cargo bench --locked --features alloc --bench fast_elementary` from
+the repository root to measure a checkout. The recorded run used Rust
+1.97.0 in release mode with `alloc` on a two-CPU x86-64 Intel Xeon VM
+at 2.6 GHz. Functions cycled through 64 pseudorandom full-precision
+operands, or four beyond decimal256.
 
-Every function first runs on 128, 192 or 320-bit binary fractions, chosen
-by the destination precision. Small tables reduce the argument and a short
-Taylor series finishes it, following [Johansson](https://arxiv.org/abs/1410.7176).
-Each value carries an error bound. The result is accepted only if the whole
-interval rounds to one decimal value, and otherwise the previous 128-place
-evaluation decides. An exact IEEE result always takes the second path.
+## What changed
 
-Contexts above 70 digits use binary fixed point with rectangular splitting.
-Logarithms and arctangents invert the exponential and sine by a third-order
-Newton iteration that starts from the 320-bit kernel. A result whose guard digits
-do not settle the rounding is evaluated again with at least twice the precision.
+The measured kernels tried a 128-, 192- or 320-bit binary fraction,
+table reduction and a short series following [Johansson](https://arxiv.org/abs/1410.7176).
+They accepted a result when the full error interval rounded identically.
+Ambiguities and exact interchange results used the 128-place path.
+The tables occupied 28 KiB plus 13 KiB with `alloc` for 10,200 digits of
+ln(2), ln(10) and π. A stripped exp/ln client grew by 76 KB.
 
-The tables occupy 28 KiB, and `alloc` adds 13 KiB for ln(2), ln(10) and pi
-to 10,200 digits. A stripped program that calls `exp` and `ln` grew by 76 KB.
+Above 70 context digits, binary fixed point used rectangular splitting.
+Logarithm and arctangent inverted exp and sine with third-order Newton
+iteration starting at 320 bits. Unsettled rounding triggered at least
+a doubling of working precision.
 
-## Fixed-width types
+## Fixed-width results
 
-Time per call before and after, with the speedup.
+Cells show time per call before and after the change and the speedup.
+Decimal32 and decimal64 already used a narrow kernel for sine, cosine
+and tangent. The change left basic arithmetic and square root alone.
 
 | Operation | Bid32 | Bid64 | Bid128 | Bid256 |
 |---|---:|---:|---:|---:|
@@ -54,10 +55,7 @@ Time per call before and after, with the speedup.
 | acosh | 20.5 µs → 221 ns, 93× | 20.6 µs → 221 ns, 93× | 20.4 µs → 309 ns, 66× | 21.3 µs → 555 ns, 38× |
 | atanh | 23.8 µs → 161 ns, 148× | 22.1 µs → 156 ns, 142× | 23.5 µs → 234 ns, 100× | 25.3 µs → 483 ns, 52× |
 
-Decimal32 and decimal64 sine, cosine and tangent already had a narrow kernel and
-still use it. Addition, multiplication, division and `sqrt` did not change.
-
-| Fixed128<18> | Before | After | Speedup |
+| `Fixed128<18>` | Before | After | Speedup |
 |---|---:|---:|---:|
 | exp | 9.0 µs | 270 ns | 33× |
 | ln | 17.5 µs | 243 ns | 72× |
@@ -74,6 +72,10 @@ still use it. Addition, multiplication, division and `sqrt` did not change.
 | 1,000 | 3.2 ms → 166.5 µs, 19× | 24.4 ms → 184.3 µs, 132× | 29.6 ms → 139.0 µs, 213× | 32.1 ms → 192.1 µs, 167× | 27.2 ms → 342.7 µs, 80× |
 | 10,000 | 182.2 ms → 11.0 ms, 17× | 721.1 ms → 14.0 ms, 52× | 10.39 s → 9.7 ms, 1072× | 8.10 s → 11.4 ms, 710× | 1.33 s → 22.5 ms, 59× |
 
+The arithmetic controls reflect the coefficient implementation of the
+measured revisions. In particular, counting digits by comparing leading
+bits avoided building a large power of ten on the addition path.
+
 | Digits | add | mul | div | sqrt |
 |---:|---:|---:|---:|---:|
 | 16 | 30 ns → 31 ns, 1.0× | 64 ns → 67 ns, 1.0× | 125 ns → 128 ns, 1.0× | 140 ns → 142 ns, 1.0× |
@@ -84,31 +86,19 @@ still use it. Addition, multiplication, division and `sqrt` did not change.
 | 100,000 | 2.2 ms → 12.9 µs, 167× | 22.2 ms → 11.8 ms, 1.9× | 20.9 ms → 13.4 ms, 1.6× | 26.8 ms → 11.1 ms, 2.4× |
 | 1,000,000 | 85.6 ms → 200.1 µs, 428× | 986.0 ms → 404.0 ms, 2.4× | 731.5 ms → 483.0 ms, 1.5× | 609.8 ms → 344.4 ms, 1.8× |
 
-The digit count of a large coefficient now compares leading bits with a power
-of ten instead of building it, which dominated addition. Products and
-quotients remain limited by `num-bigint`.
+## Numerical checks
 
-```sh
-cargo bench --features alloc --bench fast_elementary
-```
+- Across eight modes, 17.4 million comparisons found no differences in
+  the checked word results and flags for 30 functions on seven interchange
+  formats and 53 functions on 13 fixed and scaled types.
+- A further 6.1 million cases near 1, 2, powers of ten and multiples of
+  π/2 agreed on BID32, BID64, BID128 and BID256.
+- Where results differed at 1–200 context digits, mpmath supported the
+  new result. Most differences occurred near a midpoint or representable
+  value with directed rounding. Inexact log2 near an integer also kept
+  its digits, for example `1.0000`.
+- Of 1,632 exact powers and logarithms, the baseline returned a neighbor
+  in 394 cases and the revised code in zero.
 
-## Correctness checks
-
-Pseudorandom operands, including values next to powers of ten, long
-mantissas and extreme exponents, ran through both versions in all eight
-rounding modes, comparing result words and status flags.
-
-- All seven IEEE formats tested in 30 functions, and 13 fixed and scaled types in
-  53, including the directed methods: no differences in 17.4 million comparisons.
-- Operands next to 1, 2, powers of ten and multiples of pi/2 in Bid32, Bid64,
-  Bid128 and Bid256: no differences in 6.1 million comparisons.
-- `Context` at 1 to 200 digits: mpmath agreed with the new result wherever
-  the two versions differed. The differences lie next to a representable value or
-  a midpoint, mostly in directed rounding. An inexact `log2` next to an integer
-  also keeps all its digits now, such as `1.0000` instead of `1`.
-- Powers and logarithms with an exact result, 1,632 cases: the previous version
-  returned a neighbor in 394 of them, and the new one in none.
-
-`cargo test --release enclose` checks the claimed error bounds of each
-kernel against the 128-place functions. The bounds are derived in comments
-and have not been formally verified.
+`cargo test --locked --release enclose` compares kernel bounds with the
+128-place functions. These checks leave the general error bounds unproved.

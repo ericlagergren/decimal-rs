@@ -1,11 +1,36 @@
-# What is proved
+# Proof coverage
 
-Run `tools/prove.sh` from the crate root. The [workflow](../.github/workflows/proofs.yml)
-pins the Linux x86-64 binaries and Rust toolchains. Building the library needs
-no verifier. The checks below make separate claims about production code and
-mathematical models.
+A proof here has a specific subject. Kani checks Rust harnesses with
+symbolic inputs. Verus checks functions against preconditions and
+postconditions, sometimes assuming a table or an accessor. Lean checks
+handwritten mathematical models. The link from a Lean model to its Rust
+implementation requires review. [Reference tests](../VERIFICATION.md)
+exercise combinations of paths that still lack a proof.
+
+## Run the checks
+
+Use the [workflow](../.github/workflows/proofs.yml) for Linux x86-64
+downloads, hashes, toolchain setup and paths. It pins Kani 0.69.0, Verus
+0.2026.12.20.7c69201, Lean 4.19.0 and Rust 1.100.1, plus Kani's Rust
+toolchain. Building numkit itself requires none of the verifiers.
+
+```sh
+tools/prove.sh
+```
+
+[The driver](../tools/prove.sh) compiles the declet checks, runs Verus on
+`rounding.rs`, checks every Lean file, then runs Kani with `alloc` and
+without default features. Use `--alloc-only` for the pull request run,
+which skips only the second Kani pass. Unwinding assertions remain enabled.
+Loop bounds include 3 for narrow arithmetic, 6 for four-limb cuts, 9 for
+BID, 10 for eight-limb comparisons and 33 or 65 for byte comparisons.
 
 ## Production Rust
+
+Use this inventory to find the exact scope of a check. For assumptions and
+gaps, follow the sections on [storage](#storage-and-encoding),
+[rounding](#rounding-and-conversion-contracts), [division](#decoded-decimal128-division)
+and [models](#mathematical-models).
 
 | Checker | Scope | Claim |
 | --- | --- | --- |
@@ -42,184 +67,92 @@ mathematical models.
 | Verus | [Value::scaled](../src/bounded/scaled.rs) | Checks the unsigned result and exact Range/Inexact error selection, including overflow on multiplication and rounding under the same cut contract. |
 | Rust const evaluation | [DPD declets](declets.rs) | All 1,000 encodings and 1,024 decodings agree with a separate decoder driven by selector bits. Checks canonicalization of all 24 redundant encodings. |
 
-The BID specification uses literal field widths and biases, independently of
-the codec and its layouts. Comparing against an expected raw word detects errors that could
-cancel in a round trip. These checks cover BID encoding through canonicalization.
-Whole-word DPD packing and cross-declet composition remain open.
+## Storage and encoding
 
-The [proof script](../tools/prove.sh) runs Kani with and without alloc.
-Pull requests pass `--alloc-only`, which skips the run without it.
-Each run lists the harnesses and reports the verified total. The bounds
-are three for the narrow arithmetic loops, six for four-limb product cuts,
-nine for BID (including integer powers), ten for the eight-limb digit
-comparisons, and 33 or 65 for bytewise comparisons of 32- or 64-byte
-coefficients. Unwinding assertions stay enabled. Other
-fixed scales are separate instantiations outside the scale-2 harnesses.
-
-The Scaled128 storage harness checks reconstruction from arbitrary native
-coefficient bytes and an independent scale, including the inverse of the
-constructor. A compile-time assertion checks the 20-byte array stride.
-
-The runtime candidate proof quantifies over every preferred i64 scale, an
-arbitrary competing i32 scale and every adjusted exponent at least
-`i64::MIN + 39`. This leaves headroom for subtraction in the digit budget.
-The budget is 29 or 39 decimal digits. A signed binary coefficient can
-still overflow at that scale. The retry bound below concerns capacity,
-leaving the choice of when to retry and the exactness error to be verified.
-
-The [Scaled256 harnesses](../src/fixed/scaled256.rs) check both directions
-between four arbitrary words and the four native byte arrays, preserving
-every signed scale. A compile-time size assertion checks the 36-byte stride
-on each target. The bytes within a word are private to the target.
-
-### Numeric coefficient storage
-
-The [storage harness](../src/fixed/numeric.rs) takes arbitrary 256-bit
-words and checks truncation and sign extension against a shift specification
-at one precision for every byte width from 1 through 32. Packing and
-unpacking depend only on width and the choice of compact or wide path.
-The 38-digit harness checks construction, addition, subtraction and negation
-against checked signed arithmetic and the decimal bound. The 76-digit
-harness checks the full-width acceptance condition. The
-[regression test](../tests/numeric.rs) checks both endpoints and the
-minimal signed byte count for each of the 76 precisions. These arithmetic
-harnesses cover selected precisions, not every operation at every precision.
-
-[Numeric.lean](Numeric.lean) shows that every in-range rounded magnitude
-through 38 digits fits the signed compact kernel and that remainder stays
-within the dividend's precision. The Kani boundary harness compares the
-compact and wide precision checks on arbitrary i128 results at 1, 9, 18,
-19 and 38 digits and verifies signed and magnitude ordering on accepted inputs.
-For wider division the equal input scales cancel, leaving the output scale
-as the shift in [MixedScale.lean](MixedScale.lean). These arguments assume
-the shared kernels round correctly. Differential tests check their composition.
-
-### Fixed256 fused addition
-
-The [alignment harness](../src/fixed/wide/proofs.rs) checks the production
-`combine` step for every U512 integer part, every four-word addend magnitude,
-both signs and every tail class. A separate column addition checks overflow.
-For successful results, a separate column calculation checks the exact
-sum by moving negative terms to the other side of the equality. It checks
-the fractional position, every integer word and the final carry. A ten-iteration unwinding bound covers
-the eight columns and exit checks.
-
-The Rust harness represents zero, below half, half and above half by
-0, 1, 2 and 3 quarters. The [Lean proof](Fused.lean) shows why these four
-representatives suffice when the only fractional information passed to
-`combine` is the lost bit and the comparison with half. In particular a
-sign change with a nonzero fraction borrows one unit and replaces the
-fraction by its complement. The connection between the harness and Lean
-is manual. The input product, decimal shift and final rounding increment
-still require separate end-to-end verification.
+- The BID harness specifies literal field widths and biases independently.
+  It compares expected words directly so matching encode and decode errors
+  cannot hide in a round trip. Exhaustive declet checks leave whole-word
+  DPD packing and cross-declet composition open.
+- The scale-2 Kani checks cover that instantiation. `Scaled128` and
+  [`Scaled256`](../src/fixed/scaled256.rs) have native-byte reconstruction
+  checks and compile-time strides of 20 and 36 bytes. The runtime scale
+  proof compares all preferred `i64` and competing `i32` scales for adjusted
+  exponents at least `i64::MIN + 39`. A 29- or 39-digit budget can still
+  overflow the signed coefficient. Retry selection remains open.
+- [`Numeric`](../src/fixed/numeric.rs) packing and sign extension use one
+  precision for each byte width 1–32. Arithmetic harnesses check selected
+  precisions, including 38-digit signed operations, 76-digit acceptance
+  and compact/wide agreement at 1, 9, 18, 19 and 38. [Tests](../tests/numeric.rs)
+  check endpoints and minimal storage at all 76 precisions.
+  [Numeric](Numeric.lean) and [MixedScale](MixedScale.lean) assume correct
+  rounding when reasoning about compact capacity, remainders and shifts.
+- For [Fixed256 fused addition](../src/fixed/wide/proofs.rs), Kani checks
+  `combine` against independent columns with both signs, overflow and
+  all four tail classes. The representatives are 0, 1/4, 1/2 and 3/4.
+  [Fused](Fused.lean) justifies the classes and the borrow that complements
+  a nonzero fraction after a sign change. Connecting the checks is manual.
+  Product formation, the shift and the final increment still need composition.
 
 ## Rounding and conversion contracts
 
-The [Verus harness](rounding.rs) compiles the production methods, rounding
-modes, layouts, flag constants and error variants. The conversion to a fixed
-scale checks the requested shift against a separate specification. A shift of
-zero cannot resolve an implicit fraction, so an input with a sticky tail must
-have an explicit guard digit unless overflow is already certain. When the sum
-of exponent and scale is nonnegative, the proof also accepts a sticky
-coefficient larger than `u128::MAX`, or a nonzero coefficient when the sum
-exceeds 38. The integer part alone then forces `Range`. Exact zeros take a
-separate path.
+[Verus](rounding.rs) checks `Value::scaled` on signed `i64` exponents and
+`i32` scales. The specification adds them in unbounded integers. Rust
+checks both extremes before adding. An oversized quotient gives `Range`
+before an exact conversion can report `Inexact`. A rounding increment
+can itself overflow. The result is an unsigned magnitude. The caller
+still has to check the destination sign and width.
 
-The contract covers every i64 exponent and signed i32 scale, both
-signs, all modes and exact conversion. The specification forms the sum
-of the exponent and scale in mathematical integers. The code checks both
-bounds before addition, including extreme inputs whose sum would overflow
-i64 in either direction. This covers the sign-extended i16 fixed scales,
-the i32 runtime scales and the 0 through 28 scale of DotNetDecimal.
-An oversized quotient takes precedence over inexactness. If the quotient fits, exact conversion rejects a nonzero
-remainder with `Inexact`. Rounded conversion checks for overflow again on the
-increment. `Value::scaled` returns an unsigned magnitude or a conversion error.
-It has no status register. The destination performs signed narrowing separately.
+A sticky bit records a nonzero hidden fraction. The cut needs an explicit
+guard digit unless overflow already follows from the integer part.
+[The limb proof](limb_math.rs) composes successive cuts of up to 19 digits.
+For low remainder x modulo a and next remainder y modulo b the combined
+remainder is `y × a + x` modulo `a × b`. With b even, x affects the
+midpoint comparison only at a tie. At shift 154, `5 × 10^153` is a tie
+in U512. At 155 every coefficient is below half, so larger cuts can use
+the same shortcut. [Boundary tests](../src/bounded.rs) cover this transition.
 
-### From limbs to the rounding decision
+### From limbs to a result
 
-The [limb lemmas](limb_math.rs) interpret the eight words in little-endian
-order. Each step of long division appends a limb to a proper remainder.
-The resulting two-word dividend fits in u128 and its quotient fits in u64.
-The loop maintains the exact quotient and remainder identity for the prefix
-processed so far.
+1. [Division steps](limb_steps.rs) start from a nine-bit inverse table.
+   Newton refinement needs at most one final correction. Quotient estimates
+   can need two. [Loop invariants](limb_loops.rs) supply a normalized
+   divisor, matching inverse and proper remainder, covering equal leading
+   limbs, add-back and both one-limb paths. The compiler evaluates the
+   `Divisor::table` loop. The proof covers its entries.
+2. [Cuts](limb_cuts.rs) use `s = floor(log2(d))` and
+   `c = floor(2^(64N + s) / d)`. The inequality
+   `2 × 10^p × d ≤ 2^(64N) × (d − 2^s)` bounds the estimate to exact or
+   one low for quotients below `10^p`. The theorem assumes successful
+   compile-time table checks. The rounding proofs establish the input
+   bound for their own calls.
+3. [Exact sums](limb_sums.rs) preserve both signed totals when lowering
+   the shared exponent. The carry limb and bounds on log₂(10) keep the
+   scaled quotient between 2²⁶⁶ and 2²⁹⁰. Input traversal, windowed sums,
+   trimming and final rounding require separate checks.
+4. [Precision rounding](limb_nearest.rs) takes a magnitude below
+   `10^(P + C − 1)` for precision P and cut-table length C. With widely
+   separated exponents, [alignment](limb_align.rs) displaces a sticky cut
+   off multiples of five. The short and exact sums then differ by less
+   than a unit and fall between the same rounding boundaries.
+   [Layout bounds](limb_limits.rs) rely on the table assumptions below.
+   This leaves decoding, product exponent addition, one-word shortcuts,
+   fused alignment and overflow encoding outside that proof.
 
-Each pass drops at most 19 digits. If the previous remainder was `x` modulo
-`a` and the next remainder is `y` modulo `b`, the combined remainder is
-`y*a + x` modulo `a*b`. Since `b` is even and `0 <= x < a`, the lower block
-can only affect the side of half at a tie. The proof checks the accumulated
-lost bit and the final midpoint against a **single** mathematical division.
-It includes dispatch to the u128 path and the shortcut beyond 154 places.
-
-The specification of a fixed scale uses the full mathematical exponent, even
-when the requested shift exceeds 2^63. Verus proves that capping the shift at
-155 preserves all three cut fields and that early range rejection agrees with
-the unbounded product.
-
-### Limb kernel division
-
-The [limb lemmas](limb_steps.rs) read an array of any length as a
-base-2^64 integer. The inverse starts from a table with nine leading bits.
-Verus checks how the table is computed and bounds the error after each Newton
-step, so the last step corrects at most one unit. The quotient steps
-estimate from an inverse and correct at most twice, as in Möller and
-Granlund, Improved division by invariant integers.
-
-A step of long division estimates a digit from two divisor limbs. The proof
-covers equal leading limbs, a remainder that needs one bit more than two
-words, and adding the divisor back. Each step requires a normalized divisor,
-a matching inverse and a proper remainder.
-
-The [loop lemmas](limb_loops.rs) show that every caller supplies them. The
-shifts split the scaled dividend into a proper remainder and N lower limbs,
-and each step of the loop moves one digit into the quotient. On x86-64 a
-one-limb division uses the native instruction. The choice is opaque to Verus,
-so it checks both paths. The table of powers in `Divisor::table` consists of
-verified entries, but its loop is only checked by the compiler. Square roots
-and the type kernels remain outside.
-
-### Exact sums
-
-The [sum lemmas](limb_sums.rs) read both signed sums in units of any finer
-power of ten, so lowering the exponent changes neither. Each term is below
-2^top, which leaves the last limb for the carries. The quotient scales one
-operand by a power of ten from the bit lengths. Two rational bounds on the
-binary logarithm of ten, checked for one period and extended by induction,
-keep the quotient between 2^266 and 2^290.
-
-Verus checks neither the loops over the inputs, which decode each type and
-call these functions, nor the removal of trailing zeros and the final
-rounding. The windowed sums for distant exponents also remain outside.
-
-### Limb cuts
-
-A reciprocal stores s = floor(log2(d)) and c = floor(2^(64 N + s) / d) for a
-power of ten d. The [cut lemmas](limb_cuts.rs) show that one inequality,
-2 × 10^p × d <= 2^(64 N) × (d - 2^s), makes the estimate exact or one low for
-every quotient below 10^p. Near and far cuts share this lemma.
-
-The tables are built at compile time and check their bounds with `check`,
-which stops the build. Verus takes the condition for granted after each
-call, so the theorem is about tables that compile. The digit estimate is
-checked for each bit length up to 1,024. The proofs of both roundings below
-show that each dividend is in the range of its table entry. Other callers of
-the cuts are not checked.
+For fixed-point [exact terms](../src/bounded/terms.rs), [the proof](terms.rs)
+covers `u128` inputs within ±2,500,000,000 exponent units. Products have at
+most 78 digits. At most one aligned term loses a fraction. The other has
+81 digits, leaving at least 80 after a borrow. [Carry invariants](accumulate.rs)
+cover [the production loop](../src/bounded/accumulate.rs).
 
 ### Final limb rounding
 
-The [specification](limb_rounding.rs) states the result over unbounded
-integers. It counts the digits, drops the least number of places that meets
-the precision and the smallest exponent, rounds the quotient once, and then
-applies the largest exponent. A tail stands for a positive fraction below the
-last unit and needs a dropped digit. Exponents range from `i64::MIN + P` to
-`i64::MAX - 155` for a precision of P digits. A zero accepts every exponent.
-The specification fixes the result and the status uniquely, and
-[examples](limb_layouts.rs) evaluate it for a tie, a carry, underflow and
-overflow.
-
-The proof covers **all 16 bits** of the status with independent bit
-positions. In particular, the eight unrelated conditions and the two reserved
-bits stay clear.
+[The specification](limb_rounding.rs) drops the fewest places required by
+precision and minimum exponent, rounds once and applies the upper bound.
+A positive tail requires at least one dropped digit. Nonzero exponents lie
+between `i64::MIN + P` and `i64::MAX − 155`. Zero accepts every exponent.
+[Worked cases](limb_layouts.rs) exercise ties, carry and range limits.
+All 16 status bits are checked, including that unrelated and reserved bits
+stay clear.
 
 | Condition | When raised |
 | --- | --- |
@@ -230,418 +163,115 @@ bits stay clear.
 | Underflow | Tiny before rounding and inexact |
 | Overflow | Rounded magnitude outside the finite range, including carry past the largest finite coefficient |
 
-The production functions are generic, and so are their proofs. They depend on
-a layout only through two predicates, `shape` and `tables`. `pairings`
-establishes these for every pair of a result and a table that the crate uses,
-and for each result with its own tables.
+Five axioms (`entries_32` through `entries_256`) describe constants from
+loops Verus cannot evaluate. [Layout tests](../src/interchange/kernel/layout/tests.rs)
+check every entry separately. `pairings` verifies the required layout and
+table combinations. The [callers](../src/interchange/finish.rs) choose the
+limb count. Exact magnitudes through 128 bits and already-fitting 256-bit
+results have separate shortcuts outside this theorem.
 
-Verus cannot read constants that the compiler computes with loops. Five
-axioms, `entries_32` through `entries_256`, state the lengths and entries of
-the tables of each layout. A [test](../src/interchange/kernel/layout/tests.rs)
-checks the same statements for every entry. The limb cuts above also prove
-the functions that build the tables. All other parameters, such as the
-precision and the exponent limits, follow from the storage size in Verus.
+## Decoded decimal128 division
 
-The proof does not cover the [callers](../src/interchange/finish.rs) that
-choose the limb count for an intermediate, nor the path for exact magnitudes
-of up to 128 bits, nor the path for 256-bit results that already fit. The
-last one uses a comparison that is [proved](../src/bounded/accumulate.rs) on
-its own. Tests compare all of them with an independent model.
+The [dispatcher proof](dispatch.rs) starts with decoded operands. For a
+finite nonzero pair it relates the [returned quotient](../src/interchange/divide.rs)
+to final limb rounding, including sign, exponent and flags. An exact result
+of at most 34 digits can return directly from Emin through Etop. A longer
+one needs a post-cut exponent from Etiny up to, but excluding, Etop before
+carry. A zero dividend can return a zero at an in-range preferred exponent
+for a finite nonzero divisor. Special inputs, zero divisors and the
+remaining boundary cases defer to the [edge kernel](../src/interchange/kernel/edge.rs).
 
-### Rounding in the kernel
+### Quotient and preferred exponent
 
-The [rounding lemmas](limb_nearest.rs) define rounding on integers: the floor
-of v / 10^k, plus one if the remainder is nonzero and the mode moves away
-from zero. The postcondition of `round` states that definition, with the k
-for which the quotient has P digits.
+[Guarded division](quotient.rs) of two nonzero `u128` coefficients at
+precision p from 1 to 84 bounds the scaled numerator below `10^124` and
+the quotient at or above `10^p`. It covers one- and two-limb divisors and
+the 129-bit residual correction. At a requested scale, `quotient_at` checks
+shifts 0–77 and all eight rounding rules. The caller computes
+`output scale + divisor scale − dividend scale` and narrows the result.
+[Input lemmas](terms.rs) check the 39-digit fixed budget and 30-digit
+budget for .NET's 29-digit fit loop, leaving scale selection open.
 
-`round` requires tables that reach the precision and a magnitude below
-10^(P + C - 1), where C is the length of the table of cuts. Each layout
-checks the lengths at compile time. Verus does not check the choice between
-infinity and the largest number after an overflow, or the encoding of the
-result.
+[Equivalence](fast.rs) connects a direct remainder r/d with k extra places
+`floor(r × 10^k / d)` and a sticky bit. For exact quotients,
+[trimming](preferred.rs) removes zeros in blocks from 32 down to 1,
+stopping at the preferred exponent or a nonzero last digit. The direct and
+wide paths agree at that exponent.
 
-### Sums and products in the kernel
+### Reciprocal and short division
 
-If the exponents are more than P + 1 apart, `sum` cuts the smaller operand
-instead of padding the other one further. A nonzero tail moves the last digit
-of the cut operand off 0 and 5. The [alignment lemmas](limb_align.rs) show
-that the short sum is then less than one unit from the exact one, and not a
-multiple of five. Every boundary between two rounded results, ties included,
-is a multiple of five in these units, so that both sums lie strictly between
-the same two boundaries.
+[Reciprocal reduction](reciprocal_math.rs) bounds the initial residual in
+`[0, 2d)` when the dividend is below d times `10^16` or `10^34`, depending
+on width. One correction suffices. The [Rust table checks](../src/interchange/reciprocal.rs)
+test `c × d ≤ B × x < c × d + d` for multiplier c, radix B and shift
+factor x. Review connects this to Verus. Callers in [compact rounding](../src/interchange/narrow.rs),
+[DPD encoding](../src/interchange/codec.rs) and [formatting](../src/literal/format.rs)
+need their own checks.
 
-The proof takes decoded operands. [`served`](limb_limits.rs) shows that the
-tables of each layout suffice, given the axioms on tables above. Verus does
-not check decoding, the sum of the exponents of a product, the shortcut for
-two coefficients of one word, or the alignment of fused multiply-add and of
-sums of products. Of the proved code these use `combine` or, for two terms
-with the same sign, only the final rounding.
-[Next to the exponent limits](../src/interchange/kernel/edge.rs) they use the
-final limb rounding, whose proof takes the exact magnitude for granted.
+For two 34-digit coefficients a and b the divider chooses k = 34 when
+a < b and 33 otherwise. It establishes `a × 10^k = q × b + r` with
+`0 ≤ r < b` and `10^33 ≤ q < 10^34`. Both reciprocal seeds are checked.
 
-### Exact terms and alignment
+- The [AArch64 seed](narrow.rs) starts with a lower estimate s for
+  `2^143/b` and residual `E = 2^143 − s × b`. With `u = E mod 2^52` and
+  `v = (s × floor(E/2^52)) mod 2^62`, the refinement t satisfies
+  `2^114 × (2^172 − t × b) = E² + b × (s × u + 2^52 × v)`.
+  Both seeds leave a nonnegative residual below `2^114`.
+- [Newton refinement and composition](newton.rs) take that seed s and
+  `E = 2^172 − s × b`. For `X = 2^108` and `W = 2^128` the refined c satisfies
+  `X × (W × X − c × b) = E² + b × (s × E mod X) < 2^229`.
+  The provisional quotient is exact or one low. The harness checks
+  [`finish_division`](../src/interchange/fast.rs) against the guarded path.
+- [Shorter inputs](short_division.rs) use a single `u128` division through
+  four divisor digits. Otherwise they pad to 34 digits. Original lengths
+  A and B change Newton's shift s to `s + B − A`, ranging from 0 to 67.
+  The normalized remainder is divisible by `10^(34 − B)`. Kani checks
+  [digit counting](../src/proofs.rs) separately against the
+  [compact table](../src/bounded/compact.rs).
 
-[Multiply-add and subtraction](../src/bounded/accumulate.rs) use a single
-base-2^64 loop. [Its invariant](accumulate.rs) relates the processed low
-limbs and the outgoing carry to the mathematical value, including the
-initial borrow for opposite signs. The proof bounds every intermediate
-and rules out a lost final carry for each use.
-
-[Term production](../src/bounded/terms.rs) covers u128 coefficients and
-input exponents within ±2,500,000,000, including all interchange fields
-and signed i32 scales. Products have at most 78 digits. For sums of two
-exact terms of up to 78 digits, [the proof](terms.rs) checks the alignment
-quantum, signs including exact cancellation, and which fractional part is
-discarded. At most one operand loses a fraction. In that case the other has
-81 explicit digits and the result retains at least 80 even after a borrow.
-Interchange sums, products and fused multiply-adds use the kernel above
-instead.
-
-### Division and preferred exponent
-
-[Value::quotient](../src/bounded/division.rs) accepts two nonzero u128
-coefficients, the same exponent bounds as products and precisions 1 to 84.
-[Verus](quotient.rs) proves that the scaled numerator is below 10^124
-and that its floor quotient is at least 10^p. It covers checked u128
-scaling and both one- and two-limb divisors on the U512 path. For a
-two-limb divisor, the high-limb estimate is corrected until the residual
-is in range. The verified residual includes the wrapping subtraction
-when its left operand needs 129 bits.
-
-For a requested scale, the runtime-scale types compute the shift as the
-output scale plus the divisor scale minus the dividend scale. For shifts
-0 through 77, `Value::quotient_at` divides at that quantum. Verus checks
-the numerator bound, exact quotient and remainder, and rounding against
-the rational midpoint for all modes, including unsigned overflow. The
-caller computes the shift and performs signed narrowing separately.
-Other shifts use the guarded quotient. Equal nonzero coefficients can
-return a unit at the preferred exponent under the same quotient contract.
-
-The sticky bit is exactly the nonzero-remainder predicate. An exact
-quotient sheds trailing zeros only up to the preferred exponent. The
-proof checks its value after stripping and the stopping condition.
-For fixed scales, [the input lemmas](terms.rs) cover any target
-exponent with a 39-digit budget and the 29-digit cap of the .NET fit
-loop with a 30-digit budget. They do not verify the scale-selection code.
-
-### Rounding a decimal128 quotient
-
-The [equivalence proof](fast.rs) relates a direct remainder to a wide
-coefficient that retains any positive number of additional decimal places.
-For a direct fraction `rem/d` and `t = 10^k`, the wide value retains
-`floor(rem*t/d)` extra units and records whether the division left a
-remainder. The proof derives the wide digit count, shift, lost bit and
-midpoint comparison. The result then satisfies the specification of the
-final limb rounding above.
-
-A 34-digit quotient at Etiny is normal. This path rejects smaller exponents
-and reserves room for a carry by rejecting Etop and above.
-
-### Reciprocal reduction
-
-The [reciprocal proof](reciprocal_math.rs) works in unbounded integers.
-For a dividend below the divisor times 10^16 (narrow) or 10^34 (wide),
-the shifted dividend fits a word. Both truncations underestimate. The
-combined error bound puts the first residual in `[0, 2d)`, so a low-word
-wrapping subtraction is exact and at most one correction is necessary.
-Verus checks the production shifts, multiplication, carries, low-word
-subtraction and correction, including conversion to and from four limbs.
-
-The table is checked separately by `cargo test --lib`. For each shift
-factor x and word radix B, the test build multiplies the actual stored
-multiplier c back by the divisor d and checks `c*d <= B*x < c*d+d`.
-It checks the decimal recurrence, shift and error bounds as well.
-The correspondence between these assertions and the Verus table predicate
-is manual.
-
-The proof stops at the quotient and remainder. It does not cover how
-[compact rounding](../src/interchange/narrow.rs), [DPD encoding](../src/interchange/codec.rs)
-or [formatting](../src/literal/format.rs) use the reducers.
-
-Kani checks the [u128 digit count](../src/proofs.rs) against the shared
-table of powers of ten. It also checks the [four-limb digit count](../src/limbs.rs)
-for magnitudes below 10^71 and the [U512 digit count](../src/proofs/wide.rs)
-for all eight-limb inputs. The 35–68 digit product cut is a separate
-[Lean model](Bounded.lean).
-
-### Division of two 34-digit coefficients
-
-AArch64 uses a [64-bit division](../src/interchange/reciprocal.rs)
-to form a lower estimate s of 2^143/b. The [seed proof](narrow.rs)
-bounds the sum of s and the rounded high word h using h·s ≤ 2^63.
-This bounds the initial residual E = 2^143 − s·b and proves that the
-wrapping low-word subtraction recovers all of E.
-
-Let u = E mod 2^52 and v = (s·floor(E/2^52)) mod 2^62. The first
-refinement gives a seed t satisfying
-
-```text
-2^114 · (2^172 − t·b) = E² + b·(s·u + 2^52·v).
-```
-
-The proof includes both truncations. It establishes 0 ≤ 2^172 − t·b
-< 2^114, the same bound as the wide seed. The caller selects the seed
-with a boolean, so the proof checks both paths regardless of host ISA.
-
-The [shared divider](../src/interchange/reciprocal.rs) chooses
-`k = 34` if `a < b` and 33 otherwise. Verus proves that the returned
-`(q, r, k)` satisfies `a * 10^k = q * b + r`, `r < b` and
-`10^33 <= q < 10^34`. This includes the shifts, both wrapping
-subtractions and the final correction.
-
-The [integer proof](newton.rs) starts with a lower reciprocal estimate
-`s` and bounds `E = 2^172 - s*b` below 2^114. With `X = 2^108`,
-`W = 2^128` and refined reciprocal `c`, the key identity is
-
-```text
-X * (W*X - c*b) = E^2 + b * (s*E mod X)
-```
-
-The right side is nonnegative and below 2^229. Truncating the dividend
-and approximating the reciprocal each lose less than half a quotient
-unit. The provisional quotient is therefore exact or one low.
-
-The [composition harness](newton.rs) calls `Value::quotient` and
-`full_division` on the same inputs. It checks the production
-[`finish_division`](../src/interchange/fast.rs) against the specification of
-the final limb rounding, including every status bit for either sign and all
-eight modes. A nonzero remainder forces the wide quotient to retain at
-least one extra decimal place. The proof derives its guard digits and
-sticky bit from that remainder.
-
-For exact division the [trimming proof](preferred.rs) tracks both value
-and distance from the preferred exponent. Before testing a block of n
-zeros, removing 2n places is impossible. After the test, removing n
-places is impossible. Halving n from 32 through 1 therefore stops at the
-preferred exponent or a nonzero last digit. Comparing both shifts shows
-that the wide quotient must be exact at precisely the same exponent.
-An exact shortcut returns directly from Emin through Etop inclusive.
-An inexact shortcut uses Etiny through Etop exclusive. Outside those
-ranges the proof checks that the path defers.
-
-### Division with shorter coefficients
-
-The [shorter divider](../src/interchange/reciprocal.rs) uses a single
-u128 division when the divisor has up to four digits. Even if normalization
-requires another place, the dividend stays below 10^38. For longer
-divisors, padding each operand to 34 digits allows reuse of the verified
-wide-seed Newton step. For digit counts A and B and Newton shift s, the
-original shift is k = s + B − A. The [cancellation proof](short_division.rs)
-shows that the normalized remainder is exactly divisible by 10^(34−B).
-Dividing by that factor restores the remainder for the original divisor.
-
-Both paths prove the Euclidean identity, the 34-digit interval for the
-quotient and the shift bounds. The harness passes the returned triple to
-the same preferred-exponent and rounding comparison as the full divider.
-This includes shifts zero and 67. Kani checks the [digit count](../src/proofs.rs)
-against the [compact table](../src/bounded/compact.rs), whose entries
-are checked in reverse at compile time. The connection between those
-checks and the Verus input predicates is manual.
-
-### Decoded decimal128 division
-
-The [dispatch harness](dispatch.rs) calls the production
-[quotient](../src/interchange/divide.rs) with either seed selector. For two
-finite nonzero words with exponents from Etiny through Etop it takes a
-guarded quotient v of the original operands and proves:
-
-- The path returns a result exactly when `common(v)` holds. An exact quotient
-  of at most 34 digits needs an exponent from Emin through Etop. A longer one
-  needs an exponent from Etiny up to but excluding Etop after dropping
-  excess digits and before any rounding carry.
-- A returned result satisfies the specification of the final limb rounding,
-  including sign, quantum and all status flags.
-
-A zero dividend with a nonzero finite divisor returns a zero with the
-preferred exponent and no flags if that exponent is in range. It defers
-otherwise. An infinity, a NaN or a zero divisor always defers.
-
-The equal-coefficient shortcut has the Euclidean witness (1, 0, 0). Both
-other branches supply their own quotient, remainder and shift. The agreement
-theorem applies to the actual return value. The extra wide quotient used to
-check a shortcut exists only in the harness.
-
-A deferred division goes to the [limb kernel](../src/interchange/kernel/edge.rs).
-Verus does not check that kernel, including its answers for NaNs, infinities,
-division by zero and zeros outside the exponent range. Only the steps of its
-long division and its final rounding are proved. Tests compare it with an
-independent model. The dispatch in `layout!` is not checked either, nor is the
-division of the other widths.
-
-**Proof boundary.** Verus models the U512 limb accessors, zero test and
-input digit count. Kani checks those operations against the actual Rust
-implementation. The agreement of the two checkers' representations is
-reviewed manually. The proofs do not cover general ruint arithmetic, the
-BID/DPD decoding and re-encoding around this dispatcher, other
-operations' shortcut selection and exceptional cases, Fixed256's separate
-full-width FMA, or subsequent flag propagation.
-
-[Transition tests](../src/interchange/tests.rs) exercise the real cuts and
-compare raw words and masks with the arbitrary-precision context for both
-signs and all modes. The [scale tests](../src/bounded/scaled.rs) exercise
-the real conversion at u128 capacity and extreme exponents.
+**Scope.** The edge kernel's complete response, layout dispatch, other
+widths, whole-word codecs and later flag propagation remain outside this
+composition. Kani checks the U512 accessors, zero test and digit count that
+Verus models. Their agreement needs manual review. [Transition tests](../src/interchange/tests.rs)
+compare actual words and masks and [scale tests](../src/bounded/scaled.rs)
+exercise extreme inputs.
 
 ## Mathematical models
 
-Lean 4.19.0 checks handwritten models. There is no Rust extraction or
-machine-checked equivalence between these files and the implementation.
-
-* [Bounded.lean](Bounded.lean) proves the decimal digit estimate and correction
-  over all 512 possible leading-bit positions. For the decimal128 product
-  cut it proves the 67/68-digit shortcuts and the bit-length correction
-  for every 35–68 digit magnitude, including the final 1–34 cut bound.
-  It shows that the quotient,
-  exactness and midpoint relation for an even divisor depend on the discarded
-  fraction only through whether it is zero. It proves the power-of-ten cutoff,
-  the fixed division overflow threshold, a guard digit and capacity bound for
-  scaled division through precision 84, and the subtraction borrow rule
-  given the aligned operand bounds.
-* [FixedWidths.lean](FixedWidths.lean) bounds the runtime scale retry
-  even with a rounding increment. For Fixed256 it proves that products
-  and sums of squares fit U512, and that root scaling
-  fits U1024 and yields enough digits given the integer root inequalities.
-* [Fused.lean](Fused.lean) lifts the representative fractions to any
-  rational remainder. It also proves that shifting a nonzero coefficient
-  by more than 77 places, or past U512 capacity, excludes any possible
-  cancellation back into the signed 256-bit range.
-* [Rounding.lean](Rounding.lean) proves nearest-even distance and parity, the
-  sticky rule for an even divisor, monotonicity in the residual and an interval
-  rule at a common quantum.
-
-The distinction matters at shift 154. A U512 can hold 10^154, so a coefficient
-of 5 × 10^153 is an exact tie there. Only at shift 155 is every coefficient
-strictly below half. [Regression tests](../src/bounded.rs) exercise that boundary
-and compare selected inputs at every shift from 1 through 154 to exact fractions.
-A nonpositive shift with a sticky bit has no meaningful midpoint comparison.
-Callers that round such a tail must retain at least one explicit guard digit.
-
-## Remaining work in dependency order
-
-1. Check the Rust U1024 division path, square root and remaining producers of tails.
-2. Connect fixed-scale conversion to signed narrowing at every width. Check
-   the choice of scale and retry logic in DotNetDecimal.
-3. Compose the finite arithmetic paths, including fast paths and fused operations,
-   with exceptional-value and whole-word encoding contracts. Extend the same
-   approach to arbitrary precision and context handling.
-4. For elementary functions, bound argument reduction, series tails and
-   intermediate errors. The interval rule requires valid bounds and a way to
-   refine ambiguous cases. Extra guard digits alone give no such guarantee.
-
-[Decimal256.lean](Decimal256.lean) checks the finite BID field split,
-DPD combination decoding, the base-1000 limb bounds and exact low-bin
-split used to align 140-digit products. These are mathematical models.
-The Rust tests also exercise raw encodings and compare arithmetic and
-conditions with the arbitrary-precision context in all rounding modes.
-
-[Interval.lean](Interval.lean) models decimal endpoints in a common integer
-unit. Given outward scalar bounds at the corners, the theorems prove
-enclosure of all interior sums, differences, products, fused multiply-adds
-and quotients for strictly positive or strictly negative divisor intervals.
-The quotient proof uses cross multiplication, so a recurring decimal
-requires no exact representation. The model assumes the scalar rounding
-contracts and does not verify the Rust dispatch or elementary functions.
-
-### Two-product arithmetic
-
-Fixed types add two products with `Value::products`. Verus checks that its
-two calls to `Value::product` meet the input contract of the signed
-alignment kernel. [DoubleProducts.lean](DoubleProducts.lean) checks the
-separate Fixed256 model for capacity, combination of signed magnitudes and
-comparison against zero. This model assumes correct limb multiplication and
-sign decoding. The correspondence to Rust, special values, and the
-allocating context are outside these proofs.
-
-For 256-bit coefficients, the Lean model also checks the base-2^64 product
-recurrence, nine-limb capacity and the four-digit reduction bound. It does not
-establish the correspondence of the limb loops to the model. The wide
-differential test compares both signs of the second product and all modes to
-unbounded arithmetic.
-
-### Checked quotient and remainder
-
-[IntegerDivision.lean](IntegerDivision.lean) proves a single shifted
-subtraction step, reconstruction of quotient parity from the residue
-modulo twice the divisor, the signed residual adjustment and magnitude
-bounds. These are integer model lemmas. Loop induction for the production
-code, modular exponentiation and output narrowing remain unverified.
-
-### Finite slice reductions
-
-[Means](Means.lean) checks signed radix carry, division of a prefix with
-a nonzero tail, and bin capacity. [Weighted means](WeightedMeans.lean)
-checks the residual identity and one-step correction given a lower
-estimate within one unit. [Norms](Norms.lean) checks the square-root
-digit recurrence, the bound from a maximal trial digit and preservation
-of the floor root under a fractional tail. These are arithmetic models.
-The correspondence to the Rust window traversal, quotient estimate
-and digit selection loops remains open.
-
-[ReductionWindow.lean](ReductionWindow.lean) models decimal256 storage
-growth with `alloc`. It checks that clipping and centering retain the
-union of the two ranges, copying preserves each bin's decimal weight,
-and the alignment, count and rounding guard digits fit. The model assumes
-successful memory reservation. The Rust tests compare adaptive storage
-with dense arrays and exercise full-span merges on a 128 KiB stack.
+| Lean files | Established under the model's assumptions | Remaining connection |
+| --- | --- | --- |
+| [Bounded](Bounded.lean), [FixedWidths](FixedWidths.lean), [Rounding](Rounding.lean) | Digit estimates, 35–68 digit product cuts, scale retry, U512 product and U1024 root capacity, ties, monotonicity and a common-quantum interval rule | Production root inequalities, rounding calls and storage |
+| [Decimal256](Decimal256.lean), [DoubleProducts](DoubleProducts.lean) | Finite fields, declet combinations, radix bounds, 140-digit alignment, signed products, nine-limb capacity and four-digit reduction | Rust limb loops, sign decoding, exceptional inputs and allocating arithmetic |
+| [Interval](Interval.lean) | Corner bounds enclose interior sums, differences, products, FMA and division for a strictly signed divisor interval | Assumes outward scalar results. Dispatch and elementary functions need separate checks. |
+| [IntegerDivision](IntegerDivision.lean) | Shifted subtraction, quotient parity modulo twice the divisor, signed residual and magnitude | Loop induction, modular exponentiation and output narrowing |
+| [Means](Means.lean), [WeightedMeans](WeightedMeans.lean), [Norms](Norms.lean) | Radix carry, prefix division, one-unit quotient correction and floor-root digit recurrence | Window traversal, estimate quality and digit selection |
+| [ReductionWindow](ReductionWindow.lean) | Adaptive growth preserves ranges, weights and guard digits | Assumes successful reservation. Rust tests compare dense storage and full-span merges on a 128 KiB stack. |
+| [Moments](Moments.lean) | Translation invariance, centered numerators, count divisions, standard deviation remainders, merge laws and slot bounds | Decoding, position lookup and preserving state on a rejected update |
+| [Batch](Batch.lean), [BatchFormat](BatchFormat.lean) | Length errors, committed prefixes, unchanged suffixes, offsets and field recovery | Scalar results and rendered bytes are inputs to the models. |
 
 ## Large radian reduction
 
-[TrigReduction.lean](TrigReduction.lean) checks integer models of the
-[reducer](../src/math/phase.rs) and [rounding bounds](../src/math/trig.rs).
-The square residual implies a linear bound after clearing denominators.
-The restored error budget fits 32 reciprocal units. Given a valid enclosure,
-agreement of the shifted endpoints fixes the entire quotient. Centering
-preserves that value, keeps the residual within half a quadrant and wraps
-the index modulo four. Further lemmas cover the split count, leaf products,
-the 128-bit table window and tangent magnitude bounds.
+[TrigReduction](TrigReduction.lean) models [argument reduction](../src/math/phase.rs)
+and [rounding bounds](../src/math/trig.rs). The restored error fits 32
+reciprocal units. Given a valid enclosure, agreeing shifted endpoints fix
+the quotient. Centering bounds the residual by half a quadrant and wraps
+the index modulo four. The lemmas also cover split counts, leaf products,
+the 128-bit window and tangent magnitude.
 
-The Chudnovsky and Machin identities, alternating tail estimate, analytic
-series error estimates, big integer implementation and Rust translation
-remain outside the Lean model. The release regression checks the maximum
-finite argument on a 256 KiB thread stack against MPFR reference digits.
+[TrigWindow](TrigWindow.lean) covers 19-digit alignment, the Horner step,
+U1024 capacity, the largest exponent, whole turns and the strict remainder
+test for a retry. [The generator](../tools/turns.py) requires both directed
+MPFR bounds on the scaled reciprocal to have the same integer part.
+CI compares regenerated bytes. Tests exercise all 19 alignments and check
+the maximum finite argument against MPFR on a 256 KiB stack in release mode.
 
-### Packed reciprocal windows
+The models assume the digits and integer operations. MPFR, the Chudnovsky
+and Machin identities, tail estimates, analytic series errors and Rust
+translation remain separate obligations.
 
-[TrigWindow.lean](TrigWindow.lean) checks the 19-digit alignment and
-Horner step, capacity of the U1024 products including leading overlap,
-coverage at the maximum adjusted exponent and removal of whole turns.
-The strict remainder test for the BigUint retry preserves the floor for
-every missing tail within its enclosure. These integer models assume the
-packed digits and the Rust implementation of the operations are correct.
+## Remaining work in dependency order
 
-[The generator](../tools/turns.py) computes directed MPFR bounds on the
-entire scaled reciprocal and requires identical integer parts before
-writing little-endian words. CI regenerates the file and compares every
-byte. Tests compare all 19 alignments to the small table and the original
-binary splitting reducer. MPFR and the transcendental series remain
-outside the Lean proofs.
-
-### Batch traversal
-
-[Batch.lean](Batch.lean) treats scalar results as arbitrary successes or
-errors. It proves length rejection, complete success and preservation of
-the old suffix starting at the first error, with its exact index. This is
-a traversal model. Rust regression tests check the connection to the
-slice loop, scalar results and per-row IEEE flags.
-
-[BatchFormat.lean](BatchFormat.lean) models each rendered field as bytes.
-It checks prefix replacement, preservation of a short destination, offset
-bounds and recovery of any field using consecutive offsets. Rendering
-itself remains the scalar Rust formatter.
-
-### Centered statistics
-
-[Moments.lean](Moments.lean) checks translation invariance, expansion of
-the centered numerator over blocks, the paired integer divisions and
-their exactness test, and the digit capacity bounds. The model assumes
-exact input coefficients. Rust tests compare against an independent sum
-of pairwise differences and exercise both compact and windowed paths.
-
-The standard-deviation lemmas bound the prefix remaining after two count
-divisions and characterize the floor root and the division and root
-remainders. [Norms.lean](Norms.lean) covers the shared root digit step.
-
-The streaming model proves associativity, commutativity and equivalence
-to concatenating the observations. It bounds each signed slot after a
-count-checked merge and the space for a single aligned product. Position
-lookup, transactional failure and Rust decoding are covered by tests.
+1. Check the U1024 division and square root paths and remaining tail producers.
+2. Connect conversion to signed narrowing at every width and check the .NET retry policy.
+3. Compose finite paths with special values, encoding and flags, then extend coverage to arbitrary precision and contexts.
+4. Bound reduction, series tails and intermediate errors before relying on interval agreement for elementary functions. Include a way to refine ambiguous results.

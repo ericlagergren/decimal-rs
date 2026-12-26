@@ -1,21 +1,18 @@
-# Fixed-width arithmetic
+# Fixed-width kernels
 
-These measurements compare [9405b57](https://github.com/ericlagergren/numkit/commit/9405b57dc1633ba0bdfce7e4d149978641ede96e)
-with the bounded backend. Both builds enabled arbitrary precision, the default
-at the time of measurement, on x86-64 Linux with Rust 1.100.1 and Cargo's release
-profile. The host reported an AMD EPYC 9V74. Both processes ran on logical
-CPU 2. A shared virtual host can introduce substantial timing noise.
+The bounded backend replaced several allocating arithmetic paths. This
+report compares it with [9405b57](https://github.com/ericlagergren/numkit/commit/9405b57dc1633ba0bdfce7e4d149978641ede96e).
+Both revisions enabled arbitrary precision, then a default. The run used
+Rust 1.100.1, release mode and CPU 2 of a shared Linux x86-64 AMD EPYC 9V74.
 
 ## Timings
 
-The [same benchmark](../benches/fixed.rs) ran 16 times per build. Each
-round ran both binaries, reversing their order on alternate rounds. Each
-operation doubled its loop count from 32 until a sample took at least
-8 ms. The table reports the median elapsed nanoseconds per iteration
-and the ratio of unrounded medians. Inputs and results pass through
-`black_box`. Setup, validation and printing are outside the timed loop.
-The printed results matched across builds for all 18 operations.
-See [all 576 samples](fixed.csv).
+Each row gives median ns/op and the unrounded before/after ratio over
+16 alternating process pairs. [All 576 samples](fixed.csv) cover 18
+operations whose printed results agreed. `Fixed64` already used checked
+primitive addition, so the small change there is close to loop cost. The
+.NET addition spans the full scale range. The d128 sum aligns two
+34-digit coefficients ten places apart.
 
 | Operation | Before, ns | After, ns | Speedup |
 |---|---:|---:|---:|
@@ -38,41 +35,41 @@ See [all 576 samples](fixed.csv).
 | Fixed128 mul | 232.9 | 89.1 | 2.61× |
 | Fixed128 sqrt | 3098.2 | 1315.9 | 2.35× |
 
-These are individual operands, not a throughput estimate for a workload.
-The signed Fixed64 add already used checked primitive addition. Its small
-slowdown is close to the cost of the measurement loop. The DotNetDecimal
-case intentionally spans the whole scale range. It adds the largest
-coefficient at scale zero to one unit at scale 28. The d128 add aligns
-two 34-digit coefficients ten places apart.
+## Reproduce the measurement
 
-To repeat the comparison, copy `benches/fixed.rs` and the corresponding
-`[[bench]]` stanza into a checkout of the baseline. Build both with
-`cargo build --locked --release --bench fixed --message-format=json`.
-On versions with opt-in arbitrary precision, add `--features alloc`.
-The artifact's `executable` field gives the path to run. Each output line
-contains the name, iteration count, total nanoseconds and result, separated
-by tabs. Divide column three by column two before taking medians.
+Use the same [benchmark source](../benches/fixed.rs) and Cargo bench
+stanza in both revisions. Build from each checkout with
+`cargo build --locked --release --bench fixed --message-format=json`,
+adding `--features alloc` where necessary. Save the executable path
+from the compiler artifact. Pin both binaries to one available CPU
+and alternate which starts first.
 
-Two smaller clients time single `Fixed*` products and quotients.
-[natural_scales.rs](natural_scales.rs) covers operands and results of
-different scales, and [product_limits.rs](product_limits.rs) equal scales up to
-the largest. Neither belongs to a Cargo target. Build one against the library
-of each revision, from the repository root:
+Each operation doubles its count from 32 to at least 8 ms. Divide the
+third output field (elapsed ns) by the second (iterations). The loop
+includes `black_box` barriers and excludes setup, validation and output.
 
-```sh
+For isolated product and quotient cases, use [natural_scales.rs](natural_scales.rs)
+for different scales or [product_limits.rs](product_limits.rs) for the
+same scale through the limit. Build as a standalone client from the
+repository root. The dependency search below accommodates Cargo layouts
+with multiple artifact directories on Linux.
+
+```bash
 cargo build --locked --release -p numkit --lib
-rustc -O --edition=2024 -Ldependency=target/release/deps \
-    --extern numkit=target/release/libnumkit.rlib comparison/natural_scales.rs
-./natural_scales
+paths=()
+while IFS= read -r dir; do
+    paths+=("-Ldependency=$dir")
+done < <(find target/release -type f \( -name '*.rlib' -o -name '*.so' \) -printf '%h\n' | sort -u)
+rustc -O --edition=2024 "${paths[@]}" --extern numkit=target/release/libnumkit.rlib \
+    comparison/natural_scales.rs -o target/natural_scales
+target/natural_scales
 ```
-
-Each line of output holds the name, iteration count and total nanoseconds.
 
 ## Allocation checks
 
-A separate host probe counted calls to alloc, alloc_zeroed and realloc
-over 256 iterations per operation with preconstructed inputs. Entries
-are calls per operation. Allocator instrumentation was disabled for timing.
+The host counter measured `alloc`, `alloc_zeroed` and `realloc` over 256
+iterations with prebuilt operands. Each cell gives calls per operation.
+The timed binaries ran without that counter.
 
 | Operation | Before | After |
 |---|---:|---:|
@@ -82,15 +79,13 @@ are calls per operation. Allocator instrumentation was disabled for timing.
 | d128 aligned add, direct or generic | 18 | 0 |
 | d128 sqrt, 123.45 | 41 | 0 |
 | DotNetDecimal add, scale gap 28 | 506 | 0 |
-| Fixed128<38> multiply, 1 × 1 | 8 | 0 |
-| Fixed128<38> sqrt, 1 | 72 | 0 |
+| `Fixed128<38>` multiply, 1 × 1 | 8 | 0 |
+| `Fixed128<38>` sqrt, 1 | 72 | 0 |
 
-CI links a [standalone client](../tools/noalloc) without a global allocator.
-Its own workspace isolates feature resolution. It exercises all fourteen
-fixed-width numeric types, the generic API, text, and conversions from all DPD widths.
-A host run enables `numkit/alloc` and counts calls around these operations
-and selected wide intermediates. This second check catches regressions
-specific to feature-enabled builds on the exercised paths.
+CI builds a [separate workspace](../tools/noalloc) so other packages
+cannot enable features implicitly. The WebAssembly build checks linking
+without a global allocator. The host run counts allocations with `alloc`
+enabled on selected operations, conversions and wide intermediates.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -100,19 +95,13 @@ cargo run --locked --manifest-path tools/noalloc/Cargo.toml --release --features
 
 ## Correctness checks
 
-`cargo test --features alloc --release --test bounded` generates 32,768 raw operand triples
-per width and encoding (196,608 triples in total) with seed 7219 and cycles through eight rounding
-modes. It compares the bounded backend against the arbitrary-precision
-context, including result encodings and flags for add, subtract, multiply,
-divide, fused multiply-add, remainder, directed square root, scaling,
-quantization and integral rounding. It also checks the bits of adjacent
-values and the default square root and remainder. The two paths share
-encoding and rounding rules. The GCC BID and Python Fraction comparisons in `tools/check.sh`
-provide independent checks. The same script generates representable
-inputs for 1,154 trigonometric comparisons per encoding with mpmath 1.3.0,
-including values near the largest stored exponent of each format.
+Run `cargo test --locked --features alloc --release --test bounded`.
+[The test](../tests/bounded.rs) cycles through eight modes with seed 7219
+and 32,768 triples per standard width and encoding. It compares words and
+flags with the context path for arithmetic, FMA, remainder, roots, scaling,
+quantization and integral rounding. It also checks neighbors.
 
-Elementary functions use guard digits. These checks do not establish
-correct rounding for every transcendental input. The reciprocal-of-turn
-table is generated by `python3 tools/constants.py` at two working precisions.
-Only the 160-digit window needed for the operand is read at runtime.
+The two paths share encoding and rounding logic. [External checks](../VERIFICATION.md)
+use GCC, Fraction and mpmath. The historical trigonometry run included
+1,154 cases per encoding near small and very large arguments. For current
+reduction budgets see [large radian arguments](../SUPPORT.md#large-radian-arguments).

@@ -1,5 +1,9 @@
-//! Text for human-readable formats and bytes for everything else. Both
-//! preserve the quantum and NaN diagnostics.
+//! Serde representations for decimal values.
+//!
+//! Human-readable serializers receive decimal text. Binary serializers receive
+//! a byte string whose layout depends on the type family. Preserve signed
+//! zero, the exponent and NaN diagnostics where the type supports them.
+//! Unquoted JSON numbers use a separate opt-in adapter.
 
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;

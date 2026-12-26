@@ -1,4 +1,7 @@
-//! Decimal literals checked by the compiler.
+//! Compile-time support for `dec!`.
+//!
+//! The macro reads the token spelling directly. Its helpers strip digit
+//! separators before the destination parser checks for an exact fit.
 
 use crate::ConversionError;
 
