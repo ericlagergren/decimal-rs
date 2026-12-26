@@ -27,7 +27,7 @@ use super::{
 };
 
 mod boundaries;
-mod general;
+mod limits;
 mod neighbors;
 mod operands;
 mod specification;

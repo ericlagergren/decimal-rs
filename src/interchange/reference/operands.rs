@@ -169,6 +169,50 @@ impl<const B: usize, const L: usize> Model<B, L> {
         })
     }
 
+    /// Four operands at a time, of which one in eight is a special value or a
+    /// zero. The product or the quotient of the first two, the third and the
+    /// product of the last two are next to one of the exponent limits.
+    pub(super) fn edges(&self) -> impl Iterator<Item = [Number; 4]> {
+        let (p, low, top) = (self.p, self.etiny(), self.etop());
+        let special: Vec<_> = self
+            .boundaries()
+            .into_iter()
+            .filter(|x| !matches!(x, Number::Finite { coeff, .. } if !coeff.is_zero()))
+            .collect();
+        let mut words = random();
+        core::iter::from_fn(move || {
+            let [a, b, c, d] = words.next()?.into_limbs();
+            let limit = if a % 2 == 0 { low } else { top };
+            let first = low + (b % (top - low + 1) as u64) as i64;
+            let second = if a & 2 == 0 {
+                limit - first
+            } else {
+                first - limit
+            };
+            // Move each exponent by at most 2 P + 1.
+            let near = |e: i64, x: u64| e + (x % (4 * p + 3) as u64) as i64 - 2 * p - 1;
+            let exps = [first, near(second, c), near(limit, d), near(0, c >> 32)];
+            let mut four = [Number::finite(false, U256::ZERO, 0); 4];
+            for (x, exp) in four.iter_mut().zip(exps) {
+                let [a, b, c, _] = words.next()?.into_limbs();
+                if a % 8 == 0 {
+                    *x = special[b as usize % special.len()];
+                    continue;
+                }
+                let one = U256::from(1);
+                let ten = U256::from(self.ten((b % self.p as u64) as i64));
+                let coeff = match c % 8 {
+                    0 => ten,
+                    1 => ten * U256::from(5),
+                    2 => ten * U256::from(10) - one,
+                    _ => words.next()? % (ten * U256::from(10)),
+                };
+                *x = Number::finite(a & 8 != 0, coeff, exp.clamp(low, top));
+            }
+            Some(four)
+        })
+    }
+
     /// Special values, signed zeros and numbers at both exponent limits.
     pub(super) fn boundaries(&self) -> Vec<Number> {
         let nan = |neg, signaling, payload| Number::Nan {

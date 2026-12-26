@@ -421,6 +421,14 @@ pub(super) const fn infinity<T: Layout<N>, const N: usize>(neg: bool) -> [u64; N
     z
 }
 
+/// Encode a quiet NaN without a payload, which is the same in both encodings.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(super) const fn nan<T: Layout<N>, const N: usize>() -> [u64; N] {
+    let mut z = [0; N];
+    place(&mut z, T::K - 6, 31);
+    z
+}
+
 /// Encode a value of any kind that already fits the format. The coefficient
 /// of a NaN is its payload of at most P - 1 digits.
 #[cfg_attr(not(debug_assertions), inline(always))]

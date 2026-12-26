@@ -1,5 +1,5 @@
-//! Compare limb rounding with the reference model and with the general
-//! rounding.
+//! Compare limb rounding with the reference model and, below 256 bits, with
+//! the proved rounding of `Format`.
 
 use super::{
     super::{
@@ -8,7 +8,6 @@ use super::{
         kernel::{K32, K64, K96, K128, K256, Layout},
         narrow::tests::coefficients,
         reference::{self, Answer, Exact, MODES, Number},
-        wide::{Format256, SPEC},
     },
     Rounded, Unrounded, compact, round, round_value, shortened, value,
 };
@@ -45,17 +44,13 @@ fn outcome<const N: usize>((x, flags): (Rounded<N>, Status)) -> Answer {
     }
 }
 
-/// The general rounding of the same format.
+/// The rounding of the same format with one or two limbs.
 fn general<T: Layout<N>, const N: usize>(v: Value, r: Rounding) -> Answer {
-    if N < 4 {
-        let format = Format {
-            p: T::P,
-            emax: T::EMAX,
-        };
-        return narrow(format.round(v, r));
-    }
-    assert_eq!((T::P, T::EMAX), (SPEC.p, SPEC.emax));
-    wide(Format256.round(v, r))
+    let format = Format {
+        p: T::P,
+        emax: T::EMAX,
+    };
+    narrow(format.round(v, r))
 }
 
 /// Check every entry point that takes the value, and return the flags. The
@@ -68,7 +63,9 @@ fn check<T: Layout<N>, const N: usize>(model: &Model, v: Value, r: Rounding) -> 
         tail: v.tail,
     };
     let want = model.finish(exact, v.e, r);
-    assert_eq!(general::<T, N>(v, r), want, "{v:?} {r:?}");
+    if N < 4 {
+        assert_eq!(general::<T, N>(v, r), want, "{v:?} {r:?}");
+    }
     assert_eq!(outcome(round_value::<T, N>(&v, r)), want, "{v:?} {r:?}");
     let got = if N < 4 {
         narrow(Decoded::round_value::<T, N>(&v, r))

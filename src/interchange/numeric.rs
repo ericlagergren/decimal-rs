@@ -9,7 +9,7 @@ macro_rules! numeric {
                 if let Some(z) = kernel::total_order::<layout!($storage), _>(self.tagged(), b.tagged()) {
                     return z;
                 }
-                self.rare_total_order(*b)
+                self.edge_total_order(*b)
             }
 
             /// Order representations ignoring their signs.
@@ -198,124 +198,87 @@ macro_rules! numeric {
             const fn tag_bits(self) -> ($storage, bool) {
                 (self.to_bits(), <Self as Sealed>::DPD)
             }
-            /// Sums that the shared kernel leaves to the general one. Keep
-            /// this code and its stack frame out of the common path.
+            /// Sums with an infinity or a NaN. Like the other functions for operands
+            /// and results that the common path of the kernel declines, it takes the
+            /// arguments of its callers. They then need no stack frame for the call.
             #[cold]
             #[inline(never)]
-            const fn rare_sum(
-                self,
-                b: ($storage, bool),
-                sub: bool,
-                mode: Rounding,
-            ) -> (Self, Status) {
-                let b = Self::unpack_word(b.0, b.1);
-                Self::result(Self::FORMAT.const_sum(self.fields(), b, sub, mode))
+            const fn edge_sum(self, b: ($storage, bool), sub: bool) -> (Self, Status) {
+                Self::native(kernel::special::sum::<layout!($storage), _>(self.tagged(), Self::limbs(b.0, b.1), sub))
             }
-            /// Products that the shared kernel leaves to the general one.
+            /// Products next to the exponent limits or with special operands.
             #[cold]
             #[inline(never)]
-            const fn rare_product(self, b: ($storage, bool), mode: Rounding) -> (Self, Status) {
-                let b = Self::unpack_word(b.0, b.1);
-                Self::result(Self::FORMAT.const_product(self.fields(), b, None, mode))
+            const fn edge_product(self, b: ($storage, bool), mode: Rounding) -> (Self, Status) {
+                Self::native(kernel::edge::product::<layout!($storage), _>(self.tagged(), Self::limbs(b.0, b.1), mode))
             }
-            /// Fused results that the shared kernel leaves to the general one.
+            /// Fused results next to the exponent limits or with special operands.
             #[cold]
             #[inline(never)]
-            const fn rare_fused(
-                self,
-                b: ($storage, bool),
-                c: ($storage, bool),
-                mode: Rounding,
-            ) -> (Self, Status) {
-                let (b, c) = (Self::unpack_word(b.0, b.1), Self::unpack_word(c.0, c.1));
-                Self::result(Self::FORMAT.const_product(self.fields(), b, Some(c), mode))
+            const fn edge_fused(self, b: ($storage, bool), c: ($storage, bool), mode: Rounding) -> (Self, Status) {
+                Self::native(kernel::edge::fused::<layout!($storage), _>(self.tagged(), Self::limbs(b.0, b.1), Self::limbs(c.0, c.1), mode))
             }
-            /// Sums of two products that the shared kernel leaves to the
-            /// general one.
+            /// Sums of two products next to the exponent limits or with special
+            /// operands.
             #[cold]
             #[inline(never)]
-            const fn rare_products(
-                self,
-                [b, c, d]: [($storage, bool); 3],
-                sub: bool,
-                mode: Rounding,
-            ) -> (Self, Status) {
-                Self::result(Self::FORMAT.products(
-                    [
-                        self.fields(),
-                        Self::unpack_word(b.0, b.1),
-                        Self::unpack_word(c.0, c.1),
-                        Self::unpack_word(d.0, d.1),
-                    ],
-                    sub,
-                    mode,
-                ))
+            const fn edge_products(self, [b, c, d]: [($storage, bool); 3], sub: bool, mode: Rounding) -> (Self, Status) {
+                Self::native(kernel::edge::products::<layout!($storage), _>([self.tagged(), Self::limbs(b.0, b.1), Self::limbs(c.0, c.1), Self::limbs(d.0, d.1)], sub, mode))
             }
-            /// Quotients that the shared kernel leaves to the general one.
+            /// Quotients next to the exponent limits, by zero or with special
+            /// operands.
             #[cold]
             #[inline(never)]
-            const fn rare_quotient(self, b: ($storage, bool), mode: Rounding) -> (Self, Status) {
-                let b = Self::unpack_word(b.0, b.1);
-                Self::result(Self::FORMAT.const_divide(self.fields(), b, mode))
+            const fn edge_quotient(self, b: ($storage, bool), mode: Rounding) -> (Self, Status) {
+                Self::native(kernel::edge::quotient::<layout!($storage), _>(self.tagged(), Self::limbs(b.0, b.1), mode))
             }
             /// Square roots of infinities, NaNs and negative numbers.
             #[cold]
             #[inline(never)]
-            const fn rare_sqrt(self, mode: Rounding) -> (Self, Status) {
-                Self::result(Self::FORMAT.sqrt(self.fields(), mode))
+            const fn edge_sqrt(self) -> (Self, Status) {
+                Self::native(kernel::special::sqrt::<layout!($storage), _>(self.tagged()))
             }
-            /// Remainders that the shared kernel leaves to the general one,
-            /// invalid results included.
+            /// Remainders that are subnormal, invalid or have special operands.
             #[cold]
             #[inline(never)]
-            fn rare_remainder(self, b: ($storage, bool), mode: Rounding) -> (Self, Status) {
-                let b = Self::unpack_word(b.0, b.1);
-                Self::result(Self::FORMAT.remainder(self.fields(), b, mode))
+            const fn edge_remainder(self, b: ($storage, bool), mode: Rounding) -> (Self, Status) {
+                Self::native(kernel::edge::remainder::<layout!($storage), _>(self.tagged(), Self::limbs(b.0, b.1), mode))
             }
             /// Total order with an infinity or a NaN.
             #[cold]
             #[inline(never)]
-            const fn rare_total_order(self, b: Self) -> Ordering {
-                self.fields().total_cmp(b.fields())
+            const fn edge_total_order(self, b: Self) -> Ordering {
+                kernel::special::total_order::<layout!($storage), _>(self.tagged(), b.tagged())
             }
-            /// Scaled numbers that the shared kernel leaves to the general one.
+            /// Scaled numbers next to the exponent limits, infinities and NaNs.
             #[cold]
             #[inline(never)]
-            const fn rare_scaleb(self, power: i32, mode: Rounding) -> (Self, Status) {
-                let x = self.fields();
-                if !matches!(x.kind, Kind::Finite) {
-                    return self.round_to_int(mode);
-                }
-                let mut v = x.wide();
-                v.e += power as i64;
-                Self::result($fields::round_rare::<layout!($storage), _>(&v, mode))
+            const fn edge_scaleb(self, power: i32, mode: Rounding) -> (Self, Status) {
+                Self::native(kernel::edge::scaled::<layout!($storage), _>(self.tagged(), power as i64, mode))
             }
-            /// Quantized numbers that the shared kernel leaves to the general
-            /// one, invalid results included.
+            /// Quantized numbers next to the exponent limits and invalid ones.
             #[cold]
             #[inline(never)]
-            const fn rare_quantize(self, scale: i64, mode: Rounding) -> (Self, Status) {
-                Self::result(Self::FORMAT.quantize(self.fields(), scale, mode))
+            const fn edge_quantize(self, scale: i64, mode: Rounding) -> (Self, Status) {
+                Self::native(kernel::edge::quantize::<layout!($storage), _>(self.tagged(), scale, mode))
+            }
+            /// Integral values of infinities and NaNs.
+            #[cold]
+            #[inline(never)]
+            const fn edge_integral(self) -> (Self, Status) {
+                Self::native(kernel::special::unchanged::<layout!($storage), _>(self.tagged()))
             }
             /// Comparisons of products with an infinity or a NaN.
             #[cold]
             #[inline(never)]
-            const fn rare_compare_products(
-                self,
-                [b, c, d]: [($storage, bool); 3],
-            ) -> Option<Ordering> {
-                Self::FORMAT.compare_products([
-                    self.fields(),
-                    Self::unpack_word(b.0, b.1),
-                    Self::unpack_word(c.0, c.1),
-                    Self::unpack_word(d.0, d.1),
-                ])
+            const fn edge_compare_products(self, [b, c, d]: [($storage, bool); 3]) -> Option<Ordering> {
+                kernel::special::compare_products::<layout!($storage), _>([self.tagged(), Self::limbs(b.0, b.1), Self::limbs(c.0, c.1), Self::limbs(d.0, d.1)])
             }
             /// Comparisons with an infinity or a NaN.
             #[cold]
             #[inline(never)]
-            fn rare_compare(self, b: Self) -> Option<Ordering> {
-                self.fields().compare(b.fields())
+            const fn edge_compare(self, b: Self) -> Option<Ordering> {
+                kernel::special::compare::<layout!($storage), _>(self.tagged(), b.tagged())
             }
             /// This word as an operand of the shared kernel.
             #[inline(always)]
@@ -356,7 +319,7 @@ macro_rules! numeric {
                 if let Some(z) = kernel::sum::<layout!($storage), _>(self.tagged(), b.tagged(), false, mode) {
                     return Self::native(z);
                 }
-                self.rare_sum(b.tag_bits(), false, mode)
+                self.edge_sum(b.tag_bits(), false)
             }
 
             /// Same-encoding `sub_round` with ties to even in constant expressions.
@@ -368,7 +331,7 @@ macro_rules! numeric {
                 if let Some(z) = kernel::sum::<layout!($storage), _>(self.tagged(), b.tagged(), true, mode) {
                     return Self::native(z);
                 }
-                self.rare_sum(b.tag_bits(), true, mode)
+                self.edge_sum(b.tag_bits(), true)
             }
 
             /// Same-encoding `mul_round` with ties to even in constant expressions.
@@ -380,7 +343,7 @@ macro_rules! numeric {
                 if let Some(z) = kernel::product::<layout!($storage), _>(self.tagged(), b.tagged(), mode) {
                     return Self::native(z);
                 }
-                self.rare_product(b.tag_bits(), mode)
+                self.edge_product(b.tag_bits(), mode)
             }
 
             /// Same-encoding `mul_add_round` with ties to even in constant expressions.
@@ -397,7 +360,7 @@ macro_rules! numeric {
                 if let Some(z) = kernel::fused::<layout!($storage), _>(self.tagged(), b.tagged(), c.tagged(), mode) {
                     return Self::native(z);
                 }
-                self.rare_fused(b.tag_bits(), c.tag_bits(), mode)
+                self.edge_fused(b.tag_bits(), c.tag_bits(), mode)
             }
 
             /// Same-encoding `div_round` with ties to even in constant expressions.
@@ -418,7 +381,7 @@ macro_rules! numeric {
                 if let Some(z) = kernel::remainder::<layout!($storage), _>(self.tagged(), b.tagged()) {
                     return Self::native(z);
                 }
-                Self::result(Self::FORMAT.const_remainder(self.fields(), b.fields(), $p, mode))
+                self.edge_remainder(b.tag_bits(), mode)
             }
 
             /// Adds with explicit rounding and flags.
@@ -430,7 +393,7 @@ macro_rules! numeric {
                 if let Some(z) = kernel::sum::<layout!($storage), _>(self.tagged(), Self::tag(b), false, r) {
                     return Self::native(z);
                 }
-                self.rare_sum((b.to_bits(), B::DPD), false, r)
+                self.edge_sum(Self::raw(b), false)
             }
 
             /// Subtracts with explicit rounding and flags.
@@ -442,7 +405,7 @@ macro_rules! numeric {
                 if let Some(z) = kernel::sum::<layout!($storage), _>(self.tagged(), Self::tag(b), true, r) {
                     return Self::native(z);
                 }
-                self.rare_sum((b.to_bits(), B::DPD), true, r)
+                self.edge_sum(Self::raw(b), true)
             }
 
             /// Multiplies with explicit rounding and flags.
@@ -454,7 +417,7 @@ macro_rules! numeric {
                 if let Some(z) = kernel::product::<layout!($storage), _>(self.tagged(), Self::tag(b), r) {
                     return Self::native(z);
                 }
-                self.rare_product((b.to_bits(), B::DPD), r)
+                self.edge_product(Self::raw(b), r)
             }
 
             /// Divides with explicit rounding and flags.
@@ -679,7 +642,7 @@ macro_rules! numeric {
                 if let Some(z) = kernel::fused::<layout!($storage), _>(self.tagged(), Self::tag(b), Self::tag(d), r) {
                     return Self::native(z);
                 }
-                self.rare_fused(Self::raw(b), Self::raw(d), r)
+                self.edge_fused(Self::raw(b), Self::raw(d), r)
             }
 
             /// Same-encoding comparison of two unrounded products in a constant expression.
@@ -688,7 +651,7 @@ macro_rules! numeric {
                 if z.is_some() {
                     return z;
                 }
-                self.rare_compare_products([b.tag_bits(), c.tag_bits(), d.tag_bits()])
+                self.edge_compare_products([b.tag_bits(), c.tag_bits(), d.tag_bits()])
             }
 
             /// Compute `self * b + c * d` in a constant expression, ties to even.
@@ -707,7 +670,7 @@ macro_rules! numeric {
                 if let Some(z) = kernel::products::<layout!($storage), _>([self.tagged(), b.tagged(), c.tagged(), d.tagged()], false, mode) {
                     return Self::native(z);
                 }
-                self.rare_products([b.tag_bits(), c.tag_bits(), d.tag_bits()], false, mode)
+                self.edge_products([b.tag_bits(), c.tag_bits(), d.tag_bits()], false, mode)
             }
 
             /// Compute `self * b - c * d` in a constant expression, ties to even.
@@ -726,7 +689,7 @@ macro_rules! numeric {
                 if let Some(z) = kernel::products::<layout!($storage), _>([self.tagged(), b.tagged(), c.tagged(), d.tagged()], true, mode) {
                     return Self::native(z);
                 }
-                self.rare_products([b.tag_bits(), c.tag_bits(), d.tag_bits()], true, mode)
+                self.edge_products([b.tag_bits(), c.tag_bits(), d.tag_bits()], true, mode)
             }
 
             /// Compare two exact products. NaNs and zero times infinity are unordered.
@@ -740,7 +703,7 @@ macro_rules! numeric {
                 if z.is_some() {
                     return z;
                 }
-                self.rare_compare_products([Self::raw(*b), Self::raw(*c), Self::raw(*d)])
+                self.edge_compare_products([Self::raw(*b), Self::raw(*c), Self::raw(*d)])
             }
 
             /// Compute `self * b + c * d`, rounding once to nearest, ties to even.
@@ -764,7 +727,7 @@ macro_rules! numeric {
                 if let Some(z) = kernel::products::<layout!($storage), _>([self.tagged(), Self::tag(b), Self::tag(c), Self::tag(d)], false, mode) {
                     return Self::native(z);
                 }
-                self.rare_products([Self::raw(b), Self::raw(c), Self::raw(d)], false, mode)
+                self.edge_products([Self::raw(b), Self::raw(c), Self::raw(d)], false, mode)
             }
 
             /// Compute `self * b - c * d`, rounding once to nearest, ties to even.
@@ -788,7 +751,7 @@ macro_rules! numeric {
                 if let Some(z) = kernel::products::<layout!($storage), _>([self.tagged(), Self::tag(b), Self::tag(c), Self::tag(d)], true, mode) {
                     return Self::native(z);
                 }
-                self.rare_products([Self::raw(b), Self::raw(c), Self::raw(d)], true, mode)
+                self.edge_products([Self::raw(b), Self::raw(c), Self::raw(d)], true, mode)
             }
 
             /// Square root rounded to nearest, ties to even.
@@ -813,7 +776,7 @@ macro_rules! numeric {
                 if let Some(z) = kernel::sqrt::<layout!($storage), _>(self.tagged(), mode) {
                     return Self::native(z);
                 }
-                self.rare_sqrt(mode)
+                self.edge_sqrt()
             }
 
             /// Truncating remainder, including invalid quotient diagnostics.
@@ -825,7 +788,7 @@ macro_rules! numeric {
                 if let Some(z) = kernel::remainder::<layout!($storage), _>(self.tagged(), Self::tag(b)) {
                     return Self::native(z);
                 }
-                self.rare_remainder(Self::raw(b), mode)
+                self.edge_remainder(Self::raw(b), mode)
             }
 
             /// Multiply by a power of ten and round once to the word format.
@@ -833,7 +796,7 @@ macro_rules! numeric {
                 if let Some(z) = kernel::scaled::<layout!($storage), _>(self.tagged(), power as i64) {
                     return Self::native(z);
                 }
-                self.rare_scaleb(power, mode)
+                self.edge_scaleb(power, mode)
             }
 
             /// Round to the requested number of fractional places.
@@ -841,7 +804,7 @@ macro_rules! numeric {
                 if let Some(z) = kernel::quantize::<layout!($storage), _>(self.tagged(), scale, mode) {
                     return Self::native(z);
                 }
-                self.rare_quantize(scale, mode)
+                self.edge_quantize(scale, mode)
             }
 
             /// Round to an integer, preserving positive exponents and infinities.
@@ -849,11 +812,7 @@ macro_rules! numeric {
                 if let Some(z) = kernel::integral::<layout!($storage), _>(self.tagged(), mode) {
                     return Self::native(z);
                 }
-                let x = self.fields();
-                if matches!(x.kind, Kind::Infinite) {
-                    return (Self::encode(x), Status::EMPTY);
-                }
-                self.rare_quantize(0, mode)
+                self.edge_integral()
             }
 
             /// Round a fast approximation without conditions.
@@ -962,7 +921,7 @@ macro_rules! numeric {
         impl PartialOrd for $name {
             fn partial_cmp(&self, b: &Self) -> Option<Ordering> {
                 kernel::compare::<layout!($storage), _>(self.tagged(), b.tagged())
-                    .or_else(|| self.rare_compare(*b))
+                    .or_else(|| self.edge_compare(*b))
             }
         }
 
