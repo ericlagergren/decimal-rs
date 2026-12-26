@@ -370,17 +370,17 @@ macro_rules! pair {
 
         impl $bid {
             #[cfg_attr(not(debug_assertions), inline(always))]
-            pub(crate) fn add_impl(self, b: Self, mode: Rounding) -> (Self, Status) {
+            pub(crate) const fn add_impl(self, b: Self, mode: Rounding) -> (Self, Status) {
                 numeric!(@same_sum $word, self, b, false, mode)
             }
 
             #[cfg_attr(not(debug_assertions), inline(always))]
-            pub(crate) fn sub_impl(self, b: Self, mode: Rounding) -> (Self, Status) {
+            pub(crate) const fn sub_impl(self, b: Self, mode: Rounding) -> (Self, Status) {
                 numeric!(@same_sum $word, self, b, true, mode)
             }
 
             #[cfg_attr(not(debug_assertions), inline(always))]
-            pub(crate) fn mul_impl(self, b: Self, mode: Rounding) -> (Self, Status) {
+            pub(crate) const fn mul_impl(self, b: Self, mode: Rounding) -> (Self, Status) {
                 numeric!(@same_product $word, self, b, mode)
             }
 
