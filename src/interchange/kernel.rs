@@ -194,7 +194,10 @@ pub(super) const fn product<T: Layout<N>, const N: usize>(
     r: Rounding,
 ) -> Option<([u64; N], Status)> {
     let dpd = a.1;
-    let (Some(a), Some(b)) = (decode::<T, N>(a), decode::<T, N>(b)) else {
+    let Some(a) = decode::<T, N>(a) else {
+        return None;
+    };
+    let Some(b) = decode::<T, N>(b) else {
         return None;
     };
     let exp = a.exp + b.exp - T::BIAS;
@@ -229,7 +232,10 @@ struct Exact<const N: usize> {
 /// Decode two operands and multiply them exactly.
 #[cfg_attr(not(debug_assertions), inline(always))]
 const fn exact<T: Layout<N>, const N: usize>(a: Tagged<N>, b: Tagged<N>) -> Option<Exact<N>> {
-    let (Some(a), Some(b)) = (decode::<T, N>(a), decode::<T, N>(b)) else {
+    let Some(a) = decode::<T, N>(a) else {
+        return None;
+    };
+    let Some(b) = decode::<T, N>(b) else {
         return None;
     };
     Some(Exact {
@@ -366,7 +372,10 @@ pub(super) const fn fused<T: Layout<N>, const N: usize>(
     c: Tagged<N>,
     r: Rounding,
 ) -> Option<([u64; N], Status)> {
-    let (Some(m), Some(c)) = (exact::<T, N>(a, b), decode::<T, N>(c)) else {
+    let Some(m) = exact::<T, N>(a, b) else {
+        return None;
+    };
+    let Some(c) = decode::<T, N>(c) else {
         return None;
     };
     let (p, gap) = (T::P as i64, c.exp - m.exp);
@@ -466,7 +475,10 @@ pub(super) const fn products<T: Layout<N>, const N: usize>(
     subtract: bool,
     r: Rounding,
 ) -> Option<([u64; N], Status)> {
-    let (Some(x), Some(mut y)) = (exact::<T, N>(a, b), exact::<T, N>(c, d)) else {
+    let Some(x) = exact::<T, N>(a, b) else {
+        return None;
+    };
+    let Some(mut y) = exact::<T, N>(c, d) else {
         return None;
     };
     y.neg ^= subtract;
