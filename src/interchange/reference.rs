@@ -27,7 +27,7 @@ use super::{
 };
 
 mod boundaries;
-mod general;
+mod limits;
 mod operands;
 mod specification;
 pub(super) use operands::Case;

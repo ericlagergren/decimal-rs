@@ -22,7 +22,7 @@ mathematical models.
 | Verus | [Discarded digits](../src/midpoint.rs) | For any u128 and positive even divisor, `cut_compact` returns the floor quotient, inexactness and midpoint relation with a sticky bit. Both widths use the verified `with_tail` rule given a correct remainder comparison. |
 | Verus | [Wide shifts](../src/bounded/limbs.rs) | For every eight-limb input and tail, division by any positive u64 gives the exact long division identity and a proper remainder. For every nonnegative i64 shift, the decimal cut gives the floor quotient, lost bit and midpoint relation. Nonpositive shifts pass through unchanged. |
 | Verus | [Value cuts](../src/bounded/cut.rs) | Check adjusted exponent, exact zero, the significand extraction given the derived precision bound, and checked narrowing of the quotient. |
-| Verus | [Format::round](../src/interchange/rounding.rs) | For decimal32, decimal64 and decimal128 in both encodings, checks the selected quantum, carry, signed zero, clamping, directed overflow and complete status mask under the cut contract below. Arithmetic still uses it. Parsing, conversion, reductions, scaling and the elementary functions use the limb rounding below. |
+| Verus | [Format::round](../src/interchange/rounding.rs) | For decimal32, decimal64 and decimal128 in both encodings, checks the selected quantum, carry, signed zero, clamping, directed overflow and complete status mask under the cut contract below. Only decimal128 division still uses it. Everything else that can meet the exponent limits uses the limb rounding below. |
 | Verus | [Full decimal128 division](newton.rs) | Given two 34-digit coefficients, either reciprocal seed, the Newton step and single correction yield the exact scaled quotient, remainder and decimal shift. |
 | Verus | [Shorter decimal128 division](short_division.rs) | For any two nonzero coefficients up to 34 digits, given their digit counts and decimal powers, the production kernel produces a 34-digit quotient, proper remainder and shift from 0 through 67. |
 | Verus | [Preferred exponents](preferred.rs) | The decimal128 exact shortcut removes only zeros introduced by scaling. Its exponent, coefficient, sign and flags agree with the wide rounding rule on success. |
@@ -284,7 +284,9 @@ The proof takes decoded operands. [`served`](limb_limits.rs) shows that the
 tables of each layout suffice, given the axioms on tables above. Verus does
 not check decoding, the sum of the exponents of a product, or the alignment
 of fused multiply-add and of sums of products. These share only the last
-step, `combine`.
+step, `combine`. [Next to the exponent limits](../src/interchange/kernel/edge.rs)
+they use the final limb rounding, whose proof takes the exact magnitude for
+granted.
 
 ### Exact terms and alignment
 
@@ -302,8 +304,8 @@ quantum, signs including exact cancellation, and which fractional part is
 discarded. At most one operand loses a fraction. In that case the other has
 81 explicit digits and the result retains at least 80 even after a borrow.
 The production [rounding calls](../src/interchange/terms.rs) discharge
-the input contract for exact compact results, sums and differences after
-sign selection, products and fused multiply-adds.
+the input contract for exact compact results and for quotients. Interchange
+sums, products and fused multiply-adds use the kernel above instead.
 
 ### Division and preferred exponent
 
@@ -560,20 +562,18 @@ contracts and does not verify the Rust dispatch or elementary functions.
 
 ### Two-product arithmetic
 
-Verus checks that the two calls to `Value::product` meet the input
-contract of the signed alignment kernel and that the result meets
-`Format::round`'s guard requirements. [DoubleProducts.lean](DoubleProducts.lean)
-checks the separate Fixed256 model for capacity, combination of signed
-magnitudes and comparison against zero. This model assumes correct limb
-multiplication and sign decoding. The correspondence to Rust, special
-values, and the allocating context are outside these proofs.
+Fixed types add two products with `Value::products`. Verus checks that its
+two calls to `Value::product` meet the input contract of the signed
+alignment kernel. [DoubleProducts.lean](DoubleProducts.lean) checks the
+separate Fixed256 model for capacity, combination of signed magnitudes and
+comparison against zero. This model assumes correct limb multiplication and
+sign decoding. The correspondence to Rust, special values, and the
+allocating context are outside these proofs.
 
-The constant and runtime specializations share the verified compact
-alignment and rounding kernels. For 256-bit coefficients, the Lean model
-also checks the base-2^64 product recurrence, nine-limb capacity and the
-four-digit reduction bound. It does not establish the correspondence of
-the limb loops to the model. The wide differential test compares both
-signs of the second product and all modes to unbounded arithmetic.
+For 256-bit coefficients, the Lean model also checks the base-2^64 product
+recurrence, nine-limb capacity and the four-digit reduction bound. It does not establish the correspondence of the
+limb loops to the model. The wide differential test compares both signs of
+the second product and all modes to unbounded arithmetic.
 
 ### Checked quotient and remainder
 
