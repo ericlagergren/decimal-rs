@@ -77,3 +77,6 @@ impl FromStr for super::Rational {
         Self::from_ratio(if neg { -n } else { n }, d)
     }
 }
+
+#[cfg(feature = "alloc")]
+mod decimal;
