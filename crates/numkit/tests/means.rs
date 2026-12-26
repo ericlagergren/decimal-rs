@@ -71,6 +71,8 @@ fn signs_and_ties() -> Result {
         (Rounding::HalfEven, 2, -2),
         (Rounding::HalfUp, 3, -3),
         (Rounding::HalfDown, 2, -2),
+        (Rounding::HalfCeiling, 3, -2),
+        (Rounding::HalfFloor, 2, -3),
         (Rounding::Down, 2, -2),
         (Rounding::Up, 3, -3),
         (Rounding::Floor, 2, -3),

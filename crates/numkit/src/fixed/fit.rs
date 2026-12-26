@@ -154,6 +154,8 @@ const fn round<F: Format<N>, const N: usize>(
         Some(Rounding::HalfEven) => Some(q[0] & 1 == 1),
         Some(Rounding::HalfUp) => Some(true),
         Some(Rounding::HalfDown) => Some(false),
+        Some(Rounding::HalfCeiling) => Some(!neg),
+        Some(Rounding::HalfFloor) => Some(neg),
         _ => None,
     };
     if let Some(tie) = tie {

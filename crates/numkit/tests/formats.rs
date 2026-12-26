@@ -45,6 +45,8 @@ fn fixed_boundaries() {
         (Rounding::HalfEven, -2),
         (Rounding::HalfUp, -3),
         (Rounding::HalfDown, -2),
+        (Rounding::HalfCeiling, -2),
+        (Rounding::HalfFloor, -3),
         (Rounding::Floor, -3),
         (Rounding::Ceiling, -2),
         (Rounding::ZeroFiveUp, -2),

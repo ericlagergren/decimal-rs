@@ -23,6 +23,8 @@ fn preferred_product() -> Result<(), ConversionError> {
                 Rounding::HalfUp,
                 Rounding::Down,
                 Rounding::HalfDown,
+                Rounding::HalfCeiling,
+                Rounding::HalfFloor,
                 Rounding::Floor,
                 Rounding::Ceiling,
                 Rounding::Up,
@@ -31,7 +33,11 @@ fn preferred_product() -> Result<(), ConversionError> {
                 let z = tiny.checked_mul(half, r)?;
                 let up = matches!(
                     r,
-                    Rounding::HalfUp | Rounding::Ceiling | Rounding::Up | Rounding::ZeroFiveUp
+                    Rounding::HalfUp
+                        | Rounding::HalfCeiling
+                        | Rounding::Ceiling
+                        | Rounding::Up
+                        | Rounding::ZeroFiveUp
                 );
                 assert_eq!((z.raw(), z.scale()), (i128::from(up), T::MAX_SCALE));
             }

@@ -6,10 +6,12 @@ use numkit::{
     ConversionError, DecimalConvert, Fixed32, Fixed64, Fixed128, Rounding, batch::BatchError,
 };
 
-const MODES: [Rounding; 8] = [
+const MODES: [Rounding; 10] = [
     Rounding::HalfEven,
     Rounding::HalfUp,
     Rounding::HalfDown,
+    Rounding::HalfCeiling,
+    Rounding::HalfFloor,
     Rounding::Down,
     Rounding::Up,
     Rounding::Ceiling,

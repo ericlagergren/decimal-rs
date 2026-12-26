@@ -4,10 +4,12 @@
 
 use numkit::{Bid32, Bid64, Bid256, Context, Decimal, Rounding, Scaled256, Status};
 
-const MODES: [Rounding; 8] = [
+const MODES: [Rounding; 10] = [
     Rounding::HalfEven,
     Rounding::HalfUp,
     Rounding::HalfDown,
+    Rounding::HalfCeiling,
+    Rounding::HalfFloor,
     Rounding::Down,
     Rounding::Up,
     Rounding::Ceiling,

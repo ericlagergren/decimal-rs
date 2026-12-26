@@ -199,6 +199,8 @@ fn arbitrary_precision_oracle() {
                     Rounding::HalfEven,
                     Rounding::HalfUp,
                     Rounding::HalfDown,
+                    Rounding::HalfCeiling,
+                    Rounding::HalfFloor,
                     Rounding::Ceiling,
                     Rounding::Floor,
                     Rounding::Up,

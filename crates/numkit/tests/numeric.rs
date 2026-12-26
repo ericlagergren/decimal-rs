@@ -191,6 +191,8 @@ where
                 Rounding::Up,
                 Rounding::HalfUp,
                 Rounding::HalfDown,
+                Rounding::HalfCeiling,
+                Rounding::HalfFloor,
                 HalfEven,
                 Rounding::Ceiling,
                 Rounding::Floor,

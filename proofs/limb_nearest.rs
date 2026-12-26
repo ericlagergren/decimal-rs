@@ -34,6 +34,8 @@ pub open spec fn away(r: Rounding, neg: bool, q: int, side: int) -> bool {
         Rounding::HalfEven => side > 0 || (side == 0 && q%2 == 1),
         Rounding::HalfUp => side >= 0,
         Rounding::HalfDown => side > 0,
+        Rounding::HalfCeiling => side > 0 || (side == 0 && !neg),
+        Rounding::HalfFloor => side > 0 || (side == 0 && neg),
         Rounding::Up => true,
         Rounding::Down => false,
         Rounding::Ceiling => !neg,

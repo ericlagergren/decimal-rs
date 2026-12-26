@@ -8,10 +8,12 @@ use crate::{
     limbs::{Limbs, Tables},
 };
 
-const MODES: [Rounding; 8] = [
+const MODES: [Rounding; 10] = [
     Rounding::HalfEven,
     Rounding::HalfUp,
     Rounding::HalfDown,
+    Rounding::HalfCeiling,
+    Rounding::HalfFloor,
     Rounding::Up,
     Rounding::Down,
     Rounding::Floor,

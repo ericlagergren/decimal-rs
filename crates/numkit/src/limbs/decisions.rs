@@ -84,6 +84,8 @@ pub(crate) const fn increments<const N: usize>(
         Rounding::HalfEven => return (!below & !tie) | (tie & (q[0] & 1 == 1)),
         Rounding::HalfUp => return !below,
         Rounding::HalfDown => return !below & !tie,
+        Rounding::HalfCeiling => return !below & !(tie & neg),
+        Rounding::HalfFloor => return !below & (!tie | neg),
         _ => {}
     }
     let half = if below {

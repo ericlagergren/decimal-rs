@@ -285,6 +285,8 @@ fn powers_beside_repeating_reciprocals() {
             Rounding::Up,
             Rounding::HalfEven,
             Rounding::HalfDown,
+            Rounding::HalfCeiling,
+            Rounding::HalfFloor,
             Rounding::ZeroFiveUp,
         ] {
             let want = Context::DECIMAL256.with_rounding(mode).pow(&d(&x), &d(y));

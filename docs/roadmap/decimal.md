@@ -69,19 +69,17 @@ sums and slice results. Test empty input, permutations, partitions, distant
 exponents and cancellation. Failed updates should preserve state, including
 on count overflow. Measure memory against input size and occupied positions.
 
-## D6 · Remaining half-rounding modes
+## D6 · Directed ties
 
-**Proposed. Decide before the first release.** [`Rounding`](../../crates/numkit/src/midpoint.rs)
-has three tie rules: to even, away from zero and toward zero. It lacks ties
-toward positive and negative infinity, which JavaScript's `Intl` calls
-`halfCeil` and `halfFloor`. Under the first, 2.5 rounds to 3 and −2.5 to −2.
-Under the second they round to 2 and −3.
+**Available.** [`Rounding::HalfCeiling` and `HalfFloor`](../../crates/numkit/src/midpoint.rs)
+round to nearest with ties toward positive or negative infinity, like
+`halfCeil` and `halfFloor` in JavaScript's `Intl`. Under the first, 2.5 rounds
+to 3 and −2.5 to −2. Under the second they round to 2 and −3. An exact zero
+sum stays positive and overflow gives infinity, as in the other nearest modes.
 
-The enum is exhaustive, so a later variant would break callers that match
-on every mode. Add both modes now or mark the enum `#[non_exhaustive]`.
-Extend the exhaustive small-context checks, rounding proofs and interval
-agreement tests from eight modes to ten. Measure the dispatch cost for the
-existing modes.
+[Their tests](../../crates/numkit/tests/half_directed.rs) compare every format
+with ⌊x + ½⌋ and ⌈x − ½⌉ computed on signed integers. The mode tables in the
+other suites and the [rounding proofs](../../proofs/README.md) cover all ten modes.
 
 ## D7 · Remaining IEEE 754-2019 operations
 

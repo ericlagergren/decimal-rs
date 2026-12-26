@@ -97,6 +97,8 @@ fn tie_modes() -> Result {
         (Rounding::HalfEven, 0),
         (Rounding::HalfUp, 1),
         (Rounding::HalfDown, 0),
+        (Rounding::HalfCeiling, 1),
+        (Rounding::HalfFloor, 0),
         (Rounding::ZeroFiveUp, 1),
         (Rounding::Floor, 0),
         (Rounding::Ceiling, 1),

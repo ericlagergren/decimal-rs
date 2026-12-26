@@ -53,6 +53,8 @@ macro_rules! check {
             Rounding::HalfEven,
             Rounding::HalfUp,
             Rounding::HalfDown,
+            Rounding::HalfCeiling,
+            Rounding::HalfFloor,
             Rounding::Floor,
             Rounding::Ceiling,
             Rounding::Up,

@@ -6,10 +6,12 @@ use std::cmp::Ordering;
 
 use numkit::{BigUint, Context, Decimal, Rounding, Status};
 
-const MODES: [Rounding; 8] = [
+const MODES: [Rounding; 10] = [
     Rounding::HalfEven,
     Rounding::HalfUp,
     Rounding::HalfDown,
+    Rounding::HalfCeiling,
+    Rounding::HalfFloor,
     Rounding::Up,
     Rounding::Down,
     Rounding::Floor,
@@ -65,11 +67,13 @@ fn rounded((neg, n, e): Exact, d: &BigUint, p: usize, mode: Rounding) -> (Decima
         Rounding::HalfEven => half == Ordering::Greater || (half == Ordering::Equal && odd),
         Rounding::HalfUp => half != Ordering::Less,
         Rounding::HalfDown => half == Ordering::Greater,
+        Rounding::HalfCeiling => half == Ordering::Greater || (half == Ordering::Equal && !neg),
+        Rounding::HalfFloor => half == Ordering::Greater || (half == Ordering::Equal && neg),
         Rounding::Up => true,
         Rounding::Down => false,
         Rounding::Floor => neg,
         Rounding::Ceiling => !neg,
-        _ => &q % 5u8 == BigUint::ZERO,
+        Rounding::ZeroFiveUp => &q % 5u8 == BigUint::ZERO,
     };
     if up {
         q += 1u8;

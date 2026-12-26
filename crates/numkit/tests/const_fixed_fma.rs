@@ -15,7 +15,7 @@ fn all_formats() -> Result<(), ConversionError> {
             assert_eq!(F, T::MAX.try_mul_add_round(&T::ZERO, &T::MAX, Rounding::Up));
             let x = "1.25".parse::<T>()?;
             let y = "-0.50".parse::<T>()?;
-            for r in [Rounding::HalfEven, Rounding::HalfDown, Rounding::HalfUp,
+            for r in [Rounding::HalfEven, Rounding::HalfDown, Rounding::HalfUp, Rounding::HalfCeiling, Rounding::HalfFloor,
                 Rounding::Down, Rounding::Up, Rounding::Floor, Rounding::Ceiling, Rounding::ZeroFiveUp] {
                 for (a,b,c) in [(x,y,x),(T::MIN,y,x),(T::MAX,x,T::MIN),(x,T::MAX,y)] {
                     assert_eq!(a.const_mul(b,r),a.try_mul_round(&b,r));
@@ -59,6 +59,8 @@ fn numeric_fast_path_against_full_width() -> Result<(), ConversionError> {
             for r in [
                 Rounding::HalfEven,
                 Rounding::HalfDown,
+                Rounding::HalfCeiling,
+                Rounding::HalfFloor,
                 Rounding::HalfUp,
                 Rounding::Down,
                 Rounding::Up,

@@ -10,6 +10,8 @@ fn boundaries() {
                 Rounding::HalfEven,
                 Rounding::HalfUp,
                 Rounding::HalfDown,
+                Rounding::HalfCeiling,
+                Rounding::HalfFloor,
                 Rounding::Up,
                 Rounding::Down,
                 Rounding::Floor,

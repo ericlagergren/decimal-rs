@@ -15,6 +15,8 @@ fn arithmetic() {
         Rounding::Floor,
         Rounding::Ceiling,
         Rounding::HalfDown,
+        Rounding::HalfCeiling,
+        Rounding::HalfFloor,
         Rounding::ZeroFiveUp,
     ];
     let mut n = 0;

@@ -9,9 +9,11 @@ use crate::{
     bounded::{Value, Wide},
 };
 
-const MODES: [Rounding; 4] = [
+const MODES: [Rounding; 6] = [
     Rounding::HalfEven,
     Rounding::HalfDown,
+    Rounding::HalfCeiling,
+    Rounding::HalfFloor,
     Rounding::Floor,
     Rounding::ZeroFiveUp,
 ];

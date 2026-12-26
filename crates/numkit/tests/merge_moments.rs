@@ -8,9 +8,11 @@ use numkit::{
     Rounding, Scaled96, Scaled128, Scaled256,
 };
 
-const MODES: [Rounding; 8] = [
+const MODES: [Rounding; 10] = [
     Rounding::HalfEven,
     Rounding::HalfDown,
+    Rounding::HalfCeiling,
+    Rounding::HalfFloor,
     Rounding::HalfUp,
     Rounding::Floor,
     Rounding::Ceiling,

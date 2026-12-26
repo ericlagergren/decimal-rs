@@ -259,7 +259,7 @@ impl<T: DecimalArithmetic + DecimalConvert> Interval<T> {
     /// Between consecutive destination numbers the nearest modes switch
     /// once at the midpoint, including their tie rules. The four directed
     /// modes and [`Rounding::ZeroFiveUp`] each choose one neighbor throughout
-    /// the open gap. All eight modes preserve exact values, so rounding is
+    /// the open gap. All ten modes preserve exact values, so rounding is
     /// monotone and agreement at the closed endpoints suffices.
     ///
     /// Opposite zero signs in the destination count as disagreement. Equal

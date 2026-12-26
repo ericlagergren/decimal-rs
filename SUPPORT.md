@@ -194,9 +194,11 @@ count for ties to even, for example when rounding to a multiple of 0.05.
 For `Scaled*` and `Compact64`, `checked_mul_exact`, `checked_div_exact` and
 `rescale_exact` reject rounding.
 
-[`Rounding`](crates/numkit/src/midpoint.rs) offers nearest with three tie rules
-(`HalfEven`, `HalfUp`, `HalfDown`), toward or away from zero (`Down`, `Up`),
-toward positive or negative infinity (`Ceiling`, `Floor`), and `ZeroFiveUp`.
+[`Rounding`](crates/numkit/src/midpoint.rs) offers nearest with ties to even
+(`HalfEven`), away from or toward zero (`HalfUp`, `HalfDown`), or toward
+positive or negative infinity (`HalfCeiling`, `HalfFloor`). The other modes
+round toward or away from zero (`Down`, `Up`), toward positive or negative
+infinity (`Ceiling`, `Floor`), or by `ZeroFiveUp`.
 [`Status`](crates/numkit/src/status.rs) distinguishes discarding digits (`ROUNDED`)
 from changing the value (`INEXACT`). Use `contains` to test all flags in
 a mask and `intersects` for any.

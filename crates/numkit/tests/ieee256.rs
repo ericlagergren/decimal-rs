@@ -278,6 +278,8 @@ fn compare_with_arbitrary_precision() {
         Rounding::Down,
         Rounding::HalfUp,
         Rounding::HalfDown,
+        Rounding::HalfCeiling,
+        Rounding::HalfFloor,
         Floor,
         Ceiling,
         Rounding::ZeroFiveUp,

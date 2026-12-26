@@ -5,10 +5,12 @@ use numkit::{
     Dpd32, Dpd64, Dpd128, Fixed64, Fixed256, Rounding, Status,
 };
 
-const MODES: [Rounding; 8] = [
+const MODES: [Rounding; 10] = [
     Rounding::HalfEven,
     Rounding::HalfUp,
     Rounding::HalfDown,
+    Rounding::HalfCeiling,
+    Rounding::HalfFloor,
     Rounding::Down,
     Rounding::Up,
     Rounding::Floor,

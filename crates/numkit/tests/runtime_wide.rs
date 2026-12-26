@@ -41,6 +41,8 @@ fn signed_product_and_retry() -> Result<(), ConversionError> {
         Rounding::Down,
         Rounding::HalfEven,
         Rounding::HalfDown,
+        Rounding::HalfCeiling,
+        Rounding::HalfFloor,
         Rounding::HalfUp,
         Rounding::Floor,
         Rounding::Ceiling,

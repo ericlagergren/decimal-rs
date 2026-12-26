@@ -305,6 +305,8 @@ fn all_alignments_against_extended_precision() {
         Rounding::HalfEven,
         Rounding::HalfUp,
         Rounding::HalfDown,
+        Rounding::HalfCeiling,
+        Rounding::HalfFloor,
         Rounding::Down,
         Rounding::Up,
         Rounding::Ceiling,

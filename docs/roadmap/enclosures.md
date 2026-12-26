@@ -11,7 +11,7 @@ rounded values and their zero signs. It takes the result exponent from
 the lower endpoint. Agreement alone says nothing about exactness or the
 preferred exponent of the unknown value.
 
-[Tests](../../crates/numkit/tests/interval_round.rs) cover eight modes, signed zeros,
+[Tests](../../crates/numkit/tests/interval_round.rs) cover ten modes, signed zeros,
 ties, range boundaries, magnitude and mignitude. Before allowing a
 runtime-scale destination, show that rounding stays monotone through
 each coefficient limit.
