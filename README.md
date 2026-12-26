@@ -133,6 +133,7 @@ two-place fixed scale gives `[0.33, 0.34]`.
 | Reuse a slice of coefficients for evaluation and root finding | [`Polynomial`](src/polynomial.rs) | Default |
 | Choose the working precision of interval or ball arithmetic | `Interval<Decimal>`, `Ball<Decimal>` | `alloc` |
 | Keep a real quadratic expression such as 1 + √2 exact | [`QuadraticSurd`](src/surd.rs) | `alloc` |
+| Request tighter decimal bounds on a lazy expression | [`Real`](real/README.md) | Experimental `decimal-real` crate |
 
 For example, a balance of 100 grows for two periods at rate `r`. Seed the
 rate with a derivative of one to measure sensitivity to the rate.
