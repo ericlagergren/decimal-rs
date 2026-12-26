@@ -533,6 +533,13 @@ the coefficient, or NaN payload, is unsigned. Both use as few bytes as
 possible, and zero uses none. The value 123.45 as a `Fixed64<2>` takes four
 bytes, `01 fe 30 39`.
 
+Binary Serde reads and writes of `Decimal` allow up to `MAX_PRECISION`
+decimal digits in a coefficient or NaN diagnostic. The reader rejects
+more than 4,152,411 coefficient bytes before constructing a binary integer,
+then checks the exact digit count. Set a message size limit in the outer
+format as well, since it may buffer bytes before calling Serde. For larger
+trusted coefficients, use `Decimal::from_parts` directly.
+
 Because the exponent is always present, a field can move to a different
 scale or to another type in the last row. A value that does not fit exactly
 is an error. BID and DPD words do not identify their encoding or width.

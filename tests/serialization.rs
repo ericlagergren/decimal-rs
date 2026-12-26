@@ -280,3 +280,44 @@ fn arbitrary_precision() {
         assert!(read::<Decimal>(raw).is_none(), "{raw:?}");
     }
 }
+
+#[cfg(feature = "alloc")]
+#[test]
+fn decimal_binary_coefficient_limit() {
+    use decimal::Decimal;
+
+    // Postcard encodes a byte slice as its length followed by the bytes.
+    // The coefficient alone exceeds ceil(10_000_000 * log2(10) / 8) by one.
+    let mut body = vec![1u8; 1 + 4_152_412];
+    for header in [0x00, 0x20, 0xb0] {
+        body[0] = header;
+        let raw = postcard::to_allocvec(body.as_slice()).unwrap();
+        assert!(postcard::from_bytes::<Decimal>(&raw).is_err());
+    }
+
+    // Decimal still accepts coefficients much larger than the fixed types.
+    let x: Decimal = format!("-{}00e-120", "9".repeat(512)).parse().unwrap();
+    let raw = postcard::to_allocvec(&x).unwrap();
+    let y: Decimal = postcard::from_bytes(&raw).unwrap();
+    assert!(y.total_cmp(&x).is_eq());
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+#[ignore = "converts ten million digits between decimal and binary, run in release mode"]
+fn decimal_binary_last_byte() {
+    use decimal::{Decimal, MAX_PRECISION};
+
+    let mut digits = "9".repeat(MAX_PRECISION);
+    let x: Decimal = digits.parse().unwrap();
+    let mut raw = postcard::to_allocvec(&x).unwrap();
+    let y: Decimal = postcard::from_bytes(&raw).unwrap();
+    assert!(y.total_cmp(&x).is_eq());
+
+    // The same byte count also admits coefficients above 10^MAX_PRECISION.
+    let start = raw.len() - 4_152_411;
+    raw[start..].fill(0xff);
+    assert!(postcard::from_bytes::<Decimal>(&raw).is_err());
+    digits.push('0');
+    assert!(postcard::to_allocvec(&digits.parse::<Decimal>().unwrap()).is_err());
+}
