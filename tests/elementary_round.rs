@@ -48,6 +48,72 @@ fn tiny_corrections() -> Result<(), ConversionError> {
     Ok(())
 }
 
+/// With N = 10^76, X = N+3 and Y = (4N+11)/3, Y*N = M*X+1 for
+/// M = (4N-1)/3. At each scale the quotient truncates to M.
+/// The angle falls below M at scale 122 and stays above it at larger scales.
+/// See tools/check_atan2.py for exact bounds on these rounding decisions.
+#[test]
+fn atan2_inexact_tiny_quotients() -> Result<(), ConversionError> {
+    use decimal::{DecimalArithmetic, Scaled256 as T};
+
+    let x: T = format!("1{}3e-76", "0".repeat(75)).parse()?;
+    for (scale, last) in [(122, 3), (153, 4), (1076, 4)] {
+        let value = |d| format!("1{}{d}e-{scale}", "3".repeat(75)).parse::<T>();
+        let y = value(7)?;
+        let (lo, hi) = (value(last - 1)?, value(last)?);
+        assert_eq!(y.try_atan2_round(&x, Ceiling)?, hi);
+        assert_eq!(y.try_atan2_round(&x, Up)?, hi);
+        assert_eq!(y.try_atan2_round(&x, Down)?, lo);
+        assert_eq!(y.try_neg()?.try_atan2_round(&x, Floor)?, hi.try_neg()?);
+        assert_eq!(y.try_neg()?.try_atan2_round(&x, Ceiling)?, lo.try_neg()?);
+
+        // Y = (3N+8)/2 gives a residual of 3/2 above (3N-1)/2.
+        let y: T = format!("15{}4e-{scale}", "0".repeat(74)).parse()?;
+        let want: T = if scale == 122 {
+            format!("14{}e-{scale}", "9".repeat(75)).parse()?
+        } else {
+            format!("15{}e-{scale}", "0".repeat(75)).parse()?
+        };
+        assert_eq!(y.try_atan2(&x)?, want);
+        assert_eq!(y.try_neg()?.try_atan2_round(&x, HalfEven)?, want.try_neg()?);
+    }
+    Ok(())
+}
+
+/// The IEEE formats use a separate kernel and 70-digit significands.
+#[test]
+fn atan2_tiny_interchange_ratio() -> Result<(), decimal::ParseError> {
+    macro_rules! check {
+        ($t:ty) => {{
+            let x: $t = format!("1{}3e-69", "0".repeat(68)).parse()?;
+            let value = |d| format!("1{}{d}e-115", "3".repeat(68)).parse::<$t>();
+            let y = value(7)?;
+            assert_eq!(y.atan2_round(x, Ceiling).0, value(3)?);
+            assert_eq!(y.atan2_round(x, Floor).0, value(2)?);
+        }};
+    }
+    check!(decimal::Bid256);
+    check!(decimal::Dpd256);
+    Ok(())
+}
+
+/// The two input coefficients must share a scale. Here 2N²/(N+1)
+/// lies just above 2N-2 in units of the destination quantum.
+#[test]
+fn atan2_tiny_fixed_ratio() -> Result<(), ConversionError> {
+    use decimal::Fixed256;
+    type T = Fixed256<122>;
+    let x: T = format!("1{}1e-122", "0".repeat(75)).parse()?;
+    let y: T = "2e-92".parse()?;
+    let hi: T = format!("1{}8e-122", "9".repeat(75)).parse()?;
+    assert_eq!(y.try_atan2_round(&x, Ceiling)?, hi);
+    assert_eq!(
+        y.try_atan2_round(&x, Floor)?,
+        hi.checked_sub(T::from_i128(1))?
+    );
+    Ok(())
+}
+
 #[test]
 fn matching_defaults() -> Result<(), Box<dyn std::error::Error>> {
     macro_rules! check {

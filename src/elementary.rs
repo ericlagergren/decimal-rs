@@ -178,7 +178,7 @@ pub(crate) enum Output {
     Finite(Value),
     /// NaN or infinity.
     Special(crate::interchange::Fields),
-    /// Insufficient reduction digits for a runtime scale.
+    /// Insufficient precision for reduction or rounding.
     Range,
 }
 
@@ -927,6 +927,67 @@ pub(crate) const fn angle(a: Int, b: Int) -> Int {
     }
 }
 
+/// Locate atan(t) relative to the truncated magnitude v = m*u, u = 10^e.
+/// For 0 < t < 10^-45 and t/u < 10^86 the correction is less than u:
+///
+/// `(1 - 10^-90) t³/3 < t³/3 - t⁵/5 < t - atan(t) < t³/3`.
+///
+/// Thus only the boundary at v can be crossed. Work with magnitudes so
+/// the same comparison applies for either sign of y.
+const fn tiny_angle(y: Input, x: Input, mut v: Value) -> Output {
+    if !v.tail {
+        // Restore guard digits stripped by exact division.
+        let extra = 85 - crate::bounded::digits(v.m);
+        if extra > 0 {
+            v.m = crate::bounded::scale_256(v.m, extra as u32);
+            v.e -= extra;
+        }
+    } else {
+        // An interior point stays in the same open interval after dropping
+        // six guard digits, leaving at least 79 digits for the destination.
+        let (head, low) = crate::bounded::div_small(v.m, 1_000_000);
+        if low != 0 {
+            return Output::Finite(Value {
+                m: head,
+                e: v.e + 6,
+                ..v
+            });
+        }
+
+        // t = (a/b) 10^h, t-v = (r/b) u. Compare t³/3 to t-v by
+        // comparing a³ 10^(3h-e) to 3rb². A nonzero r is at least one.
+        let h = y.exp - x.exp;
+        let shift = 3 * h - v.e;
+        if shift <= -231 {
+            return Output::Finite(v); // a³ < 10^231
+        }
+        let (a, b) = (extend(y.coeff), extend(x.coeff));
+        // a 10^(h-e) < b 10^86. The shifted cube is below b³
+        // since t³ < u. Both products fit in 1024 bits.
+        let r = product(a, ten(h - v.e)).wrapping_sub(product(extend(v.m), b));
+        let mut cube = power(a, 3);
+        let mut gap = product(product(word(3), r), product(b, b));
+        if shift >= 0 {
+            cube = product(cube, ten(shift));
+        } else if let Some(g) = gap.checked_mul(ten(-shift)) {
+            gap = g;
+        } else {
+            return Output::Finite(v); // gap exceeds any possible cube
+        }
+        if !lt(gap, cube) {
+            return Output::Finite(v);
+        }
+        if !lt(quotient(cube, ten(90)), cube.wrapping_sub(gap)) {
+            // The bounds straddle v. Never guess a rounding direction.
+            return Output::Range;
+        }
+    }
+    // The magnitude is strictly between (m-1)*u and m*u.
+    v.m = v.m.wrapping_sub(Wide::ONE);
+    v.tail = true;
+    Output::Finite(v)
+}
+
 /// Polar angle with signed axes and infinite arguments. Divide at
 /// decimal precision before choosing a fixed scale for a small ratio.
 pub(crate) const fn atan2(y: Input, x: Input) -> Output {
@@ -955,21 +1016,7 @@ pub(crate) const fn atan2(y: Input, x: Input) -> Output {
             return sticky(y.neg, m, v.adjusted());
         }
         if v.adjusted() < -45 && !x.neg {
-            // atan(t) is just below t for positive t. A true midpoint
-            // therefore rounds toward zero, even for a subnormal.
-            let mut v = v;
-            if !v.tail {
-                // Exact division can strip the quotient down to one digit.
-                // Restore guard digits before borrowing so even a 77-digit
-                // destination discards the borrowed unit. The quotient
-                // starts with at most 86 digits and stays within U512.
-                let extra = 85 - crate::bounded::digits(v.m);
-                let extra = if extra > 0 { extra } else { 0 };
-                v.m = crate::bounded::scale_256(v.m, extra as u32).wrapping_sub(Wide::ONE);
-                v.e -= extra;
-                v.tail = true;
-            }
-            return Output::Finite(v);
+            return tiny_angle(y, x, v);
         }
         if v.adjusted() > if x.precision > 45 { x.precision } else { 45 } {
             PI.wrapping_shr(1)
