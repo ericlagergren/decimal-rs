@@ -11,11 +11,13 @@ use vstd::{
 
 use crate::{
     Rounding, Status,
+    contract::{flags, increment},
     finish::steps::{Rounded, Unrounded, round},
     kernel::{K32, K64, K96, K128, K256, Layout},
     limb_cuts::{sound_far, sound_near, tens},
     limb_rounding::{
-        Seen, blank, counted, dropped, input, outcome, seen, shape, tables, ten, unit,
+        Seen, blank, counted, dropped, input, outcome, seen, shape, side, tables, ten,
+        unit,
     },
     limb_steps::{bit, value},
 };
@@ -114,7 +116,7 @@ fn decimal32(neg: bool, m: u64, e: i64, tail: bool, r: Rounding) -> (z: (Rounded
     round::<K32, K128, 1, 2>(x, r)
 }
 
-/// The contract decides concrete results.
+/// The contract decides concrete ties and carries.
 proof fn examples(z: Seen, s: u16)
     ensures
         // A tie of eight digits, which a tail turns into an increment.
@@ -125,6 +127,17 @@ proof fn examples(z: Seen, s: u16)
         // A carry to the next decade.
         outcome(7,96,false,99999995,0,false,Rounding::HalfEven,z,s)
             ==> z == (Seen { neg: false, infinite: false, coeff: 1000000, e: 2 }) && s == 288,
+        input(7,96,99999985,0,true), input(7,96,99999995,0,false),
+{
+    reveal(outcome); reveal_with_fuel(pow,9);
+    assert(ten(0) == 1 && ten(1) == 10 && ten(6) == 1000000 && ten(7) == 10000000 && ten(8) == 100000000);
+    counted(99999985,8); counted(99999995,8);
+    assert(dropped(7,96,8,0) == 1);
+}
+
+/// The contract decides concrete results at the exponent limits.
+proof fn limit_examples(z: Seen, s: u16)
+    ensures
         // Gradual underflow.
         outcome(7,96,true,15,-102,false,Rounding::HalfEven,z,s)
             ==> z == (Seen { neg: true, infinite: false, coeff: 2, e: -101 }) && s == 1824,
@@ -138,11 +151,13 @@ proof fn examples(z: Seen, s: u16)
         // A negative zero.
         outcome(7,96,true,0,1000,false,Rounding::Up,z,s)
             ==> z == (Seen { neg: true, infinite: false, coeff: 0, e: 90 }) && s == 1,
-        input(7,96,99999985,0,true), input(7,96,99999995,0,false), input(7,96,15,-102,false), input(7,96,1,97,false),
+        input(7,96,15,-102,false), input(7,96,1,97,false),
 {
     reveal(outcome); reveal_with_fuel(pow,9);
     assert(ten(0) == 1 && ten(1) == 10 && ten(6) == 1000000 && ten(7) == 10000000 && ten(8) == 100000000);
-    counted(99999985,8); counted(99999995,8); counted(15,2); counted(1,1);
-    assert(dropped(7,96,8,0) == 1 && dropped(7,96,2,-102) == 1 && dropped(7,96,1,96) == 0 && dropped(7,96,1,97) == 0);
+    counted(15,2); counted(1,1);
+    assert(15int/ten(1) == 1 && 15int%ten(1) == 5 && increment(Rounding::HalfEven,true,1,side(5,ten(1),false)));
+    assert(flags(false,true,true,true,false) == 1824);
+    assert(dropped(7,96,2,-102) == 1 && dropped(7,96,1,96) == 0 && dropped(7,96,1,97) == 0);
 }
 }
