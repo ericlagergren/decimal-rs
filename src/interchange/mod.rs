@@ -16,7 +16,6 @@ use crate::{
 mod wide;
 pub use wide::Bits256;
 pub(crate) use wide::Fields;
-mod arithmetic;
 mod bits96;
 pub use bits96::Bits96;
 
@@ -129,6 +128,7 @@ mod kernel;
 pub(crate) use kernel::{double, quad};
 mod narrow;
 pub(crate) use narrow::split_group;
+mod neighbor;
 #[macro_use]
 mod numeric;
 mod reciprocal;
