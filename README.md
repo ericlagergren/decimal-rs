@@ -1,5 +1,9 @@
 # numkit
 
+> [!NOTE]
+> This crate is still in development and has no releases yet.
+> Backward compatibility is not guaranteed.
+
 Numeric types for Rust, including fixed-point and floating-point decimals,
 exact rationals, intervals, complex numbers and dual numbers. Choose a type
 for storage and a rounding policy for calculations. The [API guide](SUPPORT.md)
