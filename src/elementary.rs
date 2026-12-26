@@ -1462,7 +1462,7 @@ pub(crate) const fn atan2(y: Input, x: Input) -> Output {
                 v.m = crate::bounded::scale_256(v.m, extra as u32).wrapping_sub(Wide::ONE);
                 v.e -= extra;
                 v.tail = true;
-            } else if x.precision == COEFFICIENT && cubic_crosses(y.wide(), x.wide(), v) {
+            } else if x.precision == 77 && cubic_crosses(y.wide(), x.wide(), v) {
                 // At least 84 digits remain, so the unit is also discarded.
                 v.m = v.m.wrapping_sub(Wide::ONE);
             }
