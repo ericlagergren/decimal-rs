@@ -98,3 +98,14 @@ fn atan2_long_operands() {
         }
     }
 }
+
+/// A second evaluation covers the digits of the base as well.
+#[test]
+fn log_long_base() {
+    let base = |n: u8| d(&format!("{n}.{}1", "0".repeat(300)));
+    let mut cx = Context::new(16).unwrap().with_rounding(Rounding::Down);
+    assert_eq!(cx.log_base(&d("100"), &base(10)), d("1.999999999999999"));
+    // Just below the tie between one and two.
+    let mut cx = Context::new(1).unwrap();
+    assert_eq!(cx.log_base(&d("8"), &base(4)), Decimal::ONE);
+}
