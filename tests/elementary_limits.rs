@@ -5,7 +5,7 @@
 //! inexact one on the correct side of every rounding boundary, so that parsing
 //! it gives the expected number and conditions.
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Rounding, Status,
 };
 

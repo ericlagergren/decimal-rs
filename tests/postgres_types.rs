@@ -1,7 +1,7 @@
 //! The driver traits hand the unchanged field to the codec.
 
 use bytes::BytesMut;
-use decimal::{Bid64, Decimal, Fixed64, Numeric, Scaled128};
+use numkit::{Bid64, Decimal, Fixed64, Numeric, Scaled128};
 use postgres_types::{FromSql, IsNull, ToSql, Type};
 
 fn check<T: ToSql + for<'a> FromSql<'a> + ToString>(x: &T, field: &[u8]) {

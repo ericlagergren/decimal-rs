@@ -1,5 +1,5 @@
 //! Post monthly interest to cents and cap the last payment at the amount due.
-use decimal::{ConversionError, Rounding, Scaled128};
+use numkit::{ConversionError, Rounding, Scaled128};
 
 fn main() -> Result<(), ConversionError> {
     let mut balance: Scaled128 = "1000.00".parse()?;

@@ -198,12 +198,12 @@ macro_rules! declare {
 /// Covariance pairs observations by index and requires equal lengths.
 ///
 /// ```
-/// use decimal::{Fixed64, Population};
+/// use numkit::{Fixed64, Population};
 /// type T = Fixed64<0>;
 /// let xs = [T::from_raw(10), T::from_raw(14)];
 /// assert_eq!(T::variance_exact(&xs, Population::Entire)?.raw(), 4);
 /// assert_eq!(T::variance_exact(&xs, Population::Sample)?.raw(), 8);
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 pub trait DecimalMoments: Sized {
     operations!(declare);

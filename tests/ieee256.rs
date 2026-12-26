@@ -1,13 +1,13 @@
 //! Full-width, mixed-encoding and range boundaries for decimal256.
-use decimal::{
+use numkit::{
     Bid256 as B, Bits256 as U, ConversionError, DecimalConvert, Dpd, Dpd256 as D, Fixed256,
     Rounding::{Ceiling, Floor, HalfEven},
     Status,
 };
 #[cfg(feature = "alloc")]
-use decimal::{ExactDot, ExactSum};
+use numkit::{ExactDot, ExactSum};
 #[cfg(not(feature = "alloc"))]
-use decimal::{SparseDot as ExactDot, SparseSum as ExactSum};
+use numkit::{SparseDot as ExactDot, SparseSum as ExactSum};
 
 #[test]
 fn raw_fields() {
@@ -60,7 +60,7 @@ fn conversions() {
         Ok(u128::MAX)
     );
     for text in ["-sNaN123", "NaN999999"] {
-        let small = decimal::Bid32::parse_exact(text).unwrap();
+        let small = numkit::Bid32::parse_exact(text).unwrap();
         assert_eq!(B::try_from_exact(&small).unwrap().to_string(), text);
         assert_eq!(D::try_from_exact(&small).unwrap().to_string(), text);
     }
@@ -72,11 +72,11 @@ fn conversions() {
         name
     );
     assert_eq!(
-        decimal::d64::try_from_exact(&d),
+        numkit::d64::try_from_exact(&d),
         Err(ConversionError::Inexact)
     );
     assert_eq!(
-        decimal::d64::try_from_rounded(&d, Floor)
+        numkit::d64::try_from_rounded(&d, Floor)
             .unwrap()
             .to_string(),
         "-sNaN777777777777777"
@@ -263,7 +263,7 @@ fn local_accumulators() {
 #[cfg(feature = "alloc")]
 #[test]
 fn compare_with_arbitrary_precision() {
-    use decimal::{Context, Rounding};
+    use numkit::{Context, Rounding};
     let inputs = [
         "1.000000000000000000000000000000000000000000000000000000000000000000001",
         "-9.999999999999999999999999999999999999999999999999999999999999999999999",

@@ -1,5 +1,5 @@
 //! Validate precision and sign handling independently of the compact path.
-use decimal::{ConversionError, Numeric, NumericPrecision};
+use numkit::{ConversionError, Numeric, NumericPrecision};
 
 fn check<const P: i16, const S: i16>()
 where

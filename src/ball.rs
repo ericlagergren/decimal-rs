@@ -17,13 +17,13 @@ use crate::{
 /// This can give a wider range than carrying an [`Interval`] directly.
 ///
 /// ```
-/// use decimal::{Ball, Fixed64};
+/// use numkit::{Ball, Fixed64};
 /// type Cents = Fixed64<2>;
 /// let price = Ball::new(Cents::from_raw(500), Cents::from_raw(2))?;
 /// let count = Ball::new(Cents::from_raw(300), Cents::ZERO)?;
 /// let cost = price.try_mul(count)?;
 /// assert_eq!(cost.into_parts(), (Cents::from_raw(1500), Cents::from_raw(6)));
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[must_use]

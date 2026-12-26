@@ -58,7 +58,7 @@ impl Context {
     /// an empty trap mask. Use [`Self::with_traps`] to select errors.
     ///
     /// ```
-    /// use decimal::{Context, Decimal, Fixed64, Status};
+    /// use numkit::{Context, Decimal, Fixed64, Status};
     ///
     /// let mut cx = Context::new(50)?.with_traps(!(Status::INEXACT | Status::ROUNDED));
     /// let par = Decimal::from(100);
@@ -192,7 +192,7 @@ impl Context {
     /// Reports trapped conditions raised during the evaluation, as in [`Self::eval`].
     ///
     /// ```
-    /// use decimal::{Context, Decimal, Fixed64};
+    /// use numkit::{Context, Decimal, Fixed64};
     ///
     /// let mut cx = Context::new(8)?;
     /// let price = Fixed64::<2>::from_raw(125);
@@ -212,7 +212,7 @@ impl Context {
 /// the closure. Bind each field in the same [`Context::eval`] scope.
 ///
 /// ```
-/// use decimal::{Context, Decimal, EvalInputs, Expression, Status};
+/// use numkit::{Context, Decimal, EvalInputs, Expression, Status};
 ///
 /// struct Quote<T = Decimal> { price: T, quantity: T }
 ///

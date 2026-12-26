@@ -1,5 +1,5 @@
 //! Native alignment must preserve the preferred quantum or retry exactly.
-use decimal::{Compact64, ConversionError, Scaled96, Scaled128};
+use numkit::{Compact64, ConversionError, Scaled96, Scaled128};
 
 #[test]
 fn mixed_signed_sums() -> Result<(), ConversionError> {
@@ -72,6 +72,6 @@ fn alternating_scales() -> Result<(), ConversionError> {
     pairs!(Compact64);
     pairs!(Scaled96);
     pairs!(Scaled128);
-    pairs!(decimal::Scaled256);
+    pairs!(numkit::Scaled256);
     Ok(())
 }

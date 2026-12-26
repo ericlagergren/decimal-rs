@@ -1,5 +1,5 @@
 //! Gamma recurrence, independent MPFR samples and poles.
-use decimal::{Dpd128, Fixed64, d64, d256};
+use numkit::{Dpd128, Fixed64, d64, d256};
 
 type Result = core::result::Result<(), Box<dyn std::error::Error>>;
 
@@ -7,7 +7,7 @@ type Result = core::result::Result<(), Box<dyn std::error::Error>>;
 #[cfg(feature = "alloc")]
 #[test]
 fn long_values() -> Result {
-    use decimal::{Context, Decimal, Rounding};
+    use numkit::{Context, Decimal, Rounding};
 
     for (arg, answer) in [
         (
@@ -53,7 +53,7 @@ fn reference_values() -> Result {
         check!(d256);
         #[cfg(feature = "alloc")]
         {
-            use decimal::{Context, Decimal};
+            use numkit::{Context, Decimal};
             let x = s.parse::<Decimal>()?;
             for p in [7, 34, 100] {
                 let mut cx = Context::new(p)?;
@@ -90,7 +90,7 @@ fn boundaries() -> Result {
 #[cfg(feature = "alloc")]
 #[test]
 fn flags() -> Result {
-    use decimal::{Context, Decimal, Status};
+    use numkit::{Context, Decimal, Status};
     let mut cx = Context::UNLIMITED;
     assert_eq!(
         cx.gamma(&Decimal::from(21)),
@@ -109,7 +109,7 @@ fn flags() -> Result {
 #[cfg(feature = "alloc")]
 #[test]
 fn near_integers() -> Result {
-    use decimal::{Context, Decimal, Rounding, Status};
+    use numkit::{Context, Decimal, Rounding, Status};
     // The reference has 130 digits, enough to show the second term.
     for line in include_str!("gamma_near.txt").lines() {
         let (s, t) = line.split_once(' ').ok_or("row")?;
@@ -139,7 +139,7 @@ fn near_integers() -> Result {
 #[cfg(feature = "alloc")]
 #[test]
 fn distances_beyond_the_workspace() -> Result {
-    use decimal::{Context, Decimal, Rounding, Status};
+    use numkit::{Context, Decimal, Rounding, Status};
     let zeros = "0".repeat(30_000);
     let nines = "9".repeat(30_000);
     for (x, floor, nearest, ceiling) in [
@@ -201,7 +201,7 @@ fn distances_beyond_the_workspace() -> Result {
 #[cfg(feature = "alloc")]
 #[test]
 fn positive_exponent_integer() -> Result {
-    use decimal::{Context, Decimal};
+    use numkit::{Context, Decimal};
 
     // Both inputs exceed the exact factorial shortcut at this precision.
     let mut cx = Context::DEFAULT;

@@ -6,7 +6,7 @@ use std::{env, fmt::Debug, hint::black_box as bb, mem::size_of, time::Instant};
 mod counter;
 #[cfg(plan_probe)]
 mod plans;
-use decimal::{
+use numkit::{
     Bid128 as D, Bid256 as W, Dpd128 as Packed, ExactDot, ExactSum, ExactVariance, Fixed256,
     Numeric, Population, Rational256, Rounding::HalfEven,
 };
@@ -77,7 +77,7 @@ fn next(s: &mut u128) -> u128 {
 
 fn numeric<const P: i16>(s: &mut u128)
 where
-    (): decimal::NumericPrecision<P>,
+    (): numkit::NumericPrecision<P>,
 {
     for scale in [1, 2] {
         let limit = 10i128.pow(P as u32) / scale;
@@ -257,9 +257,9 @@ fn wide() {
 
 // Keep the workload constant across the core-only API migration.
 #[cfg(bounded_storage)]
-type Dot = decimal::SparseDot<W>;
+type Dot = numkit::SparseDot<W>;
 #[cfg(bounded_storage)]
-type Sum = decimal::SparseSum<W>;
+type Sum = numkit::SparseSum<W>;
 #[cfg(not(bounded_storage))]
 type Dot = ExactDot<W>;
 #[cfg(not(bounded_storage))]
@@ -276,7 +276,7 @@ fn lifecycle() {
 
 #[cfg(feature = "alloc")]
 fn transforms(s: &mut u128) {
-    use decimal::{Context, Decimal};
+    use numkit::{Context, Decimal};
     for n in [512, 1024, 8192, 8307, 10240, 10241] {
         let mut value = || {
             (0..19 * n)
@@ -297,7 +297,7 @@ fn transforms(s: &mut u128) {
 /// the context and the shift must exceed 64 times the divisor precision.
 #[cfg(feature = "alloc")]
 fn scratch(s: &mut u128) {
-    use decimal::{Context, Decimal};
+    use numkit::{Context, Decimal};
     for n in [1, 4, 16, 48, 128, 384, 1024] {
         let mut digits = || {
             (0..19 * n)

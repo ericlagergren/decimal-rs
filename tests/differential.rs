@@ -2,7 +2,7 @@
 
 use std::{env, fs};
 
-use decimal::{Context, Decimal, Rounding, Status};
+use numkit::{Context, Decimal, Rounding, Status};
 
 #[test]
 #[ignore = "requires generated oracle data"]
@@ -92,7 +92,7 @@ fn trig() {
 #[test]
 #[ignore = "requires GCC BID data"]
 fn bid() {
-    use decimal::{Bid32, Bid64, Bid128, Dpd32, Dpd64, Dpd128};
+    use numkit::{Bid32, Bid64, Bid128, Dpd32, Dpd64, Dpd128};
     let mut n = 0;
     let mut errors = 0;
     for line in fs::read_to_string(env::var("BID").unwrap())
@@ -144,7 +144,7 @@ fn bid() {
 #[test]
 #[ignore = "requires Python Fraction data"]
 fn fixed() {
-    use decimal::{DotNetDecimal, Fixed64, Fixed96, Fixed128};
+    use numkit::{DotNetDecimal, Fixed64, Fixed96, Fixed128};
     let mut n = 0;
     for line in fs::read_to_string(env::var("FIXED").unwrap())
         .unwrap()
@@ -224,7 +224,7 @@ fn fixed() {
 #[test]
 #[ignore = "requires generated mpmath data for representable inputs"]
 fn fixed_trig() {
-    use decimal::{Dpd32, Dpd64, Dpd128, d32, d64, d128};
+    use numkit::{Dpd32, Dpd64, Dpd128, d32, d64, d128};
 
     let mut n = 0;
     for line in fs::read_to_string(env::var("FIXED_TRIG").unwrap())
@@ -271,7 +271,7 @@ fn fixed_trig() {
 #[test]
 #[ignore = "requires extended mpmath vectors"]
 fn extended_math() {
-    use decimal::{
+    use numkit::{
         DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
         Scaled96, Scaled128, Scaled256, d32, d64, d128,
     };

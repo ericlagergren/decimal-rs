@@ -2,7 +2,7 @@
 //! workspace. Reference digits come from mpmath 1.3.0.
 #![allow(clippy::unwrap_used, reason = "literals in this file are valid")]
 
-use decimal::{Bid32, Bid64, Bid256, Context, Decimal, Rounding, Scaled256, Status};
+use numkit::{Bid32, Bid64, Bid256, Context, Decimal, Rounding, Scaled256, Status};
 
 const MODES: [Rounding; 8] = [
     Rounding::HalfEven,

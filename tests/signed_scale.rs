@@ -1,5 +1,5 @@
 //! Negative and extreme fixed scales.
-use decimal::{
+use numkit::{
     ConversionError, DecimalArithmetic, DecimalConvert, Fixed64, Fixed96, Fixed128, Rounding,
 };
 
@@ -45,7 +45,7 @@ fn endpoints() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn decimal_round_trip() -> Result<(), ConversionError> {
-    use decimal::Decimal;
+    use numkit::Decimal;
     let x = Decimal::new(-155, 0);
     let y = Fixed64::<-1>::round_from(&x, Rounding::HalfEven)?;
     assert_eq!(y.raw(), -16);
@@ -71,8 +71,8 @@ fn negative_scale_rounding() -> Result<(), ConversionError> {
                 let x = T::from_raw(a);
                 let y = T::from_raw(b);
                 // Fixed256 has enough room even for the scaled divisor.
-                let u = decimal::Fixed256::<-1>::try_from_exact(&x)?;
-                let v = decimal::Fixed256::<-1>::try_from_exact(&y)?;
+                let u = numkit::Fixed256::<-1>::try_from_exact(&x)?;
+                let v = numkit::Fixed256::<-1>::try_from_exact(&y)?;
                 let want = u.checked_div(v, r).and_then(|z| T::try_from_exact(&z));
                 assert_eq!(x.checked_div(y, r), want, "{a} / {b} ({r:?})");
                 let product = a

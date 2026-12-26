@@ -1,6 +1,6 @@
 //! Literals agree with the runtime parser for every type.
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128,
     Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96, Scaled128, Scaled256,
     dec,
@@ -44,7 +44,7 @@ fn constants() {
 #[cfg(feature = "alloc")]
 #[test]
 fn arbitrary_precision() {
-    use decimal::Decimal;
+    use numkit::Decimal;
 
     const MAX: Decimal = dec!(340_282_366_920_938_463_463_374_607_431_768_211_455);
     assert_eq!(MAX, Decimal::from(u128::MAX));

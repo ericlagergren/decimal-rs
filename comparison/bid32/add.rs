@@ -1,7 +1,7 @@
 //! Measure one BID32 addition workload per process.
 use std::hint::black_box;
 
-use decimal::Bid32;
+use numkit::Bid32;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);

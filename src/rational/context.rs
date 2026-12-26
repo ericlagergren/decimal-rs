@@ -8,13 +8,13 @@ use crate::{ConversionError, Status};
 /// returns its own status. An impossible directed bound returns Range.
 ///
 /// ```
-/// use decimal::{Rational32, RationalContext, RationalRounding, Status};
+/// use numkit::{Rational32, RationalContext, RationalRounding, Status};
 /// let cx = RationalContext::new(5, 3, RationalRounding::Nearest)?;
 /// let pi = Rational32::new(355,113)?;
 /// let (x,flags) = pi.mul_round(Rational32::ONE, cx)?;
 /// assert_eq!(x, Rational32::new(22,7)?);
 /// assert!(flags.contains(Status::INEXACT));
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RationalContext {

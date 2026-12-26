@@ -1,7 +1,7 @@
 //! Single rounding from arbitrary fractions to bounded representations.
 #![cfg(feature = "alloc")]
 
-use decimal::{
+use numkit::{
     BigUint, Compact64, Context, ConversionError, Decimal, DotNetDecimal, Dpd32, Dpd64, Dpd96,
     Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Rational, Rational128,
     Rounding, Scaled96, Scaled128, Scaled256, Status, d32, d64, d96, d128, d256,

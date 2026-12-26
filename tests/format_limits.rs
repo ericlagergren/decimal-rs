@@ -1,7 +1,7 @@
 //! Constants at the exponent limits of the formats, and exact reductions of
 //! the least and the greatest numbers.
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid96, Bid128, Dpd32, Dpd64, Dpd96, Dpd128, ExactDot, ExactSum, Rounding, Status,
 };
 

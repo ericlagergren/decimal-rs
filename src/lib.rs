@@ -1,4 +1,4 @@
-//! Fixed-point and IEEE decimal arithmetic without a heap dependency.
+//! Decimal, rational, interval, complex and dual number arithmetic for Rust.
 //!
 //! The default build uses only `core`. [`DecimalMath`] works
 //! on [`Bid32`], [`Bid64`], [`Bid96`], [`Bid128`], [`Bid256`],

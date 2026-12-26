@@ -1,7 +1,7 @@
 //! Every bit pattern of a `Pod` type is a value, so slices cast both ways.
 
 use bytemuck::{NoUninit, Pod, Zeroable};
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Bits96, Compact64, DotNetDecimal, Dpd, Dpd32, Dpd64,
     Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
 };

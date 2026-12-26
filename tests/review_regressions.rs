@@ -1,7 +1,7 @@
 //! Wrong results found by differential review against exact references.
 #![allow(clippy::unwrap_used, reason = "literals in this file are valid")]
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid128, Bid256, Compact64, Context, Decimal, DotNetDecimal, Dpd64, Dpd128,
     Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Rounding, Scaled96, Scaled128,
     Scaled256, Status,

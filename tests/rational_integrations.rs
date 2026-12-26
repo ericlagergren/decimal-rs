@@ -2,8 +2,8 @@
 
 #[cfg(feature = "alloc")]
 #[test]
-fn reductions() -> Result<(), decimal::ConversionError> {
-    use decimal::{BigInt, BigUint, Rational as R};
+fn reductions() -> Result<(), numkit::ConversionError> {
+    use numkit::{BigInt, BigUint, Rational as R};
 
     assert_eq!(core::iter::empty::<R>().sum::<R>(), R::ZERO);
     assert_eq!(core::iter::empty::<&R>().product::<R>(), R::ONE);
@@ -25,7 +25,7 @@ fn reductions() -> Result<(), decimal::ConversionError> {
 mod wire {
     use core::fmt::Debug;
 
-    use decimal::{ConversionError, Fixed256, Rational32, Rational64, Rational128, Rational256};
+    use numkit::{ConversionError, Fixed256, Rational32, Rational64, Rational128, Rational256};
     use serde::{Serialize, de::DeserializeOwned};
 
     fn check<T: Serialize + DeserializeOwned + ToString + PartialEq + Debug>(x: T) {
@@ -112,7 +112,7 @@ mod wire {
             );
             #[cfg(feature = "alloc")]
             assert!(
-                postcard::from_bytes::<decimal::Rational>(&bytes).is_err(),
+                postcard::from_bytes::<numkit::Rational>(&bytes).is_err(),
                 "{raw:?}"
             );
         }
@@ -121,7 +121,7 @@ mod wire {
     #[cfg(feature = "alloc")]
     #[test]
     fn arbitrary() -> Result<(), ConversionError> {
-        use decimal::{BigInt, BigUint, Rational};
+        use numkit::{BigInt, BigUint, Rational};
 
         check(Rational::ZERO);
         let x = Rational::new(-2, 3)?;

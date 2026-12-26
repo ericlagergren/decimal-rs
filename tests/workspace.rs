@@ -8,7 +8,7 @@ use std::{
     cell::Cell,
 };
 
-use decimal::{Context, Decimal};
+use numkit::{Context, Decimal};
 
 thread_local! {
     /// Bytes in the largest allocation of this thread.

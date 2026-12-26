@@ -214,7 +214,7 @@ impl<const S: i16> Fixed64<S> {
     /// Add every row. Only the total has to fit, not the running sum.
     ///
     /// ```
-    /// use decimal::Fixed64;
+    /// use numkit::Fixed64;
     /// let rows = [Fixed64::<2>::MAX, Fixed64::from_raw(1), Fixed64::from_raw(-1)];
     /// assert_eq!(Fixed64::batch_sum(&rows), Ok(Fixed64::MAX));
     /// ```

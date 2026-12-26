@@ -1,5 +1,5 @@
 //! Native product acceptance requires a representable scale and coefficient.
-use decimal::{Compact64, ConversionError, DotNetDecimal, Rounding, Scaled96, Scaled128};
+use numkit::{Compact64, ConversionError, DotNetDecimal, Rounding, Scaled96, Scaled128};
 
 #[test]
 fn preferred_product() -> Result<(), ConversionError> {

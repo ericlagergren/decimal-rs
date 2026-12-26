@@ -2,7 +2,7 @@
 
 use std::panic::catch_unwind;
 
-use decimal::{ConversionError, DotNetDecimal as D, dec};
+use numkit::{ConversionError, DotNetDecimal as D, dec};
 
 #[test]
 #[expect(clippy::op_ref, reason = "every ownership form is tested")]
@@ -133,7 +133,7 @@ fn exact_products() {
 #[cfg(feature = "alloc")]
 #[test]
 fn from_wide_fractions() {
-    use decimal::{Decimal, Rounding};
+    use numkit::{Decimal, Rounding};
     let round =
         |s: &str, r| D::round_from(&s.parse::<Decimal>().unwrap(), r).map(|x| x.to_string());
     let max = "79228162514264337593543950335";

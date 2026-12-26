@@ -47,9 +47,9 @@ jobs:
       - name: Collect public API signatures
         if: matrix.arch == 'x86_64'
         run: |
-          cargo doc -p decimal --no-deps --locked --target-dir core-doc
-          cargo doc -p decimal --no-deps --locked --features alloc --target-dir alloc-doc
-          python3 tools/kernels/inventory.py core-doc/doc/decimal alloc-doc/doc/decimal > kernel-results/methods.csv
+          cargo doc -p numkit --no-deps --locked --target-dir core-doc
+          cargo doc -p numkit --no-deps --locked --features alloc --target-dir alloc-doc
+          python3 tools/kernels/inventory.py core-doc/doc/numkit alloc-doc/doc/numkit > kernel-results/methods.csv
       - uses: actions/upload-artifact@v4
         with:
           name: kernels-${{ matrix.arch }}

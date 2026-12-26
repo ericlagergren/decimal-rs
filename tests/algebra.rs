@@ -1,6 +1,6 @@
 //! Borrowed polynomial and exact quadratic arithmetic regressions.
 
-use decimal::{ConversionError, Fixed64, Polynomial, RootStop};
+use numkit::{ConversionError, Fixed64, Polynomial, RootStop};
 
 #[test]
 fn polynomial_view() -> Result<(), ConversionError> {
@@ -26,7 +26,7 @@ fn polynomial_view() -> Result<(), ConversionError> {
 
 #[cfg(feature = "alloc")]
 mod surds {
-    use decimal::{Context, ConversionError, Decimal, QuadraticSurd as Q, Rational as R};
+    use numkit::{Context, ConversionError, Decimal, QuadraticSurd as Q, Rational as R};
 
     #[test]
     fn rational_results_have_canonical_signs() -> Result<(), ConversionError> {

@@ -1,6 +1,6 @@
 //! Grouped text for reports and forms.
 
-use decimal::{Bid64, ConversionError, Fixed64, Grouping, Numeric, Scaled256, d128};
+use numkit::{Bid64, ConversionError, Fixed64, Grouping, Numeric, Scaled256, d128};
 
 type Cents = Fixed64<2>;
 
@@ -127,7 +127,7 @@ fn exponents_and_special_values() {
 #[cfg(feature = "alloc")]
 #[test]
 fn long_values() {
-    use decimal::Decimal;
+    use numkit::Decimal;
 
     let digits = "123".repeat(100);
     let x: Decimal = digits.parse().unwrap();

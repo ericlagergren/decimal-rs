@@ -2,7 +2,7 @@
 use core::hash::{Hash, Hasher};
 use std::collections::hash_map::DefaultHasher;
 
-use decimal::{
+use numkit::{
     ConversionError as Error, DecimalConvert, Fixed256, Rounding::HalfEven, Scaled128,
     Scaled256 as D,
 };
@@ -63,7 +63,7 @@ fn single_rounding() -> Result<(), Error> {
     let small = D::from_i128(3, i32::MAX);
     assert_eq!(large.checked_rem(small)?, D::from_i128(1, i32::MAX));
     assert_eq!(large.checked_div_to(small, 1, HalfEven), Err(Error::Range));
-    let tiny = small.checked_div_to(large, -1, decimal::Rounding::Up)?;
+    let tiny = small.checked_div_to(large, -1, numkit::Rounding::Up)?;
     assert_eq!((tiny.raw(), tiny.scale()), ([1, 0, 0, 0], -1));
     Ok(())
 }
@@ -85,7 +85,7 @@ fn mixed_quantum() -> Result<(), Error> {
     assert_eq!(Fixed256::<5>::try_from_exact(&y)?, x);
     assert_eq!(D::try_from_exact(&D::MAX)?, D::MAX);
     #[cfg(feature = "alloc")]
-    assert_eq!(D::try_from(&decimal::Decimal::from(y))?, y);
+    assert_eq!(D::try_from(&numkit::Decimal::from(y))?, y);
     Ok(())
 }
 

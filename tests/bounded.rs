@@ -1,6 +1,6 @@
 //! Cross-check the bounded kernels against the arbitrary precision path.
 
-use decimal::{Context, Dpd32, Dpd64, Dpd128, Rounding, d32, d64, d128};
+use numkit::{Context, Dpd32, Dpd64, Dpd128, Rounding, d32, d64, d128};
 
 /// Generate reproducible raw encodings, including noncanonical coefficients.
 fn word(seed: &mut u128) -> u128 {
@@ -72,7 +72,7 @@ fn interchange() {
                 let power = ((i / 8) % 201) as i32 - 100;
                 compare!(
                     a.scaleb_round(power, mode),
-                    ctx.scaleb(&x, &decimal::Decimal::from(power))
+                    ctx.scaleb(&x, &numkit::Decimal::from(power))
                 );
                 let scale = x.scale() + ((i / 8) % 81) as i64 - 40;
                 compare!(a.quantize_round(scale, mode), ctx.quantize(&x, scale));

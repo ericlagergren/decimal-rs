@@ -1,4 +1,4 @@
-# decimal-real
+# numkit-real
 
 Experimental lazy real arithmetic for Rust with `alloc`. Each successful
 `enclose(digits)` returns an inclusive `Interval<Decimal>` of width at most
@@ -6,12 +6,12 @@ Experimental lazy real arithmetic for Rust with `alloc`. Each successful
 [1.41421, 1.41422]. Request more digits from the same expression to refine it.
 
 ```rust
-use decimal_real::Real;
+use numkit_real::Real;
 
 let x = Real::from(2).sqrt();
 assert_eq!(x.enclose(5)?.to_string(), "[1.41421, 1.41422]");
 let fine = x.enclose(100)?;
-# Ok::<(), decimal_real::RealError>(())
+# Ok::<(), numkit_real::RealError>(())
 ```
 
 Build expressions from integers (`i32`), finite decimals (`try_from`),
@@ -33,4 +33,4 @@ Series use explicit remainder bounds. See [series.rs](src/series.rs).
   Logarithms allow 64 square roots for reduction. Exceeding implementation
   limits can return `Limit`. Decimal arithmetic errors propagate separately.
 
-Run `cargo test --locked -p decimal-real` from the workspace root.
+Run `cargo test --locked -p numkit-real` from the workspace root.

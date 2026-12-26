@@ -5,7 +5,7 @@
 
 #![allow(clippy::unwrap_used, reason = "literals in this file are valid")]
 
-use decimal::{Context, ConversionError, Decimal, ExactDivisionError, Rounding, Status};
+use numkit::{Context, ConversionError, Decimal, ExactDivisionError, Rounding, Status};
 
 /// Parse a literal known to be valid.
 fn d(s: &str) -> Decimal {

@@ -1,5 +1,5 @@
 //! Independent scaled-integer checks for outward bounds.
-use decimal::{
+use numkit::{
     Bid32 as B, Bid256, Compact64, ConversionError, DotNetDecimal, Dpd128, Fixed32, Fixed64,
     Fixed96, Fixed128, Fixed256, Interval, IntervalEndpoint, Scaled96, Scaled128, Scaled256,
 };
@@ -130,21 +130,21 @@ fn endpoints() {
         );
     }
     check::<B>();
-    check::<decimal::Bid64>();
-    check::<decimal::Bid96>();
-    check::<decimal::Bid128>();
+    check::<numkit::Bid64>();
+    check::<numkit::Bid96>();
+    check::<numkit::Bid128>();
     check::<Bid256>();
-    check::<decimal::Dpd32>();
-    check::<decimal::Dpd64>();
-    check::<decimal::Dpd96>();
+    check::<numkit::Dpd32>();
+    check::<numkit::Dpd64>();
+    check::<numkit::Dpd96>();
     check::<Dpd128>();
-    check::<decimal::Dpd256>();
+    check::<numkit::Dpd256>();
     check::<Fixed32<2>>();
     check::<Fixed64<2>>();
     check::<Fixed96<2>>();
     check::<Fixed128<2>>();
     check::<Fixed256<2>>();
-    check::<decimal::Numeric<5, 2>>();
+    check::<numkit::Numeric<5, 2>>();
     check::<Compact64>();
     check::<Scaled96>();
     check::<Scaled128>();

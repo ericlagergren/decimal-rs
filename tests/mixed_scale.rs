@@ -1,6 +1,6 @@
 //! One-rounding fixed arithmetic with independently chosen scales.
 
-use decimal::{ConversionError, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Rounding};
+use numkit::{ConversionError, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Rounding};
 
 #[test]
 fn all_widths() {

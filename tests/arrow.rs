@@ -1,5 +1,5 @@
 //! Physical values are signed, scaled and ordered according to the schema.
-use decimal::{
+use numkit::{
     ArrowDecimal,
     ByteOrder::{Big, Little},
     ConversionError as Error, Numeric, Scaled256 as D,

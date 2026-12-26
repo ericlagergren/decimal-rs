@@ -1,7 +1,7 @@
 //! Generate 50-place reference values for a 15-degree rotation.
 use std::error::Error;
 
-use decimal::{Context, Decimal, Status};
+use numkit::{Context, Decimal, Status};
 
 fn main() -> Result<(), Box<dyn Error>> {
     // Work with extra digits while converting the angle to radians.

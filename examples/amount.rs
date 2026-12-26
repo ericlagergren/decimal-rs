@@ -1,5 +1,5 @@
 //! Charge tax once on the subtotal, using fixed cents for storage.
-use decimal::{Context, Decimal, Fixed64, Rounding};
+use numkit::{Context, Decimal, Fixed64, Rounding};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     type Cents = Fixed64<2>;

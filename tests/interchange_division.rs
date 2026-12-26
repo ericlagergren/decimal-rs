@@ -1,7 +1,7 @@
 //! Check preferred exponents, remainder rounding and range fallbacks
 //! for the two encodings of decimal128.
 
-use decimal::{Bid128, Dpd128, Rounding, Status};
+use numkit::{Bid128, Dpd128, Rounding, Status};
 
 #[test]
 fn division_words_and_flags() {

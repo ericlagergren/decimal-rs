@@ -1,5 +1,5 @@
 //! Affine interpolation, exact knots and range checks.
-use decimal::{ConversionError, Dpd64, Fixed32, Fixed256, LinearTable, Rounding, Status, d64};
+use numkit::{ConversionError, Dpd64, Fixed32, Fixed256, LinearTable, Rounding, Status, d64};
 type Result = core::result::Result<(), Box<dyn std::error::Error>>;
 #[test]
 fn extreme_endpoints() -> Result {
@@ -58,7 +58,7 @@ fn table() -> Result {
 #[cfg(feature = "alloc")]
 #[test]
 fn context() -> Result {
-    use decimal::{Context, Decimal};
+    use numkit::{Context, Decimal};
     let a = (Decimal::ZERO, Decimal::ZERO);
     let b = (Decimal::from(3), Decimal::ONE);
     let mut cx = Context::new(5)?;

@@ -1,7 +1,7 @@
 //! Regular fraction expansions, signed endpoints and a brute-force oracle.
 use core::{fmt::Debug, str::FromStr};
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DecimalMath, DotNetDecimal,
     Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric,
     Scaled96, Scaled128, Scaled256,
@@ -32,7 +32,7 @@ fn all_formats() -> Result {
         Fixed32<2>,Fixed64<2>,Fixed96<2>,Fixed128<2>,Fixed256<2>,Numeric<9,2>,
         Compact64,Scaled96,Scaled128,Scaled256,DotNetDecimal);
     #[cfg(feature = "alloc")]
-    parity::<decimal::Decimal>()?;
+    parity::<numkit::Decimal>()?;
     Ok(())
 }
 
@@ -128,7 +128,7 @@ fn exhaustive_hundredths() -> Result {
             assert_eq!(x.limit_denominator(max)?, pair(p, q), "{n}/100, cap {max}");
             #[cfg(feature = "alloc")]
             {
-                let y = x.to_string().parse::<decimal::Decimal>()?;
+                let y = x.to_string().parse::<numkit::Decimal>()?;
                 assert_eq!(
                     y.limit_denominator(max)?,
                     (p.into(), q.unsigned_abs().into())
@@ -142,7 +142,7 @@ fn exhaustive_hundredths() -> Result {
 #[cfg(feature = "alloc")]
 #[test]
 fn beyond_four_limbs() -> Result {
-    use decimal::{BigInt, Decimal};
+    use numkit::{BigInt, Decimal};
     let x = "1e-200".parse::<Decimal>()?;
     let (p, q) = x.to_ratio()?;
     assert!(
@@ -157,7 +157,7 @@ fn beyond_four_limbs() -> Result {
 
 #[test]
 fn direct_ratio() -> Result {
-    use decimal::ContinuedFraction;
+    use numkit::ContinuedFraction;
     let (n, d) = pair(710, 226);
     let mut x = ContinuedFraction::from_ratio(n, d)?;
     assert!(x.clone().eq([3, 7, 16].map(Int::from_i128)));

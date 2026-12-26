@@ -3,7 +3,7 @@
 //! its full bit length, evaluate at 512 bits, then round to decimal.
 //! The near-pole coefficient is a continued-fraction denominator of
 //! 2 * 10^33000 / pi. Its cosine is positive and about 1.36e-70.
-use decimal::{Bid256, ConversionError, Dpd256, Rounding, Scaled96, Scaled128, Scaled256, Status};
+use numkit::{Bid256, ConversionError, Dpd256, Rounding, Scaled96, Scaled128, Scaled256, Status};
 
 #[test]
 fn table_edge() {
@@ -197,7 +197,7 @@ fn runtime_scales() {
 #[cfg(feature = "alloc")]
 #[test]
 fn arbitrary_precision() {
-    use decimal::{Context, Decimal};
+    use numkit::{Context, Decimal};
     let mut cx = Context::new(80).unwrap();
     let x = Decimal::new(1, -100001);
     let (s, c) = cx.sin_cos(&x);
@@ -298,7 +298,7 @@ fn independent_extreme_inputs() {
 #[cfg(feature = "alloc")]
 #[test]
 fn all_alignments_against_extended_precision() {
-    use decimal::Context;
+    use numkit::Context;
     // The fixed kernel uses 210 reciprocal digits and 128 fractional
     // places. Cross-check against the longer window and BigInt series.
     let modes = [

@@ -8,7 +8,7 @@
 
 use std::{hint::black_box, time::Instant};
 
-use decimal::{Bid32, Bid64, Bid128, Bid256, Context, Decimal, Fixed128};
+use numkit::{Bid32, Bid64, Bid128, Bid256, Context, Decimal, Fixed128};
 
 /// Time one function over all operands.
 fn bench<T, U>(name: &str, xs: &[T], mut f: impl FnMut(&T) -> U) {

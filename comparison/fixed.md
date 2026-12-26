@@ -1,6 +1,6 @@
 # Fixed-width arithmetic
 
-These measurements compare [9405b57](https://github.com/ericlagergren/decimal-rs/commit/9405b57dc1633ba0bdfce7e4d149978641ede96e)
+These measurements compare [9405b57](https://github.com/ericlagergren/numkit/commit/9405b57dc1633ba0bdfce7e4d149978641ede96e)
 with the bounded backend. Both builds enabled arbitrary precision, the default
 at the time of measurement, on x86-64 Linux with Rust 1.100.1 and Cargo's release
 profile. The host reported an AMD EPYC 9V74. Both processes ran on logical
@@ -60,9 +60,9 @@ the largest. Neither belongs to a Cargo target. Build one against the library
 of each revision, from the repository root:
 
 ```sh
-cargo build --locked --release -p decimal --lib
+cargo build --locked --release -p numkit --lib
 rustc -O --edition=2024 -Ldependency=target/release/deps \
-    --extern decimal=target/release/libdecimal.rlib comparison/natural_scales.rs
+    --extern numkit=target/release/libnumkit.rlib comparison/natural_scales.rs
 ./natural_scales
 ```
 
@@ -88,7 +88,7 @@ are calls per operation. Allocator instrumentation was disabled for timing.
 CI links a [standalone client](../tools/noalloc) without a global allocator.
 Its own workspace isolates feature resolution. It exercises all fourteen
 fixed-width numeric types, the generic API, text, and conversions from all DPD widths.
-A host run enables `decimal/alloc` and counts calls around these operations
+A host run enables `numkit/alloc` and counts calls around these operations
 and selected wide intermediates. This second check catches regressions
 specific to feature-enabled builds on the exercised paths.
 

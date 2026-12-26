@@ -1,7 +1,7 @@
 //! BID products with short and full coefficients and differing exponents.
 use std::{hint::black_box, time::Instant};
 
-use decimal::{Bid32, Bid64, Bid96, Bid128, Bid256, Rounding};
+use numkit::{Bid32, Bid64, Bid96, Bid128, Bid256, Rounding};
 
 /// Calibrate the batch size, then report the median time per operation.
 fn measure<T>(label: &str, f: impl Fn() -> T) {
@@ -69,7 +69,7 @@ macro_rules! width {
     }};
 }
 
-fn main() -> Result<(), decimal::ConversionError> {
+fn main() -> Result<(), numkit::ConversionError> {
     println!("case ns/op");
     width!(Bid32);
     width!(Bid64);

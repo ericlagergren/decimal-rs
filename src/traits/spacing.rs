@@ -25,7 +25,7 @@ pub type Ulps = ruint::aliases::U512;
 /// the stored exponent.
 ///
 /// ```
-/// use decimal::d64;
+/// use numkit::d64;
 /// let x = "1.00".parse::<d64>()?;
 /// assert_eq!(x.quantum()?, "0.01".parse::<d64>()?);
 /// assert_eq!(x.spacing_up()?, "1e-15".parse::<d64>()?);

@@ -7,7 +7,7 @@
 //! and without clamping. That reaches each boundary between normal, subnormal,
 //! overflowing and folded-down results many times over.
 
-use decimal::{Context, Decimal, Rounding, Status};
+use numkit::{Context, Decimal, Rounding, Status};
 
 const MODES: [Rounding; 8] = [
     Rounding::Down,

@@ -9,7 +9,7 @@ estimate the distribution of operands in an application.
 
 ## Method
 
-Compare [50a97db](https://github.com/ericlagergren/decimal-rs/commit/50a97dbce97aaaeedef6de0ea3ad1642bb47c925)
+Compare [50a97db](https://github.com/ericlagergren/numkit/commit/50a97dbce97aaaeedef6de0ea3ad1642bb47c925)
 with the refactored kernels. Both builds used Rust 1.100.1, the release
 profile, and the default features on the same Linux x86-64 virtual host
 (AMD EPYC 9V74). The baseline binaries were retained across the refactor.
@@ -112,7 +112,7 @@ still go through the bounded multiword path.
 ## Earlier measurements
 
 The [initial run](traits-initial.csv) and [overflow rerun](traits-overflow.csv)
-used [4815f2e](https://github.com/ericlagergren/decimal-rs/commit/4815f2ebae169152b4d32905c117ab4844e532c9)
+used [4815f2e](https://github.com/ericlagergren/numkit/commit/4815f2ebae169152b4d32905c117ab4844e532c9)
 as the baseline, before the concurrent work on signed scales, Fixed256,
 wide arithmetic and DPD packing merged. Both used CPU 2, 20 process pairs
 for fixed and four for interchange. The first run exposed an increase in

@@ -2,7 +2,7 @@
 //! rounding error. The exponential and trigonometric functions use up to
 //! 32 halvings (|x| <= 2^31), the logarithm at most 64 square roots.
 
-use decimal::{Context, Decimal};
+use numkit::{Context, Decimal};
 
 use crate::{Bounds, RealError};
 
@@ -30,7 +30,7 @@ fn tail(term: &Bounds, cx: &mut Context) -> Result<Option<Bounds>, RealError> {
 }
 
 /// Allow slightly more than the 3.322 terms per digit required by the
-/// slowest geometric majorant. Precision is bounded by decimal::MAX_PRECISION.
+/// slowest geometric majorant. Precision is bounded by numkit::MAX_PRECISION.
 fn terms(cx: &Context) -> u32 {
     4 * cx.precision() as u32 + 8
 }

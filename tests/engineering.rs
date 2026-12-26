@@ -1,8 +1,8 @@
 //! GDA engineering notation on native interchange words.
-use decimal::{Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, d32, d64, d96, d128, d256};
+use numkit::{Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, d32, d64, d96, d128, d256};
 
 #[test]
-fn decimal_point_and_exponent() -> Result<(), decimal::ParseError> {
+fn decimal_point_and_exponent() -> Result<(), numkit::ParseError> {
     for (source, expected) in [
         ("1.23E+4", "12.3E+3"),
         ("1E+1", "10"),

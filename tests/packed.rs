@@ -1,6 +1,6 @@
 //! Digit and sign nibbles of packed decimal fields.
 
-use decimal::{ConversionError as Error, Fixed64, Numeric, PackedDecimal, Scaled256, d128};
+use numkit::{ConversionError as Error, Fixed64, Numeric, PackedDecimal, Scaled256, d128};
 
 #[test]
 fn documented_fields() -> Result<(), Error> {

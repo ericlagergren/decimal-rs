@@ -2,7 +2,7 @@
 
 use core::{fmt::Debug, str::FromStr};
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid128, Bid256, DecimalExpRound, DecimalHyperbolicRound, DecimalTrigRound, Dpd32,
     Dpd64, Dpd128, Dpd256, Rounding, Status,
 };

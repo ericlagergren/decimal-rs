@@ -34,9 +34,9 @@ impl DotNetDecimal {
     /// the `f64`, and hide the binary noise of a few operations.
     ///
     /// ```
-    /// use decimal::{DotNetDecimal, dec};
+    /// use numkit::{DotNetDecimal, dec};
     /// assert_eq!(DotNetDecimal::from_f64_digits(0.05 * 0.1, 15)?, dec!(0.005 as DotNetDecimal));
-    /// # Ok::<(), decimal::ConversionError>(())
+    /// # Ok::<(), numkit::ConversionError>(())
     /// ```
     ///
     /// # Errors

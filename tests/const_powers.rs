@@ -1,5 +1,5 @@
 //! Compile on the MSRV with the ordinary const-evaluation lint budget.
-use decimal::{Bid256, ConversionError, Fixed64, Numeric, Rounding, Scaled128, Status};
+use numkit::{Bid256, ConversionError, Fixed64, Numeric, Rounding, Scaled128, Status};
 
 #[test]
 fn exact_and_irrational() -> Result<(), ConversionError> {

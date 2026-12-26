@@ -1,6 +1,6 @@
 //! Verify per-operation forwarding and scoped conditions.
 
-use decimal::{Bid32, Bid64, Bid128, Dpd32, Dpd64, Dpd128, InterchangeContext, Rounding, Status};
+use numkit::{Bid32, Bid64, Bid128, Dpd32, Dpd64, Dpd128, InterchangeContext, Rounding, Status};
 
 #[test]
 fn nested_and_repeated() {

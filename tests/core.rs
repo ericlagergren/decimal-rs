@@ -1,6 +1,6 @@
 //! Arithmetic, conversion and rounding regressions.
 
-use decimal::{BigInt, BigUint, Context, ConversionError, Decimal, Rounding, Status};
+use numkit::{BigInt, BigUint, Context, ConversionError, Decimal, Rounding, Status};
 
 fn d(s: &str) -> Decimal {
     s.parse().unwrap()
@@ -312,7 +312,7 @@ fn elementary_functions() {
 
 #[test]
 fn continued_fractions_and_series() {
-    use decimal::{Factors, Term};
+    use numkit::{Factors, Term};
     let mut c = Context::default();
     let terms = core::iter::repeat_n(
         Term {
@@ -438,7 +438,7 @@ fn nullable_operand_and_gda_context() {
 
 #[test]
 fn simplified_dialect() {
-    use decimal::Simplified;
+    use numkit::Simplified;
     let mut c = Context::new_gda(9).unwrap().with_rounding(Rounding::HalfUp);
     let delta = d("77e-9");
     assert_eq!(

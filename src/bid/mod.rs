@@ -8,7 +8,7 @@
 //! # Examples
 //!
 //! ```
-//! use decimal::{d64, Rounding, Status};
+//! use numkit::{d64, Rounding, Status};
 //!
 //! let x: d64 = "12.30".parse()?;
 //! let bits = x.to_dpd_bits();
@@ -17,7 +17,7 @@
 //! let (quotient, flags) = x.div_round(d64::ZERO, Rounding::HalfEven);
 //! assert!(quotient.is_infinite());
 //! assert_eq!(flags, Status::DIVISION_BY_ZERO);
-//! # Ok::<(), decimal::ParseError>(())
+//! # Ok::<(), numkit::ParseError>(())
 //! ```
 
 #[doc(inline)]

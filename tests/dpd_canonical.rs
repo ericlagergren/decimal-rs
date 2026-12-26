@@ -1,6 +1,6 @@
 //! Native canonicalization must agree with decoding and re-encoding via BID.
 
-use decimal::{Bid32, Bid64, Bid128, Dpd, Dpd32, Dpd64, Dpd128};
+use numkit::{Bid32, Bid64, Bid128, Dpd, Dpd32, Dpd64, Dpd128};
 
 #[test]
 fn every_declet_in_each_position() {

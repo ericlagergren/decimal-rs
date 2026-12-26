@@ -2,11 +2,11 @@
 
 use core::fmt::Debug;
 
-use decimal::{
+use num_traits::{ConstOne, ConstZero, FromPrimitive, Signed, ToPrimitive};
+use numkit::{
     Bid32, Bid64, Bid128, Bid256, Compact64, DecimalClassify, DotNetDecimal, Dpd32, Dpd64, Dpd128,
     Dpd256, Fixed32, Fixed64, Fixed128, Fixed256, Numeric, Scaled96, Scaled256,
 };
-use num_traits::{ConstOne, ConstZero, FromPrimitive, Signed, ToPrimitive};
 
 fn signs<T>()
 where
@@ -36,7 +36,7 @@ fn signed_floats() {
     signs::<Bid128>();
     signs::<Dpd256>();
     #[cfg(feature = "alloc")]
-    signs::<decimal::Decimal>();
+    signs::<numkit::Decimal>();
 }
 
 /// Truncation and range checks follow `f64` where it can hold the value.
@@ -82,7 +82,7 @@ fn every_type() {
     integers::<Compact64>();
     integers::<DotNetDecimal>();
     #[cfg(feature = "alloc")]
-    integers::<decimal::Decimal>();
+    integers::<numkit::Decimal>();
 }
 
 #[test]
@@ -144,7 +144,7 @@ fn limits() {
 #[cfg(feature = "alloc")]
 #[test]
 fn against_exact_values() {
-    use decimal::{Decimal, Rounding::HalfEven};
+    use numkit::{Decimal, Rounding::HalfEven};
 
     let mut state = 7219u64;
     let mut next = || {

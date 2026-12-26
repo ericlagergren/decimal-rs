@@ -1,6 +1,6 @@
 //! Parameters carry the unchanged NUMERIC field. Reading a row needs a server.
 
-use decimal::{Bid64, Decimal, Fixed64, Numeric, Scaled128};
+use numkit::{Bid64, Decimal, Fixed64, Numeric, Scaled128};
 use sqlx::{
     Decode, Encode, Postgres, Type, TypeInfo,
     postgres::{PgArgumentBuffer, PgHasArrayType, PgTypeInfo},

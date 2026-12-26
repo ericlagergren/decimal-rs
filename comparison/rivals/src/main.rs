@@ -6,7 +6,7 @@ use std::{
     time::Instant,
 };
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid128, Compact64, DotNetDecimal, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256,
     Numeric, Rounding, Rounding::HalfUp, Scaled128,
 };
@@ -236,14 +236,14 @@ fn all() -> Vec<E> {
         f(a) / f(b) < 1e5 && a < 1 << 30
     });
     fixed!("fixed32 s4", "any", 4, t.clone(), t.clone(), d;
-        "decimal-rs Fixed32", |m: M| Fixed32::<4>::from_raw(m.0 as i32), |a, b| a.checked_add(b), |a, b| a.checked_mul(b, HalfUp), |a, b| a.checked_div(b, HalfUp), |r| res!(r);
+        "numkit Fixed32", |m: M| Fixed32::<4>::from_raw(m.0 as i32), |a, b| a.checked_add(b), |a, b| a.checked_mul(b, HalfUp), |a, b| a.checked_div(b, HalfUp), |r| res!(r);
         "primitive_fpdec i32", |m: M| P::<i32, 4>::from_mantissa(m.0 as i32), |a, b| a.checked_add(b), |a, b| a.checked_mul::<i32, 4, 4>(b), |a, b| a.checked_div::<i32, 4, 4>(b), |r| opt!(r););
     macro_rules! f64s { ($g:literal, $w:literal, $s:literal, $t:expr, $d:expr) => {{ let (t, d) = ($t, $d);
         fixed!($g, $w, $s, t.clone(), t.clone(), d.clone();
-        "decimal-rs Fixed64", |m: M| Fixed64::<$s>::from_raw(m.0 as i64), |a, b| a.checked_add(b), |a, b| a.checked_mul(b, HalfUp), |a, b| a.checked_div(b, HalfUp), |r| res!(r);
+        "numkit Fixed64", |m: M| Fixed64::<$s>::from_raw(m.0 as i64), |a, b| a.checked_add(b), |a, b| a.checked_mul(b, HalfUp), |a, b| a.checked_div(b, HalfUp), |r| res!(r);
         "primitive_fpdec i64", |m: M| P::<i64, $s>::from_mantissa(m.0 as i64), |a, b| a.checked_add(b), |a, b| a.checked_mul::<i64, $s, $s>(b), |a, b| a.checked_div::<i64, $s, $s>(b), |r| opt!(r);
         "decimal-scaled D18", |m: M| D18::<$s>::from_bits(i(m.0)), |a, b| a.checked_add(b), |a, b| Some(a.mul_with(b, AWAY)), |a, b| Some(a.div_with(b, AWAY)), |r| opt!(r););
-        text(e, $g, $w, "decimal-rs Fixed64", &t, |m| Fixed64::<$s>::from_raw(m.0 as i64));
+        text(e, $g, $w, "numkit Fixed64", &t, |m| Fixed64::<$s>::from_raw(m.0 as i64));
         text(e, $g, $w, "primitive_fpdec i64", &t, |m| P::<i64, $s>::from_mantissa(m.0 as i64));
         text(e, $g, $w, "decimal-scaled D18", &t, |m| D18::<$s>::from_bits(i(m.0)));
     }}}
@@ -264,11 +264,11 @@ fn all() -> Vec<E> {
     );
     macro_rules! f128s { ($g:literal, $w:literal, $t:expr, $d:expr) => {{ let (t, d) = ($t, $d);
         fixed!($g, $w, 19, t.clone(), t.clone(), d.clone();
-        "decimal-rs Fixed128", |m: M| Fixed128::<19>::from_raw(m.0), |a, b| a.checked_add(b), |a, b| a.checked_mul(b, HalfUp), |a, b| a.checked_div(b, HalfUp), |r| res!(r);
+        "numkit Fixed128", |m: M| Fixed128::<19>::from_raw(m.0), |a, b| a.checked_add(b), |a, b| a.checked_mul(b, HalfUp), |a, b| a.checked_div(b, HalfUp), |r| res!(r);
         "primitive_fpdec i128", |m: M| P::<i128, 19>::from_mantissa(m.0), |a, b| a.checked_add(b), |a, b| a.checked_mul::<i128, 19, 19>(b), |a, b| a.checked_div::<i128, 19, 19>(b), |r| opt!(r);
         "decimal-scaled D38", |m: M| D38::<19>::from_bits(i(m.0)), |a, b| a.checked_add(b), |a, b| Some(a.mul_with(b, AWAY)), |a, b| Some(a.div_with(b, AWAY)), |r| opt!(r);
         "fixed-num Dec19x19", |m: M| Dec19x19::from_repr(m.0), |a, b| CheckedAdd::checked_add(a, b), |a, b| CheckedMul::checked_mul(a, b), |a, b| CheckedDiv::checked_div(a, b), |r| opt!(r););
-        text(e, $g, $w, "decimal-rs Fixed128", &t, |m| Fixed128::<19>::from_raw(m.0));
+        text(e, $g, $w, "numkit Fixed128", &t, |m| Fixed128::<19>::from_raw(m.0));
         text(e, $g, $w, "primitive_fpdec i128", &t, |m| P::<i128, 19>::from_mantissa(m.0));
         text(e, $g, $w, "decimal-scaled D38", &t, |m| D38::<19>::from_bits(i(m.0)));
         text(e, $g, $w, "fixed-num Dec19x19", &t, |m| Dec19x19::from_repr(m.0));
@@ -295,7 +295,7 @@ fn all() -> Vec<E> {
             < 1e18)
     );
     macro_rules! small128 { ($t:expr, $d:expr) => {{ let (t, d) = ($t, $d); fixed!("fixed128 s2", "short", 2, t.clone(), t.clone(), d.clone();
-        "decimal-rs Fixed128", |m: M| Fixed128::<2>::from_raw(m.0), |a, b| a.checked_add(b), |a, b| a.checked_mul(b, HalfUp), |a, b| a.checked_div(b, HalfUp), |r| res!(r);
+        "numkit Fixed128", |m: M| Fixed128::<2>::from_raw(m.0), |a, b| a.checked_add(b), |a, b| a.checked_mul(b, HalfUp), |a, b| a.checked_div(b, HalfUp), |r| res!(r);
         "primitive_fpdec i128", |m: M| P::<i128, 2>::from_mantissa(m.0), |a, b| a.checked_add(b), |a, b| a.checked_mul::<i128, 2, 2>(b), |a, b| a.checked_div::<i128, 2, 2>(b), |r| opt!(r);
         "decimal-scaled D38", |m: M| D38::<2>::from_bits(i(m.0)), |a, b| a.checked_add(b), |a, b| Some(a.mul_with(b, AWAY)), |a, b| Some(a.div_with(b, AWAY)), |r| opt!(r);); }}}
     small128!(
@@ -303,7 +303,7 @@ fn all() -> Vec<E> {
         gen_(51, (3, 7), (3, 7), at(2), false, |_, _| true)
     );
     macro_rules! f256s { ($w:literal, $t:expr, $d:expr) => { fixed!("fixed256 s18", $w, 18, $t, $t, $d;
-        "decimal-rs Fixed256", f256::<18>, |a, b| a.checked_add(b), |a, b| a.checked_mul(b, HalfUp), |a, b| a.checked_div(b, HalfUp), |r| res!(r);
+        "numkit Fixed256", f256::<18>, |a, b| a.checked_add(b), |a, b| a.checked_mul(b, HalfUp), |a, b| a.checked_div(b, HalfUp), |r| res!(r);
         "decimal-scaled D76", |m: M| D76::<18>::from_bits(i(m.0)), |a, b| a.checked_add(b), |a, b| Some(a.mul_with(b, AWAY)), |a, b| Some(a.div_with(b, AWAY)), |r| opt!(r);) }}
     f256s!(
         "wide",
@@ -312,7 +312,7 @@ fn all() -> Vec<E> {
     );
 
     macro_rules! num { ($g:literal, $w:literal, $p:literal, $s:literal, $t:expr, $d:expr) => { fixed!($g, $w, $s, $t, $t, $d;
-        "decimal-rs Numeric", |m: M| Numeric::<$p, $s>::from_i128(m.0).unwrap(), |a, b| a.checked_add(b), |a, b| a.checked_mul(b, HalfUp), |a, b| a.checked_div(b, HalfUp), |r| res!(r);) }}
+        "numkit Numeric", |m: M| Numeric::<$p, $s>::from_i128(m.0).unwrap(), |a, b| a.checked_add(b), |a, b| a.checked_mul(b, HalfUp), |a, b| a.checked_div(b, HalfUp), |r| res!(r);) }}
     num!(
         "numeric 9,4",
         "any",
@@ -357,7 +357,7 @@ fn all() -> Vec<E> {
                 f(a) / f(b) < 1e18
             }),
         );
-        fixed!("fixed96 s9", "wide", 9, t.clone(), t, d; "decimal-rs Fixed96", |m: M| Fixed96::<9>::from_raw(m.0).unwrap(), |a, b| a.checked_add(b), |a, b| a.checked_mul(b, HalfUp), |a, b| a.checked_div(b, HalfUp), |r| res!(r););
+        fixed!("fixed96 s9", "wide", 9, t.clone(), t, d; "numkit Fixed96", |m: M| Fixed96::<9>::from_raw(m.0).unwrap(), |a, b| a.checked_add(b), |a, b| a.checked_mul(b, HalfUp), |a, b| a.checked_div(b, HalfUp), |r| res!(r););
     }
     // Scale stored with each value.
     macro_rules! float { ($g:literal, $w:literal, $add:expr, $mul:expr, $div:expr; $($lib:literal, $mk:expr, $a:expr, $m:expr, $d:expr, $sh:expr;)*) => {{
@@ -368,13 +368,13 @@ fn all() -> Vec<E> {
     macro_rules! all128 { ($w:literal, $t:expr, $d:expr) => {{ let (t, d) = ($t, $d); float!("scale/value 128", $w, t.clone(), t.clone(), d.clone();
         "decimax Dec128", |m: M| decimax::Dec128::from_parts(m.0, m.1), |a, b| a.checked_add(b), |a, b| a.checked_mul(b), |a, b| a.checked_div(b), |r| opt!(r);
         "rust_decimal", |m: M| RD::from_i128_with_scale(m.0, m.1), |a, b| a.checked_add(b), |a, b| a.checked_mul(b), |a, b| a.checked_div(b), |r| opt!(r);
-        "decimal-rs DotNetDecimal", |m: M| DotNetDecimal::new(m.0 < 0, m.0.unsigned_abs(), m.1 as u8).unwrap(), |a, b| a.checked_add(b), |a, b| a.checked_mul(b), |a, b| a.checked_div(b), |r| res!(r);
-        "decimal-rs Scaled128", |m: M| Scaled128::new(m.0, m.1 as i32), |a, b| a.checked_add(b), |a, b| a.checked_mul(b, Rounding::HalfEven), |a, b| a.checked_div(b, Rounding::HalfEven), |r| res!(r);
-        "decimal-rs Bid128", |m: M| txt(m).parse::<Bid128>().unwrap(), |a, b| a + b, |a, b| a * b, |a, b| a / b, |r| r.to_string();) }}}
+        "numkit DotNetDecimal", |m: M| DotNetDecimal::new(m.0 < 0, m.0.unsigned_abs(), m.1 as u8).unwrap(), |a, b| a.checked_add(b), |a, b| a.checked_mul(b), |a, b| a.checked_div(b), |r| res!(r);
+        "numkit Scaled128", |m: M| Scaled128::new(m.0, m.1 as i32), |a, b| a.checked_add(b), |a, b| a.checked_mul(b, Rounding::HalfEven), |a, b| a.checked_div(b, Rounding::HalfEven), |r| res!(r);
+        "numkit Bid128", |m: M| txt(m).parse::<Bid128>().unwrap(), |a, b| a + b, |a, b| a * b, |a, b| a / b, |r| r.to_string();) }}}
     macro_rules! all64 { ($w:literal, $t:expr, $d:expr) => {{ let (t, d) = ($t, $d); float!("scale/value 64", $w, t.clone(), t.clone(), d.clone();
         "decimax Dec64", |m: M| decimax::Dec64::from_parts(m.0 as i64, m.1), |a, b| a.checked_add(b), |a, b| a.checked_mul(b), |a, b| a.checked_div(b), |r| opt!(r);
-        "decimal-rs Compact64", |m: M| Compact64::new(m.0, m.1 as i32).unwrap(), |a, b| a.checked_add(b), |a, b| a.checked_mul(b, Rounding::HalfEven), |a, b| a.checked_div(b, Rounding::HalfEven), |r| res!(r);
-        "decimal-rs Bid64", |m: M| txt(m).parse::<Bid64>().unwrap(), |a, b| a + b, |a, b| a * b, |a, b| a / b, |r| r.to_string();) }}}
+        "numkit Compact64", |m: M| Compact64::new(m.0, m.1 as i32).unwrap(), |a, b| a.checked_add(b), |a, b| a.checked_mul(b, Rounding::HalfEven), |a, b| a.checked_div(b, Rounding::HalfEven), |r| res!(r);
+        "numkit Bid64", |m: M| txt(m).parse::<Bid64>().unwrap(), |a, b| a + b, |a, b| a * b, |a, b| a / b, |r| r.to_string();) }}}
     let short = |s| gen_(s, (3, 7), (3, 7), at(2), false, |_, _| true);
     let mix = |r: &mut R| (r.b(7) as u32, r.b(7) as u32);
     let mixed = |s| gen_(s, (3, 7), (3, 7), mix, true, |_, _| true);
@@ -430,13 +430,13 @@ fn all() -> Vec<E> {
     );
     float!("scale/value 32", "any", s32.clone(), s32.clone(), s32.clone();
         "decimax Dec32", |m: M| decimax::Dec32::from_parts(m.0 as i32, m.1), |a, b| a.checked_add(b), |a, b| a.checked_mul(b), |a, b| a.checked_div(b), |r| opt!(r);
-        "decimal-rs Bid32", |m: M| txt(m).parse::<Bid32>().unwrap(), |a, b| a + b, |a, b| a * b, |a, b| a / b, |r| r.to_string(););
+        "numkit Bid32", |m: M| txt(m).parse::<Bid32>().unwrap(), |a, b| a + b, |a, b| a * b, |a, b| a / b, |r| r.to_string(););
 
     // Maths at 38 digits. Positive arguments from 0.001 to 40.
     let x = gen_(40, (17, 20), (17, 20), at(19), false, |a, _| {
         a > 0 && a < 400_000_000_000_000_000_000
     });
-    macro_rules! maths { ($($n:literal, $c:expr, $d:expr;)*) => { $( un(e, "maths fixed128 s19", $n, "0.001-10", "decimal-rs Fixed128", &x, |m| Fixed128::<19>::from_raw(m.0), $c, |r| res!(r));
+    macro_rules! maths { ($($n:literal, $c:expr, $d:expr;)*) => { $( un(e, "maths fixed128 s19", $n, "0.001-10", "numkit Fixed128", &x, |m| Fixed128::<19>::from_raw(m.0), $c, |r| res!(r));
         un(e, "maths fixed128 s19", $n, "0.001-10", "decimal-scaled D38", &x, |m| D38::<19>::from_bits(i(m.0)), $d, |r| r.to_string()); )* }}
     maths!("exp", |a| a.try_exp(), |a| a.exp_strict(); "ln", |a| a.try_ln(), |a| a.ln_strict();
         "sin", |a| a.try_sin(), |a| a.sin_strict(); "sqrt", |a| a.try_sqrt_round(Rounding::HalfEven), |a| a.sqrt_strict(););

@@ -15,14 +15,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
-name = "decimal"
-version = "0.1.0"
-dependencies = [
- "hybrid-array",
- "ruint",
-]
-
-[[package]]
 name = "decimal-scaled"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -101,6 +93,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "numkit"
+version = "0.1.0"
+dependencies = [
+ "hybrid-array",
+ "ruint",
+]
+
+[[package]]
 name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -173,10 +173,10 @@ checksum = "76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c"
 name = "rival-comparison"
 version = "0.0.0"
 dependencies = [
- "decimal",
  "decimal-scaled",
  "decimax",
  "fixed-num",
+ "numkit",
  "primitive_fixed_point_decimal",
  "rust_decimal",
 ]

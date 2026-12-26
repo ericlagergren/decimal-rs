@@ -1,5 +1,5 @@
 //! Minimal signed payloads and Parquet physical type boundaries.
-use decimal::{
+use numkit::{
     ConversionError as Error, ParquetDecimal as Codec,
     ParquetStorage::{Bytes, Fixed, Int32, Int64},
     Scaled256 as D,

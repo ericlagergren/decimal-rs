@@ -1,6 +1,6 @@
 //! Check the difference between numerical and quantum-preserving conversion.
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid128, ConversionError, DecimalInterchange, Dpd32, Dpd64, Dpd128, Rounding,
     Status,
 };
@@ -76,6 +76,6 @@ fn strict_field_is_opt_in() {
     };
     let s = StrDeserializer::<Error>::new("1.0000000000000001");
     assert_eq!(Bid64::deserialize(s).unwrap(), Bid64::ONE);
-    assert!(decimal::deserialize_exact::<_, Bid64>(s).is_err());
-    assert!(decimal::deserialize_exact::<_, Dpd64>(StrDeserializer::<Error>::new("1.00")).is_ok());
+    assert!(numkit::deserialize_exact::<_, Bid64>(s).is_err());
+    assert!(numkit::deserialize_exact::<_, Dpd64>(StrDeserializer::<Error>::new("1.00")).is_ok());
 }

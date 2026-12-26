@@ -22,12 +22,12 @@ pub enum ByteOrder {
 /// bitmaps, alignment, transport and schema serialization.
 ///
 /// ```
-/// use decimal::{ArrowDecimal,ByteOrder,Fixed64};
+/// use numkit::{ArrowDecimal,ByteOrder,Fixed64};
 /// let column=ArrowDecimal::new(4,9,2,ByteOrder::Little)?;
 /// let mut bytes=[0;4];
 /// column.write(&Fixed64::<2>::from_raw(-125), &mut bytes)?;
 /// assert_eq!(bytes, (-125i32).to_le_bytes());
-/// # Ok::<(),decimal::ConversionError>(())
+/// # Ok::<(),numkit::ConversionError>(())
 /// ```
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct ArrowDecimal {

@@ -5,7 +5,7 @@ use std::{
     io::{BufRead, BufReader},
 };
 
-use decimal::{Dpd, Dpd32, Dpd64, Dpd128, d32, d64, d128};
+use numkit::{Dpd, Dpd32, Dpd64, Dpd128, d32, d64, d128};
 
 #[test]
 #[ignore = "requires decNumber DPD data"]

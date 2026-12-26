@@ -4,7 +4,7 @@
 
 use core::{fmt::Debug, str::FromStr};
 
-use decimal::{
+use numkit::{
     Bid64, Bid128, Bid256, DecimalExp, DecimalExpRound, DecimalHyperbolic, DecimalHyperbolicRound,
     DecimalTrig, DecimalTrigRound, Dpd256, Rounding, Scaled128, Scaled256, Status,
 };

@@ -1,6 +1,6 @@
 //! Ball enclosure and arbitrary-precision interval checks.
 
-use decimal::{Ball, ConversionError, Fixed64, Interval, d32};
+use numkit::{Ball, ConversionError, Fixed64, Interval, d32};
 
 #[test]
 fn symmetric_enclosures() -> Result<(), ConversionError> {
@@ -69,7 +69,7 @@ fn extremes() -> Result<(), ConversionError> {
 
 #[cfg(feature = "alloc")]
 mod big {
-    use decimal::{Ball, Context, ConversionError, Decimal, Interval, Rational, Rounding, Status};
+    use numkit::{Ball, Context, ConversionError, Decimal, Interval, Rational, Rounding, Status};
 
     type Test = Result<(), Box<dyn std::error::Error>>;
 

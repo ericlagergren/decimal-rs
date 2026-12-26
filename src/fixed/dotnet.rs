@@ -31,12 +31,12 @@ use crate::{Decimal, Small};
 /// # Examples
 ///
 /// ```
-/// use decimal::DotNetDecimal;
+/// use numkit::DotNetDecimal;
 ///
 /// let x = DotNetDecimal::new(true, 1230, 2)?;
 /// assert_eq!(x.to_bits(), [1230, 0, 0, 0x8002_0000]);
 /// assert_eq!(x.to_string(), "-12.30");
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 #[derive(Copy, Clone, Default)]
 #[repr(transparent)]
