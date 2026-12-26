@@ -1,0 +1,16 @@
+[package]
+name = "decimal-real"
+version = "0.1.0"
+description = "Experimental lazy real expressions with decimal enclosures"
+publish = false
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+decimal = { path = "..", features = ["alloc"] }

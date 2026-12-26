@@ -28,6 +28,7 @@ jobs:
       - run: cargo test --locked
       - run: cargo test --locked --features alloc
       - run: cargo test --locked --all-features
+      - run: cargo test --locked -p decimal-real
   test:
     if: github.event_name != 'pull_request'
     strategy:
@@ -38,6 +39,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup default "${{ matrix.rust }}"
+      - run: cargo test --locked -p decimal-real
+        if: matrix.tables == ''
       - name: Test every feature combination
         env:
           TABLES: ${{ matrix.tables }}
