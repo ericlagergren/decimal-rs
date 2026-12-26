@@ -852,17 +852,20 @@ macro_rules! numeric {
 
             /// Adjacent number toward positive infinity.
             pub const fn next_up(self) -> Self {
-                Self::encode(Self::FORMAT.next(self.fields(), false))
+                let z = neighbor::next::<layout!($storage), _>(self.tagged(), false);
+                Self::from_bits(layout!(join $storage, z))
             }
 
             /// Adjacent number toward negative infinity.
             pub const fn next_down(self) -> Self {
-                Self::encode(Self::FORMAT.next(self.fields(), true))
+                let z = neighbor::next::<layout!($storage), _>(self.tagged(), true);
+                Self::from_bits(layout!(join $storage, z))
             }
 
             /// Adjacent number toward the target.
             pub const fn next_toward(self, target: Self) -> Self {
-                Self::encode(Self::FORMAT.toward(self.fields(), target.fields()))
+                let z = neighbor::toward::<layout!($storage), _>(self.tagged(), target.tagged());
+                Self::from_bits(layout!(join $storage, z))
             }
         }
 
