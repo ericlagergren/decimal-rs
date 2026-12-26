@@ -82,9 +82,6 @@ impl Context {
         extra: usize,
         f: impl Fn(&mut Self) -> Decimal,
     ) -> Decimal {
-        if !self.check_math(args) {
-            return Decimal::NAN;
-        }
         if let Some(z) = self.quick(op, false) {
             return z;
         }
@@ -142,9 +139,6 @@ impl Context {
             if m >> bits == crate::BigUint::from(5u8).pow(e as u32) {
                 return self.round(&Decimal::from(bits as i64 + x.exp));
             }
-        }
-        if !self.check_math(&[&x]) {
-            return Decimal::NAN;
         }
         let op = Arg::new(&x).map(|x| Op::Log(Log::Binary, x));
         if let Some(z) = self.quick(op, false) {

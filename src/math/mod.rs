@@ -102,26 +102,6 @@ impl Context {
 const MATH_PLACES: usize = 100_000;
 
 impl Context {
-    /// Validate restricted context and operand bounds before allocating a
-    /// workspace.
-    fn check_math(&mut self, args: &[&Decimal]) -> bool {
-        if !self.restricted {
-            return true;
-        }
-        if self.p > 999999 || self.emin < -999999 || self.emax > 999999 {
-            self.flags |= Status::INVALID_CONTEXT | Status::INVALID_OPERATION;
-            return false;
-        }
-        if args
-            .iter()
-            .any(|x| x.is_finite() && !x.is_zero() && !(-1999997..=999999).contains(&x.adjusted()))
-        {
-            self.flags |= Status::INVALID_OPERATION;
-            return false;
-        }
-        true
-    }
-
     /// Budget for precision, cancellation, argument reduction and guard
     /// digits.
     fn math_work(&mut self, extra: usize) -> Option<Work> {
@@ -331,9 +311,6 @@ impl Context {
 
     /// Handle exact and out-of-range cases before constructing the workspace.
     fn exponential(&mut self, x: &Decimal) -> Decimal {
-        if !self.check_math(&[x]) {
-            return Decimal::NAN;
-        }
         if let Some(n) = self.nan(&[x]) {
             return n;
         }
@@ -382,9 +359,6 @@ impl Context {
 
     /// Handle logarithm domains and exact powers before series evaluation.
     fn logarithm(&mut self, x: &Decimal, base10: bool) -> Decimal {
-        if !self.check_math(&[x]) {
-            return Decimal::NAN;
-        }
         if let Some(n) = self.nan(&[x]) {
             return n;
         }
@@ -458,15 +432,6 @@ impl Context {
             };
         }
         let integral = y.is_integer();
-        // decNumber's decGetInt reserves different sentinels at either end.
-        // Powers outside its integer path use the restricted math checks.
-        if self.restricted
-            && !(integral
-                && i64::try_from(y).is_ok_and(|n| (-1_999_999_997..=999_999_999).contains(&n)))
-            && !self.check_math(&[x, y])
-        {
-            return Decimal::NAN;
-        }
         if x.neg && !x.is_zero() && !integral {
             return self.invalid();
         }

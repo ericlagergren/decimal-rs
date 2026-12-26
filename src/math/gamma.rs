@@ -100,9 +100,6 @@ impl Context {
     /// coefficient workspace grows quadratically with precision.
     pub fn gamma(&mut self, x: &impl DecimalOperand) -> Decimal {
         let x = x.as_decimal();
-        if !self.check_math(&[&x]) {
-            return Decimal::NAN;
-        }
         if let Some(n) = self.nan(&[&x]) {
             return n;
         }

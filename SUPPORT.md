@@ -246,9 +246,10 @@ GDA leaves some choices to an implementation. This crate makes the following.
 
 - Traps are deferred. Operations always return the defined result, and `check`,
   `checked` or `eval` reports trapped conditions.
-- Conversion syntax, division impossible, division undefined and invalid
-  context each have a flag and also raise `INVALID_OPERATION`. Insufficient
-  storage has its own flag only.
+- Conversion syntax, division impossible and division undefined each have
+  a flag and also raise `INVALID_OPERATION`. Invalid settings return
+  `InvalidContext` at construction. `INVALID_CONTEXT` remains available for
+  reporting a GDA condition. Insufficient storage has its own flag only.
 - `Context::BASIC` is the basic default context. `DECIMAL32`, `DECIMAL64` and
   `DECIMAL128` enable the same traps. Add `.with_traps(Status::EMPTY)` for the
   extended default contexts.
@@ -325,7 +326,7 @@ methods return the arithmetic result and accumulate conditions until
 
 | Area | API |
 |---|---|
-| Configuration | `DEFAULT`, `BASIC`, `UNLIMITED`, `DECIMAL32`, `DECIMAL64`, `DECIMAL96`, `DECIMAL128`, `DECIMAL256`, `new`, `new_gda`, `with_exponents`, `with_math_limits`, `with_rounding`, `with_traps`, `with_clamp`, `precision`, `exponents`, `etiny`, `rounding`, `traps` |
+| Configuration | `DEFAULT`, `BASIC`, `UNLIMITED`, `DECIMAL32`, `DECIMAL64`, `DECIMAL96`, `DECIMAL128`, `DECIMAL256`, `new`, `with_exponents`, `with_rounding`, `with_traps`, `with_clamp`, `precision`, `exponents`, `etiny`, `rounding`, `traps` |
 | Conditions and input | `eval`, `checked`, `raise`, `status`, `clear_status`, `check`, `class`, `is_normal`, `is_subnormal`, `radix`, `require_operand`, `parse`, `from_ratio` |
 | Mixed decimal operands | `add`, `sub`, `mul`, `div`, `rem`, `fma` and the math functions and constants above without the `try_` prefix. `try_log` maps to `log_base`. `sqrt_round` accepts a rounding mode |
 | Decimal operands | `plus`, `minus`, `abs`, `div_int`, `div_rem`, `rem_near` |

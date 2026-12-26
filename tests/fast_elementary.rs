@@ -82,13 +82,10 @@ fn log_base_retries_with_both_operands() {
 }
 
 #[test]
-fn log_base_checks_the_restricted_base() {
-    let mut cx = Context::new_gda(7)
-        .unwrap()
-        .with_exponents(-99, 99)
-        .unwrap();
-    assert!(cx.log_base(&d("3"), &d("1e1000000")).is_nan());
-    assert_eq!(cx.status(), Status::INVALID_OPERATION);
+fn log_base_accepts_a_large_base_in_a_narrow_result_context() {
+    let mut cx = Context::new(7).unwrap().with_exponents(-99, 99).unwrap();
+    assert_eq!(cx.log_base(&d("3"), &d("1e1000000")), d("4.771213e-7"));
+    assert_eq!(cx.status(), Status::INEXACT | Status::ROUNDED);
 }
 
 /// A deviation from one below all guard digits still selects the direction.

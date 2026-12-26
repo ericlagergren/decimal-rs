@@ -50,8 +50,6 @@ pub struct Context {
     pub(crate) emin: i64,
     /// Maximum adjusted exponent of a finite result.
     pub(crate) emax: i64,
-    /// Apply decNumber limits to elementary functions.
-    pub(crate) restricted: bool,
     /// Enforce the interchange bound on the stored exponent.
     pub(crate) clamp: bool,
     /// Reject rounding in basic arithmetic.
@@ -76,7 +74,6 @@ impl Context {
         p: 16,
         emin: -MAX_EXPONENT,
         emax: MAX_EXPONENT,
-        restricted: false,
         clamp: false,
         exact: false,
         rounding: Rounding::HalfEven,
@@ -158,6 +155,12 @@ impl Context {
     /// Creates a context with `precision` significant digits and
     /// rounding to nearest, ties to even.
     ///
+    /// Only use trusted precision values. A context is cheap to construct, but
+    /// operations such as division can allocate space for all requested digits.
+    /// The default exponent bounds are ±[`MAX_EXPONENT`]. Set narrower bounds
+    /// with [`Self::with_exponents`]. Mathematical functions may still signal
+    /// [`Status::INSUFFICIENT_STORAGE`] if their working precision is too large.
+    ///
     /// # Errors
     ///
     /// Returns [`InvalidContext`] if `precision` is zero or exceeds
@@ -168,26 +171,6 @@ impl Context {
         }
         Ok(Self {
             p: precision,
-            ..Self::DEFAULT
-        })
-    }
-
-    /// Creates a context using decNumber math limits and its extended precision range.
-    ///
-    /// Only use trusted precision values. A context is cheap to construct, but
-    /// operations such as division can allocate space for all requested digits.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`InvalidContext`] for zero precision or more than 999,999,999
-    /// digits.
-    pub const fn new_gda(precision: usize) -> Result<Self, InvalidContext> {
-        if precision == 0 || precision > 999_999_999 {
-            return Err(InvalidContext);
-        }
-        Ok(Self {
-            p: precision,
-            restricted: true,
             ..Self::DEFAULT
         })
     }
@@ -207,15 +190,6 @@ impl Context {
         self.emin = min;
         self.emax = max;
         Ok(self)
-    }
-
-    /// Requests the restricted mathematical-function range used by decNumber.
-    /// This also retains operand rounding flags on rejected
-    /// [`crate::Simplified::Rescale`] calls. [`Self::new`] defaults to
-    /// unrestricted mode and [`Self::new_gda`] to restricted mode.
-    pub const fn with_math_limits(mut self, restricted: bool) -> Self {
-        self.restricted = restricted;
-        self
     }
 
     /// Chooses a rounding mode.

@@ -200,7 +200,8 @@ impl Real {
     }
 
     /// Adaptively increase working precision up to `limit` significant digits.
-    /// Use a trusted limit. Memory and runtime grow with precision.
+    /// Use a trusted limit in `1..=decimal::MAX_PRECISION`. Memory and runtime
+    /// grow with precision.
     ///
     /// # Errors
     ///
