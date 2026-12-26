@@ -756,6 +756,8 @@ fn widened<T: Format>(case: &Case<'_>) -> Result<Native, Missing> {
         else {
             return Ok(nan(Status::EMPTY));
         };
+        // No type reaches this exponent, and sums of a few such exponents fit
+        // an i64.
         if n.unsigned_abs() > 1 << 31 {
             return Err(Missing::Narrow);
         }
@@ -775,7 +777,10 @@ fn widened<T: Format>(case: &Case<'_>) -> Result<Native, Missing> {
     }
     let [x, y, third] = v;
     if matches!(op, "exp" | "ln" | "log10" | "power") {
-        // An integer power within the range of decNumber has no such limits.
+        // The specification limits the precision and the exponents of these
+        // functions to 999,999. The least subnormal number is lower by the
+        // precision less one. decNumber exempts integer powers, but only
+        // for exponents from -1,999,999,997 through 999,999,999.
         let whole =
             i64::try_from(&y.exact()).is_ok_and(|n| (-1_999_999_997..=999_999_999).contains(&n));
         let allowed = |z: T| {
@@ -1116,7 +1121,8 @@ fn extreme_integer_operands() {
     }
 }
 
-/// Replace redundant declets in a published word.
+/// Replace redundant declets in a published word. Its length is that of the
+/// hexadecimal digits of 32, 64 or 128 bits and a leading `#`.
 fn canonical(word: &str) -> String {
     match word.len() {
         9 => Bid32::from_dpd_bits(u32::read(word).unwrap())
@@ -1192,6 +1198,7 @@ fn native_words() {
         if !ran {
             // Another type always takes what the format itself cannot hold.
             let pinned = env::var_os("PINNED_DEC_TEST").is_some();
+            // Precision and exponents of decimal32, decimal64 and decimal128.
             let format = matches!(
                 (case.precision, case.exponents),
                 (7, (-95, 96)) | (16, (-383, 384)) | (34, (-6143, 6144))
@@ -1215,7 +1222,9 @@ fn native_words() {
     }
     eprintln!("Failed {:?}", failed.0);
     if env::var_os("PINNED_DEC_TEST").is_some() {
-        // Every one of these also runs on the context, in the test above.
+        // Counted when this test was written. A higher number means that more
+        // vectors are skipped. Every one of these also runs on the context,
+        // in the test above.
         let count = |why| missing.get(&why).map_or(0, Vec::len);
         assert_eq!(vectors, 65127);
         assert_eq!(count(Missing::Narrow), 2388);

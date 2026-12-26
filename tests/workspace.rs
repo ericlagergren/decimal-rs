@@ -66,6 +66,8 @@ fn leading_zeros_of_logarithms() {
         let z = f(&mut cx, &a, &b);
         let bytes = LARGEST.get();
         assert!(z.is_finite() && bytes > 0, "{x} {y}");
+        // A few hundred digits need less than 1 KB in one allocation, and
+        // 100,000 digits need at least 41 KB.
         assert!(bytes < 4096, "{x} {y}: {bytes} bytes");
     }
 }

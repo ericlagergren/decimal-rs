@@ -156,7 +156,9 @@ fn exact_round_trips() -> Result<(), ConversionError> {
 /// quadratic time, 16 seconds for four million digits in a release build.
 #[test]
 fn long_operands() -> Result<(), ConversionError> {
-    // 10^k - 1 is all nines, and zeros at either end move the groups.
+    // 10^k - 1 is all nines, and zeros at either end move the groups. Try the
+    // lengths around one and two groups, and around the 32 groups or 608
+    // digits below which the conversion does not split further.
     for k in [1, 18, 19, 20, 38, 39, 607, 608, 609, 1217, 5000] {
         let n = BigUint::from(10u8).pow(k as u32) - 1u8;
         let nines = "9".repeat(k);
@@ -170,6 +172,7 @@ fn long_operands() -> Result<(), ConversionError> {
         assert_eq!(R::parse_decimal(&format!("0.({nines})"))?, R::ONE, "{k}");
         assert_eq!(format!("{nines}/1{}", "0".repeat(k)).parse::<R>()?, small);
     }
+    // Long enough to take seconds in a debug build if the time is quadratic.
     let long = "7".repeat(300_000);
     assert!(long.parse::<R>()?.is_integer());
     Ok(())
