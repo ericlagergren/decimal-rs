@@ -95,8 +95,8 @@ macro_rules! op {
 /// Reduce left to right. Starting with the first operand preserves
 /// its quantum and avoids rounding a single arbitrary-precision input.
 macro_rules! arithmetic {
-    ($ty:ident $(, $rhs:ident)?) => {
-        arithmetic!(@ops $ty $(, $rhs)?);
+    ($ty:ident $(, $rhs:ident, $same_add:ident)?) => {
+        arithmetic!(@ops $ty $(, $rhs, $same_add)?);
 
         impl Sum for $ty {
             fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
@@ -138,12 +138,12 @@ macro_rules! arithmetic {
         op!(Decimal, Div, div, DivAssign, div_assign);
         op!(Decimal, Rem, rem, RemAssign, rem_assign);
     };
-    (@ops $ty:ident, $other:ident) => {
-        arithmetic!(@pair $ty, $ty);
-        arithmetic!(@pair $ty, $other);
+    (@ops $ty:ident, $other:ident, $same_add:ident) => {
+        arithmetic!(@pair $ty, $ty, $same_add);
+        arithmetic!(@pair $ty, $other, add_round);
     };
-    (@pair $ty:ident, $rhs:ident) => {
-        op!($ty, $rhs, Add, add, AddAssign, add_assign, add_round);
+    (@pair $ty:ident, $rhs:ident, $add:ident) => {
+        op!($ty, $rhs, Add, add, AddAssign, add_assign, $add);
         op!($ty, $rhs, Sub, sub, SubAssign, sub_assign, sub_round);
         op!($ty, $rhs, Mul, mul, MulAssign, mul_assign, mul_round);
         op!($ty, $rhs, Div, div, DivAssign, div_assign, div_round);
@@ -153,13 +153,13 @@ macro_rules! arithmetic {
 
 #[cfg(feature = "alloc")]
 arithmetic!(Decimal);
-arithmetic!(Bid32, Dpd32);
-arithmetic!(Bid64, Dpd64);
-arithmetic!(Bid96, Dpd96);
-arithmetic!(Bid128, Dpd128);
-arithmetic!(Bid256, Dpd256);
-arithmetic!(Dpd32, Bid32);
-arithmetic!(Dpd64, Bid64);
-arithmetic!(Dpd96, Bid96);
-arithmetic!(Dpd128, Bid128);
-arithmetic!(Dpd256, Bid256);
+arithmetic!(Bid32, Dpd32, add_impl);
+arithmetic!(Bid64, Dpd64, add_impl);
+arithmetic!(Bid96, Dpd96, add_impl);
+arithmetic!(Bid128, Dpd128, add_impl);
+arithmetic!(Bid256, Dpd256, add_impl);
+arithmetic!(Dpd32, Bid32, add_round);
+arithmetic!(Dpd64, Bid64, add_round);
+arithmetic!(Dpd96, Bid96, add_round);
+arithmetic!(Dpd128, Bid128, add_round);
+arithmetic!(Dpd256, Bid256, add_round);

@@ -2,6 +2,15 @@
 
 /// Numeric API shared by both coefficient widths and encodings.
 macro_rules! numeric {
+    // Keep the same-encoding sum in both the const API and the BID operator
+    // so the latter can specialize the rounding mode and drop the flags.
+    (@same_add $storage:ident, $a:ident, $b:ident, $mode:ident) => {{
+        if let Some(z) = kernel::sum::<layout!($storage), _>($a.tagged(), $b.tagged(), false, $mode) {
+            Self::native(z)
+        } else {
+            $a.edge_sum($b.tag_bits(), false)
+        }
+    }};
     ($name:ident,$storage:ident,$fields:ident,$p:literal,$ctx:ident) => {
         impl $name {
             /// Compares representations using the decimal total order.
@@ -316,10 +325,7 @@ macro_rules! numeric {
             }
             /// Same-encoding `add_round` with explicit rounding and flags.
             pub const fn const_add_round(self, b: Self, mode: Rounding) -> (Self, Status) {
-                if let Some(z) = kernel::sum::<layout!($storage), _>(self.tagged(), b.tagged(), false, mode) {
-                    return Self::native(z);
-                }
-                self.edge_sum(b.tag_bits(), false)
+                numeric!(@same_add $storage, self, b, mode)
             }
 
             /// Same-encoding `sub_round` with ties to even in constant expressions.
