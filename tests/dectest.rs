@@ -756,7 +756,7 @@ fn widened<T: Format>(case: &Case<'_>) -> Result<Native, Missing> {
         else {
             return Ok(nan(Status::EMPTY));
         };
-        if n.abs() > 1 << 31 {
+        if n.unsigned_abs() > 1 << 31 {
             return Err(Missing::Narrow);
         }
         args[1] = Decimal::new(1, 0).shifted(n);
@@ -908,7 +908,10 @@ fn widened<T: Format>(case: &Case<'_>) -> Result<Native, Missing> {
         }
         "scaleb" => {
             let limit = 2 * (emax + p as i64);
-            if !x.is_nan() && !y.is_nan() && !integer(y).is_some_and(|n| n.abs() <= limit) {
+            if !x.is_nan()
+                && !y.is_nan()
+                && !integer(y).is_some_and(|n| (-limit..=limit).contains(&n))
+            {
                 return Ok(nan(Status::EMPTY));
             }
             (cx.scaleb_like(x, y), cx.status())
@@ -941,7 +944,10 @@ fn widened<T: Format>(case: &Case<'_>) -> Result<Native, Missing> {
             (if z.is_nan() { z } else { mask(&mut cx, z) }, cx.status())
         }
         "shift" | "rotate" => {
-            if !x.is_nan() && !y.is_nan() && !integer(y).is_some_and(|n| n.abs() <= p as i64) {
+            if !x.is_nan()
+                && !y.is_nan()
+                && !integer(y).is_some_and(|n| n.unsigned_abs() <= p as u64)
+            {
                 return Ok(nan(Status::EMPTY));
             }
             let x = if x.is_finite() { mask(&mut cx, x) } else { x };
@@ -987,13 +993,22 @@ fn widened<T: Format>(case: &Case<'_>) -> Result<Native, Missing> {
                     Rounding::Floor
                 };
                 let z = c.round(&z.exact());
-                // Only the third operation reports leaving the normal range.
-                let edge = z.is_infinite() && !x.is_infinite() || c.is_subnormal(&z) || z.is_zero();
-                let flags = if op == "nexttoward" && edge {
-                    c.status()
-                } else {
-                    Status::EMPTY
-                };
+                // nextToward signals a step beyond the normal range even
+                // when the wider neighbor rounds to the result exactly.
+                let mut flags = Status::EMPTY;
+                if op == "nexttoward" {
+                    if z.is_infinite() {
+                        flags = Status::OVERFLOW | Status::INEXACT | Status::ROUNDED;
+                    } else if z.is_zero() || c.is_subnormal(&z) {
+                        flags = Status::UNDERFLOW
+                            | Status::SUBNORMAL
+                            | Status::INEXACT
+                            | Status::ROUNDED;
+                        if z.is_zero() {
+                            flags |= Status::CLAMPED;
+                        }
+                    }
+                }
                 return Ok((z.to_string(), flags));
             }
         }
@@ -1055,6 +1070,50 @@ fn widened<T: Format>(case: &Case<'_>) -> Result<Native, Missing> {
     }
     let text = deliver(&mut c, z, op, case.want).unwrap();
     Ok((text, c.status() | flags & !range))
+}
+
+/// A neighbor in a wider exponent range may land exactly on a subnormal
+/// of the requested context. The step still raises all four conditions.
+#[test]
+fn next_toward_exact_subnormal() {
+    let case = Case {
+        line: "m117528",
+        id: "m117528",
+        op: "nexttoward".into(),
+        args: &["-7566111E-15", "0E-14"],
+        want: "-7.56611E-9",
+        flags: Status::UNDERFLOW | Status::SUBNORMAL | Status::INEXACT | Status::ROUNDED,
+        precision: 7,
+        exponents: (-8, 9),
+        rounding: Rounding::ZeroFiveUp,
+        clamp: false,
+        extended: true,
+    };
+    for got in [widened::<Bid32>(&case), widened::<Dpd32>(&case)] {
+        assert_eq!(got, Ok((case.want.to_string(), case.flags)));
+    }
+}
+
+#[test]
+fn extreme_integer_operands() {
+    let mut case = Case {
+        line: "minimum integer",
+        id: "min",
+        op: "rescale".into(),
+        args: &["1", "-9223372036854775808"],
+        want: "NaN",
+        flags: Status::INVALID_OPERATION,
+        precision: 7,
+        exponents: (-8, 9),
+        rounding: Rounding::HalfEven,
+        clamp: false,
+        extended: true,
+    };
+    assert_eq!(widened::<Bid128>(&case), Err(Missing::Narrow));
+    for op in ["scaleb", "shift", "rotate"] {
+        case.op = op.into();
+        assert_eq!(widened::<Bid128>(&case), Ok((case.want.into(), case.flags)));
+    }
 }
 
 /// Replace redundant declets in a published word.
