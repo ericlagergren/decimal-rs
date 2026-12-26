@@ -2,7 +2,7 @@
 
 The rational workstream owns the kernels and their arithmetic tests. The Rust
 integration workstream owns public trait implementations, literals and text
-formats. The names below are proposed except for the first milestone.
+formats. R1 and R2 are implemented. R3 through R7 are proposed.
 
 ## R1 · Direct decimal rounding
 
@@ -21,14 +21,36 @@ all eight modes, signed scales and extreme scale rejection.
 
 ## R2 · Component access and width changes
 
-Can run alongside R3 and R4. Share [E3's read-only component view](ecosystem.md)
-for width changes, avoiding copies of large integers when a range check
-already rules out the conversion. Supply
-lossless widening and checked narrowing among `Rational32`, `Rational64`,
-`Rational128`, `Rational256` and `Rational`. Coordinate `From` and `TryFrom`
-with the integration workstream. Test signed minima, full unsigned denominator
-ranges, zero and values just outside each destination. Verify that every
-widening round-trips and that the core-only path allocates nothing.
+Implemented in [convert.rs](../../src/rational/convert.rs) and
+[components.rs](../../src/rational/big/components.rs). Use `From` to widen
+and `TryFrom` to narrow between any two rational widths. Conversions keep
+the reduced fraction exactly. A numerator or denominator that does not
+fit returns `ConversionError::Range`. All bounded conversions work with
+only `core`. With `alloc`, narrowing accepts either `Rational` or `&Rational`
+and checks the inline storage limit before copying any components.
+
+```rust
+use decimal::{Rational32, Rational64, Rational256};
+
+let x = Rational32::new(i32::MIN, u32::MAX)?;
+let wide = Rational256::from(x);
+let middle = Rational64::try_from(wide)?;
+assert_eq!(Rational32::try_from(middle)?, x);
+# Ok::<(), decimal::ConversionError>(())
+```
+
+Use `Rational::is_sign_negative` with `numerator_limbs` and
+`denominator_limbs` for allocation-free inspection. Both iterators return
+unsigned magnitude words in base 2⁶⁴, least significant first, with no high
+zero padding. Zero has an empty numerator. Use `into_parts` to consume a
+value and recover the signed `BigInt` numerator and positive `BigUint`
+denominator, reusing existing big-integer buffers where available.
+
+Run `cargo test --locked --test rational_width` with and without
+`--features alloc` for signed minima, full unsigned denominators, width
+boundaries, round trips and component access across storage transitions.
+The [allocation counter](../../tools/noalloc/src/main.rs) covers checked
+narrowing, widening and limb iteration.
 
 ## R3 · Bounded decimal destinations
 
