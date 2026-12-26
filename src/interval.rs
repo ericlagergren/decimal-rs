@@ -4,6 +4,8 @@
 
 use core::fmt;
 
+#[cfg(feature = "alloc")]
+use crate::{Context, Decimal};
 use crate::{
     ConversionError, DecimalArithmetic, DecimalConvert, DecimalExpRound, DecimalInterchange,
     DecimalMean, DecimalOperand, Rounding,
@@ -193,7 +195,7 @@ fn max<T: PartialOrd>(a: T, b: T) -> T {
     if b > a { b } else { a }
 }
 
-impl<T: IntervalEndpoint> Interval<T> {
+impl<T: DecimalArithmetic + DecimalConvert> Interval<T> {
     /// Construct a closed interval, retaining the supplied endpoint quanta.
     ///
     /// # Errors
@@ -218,7 +220,7 @@ impl<T: IntervalEndpoint> Interval<T> {
     ///
     /// Rejects nonfinite values.
     pub fn singleton(x: T) -> Result<Self, ConversionError> {
-        Self::new(x, x)
+        Self::new(x.clone(), x)
     }
 
     /// Convert an operand with downward and upward rounding.
@@ -233,23 +235,18 @@ impl<T: IntervalEndpoint> Interval<T> {
         )
     }
 
-    /// Return both endpoints in increasing order.
-    pub const fn bounds(self) -> (T, T) {
+    /// Borrow both endpoints in increasing order.
+    pub const fn as_bounds(&self) -> (&T, &T) {
+        (&self.lo, &self.hi)
+    }
+
+    /// Take ownership of both endpoints without cloning.
+    pub fn into_bounds(self) -> (T, T) {
         (self.lo, self.hi)
     }
 
-    /// Lower endpoint.
-    pub const fn lower(self) -> T {
-        self.lo
-    }
-
-    /// Upper endpoint.
-    pub const fn upper(self) -> T {
-        self.hi
-    }
-
     /// Whether both endpoints have the same numeric value.
-    pub fn is_singleton(self) -> bool {
+    pub fn is_singleton(&self) -> bool {
         self.lo == self.hi
     }
 
@@ -288,17 +285,19 @@ impl<T: IntervalEndpoint> Interval<T> {
     }
 
     /// Membership includes both boundaries.
-    pub fn contains(self, x: T) -> bool {
+    pub fn contains(&self, x: T) -> bool {
         self.lo <= x && x <= self.hi
     }
 
     /// Both signs of zero count as zero.
-    pub fn contains_zero(self) -> bool {
-        self.contains(T::ORIGIN)
+    pub fn contains_zero(&self) -> bool {
+        self.lo.is_zero()
+            || self.hi.is_zero()
+            || (self.lo.is_sign_negative() && !self.hi.is_sign_negative())
     }
 
     /// Whether the entire other interval is contained.
-    pub fn encloses(self, b: Self) -> bool {
+    pub fn encloses(&self, b: Self) -> bool {
         self.lo <= b.lo && b.hi <= self.hi
     }
 
@@ -317,13 +316,52 @@ impl<T: IntervalEndpoint> Interval<T> {
         (lo <= hi).then_some(Self { lo, hi })
     }
 
-    /// Upper bound on the distance between the endpoints.
+    /// Reflect about zero.
     ///
     /// # Errors
     ///
-    /// The width can exceed the finite range even when both endpoints fit.
-    pub fn try_width(self) -> Result<T, ConversionError> {
-        self.hi.sum_bound(self.lo, true, Ceiling)
+    /// Rejects an unrepresentable negation.
+    pub fn try_neg(self) -> Result<Self, ConversionError> {
+        Self::new(self.hi.try_neg()?, self.lo.try_neg()?)
+    }
+
+    /// Take extrema across a rectangle. Products, fused products with
+    /// fixed addend and quotients away from zero are monotone in each
+    /// variable separately when the other variable is held fixed.
+    fn corners(
+        &self,
+        b: &Self,
+        mut op: impl FnMut(&T, &T, Rounding) -> Result<T, ConversionError>,
+    ) -> Result<Self, ConversionError> {
+        let mut lo = op(&self.lo, &b.lo, Floor)?;
+        let mut hi = op(&self.lo, &b.lo, Ceiling)?;
+        // A pair of points needs just one evaluation per direction.
+        // Keep distinct quanta and signed zeros for their rounding flags.
+        if self.lo.total_cmp(&self.hi).is_eq() && b.lo.total_cmp(&b.hi).is_eq() {
+            return Self::new(lo, hi);
+        }
+        for (x, y) in [(&self.lo, &b.hi), (&self.hi, &b.lo), (&self.hi, &b.hi)] {
+            lo = min(lo, op(x, y, Floor)?);
+            hi = max(hi, op(x, y, Ceiling)?);
+        }
+        Self::new(lo, hi)
+    }
+}
+
+impl<T: IntervalEndpoint> Interval<T> {
+    /// Return both endpoints in increasing order.
+    pub const fn bounds(self) -> (T, T) {
+        (self.lo, self.hi)
+    }
+
+    /// Lower endpoint.
+    pub const fn lower(self) -> T {
+        self.lo
+    }
+
+    /// Upper endpoint.
+    pub const fn upper(self) -> T {
+        self.hi
     }
 
     /// Largest absolute value in the interval.
@@ -357,13 +395,13 @@ impl<T: IntervalEndpoint> Interval<T> {
         }
     }
 
-    /// Reflect about zero.
+    /// Upper bound on the distance between the endpoints.
     ///
     /// # Errors
     ///
-    /// Rejects an unrepresentable negation.
-    pub fn try_neg(self) -> Result<Self, ConversionError> {
-        Self::new(self.hi.try_neg()?, self.lo.try_neg()?)
+    /// The width can exceed the finite range even when both endpoints fit.
+    pub fn try_width(self) -> Result<T, ConversionError> {
+        self.hi.sum_bound(self.lo, true, Ceiling)
     }
 
     /// Range of the absolute value.
@@ -403,30 +441,13 @@ impl<T: IntervalEndpoint> Interval<T> {
         )
     }
 
-    /// Take extrema across a rectangle. Products, fused products with
-    /// fixed addend and quotients away from zero are monotone in each
-    /// variable separately when the other variable is held fixed.
-    fn corners(
-        self,
-        b: Self,
-        op: impl Fn(T, T, Rounding) -> Result<T, ConversionError>,
-    ) -> Result<Self, ConversionError> {
-        let mut lo = op(self.lo, b.lo, Floor)?;
-        let mut hi = op(self.lo, b.lo, Ceiling)?;
-        for (x, y) in [(self.lo, b.hi), (self.hi, b.lo), (self.hi, b.hi)] {
-            lo = min(lo, op(x, y, Floor)?);
-            hi = max(hi, op(x, y, Ceiling)?);
-        }
-        Self::new(lo, hi)
-    }
-
     /// Enclose products of two independent values.
     ///
     /// # Errors
     ///
     /// Both outward bounds must fit.
     pub fn try_mul(self, b: Self) -> Result<Self, ConversionError> {
-        self.corners(b, |x, y, r| x.product_bound(y, None, r))
+        self.corners(&b, |x, y, r| x.product_bound(*y, None, r))
     }
 
     /// Enclose `self * b + c` without rounding the intermediate product.
@@ -435,8 +456,8 @@ impl<T: IntervalEndpoint> Interval<T> {
     ///
     /// Both final bounds must fit.
     pub fn try_mul_add(self, b: Self, c: Self) -> Result<Self, ConversionError> {
-        self.corners(b, |x, y, r| {
-            x.product_bound(y, Some(if r == Floor { c.lo } else { c.hi }), r)
+        self.corners(&b, |x, y, r| {
+            x.product_bound(*y, Some(if r == Floor { c.lo } else { c.hi }), r)
         })
     }
 
@@ -450,7 +471,7 @@ impl<T: IntervalEndpoint> Interval<T> {
         if b.contains_zero() {
             return Err(ConversionError::DivisionByZero);
         }
-        self.corners(b, T::quotient_bound)
+        self.corners(&b, |x, y, r| x.quotient_bound(*y, r))
     }
 
     /// Enclose the square of one variable, respecting its dependence on itself.
@@ -597,5 +618,175 @@ impl<T: IntervalEndpoint + DecimalExpRound> Interval<T> {
 impl<T: fmt::Display> fmt::Display for Interval<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "[{}, {}]", self.lo, self.hi)
+    }
+}
+
+/// Evaluate one endpoint with fresh flags. Merge into the caller, but never
+/// mistake an earlier overflow for a failure of this operation.
+#[cfg(feature = "alloc")]
+pub(crate) fn directed(
+    cx: &mut Context,
+    rounding: Rounding,
+    op: impl FnOnce(&mut Context) -> Decimal,
+) -> Result<Decimal, ConversionError> {
+    let mut work = cx.with_rounding(rounding);
+    work.clear_status();
+    let x = op(&mut work);
+    let flags = work.status();
+    cx.raise(flags);
+    if flags.intersects(Status::OVERFLOW | Status::INSUFFICIENT_STORAGE) {
+        return Err(ConversionError::Range);
+    }
+    if !x.is_finite() {
+        return Err(ConversionError::Invalid);
+    }
+    Ok(x)
+}
+
+/// Arbitrary-precision operations round each endpoint outward at the
+/// supplied precision and exponent limits. They accumulate conditions in
+/// the caller's context without changing its rounding mode or traps.
+/// An exact context rejects nonterminating quotients and irrational roots.
+///
+/// ```
+/// use decimal::{Context, Decimal, Interval};
+/// let mut cx = Context::new(5)?;
+/// let two = Interval::singleton(Decimal::from(2))?;
+/// let root = two.sqrt_with(&mut cx)?;
+/// assert_eq!(root.to_string(), "[1.4142, 1.4143]");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[cfg(feature = "alloc")]
+impl Interval<Decimal> {
+    /// Enclose a rational with one division per endpoint.
+    ///
+    /// # Errors
+    ///
+    /// Both bounds must fit the context.
+    pub fn from_rational(x: &crate::Rational, cx: &mut Context) -> Result<Self, ConversionError> {
+        Self::new(
+            directed(cx, Floor, |c| x.to_decimal(c))?,
+            directed(cx, Ceiling, |c| x.to_decimal(c))?,
+        )
+    }
+
+    /// Round both endpoints outward.
+    ///
+    /// # Errors
+    ///
+    /// Both bounds must fit the context.
+    pub fn round_with(&self, cx: &mut Context) -> Result<Self, ConversionError> {
+        Self::new(
+            directed(cx, Floor, |c| c.round(&self.lo))?,
+            directed(cx, Ceiling, |c| c.round(&self.hi))?,
+        )
+    }
+
+    /// Upper bound on the distance between the endpoints.
+    ///
+    /// # Errors
+    ///
+    /// The width must fit the context.
+    pub fn width_with(&self, cx: &mut Context) -> Result<Decimal, ConversionError> {
+        directed(cx, Ceiling, |c| c.sub(&self.hi, &self.lo))
+    }
+
+    /// Enclose the sum.
+    ///
+    /// # Errors
+    ///
+    /// Both bounds must fit the context.
+    pub fn add_with(&self, b: &Self, cx: &mut Context) -> Result<Self, ConversionError> {
+        Self::new(
+            directed(cx, Floor, |c| c.add(&self.lo, &b.lo))?,
+            directed(cx, Ceiling, |c| c.add(&self.hi, &b.hi))?,
+        )
+    }
+
+    /// Enclose the difference.
+    ///
+    /// # Errors
+    ///
+    /// Both bounds must fit the context.
+    pub fn sub_with(&self, b: &Self, cx: &mut Context) -> Result<Self, ConversionError> {
+        Self::new(
+            directed(cx, Floor, |c| c.sub(&self.lo, &b.hi))?,
+            directed(cx, Ceiling, |c| c.sub(&self.hi, &b.lo))?,
+        )
+    }
+
+    /// Enclose products of two independent values.
+    ///
+    /// # Errors
+    ///
+    /// Both bounds must fit the context.
+    pub fn mul_with(&self, b: &Self, cx: &mut Context) -> Result<Self, ConversionError> {
+        self.corners(b, |x, y, r| directed(cx, r, |c| c.mul(x, y)))
+    }
+
+    /// Enclose `self * b + addend` with one rounding at each corner.
+    ///
+    /// # Errors
+    ///
+    /// Both final bounds must fit the context.
+    pub fn mul_add_with(
+        &self,
+        b: &Self,
+        addend: &Self,
+        cx: &mut Context,
+    ) -> Result<Self, ConversionError> {
+        self.corners(b, |x, y, r| {
+            let z = if r == Floor { &addend.lo } else { &addend.hi };
+            directed(cx, r, |c| c.fma(x, y, z))
+        })
+    }
+
+    /// Enclose quotients over a strictly positive or negative divisor.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConversionError::DivisionByZero`] if the divisor contains
+    /// zero. Both bounds must fit the context.
+    pub fn div_with(&self, b: &Self, cx: &mut Context) -> Result<Self, ConversionError> {
+        if b.contains_zero() {
+            return Err(ConversionError::DivisionByZero);
+        }
+        self.corners(b, |x, y, r| directed(cx, r, |c| c.div(x, y)))
+    }
+
+    /// Enclose squares of a single variable.
+    ///
+    /// # Errors
+    ///
+    /// Both bounds must fit the context.
+    pub fn square_with(&self, cx: &mut Context) -> Result<Self, ConversionError> {
+        let (a, b) = if self.lo.total_cmp_abs(&self.hi).is_gt() {
+            (&self.hi, &self.lo)
+        } else {
+            (&self.lo, &self.hi)
+        };
+        Self::new(
+            if self.contains_zero() {
+                directed(cx, Floor, |c| c.round(&Decimal::ZERO))?
+            } else {
+                directed(cx, Floor, |c| c.mul(a, a))?
+            },
+            directed(cx, Ceiling, |c| c.mul(b, b))?,
+        )
+    }
+
+    /// Enclose square roots, overriding the ordinary nearest-even rule.
+    ///
+    /// # Errors
+    ///
+    /// Rejects any negative part of the domain or unrepresentable bounds.
+    pub fn sqrt_with(&self, cx: &mut Context) -> Result<Self, ConversionError> {
+        if self.lo < Decimal::ZERO {
+            return Err(ConversionError::Invalid);
+        }
+        Self::new(
+            directed(cx, Floor, |c| c.sqrt_round(&self.lo, Floor))?,
+            directed(cx, Ceiling, |c| c.sqrt_round(&self.hi, Ceiling))?,
+        )
     }
 }

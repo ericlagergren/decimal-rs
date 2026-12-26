@@ -680,6 +680,40 @@ It can overflow even if the midpoint fits. `try_bisect` returns two closed
 children sharing the midpoint, or `Ok(None)` when the midpoint equals an
 endpoint. Neither the midpoint nor the split requires a representable width.
 
+With `alloc`, construct `Interval<Decimal>` with `new`, `singleton` or
+`from_rational`. Borrow endpoints with `as_bounds` or take them with
+`into_bounds`. The methods `round_with`, `width_with`, `add_with`, `sub_with`,
+`mul_with`, `mul_add_with`, `div_with`, `square_with` and `sqrt_with` take a
+mutable `Context`. Its precision and exponent limits apply to both endpoints.
+Flags accumulate while the caller's rounding mode stays unchanged.
+
+`Ball<T>` stores a finite center and nonnegative finite radius. Arithmetic
+uses interval bounds, then rounds the midpoint and covers the larger distance
+to an endpoint. This can widen the result. Use `try_interval` and
+`try_from_interval` for fixed widths, or `interval_with` and
+`from_interval_with` for arbitrary precision.
+
+## Composite types
+
+- `Finite<T>` accepts finite decimal floats and implements numerical equality,
+  ordering and hashing. The two signs of zero compare equal. Checked methods
+  reject nonfinite results. `Total<T>` includes infinities and NaNs, uses
+  `total_cmp` for equality and ordering and ignores redundant encoding bits.
+  Both wrappers preserve the stored value through `into_inner`.
+- `Dual<T>` and `Complex<T>` implement arithmetic over IEEE decimals and,
+  with `alloc`, `Decimal` and `Rational`. Use `checked_div` for rational
+  components. IEEE multiplication fuses pairs of products. Elementary
+  functions and division may round intermediates. Derivatives describe
+  the underlying function before rounding. Complex square root and
+  logarithm use their principal branches.
+- `Polynomial::new(&coefficients)` borrows descending coefficients. Its
+  evaluation, simultaneous derivative and root methods use the same
+  algorithms as `DecimalPolynomial` and `DecimalPolynomialRoot`.
+- With `alloc`, `QuadraticSurd::new(a, b, d)` represents a + b√d for
+  rational inputs and nonnegative d. Rational radicals simplify exactly.
+  Checked operations return `Inexact` if the result needs more than one
+  independent radical. Use `enclose` for outward-rounded decimal bounds.
+
 ## Large radian arguments
 
 For `sin`, `cos`, `tan` and `sin_cos`, fixed-width types use a 33,000-digit
