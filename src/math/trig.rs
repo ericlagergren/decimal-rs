@@ -3,7 +3,7 @@
 use num_integer::Integer;
 use num_traits::Signed;
 
-use super::Work;
+use super::{MATH_PLACES, Work};
 use crate::{
     BigInt, BigUint, Context, Decimal, DecimalOperand, Small, Status,
     coeff::ten,
@@ -455,12 +455,18 @@ impl Context {
         } else {
             (x.adjusted() - y.adjusted() + 1).max(0)
         };
-        let extra = if gap > self.p as i64 + 33 {
+        // The rounded quotient t has the direction of atan(t) only if t^2/3 is
+        // below the relative distance of an inexact t from a boundary. That
+        // distance shrinks with the digits of the operands. Beyond the workspace
+        // limit the quotient is still within one unit in the last place.
+        let long = y.precision().max(self.p + 1 + x.precision()) as i64;
+        let room = MATH_PLACES.saturating_sub(self.p + 32) as i64;
+        let decided = 2 * (gap - 2) >= long || gap > room;
+        let mut extra = if gap > self.p as i64 + 33 && decided {
             0
         } else {
             gap as usize
         };
-        let mut extra = extra;
         let mut first = true;
         loop {
             let Some(w) = self.math_work(extra) else {
