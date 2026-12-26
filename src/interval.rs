@@ -6,7 +6,7 @@ use core::fmt;
 
 use crate::{
     ConversionError, DecimalArithmetic, DecimalConvert, DecimalExpRound, DecimalInterchange,
-    DecimalOperand, Rounding,
+    DecimalMean, DecimalOperand, Rounding,
     Rounding::{Ceiling, Floor},
     Status,
 };
@@ -481,6 +481,85 @@ impl<T: IntervalEndpoint> Interval<T> {
             return Err(ConversionError::Invalid);
         }
         Self::new(self.lo.root_bound(Floor)?, self.hi.root_bound(Ceiling)?)
+    }
+}
+
+impl<T: IntervalEndpoint + DecimalMean> Interval<T> {
+    /// Arithmetic midpoint with a single round to nearest, ties to even.
+    ///
+    /// The mean kernel accumulates the endpoints exactly before dividing
+    /// by two. Neither their sum nor their difference has to fit in `T`.
+    /// The result can equal an endpoint, even for a nonsingleton interval.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConversionError::Range`] if the rounded mean cannot be
+    /// represented inside the interval.
+    pub fn try_midpoint(self) -> Result<T, ConversionError> {
+        let mid = T::try_mean(&[self.lo, self.hi])?;
+        if !self.contains(mid) {
+            return Err(ConversionError::Range);
+        }
+        Ok(mid)
+    }
+
+    /// Outward radius around the [rounded midpoint](Self::try_midpoint).
+    ///
+    /// Rounds each distance toward positive infinity and takes the larger
+    /// one. This covers the error in rounding the midpoint itself.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an unrepresentable midpoint or distance. For example, the
+    /// full range of a signed fixed-point coefficient needs a radius one
+    /// unit larger than its greatest positive value.
+    pub fn try_radius(self) -> Result<T, ConversionError> {
+        if self.is_singleton() {
+            return Ok(T::ORIGIN);
+        }
+        let mid = self.try_midpoint()?;
+        Ok(max(
+            mid.sum_bound(self.lo, true, Ceiling)?,
+            self.hi.sum_bound(mid, true, Ceiling)?,
+        ))
+    }
+
+    /// Split into two strictly smaller closed intervals sharing the midpoint.
+    ///
+    /// Returns `Ok(None)` when the rounded midpoint is an endpoint. This
+    /// includes all singletons and pairs of adjacent representable values.
+    ///
+    /// # Errors
+    ///
+    /// Propagates errors from [`Self::try_midpoint`].
+    ///
+    /// ```
+    /// use decimal::{Fixed64, Interval};
+    /// type Cents = Fixed64<2>;
+    /// let x = Interval::new(Cents::ZERO, Cents::from_raw(3))?;
+    /// assert_eq!(x.try_midpoint()?.raw(), 2);
+    /// assert_eq!(x.try_radius()?.raw(), 2);
+    /// let (a, b) = x.try_bisect()?.unwrap();
+    /// assert_eq!(a.hull(b), x);
+    /// assert!(b.try_bisect()?.is_none());
+    /// # Ok::<(), decimal::ConversionError>(())
+    /// ```
+    pub fn try_bisect(self) -> Result<Option<(Self, Self)>, ConversionError> {
+        let mid = self.try_midpoint()?;
+        if self.lo < mid && mid < self.hi {
+            Ok(Some((
+                Self {
+                    lo: self.lo,
+                    hi: mid,
+                },
+                Self {
+                    lo: mid,
+                    hi: self.hi,
+                },
+            )))
+        } else {
+            Ok(None)
+        }
     }
 }
 
