@@ -1,4 +1,8 @@
-//! Errors shared by all decimal representations.
+//! Failures that prevent a checked operation from returning a value.
+//!
+//! ConversionError distinguishes a change in value from a range failure.
+//! ParseError covers invalid floating input. With allocation enabled,
+//! ExactDivisionError also distinguishes a repeating quotient from a limit.
 use core::fmt;
 
 /// Cause of a failed conversion.

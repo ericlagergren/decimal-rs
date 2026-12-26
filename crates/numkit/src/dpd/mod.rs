@@ -1,20 +1,31 @@
-//! Densely packed decimal interchange.
+//! Decimal floating point with densely packed decimal digits (DPD).
 //!
-//! [`Dpd32`], [`Dpd64`], [`Dpd96`] and [`Dpd128`] use numerical comparisons and
-//! arithmetic. [`Dpd`] compares the original bits, including redundant
-//! declets. Sign changes preserve those bits on both forms.
+//! A declet packs three decimal digits into ten bits. Some bit patterns
+//! represent the same digits. Choose the kind of equality you need.
+//!
+//! - [`Dpd`] wraps a word and compares every bit. Use it to forward a record
+//!   unchanged, including redundant declets.
+//! - [`Dpd32`], [`Dpd64`] and [`Dpd128`] are IEEE 754 numerical values.
+//!   [`Dpd96`] and [`Dpd256`] extend the format. These types compare by
+//!   value and support the same operations as [BID](crate::bid).
 //!
 //! ```
-//! use numkit::{Bid64, Dpd64, Rounding, Status};
+//! use numkit::{Bid64, Dpd, Dpd64, dec};
 //!
-//! let x = "1.25".parse::<Dpd64>()?;
-//! assert_eq!((x + x).to_string(), "2.50");
-//! assert_eq!(Bid64::from(x).to_dpd_bits(), x.to_bits());
-//! let (z, flags) = x.div_round(Dpd64::ZERO, Rounding::HalfEven);
-//! assert!(z.is_infinite());
-//! assert_eq!(flags, Status::DIVISION_BY_ZERO);
-//! # Ok::<(), numkit::ParseError>(())
+//! let word = Dpd(dec!(7.50 as Bid64).to_dpd_bits());
+//! let price: Dpd64 = word.numeric();
+//! assert_eq!(price.to_bits(), word.0);
+//! assert_eq!(price, dec!(7.5 as Dpd64));
+//!
+//! let twice: Dpd64 = price * dec!(2 as Bid64);
+//! assert_eq!(twice, dec!(15 as Dpd64));
+//! assert_eq!(word.decode(), dec!(7.50 as Bid64));
 //! ```
+//!
+//! `numeric()` keeps the original DPD bits. `decode()` converts to canonical
+//! BID. In mixed arithmetic at one width, the left operand selects the
+//! result encoding. The `large-dpd-tables` feature spends 8 KiB of additional
+//! read-only storage to accelerate decoding at 64, 96 and 128 bits.
 
 #[cfg(feature = "alloc")]
 use alloc::borrow::Cow;

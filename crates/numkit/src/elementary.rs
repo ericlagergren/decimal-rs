@@ -1,4 +1,9 @@
 //! Elementary functions on bounded decimal operands.
+//!
+//! The plan module handles special inputs before approximation. The binary
+//! kernels carry an error estimate into the destination rounding test.
+//! Near a zero, short series preserve relative precision. A rounding mode
+//! applied to an approximation alone provides no certified error bound.
 
 pub(crate) mod arith;
 /// Smaller interchange formats can decide most roundings with two native words.

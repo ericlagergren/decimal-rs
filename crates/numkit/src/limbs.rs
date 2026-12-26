@@ -1,12 +1,10 @@
-//! Fixed-width integers as little-endian `[u64; N]`, for any N.
+//! Bounded integer arithmetic over little-endian `[u64; N]` arrays.
 //!
-//! Every function is a `const fn` with loops of constant length, so that
-//! one source serves all widths and both evaluation modes. A product or an
-//! aligned sum has 2N limbs, passed as a low and a high half.
-//!
-//! Forced inlining pays off only with optimization. Without it, every
-//! temporary of an inlined function keeps a stack slot of its own, which
-//! would take tens of kilobytes for each operation.
+//! Represent a double-width product or aligned sum as low and high halves
+//! of N limbs each. Constant evaluation and runtime arithmetic share the
+//! same loops. Force inlining only in optimized builds. In a debug build,
+//! separate stack slots for inlined temporaries can cost tens of kilobytes
+//! per operation.
 #![expect(
     clippy::indexing_slicing,
     reason = "loops visit exactly the limbs of each array, and table bounds are documented"

@@ -1,4 +1,8 @@
-//! Decimal keys with either numerical equality or representation order.
+//! Two key policies for decimal floats.
+//!
+//! Finite checks the domain and compares numerical values. Total admits
+//! special values and distinguishes representations using total_cmp.
+//! Hashing must agree with each policy even for redundant DPD encodings.
 
 use core::{
     cmp::Ordering,

@@ -1,4 +1,26 @@
-//! Lazy real expressions with decimal enclosures.
+//! Lazy real arithmetic with inclusive decimal bounds.
+//!
+//! Construct a [`Real`] from an integer, a finite decimal, a rational or a
+//! quadratic surd. Operations build an expression. [`Real::enclose`] evaluates
+//! it with increasing precision until the interval has absolute width at most
+//! `10^(-digits)`. You can reuse the same expression for a finer request.
+//!
+//! ```
+//! use numkit_real::{Real, RealError};
+//!
+//! let root = Real::from(2).sqrt();
+//! let diagonal = root.clone() + root;
+//! assert_eq!(diagonal.enclose(3)?.to_string(), "[2.828, 2.829]");
+//! assert_eq!(Real::from(-1).sqrt().enclose(3), Err(RealError::Domain));
+//! # Ok::<(), RealError>(())
+//! ```
+//!
+//! Clones share work within one pass. Interval arithmetic may still lose
+//! correlation between repeated terms. [`RealError::Unresolved`] means the
+//! available precision could not settle the result. Use
+//! [`Real::enclose_with_limit`] to control the budget, or [`ComputableReal`]
+//! to accept other sources of bounds. This experimental crate uses `alloc`
+//! and works without `std`.
 #![no_std]
 
 extern crate alloc;

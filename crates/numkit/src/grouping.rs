@@ -1,4 +1,8 @@
-//! Digit groups for people, such as `1,234.56`.
+//! Explicit grouping rules for decimal input and display.
+//!
+//! Apply a Grouping when a field uses separators. The selected convention
+//! determines both digit positions and the decimal point, leaving ordinary
+//! parsing independent of locale.
 
 #[cfg(feature = "alloc")]
 use alloc::string::String;

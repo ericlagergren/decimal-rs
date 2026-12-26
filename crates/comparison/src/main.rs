@@ -1,4 +1,8 @@
-//! Compare pre-parsed arithmetic kernels on matched inputs.
+//! Rust side of the matched decimal arithmetic benchmark.
+//!
+//! The Python driver supplies a library, operation, two decimal strings and
+//! a precision. Parse once, time repeated arithmetic and print the iteration
+//! count, elapsed nanoseconds and value for independent checking.
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

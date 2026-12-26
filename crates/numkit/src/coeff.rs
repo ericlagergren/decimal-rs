@@ -1,4 +1,9 @@
-//! Unsigned decimal coefficients and exact integer operations.
+//! Unsigned magnitudes shared by finite decimals and NaN diagnostics.
+//!
+//! Small holds every value through u128::MAX. Large stores base-10¹⁹ words
+//! least significant first and requires a nonzero high word. Repack after
+//! shrinking so equality and size checks can rely on the variant. The bridge
+//! handles binary integers at the edges of the decimal word algorithms.
 
 use alloc::{
     string::{String, ToString},

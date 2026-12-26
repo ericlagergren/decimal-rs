@@ -1,4 +1,11 @@
-//! The arbitrary-precision number, its contexts and exact operations.
+//! Storage and operations for the allocation-backed decimal float.
+//!
+//! A Decimal owns its sign, exponent and coefficient. Context owns precision,
+//! rounding and accumulated conditions. Keep these separate when adding an
+//! operation so the same input can be reused under different policies.
+//! The arithmetic module also supplies reusable destinations. Conversion
+//! and text handle exchange with other representations. Expression binds
+//! ordinary operators to a scoped context.
 
 use core::{cmp::Ordering, ops};
 

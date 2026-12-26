@@ -1,49 +1,40 @@
-# Cost of the decimal API refactor
+# Cost of the decimal trait refactor
 
-The [paired timings](traits.csv) cover 36 fixed-width cases and 198
-interchange cases. Each row gives the before and after medians in ns/op,
-the ratio of the unrounded medians (after divided by before), and both
-interquartile ranges. Smaller ratios are better. These are repeated
-measurements of the individual inputs in the benchmarks. They do not
-estimate the distribution of operands in an application.
+[Measurements](traits.csv) cover 36 fixed-width and 198 interchange
+cases. Compare the after/before ratio for one operation at a time.
+A value below one means the revised build took less time. The runs
+measure complete calls, including checked results and static dispatch.
+Changes in the underlying arithmetic also contribute.
 
-## Method
+## Reproduce the experiment
 
-Compare [50a97db](https://github.com/ericlagergren/numkit/commit/50a97dbce97aaaeedef6de0ea3ad1642bb47c925)
-with the refactored kernels. Both builds used Rust 1.100.1, the release
-profile, and the default features on the same Linux x86-64 virtual host
-(AMD EPYC 9V74). The baseline binaries were retained across the refactor.
-The revised binaries include the native remainder and addition overflow
-paths. The baseline includes Fixed256 and the latest coefficient and
-packing paths at the time of measurement. Subsequent corrections to
-exp2, exp_m1, ln_1p and hyperbolic functions are outside these timings.
+The baseline [50a97db](https://github.com/ericlagergren/numkit/commit/50a97dbce97aaaeedef6de0ea3ad1642bb47c925)
+already included Fixed256 and coefficient and packing changes. The
+candidate included native remainder and addition overflow handling.
+Later corrections for exp2, exp_m1, ln_1p and hyperbolic functions fall
+outside this comparison.
 
-Build the two executables in each checkout. Use the executable paths in
-Cargo's compiler-artifact messages and keep the binaries separate.
+Use Rust 1.100.1 with default features. From each repository root, save
+the corresponding compiler-artifact executable paths separately.
 
 ```sh
 cargo build --release --locked --bench fixed --message-format=json-render-diagnostics
 cargo build --release --locked --bench interchange --message-format=json-render-diagnostics
 ```
 
-Run each executable with `taskset -c 6`, alternating which build runs
-first on successive pairs. Input parsing and output formatting are outside
-the timed loops. Both benchmarks use `black_box`.
+Pin both binaries to one CPU and alternate starting order. The recorded
+run used CPU 6 of a shared Linux x86-64 AMD EPYC 9V74 host. Both programs
+use `black_box` and exclude parsing and output.
 
-- [fixed](../numkit/benches/fixed.rs) ran 12 pairs of processes. Each timing
-  doubles the batch size from 32 calls until a batch takes at least 8 ms.
-  The printed results agreed after accounting for the BID type rename.
-- [interchange](../numkit/benches/interchange.rs) ran two pairs of processes.
-  Each process alternates BID and DPD order over 16 rounds, giving 32
-  samples per build, case and encoding. Batches start at 128 calls and
-  double up to a minimum duration of 3 ms. Equivalent inputs and results
-  are compared as BID words before timing.
-- Divide elapsed nanoseconds by the number of iterations in each final
-  batch. Take the median of those samples and use Python's
-  `statistics.quantiles` with the exclusive method for the quartiles.
-  All samples are included. Samples from one process can be correlated,
-  and the virtual CPU is shared. The quartiles describe variation across
-  batches, not confidence intervals.
+| Harness | Sampling |
+| --- | --- |
+| [Fixed](../numkit/benches/fixed.rs) | 12 process pairs, doubling from 32 calls to at least 8 ms. Printed values agreed after the BID rename. |
+| [Interchange](../numkit/benches/interchange.rs) | Two process pairs, each with 16 alternating BID/DPD rounds. Double from 128 to at least 3 ms. Check equal BID result words before timing. |
+
+Divide final elapsed ns by iterations. Use every sample for medians and
+Python's exclusive quartiles. Compute ratios before rounding. Samples
+within a process can correlate and host load varied. Quartiles report
+batch variation.
 
 ## Fixed-width results
 
@@ -86,19 +77,14 @@ the timed loops. Both benchmarks use `black_box`.
 | Fixed128 mul | 86.95 | 76.40 | 0.88 |
 | Fixed128 sqrt | 1163.13 | 1139.91 | 0.98 |
 
-Generic calls use static dispatch. The timings include the entire
-operation and the cost of returning a checked result. The d64 overflow
-case now detects a carry at the highest quantum and selects the signed
-infinity or finite limit directly. Scaled128 division and fused multiply-add,
-and Fixed256 fused multiply-add, all had higher medians on this run.
-The host was shared with other work, including builds on the same VM.
-The timings cannot establish that the trait changes caused these differences.
+The decimal64 overflow case handles a top-quantum carry directly.
+Scaled128 division and FMA and Fixed256 FMA had higher medians. The
+measurement cannot attribute those changes to trait dispatch alone.
 
 ## Remainder
 
-When both aligned coefficients fit in a `u128`, remainder can check the
-quotient and compute the residual with native integers. Larger gaps
-still go through the bounded multiword path.
+Aligned coefficients that fit `u128` can use native integer arithmetic.
+Larger gaps still require multiple words.
 
 | Inputs | Width | BID before ns | BID after ns | DPD before ns | DPD after ns |
 |---|---:|---:|---:|---:|---:|
@@ -111,13 +97,10 @@ still go through the bounded multiword path.
 
 ## Earlier measurements
 
-The [initial run](traits-initial.csv) and [overflow rerun](traits-overflow.csv)
-used [4815f2e](https://github.com/ericlagergren/numkit/commit/4815f2ebae169152b4d32905c117ab4844e532c9)
-as the baseline, before the concurrent work on signed scales, Fixed256,
-wide arithmetic and DPD packing merged. Both used CPU 2, 20 process pairs
-for fixed and four for interchange. The first run exposed an increase in
-decimal64 overflow from 74.42 to 94.57 ns. After the carry check that
-case measured 87.70 to 45.75 ns in the rerun. Variation was substantial.
-For example, the baseline short BID32 remainder had a 120–855 ns
-interquartile range in the rerun. Keep results from different baselines
-separate when comparing revisions.
+Keep the [initial run](traits-initial.csv) and [overflow rerun](traits-overflow.csv)
+separate. Both used [4815f2e](https://github.com/ericlagergren/numkit/commit/4815f2ebae169152b4d32905c117ab4844e532c9),
+before signed scales, Fixed256, wide arithmetic and DPD packing merged.
+They used CPU 2 with 20 fixed and four interchange pairs. Decimal64
+overflow went from 74.42 to 94.57 ns initially and 87.70 to 45.75 ns
+after the carry change. The rerun's baseline short BID32 remainder had
+a 120–855 ns interquartile range.

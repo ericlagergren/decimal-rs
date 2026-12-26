@@ -1,25 +1,18 @@
-# BID32 addition after mixed arithmetic
+# Did BID32 addition slow down?
 
-The [original short addition control](../mixed.md) moved from 19.03
-to 21.33 ns on a shared host. This follow-up found no reproducible
-slowdown. The arithmetic kernel is unchanged across the API refactor.
-In the retained x86-64 binaries, the old Add implementation sets the
-rounding mode and jumps to add_round. The new implementation contains
-the specialized decoding and packing code directly. Both call the same
-addition kernel.
-The disassembly alone cannot establish a performance change.
+The [mixed arithmetic control](../mixed.md) rose from 19.03 to 21.33 ns/op.
+Fresh runs could not reproduce a slowdown of that size. Both binaries
+use the same addition kernel. One jumps to `add_round` and the other
+inlines specialized decoding and packing. That observation alone cannot
+explain the timings.
 
-## Results
+## Paired observations
 
-For the original 123.45 + 2.50 workload the [retained binaries](retained.csv)
-gave a median paired ratio of 0.980, with a nominal 95% sign interval of
-0.957–0.991 over 96 blocks. A ratio above one means the later build took
-more time. Fresh builds using a smaller driver gave the following results.
-The baseline was [e9bbdd7](https://github.com/ericlagergren/numkit/commit/e9bbdd76613f1ab2922ea51844f101c7588e61dd)
-in both comparisons. [Refactor data](refactor.csv) is from
-[4390761](https://github.com/ericlagergren/numkit/commit/439076153ce59fff3fb6862639faf4614e1bf817)
-and [later data](later.csv) from
-[24ed1d1](https://github.com/ericlagergren/numkit/commit/24ed1d1141a9aec993d5aef41160b19ef0c1bdc8).
+Each ratio is candidate CPU time divided by baseline CPU time. For
+123.45 + 2.50 the [retained binaries](retained.csv) gave 0.980 across 96
+blocks with a nominal 95% sign interval of 0.957–0.991. The smaller
+[driver](add.rs) gave these results in fresh builds against
+[e9bbdd7](https://github.com/ericlagergren/numkit/commit/e9bbdd76613f1ab2922ea51844f101c7588e61dd).
 
 | Case | Refactor ratio | Interval | Later ratio | Interval |
 | --- | ---: | ---: | ---: | ---: |
@@ -30,24 +23,31 @@ and [later data](later.csv) from
 | Exponent gap | 1.009 | 0.977–1.041 | 0.996 | 0.966–1.036 |
 | Subnormal | 0.965 | 0.940–0.988 | 0.947 | 0.911–1.057 |
 
-## Method
+The [refactor samples](refactor.csv) used [4390761](https://github.com/ericlagergren/numkit/commit/439076153ce59fff3fb6862639faf4614e1bf817).
+The [later samples](later.csv) used [24ed1d1](https://github.com/ericlagergren/numkit/commit/24ed1d1141a9aec993d5aef41160b19ef0c1bdc8).
 
-Build [add.rs](add.rs) as a Rust 2024 binary with a path dependency
-on each checkout, default features, release profile, Rust 1.100.1.
-Keep a copy of each executable. Run the following for each candidate.
+## Repeat with fresh binaries
+
+Build `add.rs` against each checkout as a Rust 2024 release client with
+default features. The historical checkouts call the package `decimal`.
+Use the name imported by `add.rs` in the client's `Cargo.toml` and set
+`path` to the root of each checkout.
+
+```toml
+[dependencies]
+numkit = { package = "decimal", path = "/path/to/checkout" }
+```
+
+Keep both executables. The recorded run used Rust
+1.100.1 on Linux x86-64, AMD EPYC 9V74. [run.py](run.py) pins CPU 6.
 
 ```sh
 python3 run.py ./before ./after result.csv short carry steered align gap tiny
 ```
 
-The host reported an AMD EPYC 9V74 running Linux x86-64. The [driver](run.py)
-pins processes to CPU 6 and uses user plus system CPU time from wait4.
-Each process executes 1,500,000 additions. Each block randomly chooses
-ABBA or BAAB order with seed 7219. Divide the average of both B process
-times by the average of both A times, then take the median of those
-ratios. Discard two warmup blocks and retain every subsequent observation,
-including outliers. The original binaries accepted just the Bid32 case.
-The rebuilds used 32 blocks per case. The sign intervals assume independent
-blocks and have no multiple-comparison adjustment. Host load, code layout
-and serial dependence can affect these estimates. This experiment cannot
-rule out small changes or predict performance on other CPUs.
+Each process performs 1,500,000 additions. The script sums user and
+system time from `wait4`. Seed 7219 selects ABBA or BAAB order per block.
+Divide the mean of the B times by the mean of the A times. Discard two
+warmup blocks, then take the median of all 32 retained ratios per case.
+The sign intervals assume independent blocks without a multiple-comparison
+adjustment. Code placement, scheduling and serial dependence can affect them.

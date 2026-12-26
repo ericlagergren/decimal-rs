@@ -27,7 +27,7 @@ workspace = true
 [features]
 default = []
 
-# Spend an additional 8 KiB of read-only tables on DPD64 and DPD128 decoding.
+# Spend an additional 8 KiB on decode tables for DPD64, DPD96, DPD128 and DPD256.
 large-dpd-tables = []
 
 # Enable Decimal, Context and their arbitrary-precision dependencies.

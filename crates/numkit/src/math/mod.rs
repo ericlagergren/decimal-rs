@@ -1,4 +1,10 @@
-//! Square roots, transcendental functions and Euclidean norms.
+//! Context-controlled roots, norms and transcendental functions.
+//!
+//! A method accepts decimal operands and records conditions on the caller's
+//! context. Some operations fix their own rounding rule. In particular, sqrt
+//! uses nearest even and sqrt_round accepts a direction. The binary working
+//! precision and argument reduction budgets are separate from the result's
+//! decimal precision.
 
 use self::work::Work;
 use crate::{

@@ -1,46 +1,44 @@
-//! Exact JSON numbers, enabled by the `serde_json` feature.
+//! Read and write decimal fields as unquoted JSON numbers with `serde_json`.
 //!
-//! The ordinary `serde` implementation writes a decimal as a JSON string,
-//! because most JSON parsers read a number as a binary float. Use this
-//! module for an API that requires numbers. `serde_json` passes
-//! the text of the number through unchanged, so no digit is lost.
+//! Ordinary `serde` output quotes a decimal. Use `#[serde(with = "numkit::json_number")]`
+//! where a schema requires a number, [`option`] for nullable fields and
+//! [`JsonNumber`] for collection elements. The `serde_json` feature enables
+//! both `serde` and `alloc`.
 //!
 //! ```
-//! use numkit::{Decimal, Fixed64, json_number::{self, JsonNumber}};
+//! use numkit::{Decimal, Fixed64, json_number::JsonNumber};
 //! use serde::{Deserialize, Serialize};
 //!
-//! #[derive(Serialize, Deserialize)]
-//! struct Order {
-//!     #[serde(with = "json_number")]
-//!     price: Fixed64<2>,
-//!     #[serde(with = "json_number::option", default)]
-//!     discount: Option<Decimal>,
-//!     fills: Vec<JsonNumber<Decimal>>,
+//! #[derive(Deserialize, Serialize)]
+//! struct Invoice {
+//!     #[serde(with = "numkit::json_number")]
+//!     total: Fixed64<2>,
+//!     #[serde(default, with = "numkit::json_number::option")]
+//!     tax: Option<Decimal>,
+//!     rates: Vec<JsonNumber<Decimal>>,
 //! }
 //!
-//! let json = r#"{"price":19.90,"discount":null,"fills":[0.10000000000000000001]}"#;
-//! let order: Order = serde_json::from_str(json)?;
-//! assert_eq!(order.price.raw(), 1990);
-//! assert_eq!(serde_json::to_string(&order)?, json);
+//! let text = r#"{"total":"3.70","rates":[0.10000000000000000001]}"#;
+//! let invoice: Invoice = serde_json::from_str(text)?;
+//! assert_eq!(invoice.total.raw(), 370);
+//! assert_eq!(serde_json::to_string(&invoice)?,
+//!            r#"{"total":3.70,"tax":null,"rates":[0.10000000000000000001]}"#);
 //! # Ok::<(), serde_json::Error>(())
 //! ```
 //!
-//! Reading also accepts the string form. Fixed-point types reject a number
-//! that does not fit exactly, while BID and DPD types round it as their
-//! parser does. NaN and infinities have no JSON number, so writing one is an
-//! error.
+//! # When do digits survive?
 //!
-//! # Limits
+//! Deserialize directly from JSON text or bytes. The destination parser
+//! receives the original digits of a number or decimal string. Fixed point
+//! requires an exact fit. BID and DPD may round. Output uses `Display` and
+//! rejects NaN and infinity. Binary formats use ordinary Serde encoding.
 //!
-//! The digits are exact only when `serde_json` reads or writes the text
-//! directly. A [`serde_json::Value`] holds an `f64`, so converting through
-//! one can change the number first. Serde does the same to fields inside
-//! `#[serde(flatten)]` or an untagged enum. Strings and integers are still
-//! exact there, but a number with a fraction or exponent is an error. Use
-//! [`shortest`] to accept it. `serde_json` also reads an object whose first
-//! key is `$serde_json::private::RawValue` into a `Value` as the JSON text
-//! that it holds, so a number can arrive in that form. Other text formats are not supported. Binary
-//! formats use the ordinary representation.
+//! Passing through [`serde_json::Value`], a flattened field or an untagged
+//! enum can turn a fraction into an `f64` before this adapter sees it.
+//! Buffered strings and integers still work. Buffered floats are rejected
+//! unless you opt into [`shortest`]. Also avoid `Value` when validating input
+//! shape, since `serde_json` can interpret an object starting with the private
+//! `$serde_json::private::RawValue` key as the JSON text it contains.
 
 use alloc::string::{String, ToString};
 use core::{fmt, marker::PhantomData, str::FromStr};
@@ -185,11 +183,12 @@ impl<'de, T: FromStr<Err: fmt::Display>, const SHORTEST: bool> de::Visitor<'de>
     }
 }
 
-/// Read numbers inside untagged enums and flattened fields, where serde has
-/// already converted them to `f64`. The result has the shortest digits that
-/// give the same `f64`, which are the original digits if there were at most
-/// 15. Longer numbers can change without an error. Output is the same as
-/// [`json_number`](self).
+/// Accept a buffered binary float using its shortest round-trip decimal.
+///
+/// Use `#[serde(with = "numkit::json_number::shortest")]` only when
+/// losing input precision and trailing zeros is acceptable. Different
+/// input numbers can produce the same `f64`. Direct JSON input and output
+/// follow the [ordinary adapter](crate::json_number).
 pub mod shortest {
     pub use super::serialize;
     use super::{Deserialize, Deserializer, FromStr, Number, TOKEN, fmt};
@@ -212,9 +211,11 @@ pub mod shortest {
     }
 }
 
-/// Use `#[serde(with = "numkit::json_number::option", default)]` for an
-/// optional field. Null maps to `None`, and `default` allows
-/// the field to be absent.
+/// Map a nullable JSON number to `Option<T>`.
+///
+/// Add `#[serde(default, with = "numkit::json_number::option")]` to
+/// accept both a missing field and explicit `null` as `None`. Serialization
+/// writes `None` as `null` unless the field is skipped.
 pub mod option {
     use super::{Deserialize, Deserializer, FromStr, JsonNumber, Serialize, Serializer, fmt};
 

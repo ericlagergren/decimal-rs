@@ -1,4 +1,7 @@
-//! Bit-precise checks on the implementation. Run with `cargo kani --features alloc`.
+//! Kani harnesses for bit-level arithmetic and representation checks.
+//!
+//! Run `cargo kani --features alloc` for this configuration or use
+//! `tools/prove.sh` to include the core-only pass and companion proofs.
 
 use core::cmp::Ordering;
 

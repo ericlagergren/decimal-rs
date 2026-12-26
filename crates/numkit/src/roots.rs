@@ -1,4 +1,8 @@
-//! Polynomial bisection with guarded sign tests.
+//! Polynomial bisection with a sign-change invariant.
+//!
+//! Bounded evaluation encloses the polynomial at each trial point. If the
+//! sign remains ambiguous, retain the last valid bracket. Only a proven
+//! zero permits an exact stop. A bracket alone says nothing about uniqueness.
 
 use core::cmp::Ordering;
 

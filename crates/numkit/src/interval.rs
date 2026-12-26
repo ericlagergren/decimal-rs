@@ -1,6 +1,10 @@
-//! Finite closed intervals. Every arithmetic result encloses the exact
-//! range for independent operands. A repeated operand can introduce
-//! dependency overestimation, so squaring has a dedicated operation.
+//! Finite inclusive bounds with outward rounding.
+//!
+//! Independent inputs allow each endpoint combination. Reusing a variable
+//! can introduce impossible combinations, so square has a dedicated path
+//! for intervals crossing zero. The endpoint and rounding-target traits
+//! separate directed arithmetic from the stronger monotonicity requirement
+//! for a unique rounded destination.
 
 use core::fmt;
 

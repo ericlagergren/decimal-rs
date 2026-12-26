@@ -1,22 +1,34 @@
-# Other Rust decimal crates
+# Rust decimal libraries on matched inputs
 
-Median nanoseconds per operation at `4bdd56c`. Rust 1.97.0, default release
-profile, pinned to one CPU of a shared Intel Xeon virtual machine at 2.3 GHz,
-23 December 2026.
+The [standalone client](src/main.rs) compares numkit with decimax 0.3.0,
+primitive_fixed_point_decimal 1.7.0, decimal-scaled 0.5.1, fixed-num
+0.2.0 and rust_decimal 1.43.0. The tables record median ns/op at `4bdd56c`
+on 23 December 2026. The run used Rust 1.97.0 and release defaults on
+one pinned CPU of a shared 2.3 GHz Intel Xeon VM.
 
-decimax 0.3.0, primitive_fixed_point_decimal 1.7.0, decimal-scaled 0.5.1,
-fixed-num 0.2.0 and rust_decimal 1.43.0.
+## Run the comparison
 
-## Method
+From `crates/comparison/rivals/` with Python and mpmath installed, choose an
+available CPU. [judge.py](judge.py) compares 3,000 results per row with
+exact fractions or mpmath. [report.py](report.py) combines the three runs.
 
-Every library gets the same 8,192 operand pairs. Rows are shuffled in each of
-25 rounds, and the tables give the median of three processes. Additions near
-1 ns are close to the cost of the loop, so treat them as equal. Construction is
-outside the clock. Formatting writes into a reused string.
+```sh
+cargo build --release
+./target/release/rival-comparison check 3000 > check.tsv
+python3 judge.py check.tsv
+for i in 1 2 3; do taskset -c 1 ./target/release/rival-comparison bench 25 "" $i > run$i.tsv; done
+python3 report.py run*.tsv
+```
 
-A group name gives the type and its scale: `fixed64 s2` has two places, and
-`numeric 38,19` has 38 digits with 19 places. `scale/value` types store a scale
-with every value.
+## Match the workload
+
+Each library gets 8,192 operand pairs. Rows shuffle across 25 rounds.
+The report takes medians within each process and across processes. Timers
+exclude construction. Formatting reuses a string. Treat differences around
+the 1 ns loop cost cautiously. For fat LTO use `--profile lto`.
+
+`fixed64 s2` has two places and `numeric 38,19` has 38 significant digits
+and 19 places. A `scale/value` group carries the scale in each operand.
 
 | Input | Operands |
 |---|---|
@@ -26,22 +38,17 @@ with every value.
 | wide, 128-bit types | 19 to 37 digits at a fixed scale, otherwise 28 |
 | wide, 256-bit types | 19 to 37 digits |
 
-`judge.py` compares 3,000 results per row with exact fractions, or mpmath for
-the maths functions. Every result is within half a unit in the last place,
-except that fixed-num truncates products and quotients.
+## Check semantics before comparing times
 
-## Differences to keep in mind
+The recorded results lie within half a last-place unit except for
+fixed-num products and quotients, which truncate. Fixed-scale tests use
+half-up for compatibility with primitive_fixed_point_decimal. decimax
+always rounds half up, supports at most 31 places and has no special
+values or flags. decimal-scaled uses `mul_with` for rounded multiplication
+with panic on overflow. Its `checked_mul` truncates.
 
-- decimax has no NaN, infinity or status flags. It stores at most 31 places
-  and always rounds half up.
-- Fixed-scale results round half up here, because primitive_fixed_point_decimal
-  has no half-even mode.
-- decimal-scaled's `checked_mul` truncates while `*` rounds. The benchmark uses
-  `mul_with`, which rounds and panics on overflow.
-- Compact64 returned an error for 58% of wide additions and decimax Dec32 for
-  22% of multiplications, because the result did not fit. Those calls are timed.
-- `--profile lto` measures with fat LTO, which helps the crates that are not
-  inlined across the crate boundary.
+Timings include failed operations. In the reported workloads, 58% of
+wide Compact64 additions and 22% of decimax Dec32 products exceeded range.
 
 ## Results
 
@@ -198,15 +205,3 @@ except that fixed-num truncates products and quotients.
 | numkit Bid64 | 16.9 | 8.9 | 23.6 | 4.6 | 28.9 | 32.4 |
 | numkit Compact64 | 49.5 | 46.4 | 118.7 | 6.7 | 40.4 | 30.8 |
 | decimax Dec64 | 10.3 | 5.9 | 14.1 | 3.6 | 28.3 | 38.2 |
-
-## Run it
-
-```sh
-cargo build --release
-./target/release/rival-comparison check 3000 > check.tsv
-python3 judge.py check.tsv
-for i in 1 2 3; do taskset -c 1 ./target/release/rival-comparison bench 25 "" $i > run$i.tsv; done
-python3 report.py run*.tsv
-```
-
-`judge.py` needs mpmath.

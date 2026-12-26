@@ -1,3 +1,8 @@
+//! Benchmark exact fractions and integer backends on a shared input corpus.
+//!
+//! Generate corpus.tsv with generate.py before running this binary. Validate
+//! results against the supplied reference values before timing. Pipe the
+//! CSV output through summarize.py to compare workloads separately.
 extern crate alloc;
 #[cfg(test)]
 use numkit::BigInt;

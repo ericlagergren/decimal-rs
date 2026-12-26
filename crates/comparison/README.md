@@ -1,13 +1,24 @@
-# Decimal arithmetic comparison
+# Benchmark guide
 
-Median nanoseconds per operation on a shared Linux x86-64 host reporting an
-AMD EPYC 9V74. Lower is faster. [Raw batch counts and timings](samples.csv)
-are from [this arithmetic revision](https://github.com/ericlagergren/numkit/commit/60bf9c748b5dc1f77b40c440a9c7cfc9410fe537).
-The last two columns are the variable-scale 96-bit magnitude and signed
-fixed-scale types in this crate. A dash means the workload is outside the
-selected type's range or precision.
+Choose a report by what you need to compare. These are measurements of
+particular revisions, operands and machines. Each report states which
+work is inside the timer and which way to read its ratios.
 
-| Input | Op | Decimal | Go | bigdecimal | rust_decimal | DotNetDecimal | Fixed64<5> |
+| Question | Report |
+| --- | --- |
+| How do the two wire encodings compare? | [BID and DPD](interchange.md), [mixed operands](mixed.md), [BID32 follow-up](bid32/README.md) |
+| What changed across implementations? | [Fixed-width kernels](fixed.md), [trait refactor](traits.md), [elementary functions](elementary.md) |
+| What does a different library do on the same data? | [Rust decimal crates](rivals/README.md), [rational libraries](rational/README.md), [Rust and Go](#rust-and-go-arithmetic) |
+| Where do allocations occur? | [Reusable results](../../tools/destination/README.md), [downstream probes](../../tools/kernels/README.md) |
+
+## Rust and Go arithmetic
+
+The [recorded samples](samples.csv) come from [60bf9c7](https://github.com/ericlagergren/numkit/commit/60bf9c748b5dc1f77b40c440a9c7cfc9410fe537)
+on a shared AMD EPYC 9V74 Linux x86-64 host. Each cell reports median
+nanoseconds per operation. A dash means the type lacked the range or
+precision for that workload.
+
+| Input | Op | Decimal | Go | bigdecimal | rust_decimal | DotNetDecimal | `Fixed64<5>` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | mixed | add | 32.15 | 50.69 | 59.05 | 10.16 | 14.51 | 0.97 |
 | mixed | mul | 19.80 | 37.98 | 41.96 | 9.56 | 11.94 | 5.48 |
@@ -29,33 +40,22 @@ selected type's range or precision.
 | 1024d | mul | 72.34 | 92.54 | 73.25 | — | — | — |
 | 1024d | div | 67.69 | 1356.86 | 365.65 | — | — | — |
 
-The results depend on the operands. Division by a power of two takes a
-short path in this crate. The mixed-scale quotient and 100-digit recurring
-division are faster in Go. For small amounts, rust_decimal leads arbitrary
-precision on addition and multiplication. Fixed64 has a narrower contract,
-including a compile-time scale. A single overall speed ratio would hide
-these differences.
+The divisor matters. Dividing by eight takes a short path in numkit.
+Go led the mixed-scale and recurring divisions in this sample. Small
+fixed-scale operations have a narrower contract than arbitrary precision.
+Choose rows that match the application before comparing medians.
 
-## Reproduction
+## Reproduce the run
 
-Use Rust 1.100.1, Go 1.24.2, Python 3.12 and
+From `crates/comparison/`, use Rust 1.100.1, Python 3.12, Go 1.24.2 and
 [Go decimal at 69eb97f](https://github.com/ericlagergren/decimal/commit/69eb97f2e0c4bc4408edb79263c8df762705f073).
-The comparison crate pins rust_decimal 1.43.0 and bigdecimal 0.4.11.
-From this directory, run the following, choosing an available CPU.
+[The manifest](Cargo.toml) pins rust_decimal 1.43.0 and bigdecimal 0.4.11.
+Choose an available CPU. [run.py](run.py) replaces `samples.csv`, so
+preserve any previous run you need.
 
 ```sh
 GO_DECIMAL_DIR=/path/to/go-decimal GOMAXPROCS=1 taskset -c 2 python3 run.py
 ```
-
-The script shuffles all 81 combinations once per round with seed 481.
-Each process doubles its batch from 32 iterations through the first
-batch lasting at least 10 ms. Each cell is the median of nine such batches.
-Parsing, process startup and output are outside the clock. Every sampled
-batch must return the expected numerical value from Python decimal.
-Trailing zeros and status flags are checked separately by conformance tests.
-Rust uses borrowed operands and black_box. Go reuses a result receiver,
-calls through a method value and stores the returned pointer in a global.
-Loop overhead, allocation, differences in API and host load affect the numbers.
 
 | Input | Left operand | Right operand | Context digits |
 | --- | --- | --- | ---: |
@@ -67,7 +67,13 @@ Loop overhead, allocation, differences in API and host load affect the numbers.
 | 128d | 128-digit integer | 8 | 134 |
 | 1024d | 1,024-digit integer | 8 | 1,030 |
 
-[run.py](run.py) specifies each operand. All results except 1/7 are exact.
-The recurring case uses bigdecimal's default 100-digit division precision.
-These selected kernels do not predict performance for a distribution of
-real applications. No parse, formatting or memory benchmarks were included.
+Only 1/7 requires rounding. It uses bigdecimal's default 100 digits.
+The driver shuffles 81 combinations per round with seed 481. Each process
+starts at 32 iterations and doubles to a batch lasting at least 10 ms.
+Medians use nine final batches. Python decimal checks every sampled value.
+See [verification](../../VERIFICATION.md) for flags and trailing zeros.
+
+Rust borrows inputs through `black_box`. Go calls a method value, reuses
+a receiver and saves the returned pointer globally. The timing includes
+loop and allocation costs. Parsing, startup and printing happen outside
+the loop. This run collects no memory measurements.
