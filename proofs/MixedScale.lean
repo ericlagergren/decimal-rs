@@ -1,6 +1,6 @@
 import Std
 
-/- Integer model for `ratio` in src/fixed/kernel.rs. The output
+/- Integer model for `ratio` in crates/numkit/src/fixed/kernel.rs. The output
    coefficient is round((a*b/d) * 10^(out + sd - sa - sb)). -/
 namespace Decimal.MixedScale
 set_option exponentiation.threshold 1024

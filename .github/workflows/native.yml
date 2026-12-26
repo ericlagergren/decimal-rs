@@ -14,7 +14,7 @@ on:
         type: boolean
         default: false
   pull_request:
-    paths: [".github/workflows/native.yml", "tools/native.rs", "tools/compare-native.sh"]
+    paths: [".github/workflows/native.yml", "tools/native.rs", "tools/compare-native.sh", "tools/numkit-dir.sh"]
 permissions:
   contents: read
 jobs:

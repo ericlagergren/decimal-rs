@@ -10,7 +10,7 @@ use super::{bb, measure, measure_after, next};
 
 // Use the same root generator on both sides to isolate setup cost.
 #[allow(dead_code)]
-#[path = "../../src/coeff/ntt.rs"]
+#[path = "../../crates/numkit/src/coeff/ntt.rs"]
 mod ntt;
 
 fn setup(n: usize) {

@@ -1,0 +1,20 @@
+[workspace]
+
+[package]
+name = "rival-comparison"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+numkit = { path = "../../numkit" }
+decimal-scaled = { version = "=0.5.1", features = ["d76"] }
+decimax = "=0.3.0"
+fixed-num = "=0.2.0"
+primitive_fixed_point_decimal = "=1.7.0"
+rust_decimal = { version = "=1.43.0", default-features = false }
+
+[profile.lto]
+inherits = "release"
+codegen-units = 1
+lto = "fat"

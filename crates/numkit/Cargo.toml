@@ -1,0 +1,367 @@
+[package]
+name = "numkit"
+version = "0.1.0"
+description = "Fixed-point, floating-point and arbitrary-precision decimals, rationals, intervals and complex numbers"
+keywords = [
+	"decimal",
+	"arithmetic",
+	"bigint",
+	"numeric",
+]
+categories = [
+	"mathematics",
+	"no-std",
+]
+readme = "../../README.md"
+publish = false
+
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+
+# Spend an additional 8 KiB on decode tables for DPD64, DPD96, DPD128 and DPD256.
+large-dpd-tables = []
+
+# Enable Decimal, Context and their arbitrary-precision dependencies.
+alloc = [
+	"dep:num-bigint",
+	"dep:num-integer",
+	"dep:num-traits",
+	"serde?/alloc",
+]
+
+# Implement ToSql and FromSql for NUMERIC. The driver requires std.
+postgres-types = [
+	"dep:bytes",
+	"dep:postgres-types",
+	"std",
+]
+
+# Map NUMERIC columns in the PostgreSQL backends. Both crates require std.
+diesel = [
+	"dep:diesel",
+	"std",
+]
+sqlx = [
+	"dep:sqlx",
+	"std",
+]
+
+# Generate numbers with difficult digits, exponents and encodings.
+arbitrary = ["dep:arbitrary"]
+proptest = ["dep:proptest"]
+
+# Reinterpret slices of words without copying.
+bytemuck = [
+	"dep:bytemuck",
+	"ruint/bytemuck",
+]
+
+# Select and compare without branching on the operands.
+ctutils = ["dep:ctutils"]
+
+# Sample unit intervals and fixed-point ranges.
+rand = ["dep:rand"]
+
+# Clear fixed-width values.
+zeroize = [
+	"dep:zeroize",
+	"ruint/zeroize",
+]
+
+# Implement num-traits identities, signs, bounds, fused arithmetic and conversions.
+num-traits = ["dep:num-traits"]
+
+# Serialize decimal values as strings in human-readable formats, otherwise as bytes.
+serde = ["dep:serde"]
+
+# Read and write JSON numbers without a binary float.
+serde_json = [
+	"alloc",
+	"dep:serde_json",
+	"serde",
+]
+
+# Standard-library builds include the allocation-backed API.
+std = [
+	"alloc",
+	"num-bigint?/std",
+	"num-integer?/std",
+	"num-traits?/std",
+]
+
+[dependencies]
+arbitrary = { version = "1.4", optional = true }
+bytemuck = { version = "1.13.1", optional = true, default-features = false, features = ["derive"] }
+bytes = { version = "1", optional = true }
+ctutils = { version = "0.4.2", optional = true, default-features = false }
+diesel = { version = "2.4", optional = true, default-features = false, features = ["postgres_backend"] }
+hybrid-array = { version = "0.4.16", default-features = false }
+num-bigint = { version = "0.5.1", optional = true, default-features = false }
+num-integer = { version = "0.1.47", optional = true, default-features = false }
+num-traits = { version = "0.2.19", optional = true, default-features = false }
+postgres-types = { version = "0.2.9", optional = true }
+proptest = { version = "1.5", optional = true, default-features = false, features = [
+	"alloc",
+	"no_std",
+] }
+rand = { version = "0.10", optional = true, default-features = false }
+ruint = { version = "1.21.1", default-features = false }
+serde = { version = "1.0.230", optional = true, default-features = false }
+serde_json = { version = "1", optional = true, default-features = false, features = [
+	"alloc",
+	"raw_value",
+] }
+sqlx = { version = "0.9", optional = true, default-features = false, features = ["postgres"] }
+zeroize = { version = "1.8", optional = true, default-features = false }
+
+[dev-dependencies]
+ciborium = { version = "0.2.2", default-features = false }
+postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1"
+
+# Run the assertions in each example during cargo test.
+[[example]]
+name = "amount"
+test = true
+harness = false
+required-features = ["alloc"]
+
+[[example]]
+name = "calibration"
+test = true
+harness = false
+
+[[example]]
+name = "clock_drift"
+test = true
+required-features = ["alloc"]
+
+[[example]]
+name = "dotnet"
+test = true
+harness = false
+
+[[example]]
+name = "fx_close"
+test = true
+
+[[example]]
+name = "json_import"
+test = true
+harness = false
+required-features = ["alloc"]
+
+[[example]]
+name = "loan"
+test = true
+harness = false
+
+[[example]]
+name = "rotation"
+test = true
+harness = false
+required-features = ["alloc"]
+
+[[example]]
+name = "split_bill"
+test = true
+harness = false
+
+[[example]]
+name = "toolpath"
+test = true
+harness = false
+
+[[example]]
+name = "treasury_bills"
+test = true
+required-features = ["alloc"]
+
+[[example]]
+name = "usage_invoice"
+test = true
+
+[[example]]
+name = "vwap"
+test = true
+harness = false
+
+[[bench]]
+name = "batch"
+harness = false
+
+[[bench]]
+name = "batch_format"
+harness = false
+
+[[bench]]
+name = "batch_parse"
+harness = false
+
+[[bench]]
+name = "decimal"
+harness = false
+required-features = ["alloc"]
+
+[[bench]]
+name = "elementary"
+harness = false
+
+[[bench]]
+name = "fast_elementary"
+harness = false
+required-features = ["alloc"]
+
+[[bench]]
+name = "fixed"
+harness = false
+
+[[bench]]
+name = "full_width"
+harness = false
+
+[[bench]]
+name = "interchange"
+harness = false
+
+[[bench]]
+name = "math"
+harness = false
+
+[[bench]]
+name = "mixed"
+harness = false
+
+[[bench]]
+name = "moments"
+harness = false
+
+[[bench]]
+name = "products"
+harness = false
+
+[[bench]]
+name = "rational"
+harness = false
+
+[[test]]
+name = "bounded"
+required-features = ["alloc"]
+
+[[test]]
+name = "core"
+required-features = ["alloc"]
+
+[[test]]
+name = "decimal_assign"
+required-features = ["alloc"]
+
+[[test]]
+name = "decimal_destination"
+required-features = ["alloc"]
+
+[[test]]
+name = "decimal_limbs"
+required-features = ["alloc"]
+
+[[test]]
+name = "dectest"
+required-features = ["alloc"]
+
+[[test]]
+name = "differential"
+required-features = ["alloc"]
+
+[[test]]
+name = "exact_division"
+required-features = ["alloc"]
+
+[[test]]
+name = "expression"
+required-features = ["alloc"]
+
+[[test]]
+name = "fast_elementary"
+required-features = ["alloc"]
+
+[[test]]
+name = "gda_model"
+required-features = ["alloc"]
+
+[[test]]
+name = "gda_native"
+required-features = ["alloc"]
+
+[[test]]
+name = "gda_spec"
+required-features = ["alloc"]
+
+[[test]]
+name = "rational_small"
+required-features = ["alloc"]
+
+[[test]]
+name = "review_regressions"
+required-features = ["alloc"]
+
+[[test]]
+name = "slow_inputs"
+required-features = ["alloc"]
+
+[[test]]
+name = "bytemuck_traits"
+required-features = ["bytemuck"]
+
+[[test]]
+name = "ctutils_traits"
+required-features = ["ctutils"]
+
+[[test]]
+name = "diesel"
+required-features = ["diesel"]
+
+[[test]]
+name = "json_number"
+required-features = ["serde_json"]
+
+[[test]]
+name = "num_traits"
+required-features = ["num-traits"]
+
+[[test]]
+name = "postgres_types"
+required-features = ["postgres-types"]
+
+[[test]]
+name = "rand"
+required-features = ["rand"]
+
+[[test]]
+name = "serialization"
+required-features = ["serde"]
+
+[[test]]
+name = "sqlx"
+required-features = ["sqlx"]
+
+[[test]]
+name = "workspace"
+required-features = ["alloc"]
+
+[[test]]
+name = "zeroize_traits"
+required-features = ["zeroize"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

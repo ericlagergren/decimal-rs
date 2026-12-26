@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 # Exercise the published defaults so accidentally enabling alloc breaks the link.
-numkit = { path = "../.." }
+numkit = { path = "../../crates/numkit" }
 serde = { version = "1.0.230", default-features = false, optional = true }
 
 [profile.release]

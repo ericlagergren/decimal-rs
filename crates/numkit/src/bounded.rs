@@ -1,0 +1,339 @@
+//! Working values for arithmetic that must fit fixed storage.
+//!
+//! Compact products need at most 78 decimal digits. Alignment keeps 81
+//! positions and a sticky bit for discarded digits. Fixed256 products can
+//! reach 154 digits, so their fused multiply-add uses a separate full-width
+//! finish to preserve cancellation before rounding.
+
+mod accumulate;
+pub(crate) mod compact;
+mod cut;
+mod division;
+mod limbs;
+mod root;
+pub(crate) use root::step as root_step;
+mod scaled;
+mod terms;
+
+use core::cmp::Ordering;
+
+pub(crate) use ruint::aliases::U512 as Wide;
+
+use crate::{Kind, interchange::Decoded};
+
+/// Magnitude, sign and quantum before rounding to the destination.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Value {
+    /// Absolute coefficient, including any explicit guard digits.
+    pub(crate) m: Wide,
+    /// Power of ten multiplying the integer.
+    pub(crate) e: i64,
+    /// Sign, including the sign of zero.
+    pub(crate) neg: bool,
+    /// The magnitude has an additional positive fraction below one unit.
+    pub(crate) tail: bool,
+}
+
+/// Compare wide magnitudes in a constant expression.
+pub(crate) const fn greater(a: Wide, b: Wide) -> bool {
+    accumulate::greater(a.into_limbs(), b.into_limbs())
+}
+
+/// Append zeros when the expanded integer has fewer than 124 digits.
+pub(crate) const fn scale_256(m: Wide, n: u32) -> Wide {
+    Wide::from_limbs(accumulate::scale(m.into_limbs(), n))
+}
+
+/// Multiply a guarded root or its trial divisor by a small decimal digit.
+pub(crate) const fn mul_digit(m: Wide, digit: u64) -> Wide {
+    Wide::from_limbs(accumulate::combine(
+        m.into_limbs(),
+        digit,
+        [0; 8],
+        false,
+        false,
+    ))
+}
+
+/// Divide a wide magnitude by one nonzero limb and retain the remainder.
+pub(crate) const fn div_small(m: Wide, d: u64) -> (Wide, u64) {
+    let (q, r) = limbs::divide(m.into_limbs(), d);
+    (Wide::from_limbs(q), r)
+}
+
+/// Decimal units digit for directed rounding.
+pub(crate) const fn last_digit(m: Wide) -> u8 {
+    limbs::divide(m.into_limbs(), 10).1 as u8
+}
+
+/// Reuse the compact decimal multiplier for native rational components.
+#[inline]
+pub(crate) const fn product_128(a: u128, b: u128) -> Wide {
+    Wide::from_limbs(accumulate::product(a, b))
+}
+
+/// Exact 256-bit by 256-bit product using four base-2^64 digits.
+/// Each partial product uses the same limb multiply-add as compact inputs.
+pub(crate) const fn product_256(a: Wide, b: Wide) -> Wide {
+    let [b0, b1, b2, b3, _, _, _, _] = b.into_limbs();
+    let mut out = [0; 8];
+    let mut words: &[u64] = &[b3, b2, b1, b0];
+    while let [word, rest @ ..] = words {
+        let [u, v, w, x, y, z, t, _] = out;
+        out = accumulate::combine(
+            a.into_limbs(),
+            *word,
+            [0, u, v, w, x, y, z, t],
+            false,
+            false,
+        );
+        words = rest;
+    }
+    Wide::from_limbs(out)
+}
+
+/// All powers of ten that fit in eight limbs. A single table is shared
+/// by digit counting and the arithmetic that needs an explicit divisor.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "the compiler evaluates every table write and checks the carry"
+)]
+pub(crate) static POWERS: [Wide; 155] = {
+    let mut powers = [Wide::ONE; 155];
+    let mut i = 1;
+    while i < powers.len() {
+        let mut limbs = powers[i - 1].into_limbs();
+        let mut carry = 0;
+        let mut j = 0;
+        while j < limbs.len() {
+            let product = limbs[j] as u128 * 10 + carry;
+            limbs[j] = product as u64;
+            carry = product >> 64;
+            j += 1;
+        }
+        assert!(carry == 0);
+        powers[i] = Wide::from_limbs(limbs);
+        i += 1;
+    }
+    powers
+};
+
+/// Power of ten for a bounded intermediate. Keep wrapping behavior
+/// outside the representable range.
+#[inline]
+pub(crate) fn ten(n: usize) -> Wide {
+    match POWERS.get(n) {
+        Some(&v) => v,
+        None => Wide::from(10).pow(Wide::from(n)),
+    }
+}
+
+/// Exact power of ten for n <= 154.
+#[expect(clippy::indexing_slicing, reason = "callers keep n within the table")]
+#[inline]
+pub(crate) const fn power(n: usize) -> Wide {
+    POWERS[n]
+}
+
+/// Decimal length including a single digit for zero.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "a top bit at most 511 gives n + 1 <= 154"
+)]
+#[inline]
+pub(crate) const fn digits(m: Wide) -> i64 {
+    if m.bit_len() <= 128 {
+        let n = limbs::low(m.into_limbs());
+        return if n == 0 { 1 } else { n.ilog10() as i64 + 1 };
+    }
+    let n = ((m.bit_len() - 1) * 1233) >> 12;
+    n as i64 + 1 + (!accumulate::greater(POWERS[n + 1].into_limbs(), m.into_limbs())) as i64
+}
+impl Decoded {
+    /// Compares magnitudes, aligning only when the leading positions agree.
+    pub(crate) fn magnitude(self, b: Self) -> Ordering {
+        if self.kind == Kind::Infinite || b.kind == Kind::Infinite {
+            return (self.kind == Kind::Infinite).cmp(&(b.kind == Kind::Infinite));
+        }
+        if self.coeff == 0 || b.coeff == 0 || self.exp == b.exp {
+            return self.coeff.cmp(&b.coeff);
+        }
+        let x = self.exp + i64::from(self.coeff.ilog10());
+        let y = b.exp + i64::from(b.coeff.ilog10());
+        x.cmp(&y).then_with(|| {
+            let e = self.exp.min(b.exp);
+            (Wide::from(self.coeff) * ten((self.exp - e) as usize))
+                .cmp(&(Wide::from(b.coeff) * ten((b.exp - e) as usize)))
+        })
+    }
+
+    /// Numerical order collapses zeros and ignores different quantum exponents.
+    pub(crate) fn compare(self, b: Self) -> Option<Ordering> {
+        if self.kind >= Kind::Quiet || b.kind >= Kind::Quiet {
+            return None;
+        }
+        if self.kind == Kind::Finite && b.kind == Kind::Finite && self.coeff == 0 && b.coeff == 0 {
+            return Some(Ordering::Equal);
+        }
+        if self.neg != b.neg {
+            return Some(b.neg.cmp(&self.neg));
+        }
+        let c = self.magnitude(b);
+        Some(if self.neg { c.reverse() } else { c })
+    }
+}
+
+impl Value {
+    /// Order an unrounded signed magnitude, collapsing both zero signs.
+    pub(crate) const fn compare_zero(self) -> Ordering {
+        if self.exact_zero() {
+            Ordering::Equal
+        } else if self.neg {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        }
+    }
+
+    /// An exact signed integer multiplied by a power of ten.
+    pub(crate) const fn new(neg: bool, m: Wide, e: i64) -> Self {
+        Self {
+            neg,
+            m,
+            e,
+            tail: false,
+        }
+    }
+
+    /// Strip up to n low zeros without changing the value.
+    pub(crate) const fn strip(&mut self, mut n: i64) {
+        // Halve the number of places after each failure.
+        let mut places = 16;
+        while places > 0 {
+            if places <= n {
+                let (q, r) = div_small(self.m, 10u64.pow(places as u32));
+                if r == 0 {
+                    self.m = q;
+                    self.e += places;
+                    n -= places;
+                    continue;
+                }
+            }
+            places /= 2;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Ordering, Value, Wide, ten};
+
+    #[test]
+    fn strip_removes_every_zero() {
+        for zeros in 0..70 {
+            for most in 0..75 {
+                let mut v = Value::new(false, Wide::from(13) * ten(zeros as usize), 0);
+                v.strip(most);
+                let left = (zeros - most).max(0);
+                assert_eq!(
+                    (v.m, v.e),
+                    (Wide::from(13) * ten(left as usize), zeros - left)
+                );
+            }
+        }
+    }
+
+    /// Exercise both sides of the last representable power-of-ten divisor.
+    #[test]
+    fn cut_at_capacity() {
+        let d = ten(154);
+        let half = d >> 1usize;
+        let zero = Wide::ZERO;
+        let one = Wide::ONE;
+        assert!(d.checked_mul(Wide::from(10)).is_none());
+        let cut = |m, tail, n| {
+            Value {
+                tail,
+                ..Value::new(false, m, 0)
+            }
+            .cut(n)
+        };
+        assert_eq!(cut(half - one, true, 154), (zero, true, Ordering::Less));
+        assert_eq!(cut(half, false, 154), (zero, true, Ordering::Equal));
+        assert_eq!(cut(half, true, 154), (zero, true, Ordering::Greater));
+        assert_eq!(cut(d, false, 154), (one, false, Ordering::Less));
+        assert_eq!(cut(Wide::MAX, true, 154), (one, true, Ordering::Less));
+        assert_eq!(cut(Wide::MAX, true, 155), (zero, true, Ordering::Less));
+    }
+
+    /// Exercise a midpoint separated from its last nonzero digit by
+    /// several full blocks, with an odd quotient larger than a limb.
+    #[test]
+    fn cut_across_blocks() {
+        let q = Wide::from(u128::MAX);
+        let d = ten(114);
+        let tie = q * d + (d >> 1usize);
+        let cut = |m| Value::new(false, m, 0).cut_word(114);
+        assert_eq!(
+            cut(tie - Wide::ONE),
+            (Some(u128::MAX), true, Ordering::Less)
+        );
+        assert_eq!(cut(tie), (Some(u128::MAX), true, Ordering::Equal));
+        assert_eq!(
+            cut(tie + Wide::ONE),
+            (Some(u128::MAX), true, Ordering::Greater)
+        );
+        assert_eq!(cut((q + Wide::ONE) * d), (None, false, Ordering::Less));
+    }
+
+    /// Cross-check the Rust dispatch, power table boundaries and wide
+    /// division against exact integers with an explicit third of a unit.
+    #[cfg(feature = "alloc")]
+    #[test]
+    fn cut_against_rationals() {
+        use crate::BigUint;
+
+        let big = |x: Wide| BigUint::from_bytes_le(&x.to_le_bytes::<64>());
+        for n in 1..=154 {
+            let d = ten(n);
+            let divisor = BigUint::from(10u8).pow(n as u32);
+            assert_eq!(big(d), divisor);
+            let half = d >> 1usize;
+            let one = Wide::ONE;
+            for m in [
+                Wide::ZERO,
+                half - one,
+                half,
+                half + one,
+                d - one,
+                d,
+                d + one,
+                Wide::MAX,
+                Wide::from(u128::MAX),
+                Wide::from(u128::MAX) + one,
+                Wide::from_limbs([0, 1, 0, u64::MAX, 0, 1, 0, 1]),
+                Wide::from_limbs([u64::MAX, 0, 1, 0, u64::MAX, 0, 1, 0]),
+            ] {
+                let digits = if m.is_zero() {
+                    1
+                } else {
+                    big(m).to_str_radix(10).len()
+                };
+                assert_eq!(super::digits(m) as usize, digits);
+                for tail in [false, true] {
+                    let v = Value {
+                        tail,
+                        ..Value::new(false, m, 0)
+                    };
+                    let (q, lost, side) = v.cut(n as i64);
+                    let num = big(m) * 3u8 + u8::from(tail);
+                    let den = &divisor * 3u8;
+                    let rem = &num % &den;
+                    assert_eq!(big(q), &num / &den);
+                    assert_eq!(lost, rem != BigUint::ZERO);
+                    assert_eq!(side, (rem * 2u8).cmp(&den));
+                }
+            }
+        }
+    }
+}
