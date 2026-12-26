@@ -1,72 +1,16 @@
-//! Decimal and rational arithmetic with explicit control over rounding.
+//! Decimal and rational arithmetic with explicit control over [rounding](Rounding).
 //!
-//! # First calculation
+//! numkit supports [fixed-point decimals](fixed), decimal floating point
+//! ([`d64`], [`d128`]), and exact fractions ([`Rational64`]). It also provides
+//! [interval arithmetic](Interval), [complex](Complex) and [dual](Dual) numbers,
+//! [elementary functions](DecimalMath), and [statistics](DecimalMoments).
 //!
-//! A scale counts places after the decimal point. At scale two, 1.25 divided
-//! by two lies exactly halfway between 0.62 and 0.63. Choose a tie rule at
-//! the point where the result goes back into storage.
+//! The default build uses only `core`. The `alloc` feature adds arbitrary-precision
+//! decimals and rationals. The `std` feature includes `alloc`.
 //!
-//! ```
-//! use numkit::{Fixed64, Rounding, dec};
-//!
-//! type Cents = Fixed64<2>;
-//! let amount = dec!(1.25 as Cents);
-//! let two = dec!(2 as Cents);
-//! assert_eq!(amount.checked_div(two, Rounding::HalfEven)?.raw(), 62);
-//! assert_eq!(amount.checked_div(two, Rounding::HalfUp)?.raw(), 63);
-//! # Ok::<(), numkit::ConversionError>(())
-//! ```
-//!
-//! # Choose a representation
-//!
-//! - [Fixed point](fixed) keeps the scale in the type ([`Fixed64`],
-//!   [`Numeric`]) or in each value ([`Scaled128`], [`DotNetDecimal`]).
-//!   Checked operations report failure through [`ConversionError`].
-//! - [BID](bid) and [DPD](dpd) store decimal floating-point numbers.
-//!   [`d64`] and [`d128`] have 16 and 34 significant digits respectively.
-//!   Operators round to nearest, ties to even. Use [`InterchangeContext`]
-//!   to change direction or collect [`Status`] flags.
-//! - [`Rational64`] keeps a fraction such as 1/3 exact. Use
-//!   [`RationalContext`] when an approximation must fit a bit budget.
-//! - [`Interval`] tracks lower and upper bounds. [`Ball`] stores a center
-//!   and radius. [`Dual`] carries a derivative and [`Complex`] an imaginary part.
-//!
-//! # Work across types
-//!
-//! Use [`dec!`] for exact constants and [`DecimalConvert`] to choose whether
-//! a conversion may round. Exact conversion preserves numerical value.
-//! For input where trailing zeros also matter, use [`Bid64::parse_quantum`]
-//! or its counterpart on the destination type.
-//!
-//! ```
-//! use numkit::{ConversionError, DecimalConvert, Fixed64, Rounding, d64, dec};
-//!
-//! let x = dec!(2.375 as d64);
-//! type Cents = Fixed64<2>;
-//! assert_eq!(Cents::try_from_exact(&x), Err(ConversionError::Inexact));
-//! assert_eq!(Cents::try_from_rounded(&x, Rounding::HalfEven)?.raw(), 238);
-//! # Ok::<(), ConversionError>(())
-//! ```
-//!
-//! For generic code, start with the smallest trait your algorithm needs,
-//! such as [`DecimalArithmetic`] or [`DecimalRoots`]. [`DecimalMath`] combines
-//! the common operations. See [`prelude`] for imports, [`batch`] for columns
-//! and [`ExactDot`] for products that should round only after summation.
-//! For sortable floating-point keys, choose numerical equality with [`Finite`]
-//! or representation order with [`Total`].
-//!
-//! # Features
-//!
-//! The default build uses `core`. Enable `alloc` for arbitrary precision
-//! and `std` for standard library support including `alloc`. The `serde`
-//! feature uses decimal strings in human-readable formats. Enable `serde_json`
-//! for unquoted JSON numbers. The [feature guide](https://github.com/ericlagergren/numkit/blob/main/SUPPORT.md#cargo-features)
-//! covers drivers, testing, random sampling and storage options.
-//!
-//! Transcendental functions use guard digits. See the
-//! [verification notes](https://github.com/ericlagergren/numkit/blob/main/VERIFICATION.md)
-//! for the limits of the rounding checks.
-#![cfg_attr(feature = "alloc", doc = include_str!("arbitrary.md"))]
+//! [Examples](https://github.com/ericlagergren/numkit/tree/main/crates/numkit/examples) ·
+//! [Reference](https://github.com/ericlagergren/numkit/blob/main/SUPPORT.md) ·
+//! [Verification](https://github.com/ericlagergren/numkit/blob/main/VERIFICATION.md)
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![deny(
     clippy::indexing_slicing,

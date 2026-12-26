@@ -147,6 +147,12 @@ test = true
 required-features = ["alloc"]
 
 [[example]]
+name = "decimal_context"
+test = true
+harness = false
+required-features = ["alloc"]
+
+[[example]]
 name = "dotnet"
 test = true
 harness = false
@@ -171,6 +177,11 @@ name = "rotation"
 test = true
 harness = false
 required-features = ["alloc"]
+
+[[example]]
+name = "rounding"
+test = true
+harness = false
 
 [[example]]
 name = "split_bill"
