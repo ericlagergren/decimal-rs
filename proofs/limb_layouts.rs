@@ -16,8 +16,7 @@ use crate::{
     kernel::{K32, K64, K96, K128, K256, Layout},
     limb_cuts::{sound_far, sound_near, tens},
     limb_rounding::{
-        Seen, blank, counted, dropped, input, outcome, seen, shape, side, tables, ten,
-        unit,
+        Seen, blank, counted, dropped, input, outcome, seen, shape, side, tables, ten, unit,
     },
     limb_steps::{bit, value},
 };
