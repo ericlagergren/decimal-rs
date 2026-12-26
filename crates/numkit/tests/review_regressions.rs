@@ -220,6 +220,20 @@ fn quadratic_terms_that_cancel() {
     assert_eq!(one(1).try_pow_round(&two, Rounding::Up), Ok(one(2)));
 }
 
+/// (1 + 32t)^(-1/4 - 5t) = 1 - 8t + (35840/3)t^4 + O(t^5).
+/// The first nonzero correction is positive on both sides of one.
+#[test]
+fn cubic_terms_that_cancel() {
+    for sign in ["", "-"] {
+        let t = d(&format!("{sign}1E-69"));
+        let x = Bid256::try_from(&(d("1") + d("32") * &t)).unwrap();
+        let y = Bid256::try_from(&(d("-0.25") - d("5") * &t)).unwrap();
+        let low = Bid256::try_from(&(d("1") - d("8") * &t)).unwrap();
+        assert_eq!(x.pow_round(y, Rounding::Down).0, low);
+        assert_eq!(x.pow_round(y, Rounding::Up).0, low.next_up());
+    }
+}
+
 /// Bases beside a short number, with a last digit too small for its square
 /// to show in 128 places. Repeated multiplication is exact.
 #[test]

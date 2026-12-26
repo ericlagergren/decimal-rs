@@ -679,11 +679,53 @@ const fn power_beside(x: &Input, y: &Input, neg: bool) -> Option<Value> {
             exp: x.exp + drop,
             ..*x
         };
+        if near.exp == 0
+            && short.const_eq(&Wide::ONE)
+            && run >= 25
+            && let Some(v) = quartic_tail(d, drop, below, y)
+        {
+            return Some(v);
+        }
         if let Some(v) = whole_power(&near, y, neg) {
             return moved(v, d, base, below, y);
         }
     }
     None
+}
+
+/// For x = 1 + q and y = -1/4 - 5q/32 the quadratic and cubic terms
+/// both cancel. The log of x^y / (1 - q/4) starts with 35q^4/3072.
+/// Later coefficients have magnitude below one, so the remainder is
+/// bounded by |q|^5 / (1 - |q|). For |q| < 10^-25 the correction is
+/// positive and below 10^-100, even when q is negative.
+const fn quartic_tail(d: Wide, drop: i64, below: bool, y: &Input) -> Option<Value> {
+    if !y.neg || y.top() != -1 {
+        return None;
+    }
+    // Both operands have at most 77 decimal places here. At 90 places
+    // even q/4 is exact. Check 32|y| = 8 + 5q before setting the tail.
+    let q = product(extend(d), ten(90 - drop));
+    let five = product(q, word(5));
+    let eight = product(ten(90), word(8));
+    let rhs = if below {
+        eight.wrapping_sub(five)
+    } else {
+        eight.wrapping_add(five)
+    };
+    let lhs = product(extend(y.coeff), product(word(32), ten(90 + y.exp)));
+    if !lhs.const_eq(&rhs) {
+        return None;
+    }
+    let step = arith::by_word(q, 4);
+    let m = if below {
+        ten(90).wrapping_add(step)
+    } else {
+        ten(90).wrapping_sub(step)
+    };
+    Some(Value {
+        tail: true,
+        ..Value::new(false, narrow(m), -90)
+    })
 }
 
 /// An exact power without a tail, for a base with few digits.
