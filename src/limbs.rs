@@ -163,8 +163,24 @@ pub(crate) const fn square_root(m: u64) -> Option<u64> {
     {
         return None;
     }
-    let q = m.isqrt();
-    if q * q == m { Some(q) } else { None }
+    if m == 0 {
+        return Some(0);
+    }
+    // The estimate is exact on squares. Only 2^32 can wrap when
+    // squared, and zero was handled above.
+    let q = short_root(m);
+    if q.wrapping_mul(q) == m {
+        Some(q)
+    } else {
+        None
+    }
+}
+
+/// Square root of a positive word, rounded down or one greater.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn short_root(m: u64) -> u64 {
+    let shift = m.leading_zeros() & !1;
+    root_word(m << shift) >> (shift / 2)
 }
 
 /// Eight-bit roots, indexed by the top byte of a 16-bit number of at least
@@ -179,20 +195,25 @@ const ROOTS: [u8; 192] = {
     t
 };
 
-/// Square root and remainder of a number of at least 2^126. The remainder
-/// can need 65 bits.
-///
-/// Each step doubles the bits of the root with one short division. If s is
-/// within one of the root of the leading half, the next estimate is the root
-/// or one more.
+/// Approximate the square root of a number of at least 2^62 to
+/// within one. Each step doubles the number of bits. If the scaled
+/// estimate a differs from the true root x by less than B, and
+/// a >= B²/2, the Newton step overshoots by (a-x)²/(2a) < 1.
+/// Rounding down therefore leaves an error strictly below one.
 #[cfg_attr(not(debug_assertions), inline(always))]
-const fn root_pair(m: u128) -> (u64, u128) {
-    let (high, low) = ((m >> 64) as u64, m as u64);
+const fn root_word(high: u64) -> u64 {
     let top = (high >> 32) as u32;
     let s = ROOTS[(high >> 56) as usize - 64] as u32;
     let s = (s << 7) + (top >> 9) / s;
-    let s = (s - (s as u64 * s as u64 > top as u64) as u32) as u64;
-    let s = (s << 15) + (high >> 17) / s;
+    let s = s as u64;
+    (s << 15) + (high >> 17) / s
+}
+
+/// Square root and remainder of a number of at least 2^126.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn root_pair(m: u128) -> (u64, u128) {
+    let (high, low) = ((m >> 64) as u64, m as u64);
+    let s = root_word(high);
     let s = s - (s as u128 * s as u128 > high as u128) as u64;
     // Divide the remainder and half of the lower word by 2 s.
     let u = (high - s * s) << 31 | low >> 33;
@@ -209,12 +230,42 @@ const fn root_pair(m: u128) -> (u64, u128) {
     (root as u64, rem)
 }
 
-/// Integer square root of a positive number of 2N limbs, rounded down.
-///
-/// This is long division whose divisor is twice the root so far. The square
-/// of each digit is subtracted after the digit is known.
+/// Root and remainder of a positive radicand scaled to 2P or 2P-1
+/// decimal digits. The interchange widths leave at least three spare
+/// bits in the root. Except for decimal32 the high half is nonzero.
 #[cfg_attr(not(debug_assertions), inline(always))]
-pub(crate) const fn root<const N: usize>((lo, hi): ([u64; N], [u64; N])) -> [u64; N] {
+pub(crate) const fn decimal_root<const N: usize>((lo, hi): Pair<N>) -> Pair<N> {
+    let mut q = if N == 1 && hi[0] == 0 {
+        word(short_root(lo[0]))
+    } else if N == 1 {
+        // Start just below the root so the difference fits in 34 bits.
+        // With B = 2^32, 0 <= sqrt(n) - sB < 2B and s >= B/2 - 1.
+        // The Newton step thus overshoots by less than 8. Compute half
+        // of it so the division fits in a word, then undo the scaling.
+        let shift = hi[0].leading_zeros() & !1;
+        let n = ((hi[0] as u128) << 64 | lo[0] as u128) << shift;
+        let high = (n >> 64) as u64;
+        let s = root_word(high) - 1;
+        let u = (high - s * s) << 30 | (n as u64) >> 34;
+        word(((s << 31) + u / s) >> (shift / 2 - 1))
+    } else {
+        let shift = (64 * N as u32 - bits(&hi)) & !1;
+        root_digits(lo, hi, shift, true)
+    };
+    // The estimate is exact or one too high. In either case |m - q²|
+    // fits in the signed low half. Decrementing q adds 2(q-1)+1.
+    let mut rem = sub(lo, mul_low(q, q), false).0;
+    let over = rem[N - 1] >> 63 != 0;
+    q = sub(q, [0; N], over).0;
+    if over {
+        rem = add(rem, double(q, true).0, false).0;
+    }
+    (q, rem)
+}
+
+/// Integer square root of a positive number of 2N limbs, rounded down.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(crate) const fn root<const N: usize>((lo, hi): Pair<N>) -> [u64; N] {
     let half = 64 * N as u32;
     let len = if is_zero(&hi) {
         bits(&lo)
@@ -222,17 +273,31 @@ pub(crate) const fn root<const N: usize>((lo, hi): ([u64; N], [u64; N])) -> [u64
         half + bits(&hi)
     };
     // An even shift halves in the root.
-    let shift = (2 * half - len) & !1;
-    let (lo, hi) = if shift >= half {
+    root_digits(lo, hi, (2 * half - len) & !1, false)
+}
+
+/// Long division whose divisor is twice the root so far. The square
+/// of each digit is subtracted after the digit is known. With at least
+/// three spare bits we can leave the last digit correction to the caller.
+#[cfg_attr(not(debug_assertions), inline(always))]
+const fn root_digits<const N: usize>(
+    lo: [u64; N],
+    hi: [u64; N],
+    shift: u32,
+    estimate: bool,
+) -> [u64; N] {
+    let half = 64 * N as u32;
+    let (lo, hi) = if !estimate && shift >= half {
         ([0; N], shift_left(lo, shift - half))
-    } else if shift == 0 {
+    } else if !estimate && shift == 0 {
         (lo, hi)
     } else {
         let carried = shift_right(lo, hi, half - shift);
         (shift_left(lo, shift), carried)
     };
     let second = if N == 1 { lo[0] } else { hi[N - 2] };
-    let (first, r) = root_pair((hi[N - 1] as u128) << 64 | second as u128);
+    let head = (hi[N - 1] as u128) << 64 | second as u128;
+    let (first, r) = root_pair(head);
     // The leading k limbs of the root and its remainder fill the tops of
     // both arrays. The remainder has one more bit.
     let (mut s, mut rem, mut over) = ([0; N], [0; N], r >> 64 != 0);
@@ -240,7 +305,7 @@ pub(crate) const fn root<const N: usize>((lo, hi): ([u64; N], [u64; N])) -> [u64
     if N == 1 {
         return shift_right(s, [0; N], shift / 2);
     }
-    let (mut v, mut k) = (inverse(first), 1);
+    let (mut v, mut k) = (0, 1);
     while k < N {
         let base = N - k;
         let (i1, i0) = (2 * base - 1, 2 * base - 2);
@@ -257,11 +322,25 @@ pub(crate) const fn root<const N: usize>((lo, hi): ([u64; N], [u64; N])) -> [u64
         let low = n1 >> 1 | rem[base] << 63;
         // Equal leading limbs select the largest digit.
         let (mut q, mut z, mut extra) = (u64::MAX, [0; N], false);
-        if k == 1 {
+        if k == 1 || (estimate && base == 1) {
+            let next = if k == 1 { low } else { h[N - 2] };
             if h[N - 1] < first {
-                (q, z[N - 1]) = two_by_one(h[N - 1], low, first, v);
+                (q, z[N - 1]) = if cfg!(target_arch = "x86_64") {
+                    divide_word(next, h[N - 1], first)
+                } else {
+                    two_by_one(h[N - 1], next, first, inverse(first))
+                };
             } else {
                 (z[N - 1], extra) = low.overflowing_add(first);
+            }
+            if estimate && base == 1 {
+                // For radix B = 2^64, dropping the digit square
+                // overestimates the digit by < 1 (root prefix >= B/2).
+                // Keeping only the leading divisor word adds < 2 more:
+                // that word is >= B/2 and the digit is < B. Shifting
+                // back therefore leaves at most one unit of excess.
+                s[0] = q;
+                break;
             }
         } else {
             let d = (s[N - 1] as u128) << 64 | s[N - 2] as u128;

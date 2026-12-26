@@ -137,11 +137,31 @@ fn check_root<const N: usize, const B: usize, const L: usize>() {
             }
             let l = m.as_limbs();
             let half = |i: usize| core::array::from_fn(|j| l[i + j]);
-            let z = join::<N, B, L>((root((half(0), half(N))), [0; N]));
+            let input = (half(0), half(N));
+            let z = join::<N, B, L>((root(input), [0; N]));
             if let Some(q) = want {
                 assert_eq!(z, q, "{m}");
             }
             assert!(z * z <= m && m - z * z <= z << 1, "{m}");
+            // Include every shift with room for the final estimate,
+            // especially just below a square where it needs correction.
+            if z.bit_len() <= 64 * N - 3 && (N == 1 || !super::is_zero(&input.1)) {
+                let (a, r) = super::decimal_root(input);
+                assert_eq!(join::<N, B, L>((a, [0; N])), z, "{m}");
+                assert_eq!(join::<N, B, L>((r, [0; N])), m - z * z, "{m}");
+            }
+        }
+    }
+}
+
+#[test]
+fn short_square_roots() {
+    for bits in 0..=32 {
+        let q = (1u64 << bits) - 1;
+        let square = q * q;
+        for m in [square.saturating_sub(1), square, square + 1, square + 2 * q] {
+            let r = m.isqrt();
+            assert_eq!(super::square_root(m), (r * r == m).then_some(r), "{m}");
         }
     }
 }

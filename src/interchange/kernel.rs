@@ -928,10 +928,8 @@ pub(super) const fn sqrt<T: Layout<N>, const N: usize>(
     let places = 2 * T::P as i64 - len;
     let places = places - ((unbiased - places) & 1);
     let m = mul_wide(x.coeff, &T::TEN[places as usize]);
-    let mut q = limbs::root(m);
+    let (mut q, rem) = limbs::decimal_root(m);
     x.exp = ((unbiased - places) >> 1) + T::BIAS;
-    // The remainder is at most 2 q, which fits.
-    let rem = sub(m.0, limbs::mul_low(q, q), false).0;
     let mut flags = Status::EMPTY;
     if is_zero(&rem) {
         let (z, zeros) = strip::<T, N>(q, ideal - x.exp);
