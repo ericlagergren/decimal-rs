@@ -300,9 +300,10 @@ pub(super) const fn decode<T: Layout<N>, const N: usize>(
         return Some(Finite { neg, exp, coeff });
     }
     let (exp, mut coeff) = read_bid::<T, N>(bits, comb);
-    // With one limb the short form is always canonical. The borrow keeps the
-    // coefficient in limbs, which suits the arithmetic that follows.
-    if (N > 1 || comb >= 24) && !sub(coeff, T::LIMIT, false).1 {
+    // If 10^P needs more than c bits, every unsteered coefficient is
+    // canonical. Otherwise a canonical result never needs steering.
+    let c = T::K - 1 - T::W;
+    if (field(&T::LIMIT, c) == 0 || comb >= 24) && !sub(coeff, T::LIMIT, false).1 {
         coeff = [0; N];
     }
     Some(Finite { neg, exp, coeff })
@@ -394,7 +395,7 @@ const fn write<T: Layout<N>, const N: usize>(x: Finite<N>, class: u64, dpd: bool
     let mut z = x.coeff;
     if class != 0 {
         z[N - 1] |= class << (sign - 6);
-    } else if field(&z, c) == 0 {
+    } else if field(&T::LIMIT, c) == 0 || field(&z, c) == 0 {
         place(&mut z, c, e);
     } else {
         // The steering bits 11 move the exponent down by two bits. The
