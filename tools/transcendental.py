@@ -45,13 +45,17 @@ def endpoint(op, x, direction):
         lib.mpfr_clear(c.byref(y))
 
 
+# A pair holds the libmpdec modes for positive and negative results, since it
+# has no ties toward an infinity.
 modes = [
     d.ROUND_HALF_EVEN, d.ROUND_HALF_UP, d.ROUND_HALF_DOWN,
+    (d.ROUND_HALF_UP, d.ROUND_HALF_DOWN), (d.ROUND_HALF_DOWN, d.ROUND_HALF_UP),
     d.ROUND_DOWN, d.ROUND_UP, d.ROUND_FLOOR, d.ROUND_CEILING, d.ROUND_05UP,
 ]
 
 
-def finish(ctx, value):
+def finish(ctx, mode, value):
+    ctx.rounding = mode[value.is_signed()] if isinstance(mode, tuple) else mode
     ctx.clear_flags()
     z = ctx.create_decimal(value)
     flags = sum(
@@ -86,8 +90,7 @@ def vector(ctx, op, value):
             lo = hi = lo.normalize()
     fields = []
     for mode in modes:
-        ctx.rounding = mode
-        a, b = finish(ctx, lo), finish(ctx, hi)
+        a, b = finish(ctx, mode, lo), finish(ctx, mode, hi)
         assert a == b, (op, value, mode, a, b)
         fields.append(a)
     print(ctx.prec, op, value, *fields)

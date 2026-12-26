@@ -161,14 +161,14 @@ overlap between the Go and Python rows.
 | Python Fraction | 80,000 | All checked fixed results and overflows agreed |
 | mpmath | 1,520 | All rounded trigonometric values matched |
 | mpmath, extended functions | 19,913 | All sixteen numeric types matched the applicable reference |
-| MPFR, directed elementary functions | 222,912 | Both encodings at 7, 16, 34 and 70 digits matched in all eight modes, including status flags |
+| MPFR, directed elementary functions | 278,640 | Both encodings at 7, 16, 34 and 70 digits matched in all ten modes, including status flags |
 
 ### How the references differ
 
 - [Python](tools/oracle.py) and [Go](tools/oracle.go) use seed 1739
   for addition, subtraction, multiplication, division and FMA. Inputs
   have 1–120 digits and results use 1, 7, 16, 34, 50 or 80. Python covers
-  eight modes and Go seven. Both scale discrepancies are exact quotients
+  all ten modes and Go seven. Both scale discrepancies are exact quotients
   at precision 80, shown below.
 - [GCC](tools/bid.c) uses 3,000 finite pairs per width, including
   noncanonical coefficients, for four operations in its default mode.

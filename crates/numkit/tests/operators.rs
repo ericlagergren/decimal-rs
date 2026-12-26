@@ -329,7 +329,7 @@ fn generic_arithmetic() {
 mod alloc {
     use numkit::{Context, Decimal, DecimalUint, QuadraticSurd, Rational};
 
-    use super::*;
+    use super::{Ball, Complex, ConversionError, Interval, Status, run};
 
     #[test]
     fn rationals() {

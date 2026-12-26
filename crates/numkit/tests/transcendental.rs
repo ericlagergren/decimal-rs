@@ -187,6 +187,6 @@ fn mpfr() {
         }
         assert!(parts.next().is_none());
     }
-    assert_eq!(checked, 222_912);
+    assert_eq!(checked, 278_640);
     println!("Checked {checked} results and status masks against MPFR and libmpdec");
 }

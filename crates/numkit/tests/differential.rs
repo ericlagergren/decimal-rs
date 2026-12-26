@@ -7,6 +7,7 @@ use numkit::{Context, Decimal, Rounding, Status};
 #[test]
 #[ignore = "requires generated oracle data"]
 fn arithmetic() {
+    // In the order of tools/oracle.py.
     let modes = [
         Rounding::HalfEven,
         Rounding::HalfUp,
@@ -15,9 +16,9 @@ fn arithmetic() {
         Rounding::Floor,
         Rounding::Ceiling,
         Rounding::HalfDown,
+        Rounding::ZeroFiveUp,
         Rounding::HalfCeiling,
         Rounding::HalfFloor,
-        Rounding::ZeroFiveUp,
     ];
     let mut n = 0;
     let mut errors = 0;
