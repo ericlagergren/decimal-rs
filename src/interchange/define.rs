@@ -368,6 +368,13 @@ macro_rules! pair {
             digits = $p, emax = $emax, context = $ctx,
         }
 
+        impl $bid {
+            #[cfg_attr(not(debug_assertions), inline(always))]
+            pub(crate) fn add_impl(self, b: Self, mode: Rounding) -> (Self, Status) {
+                numeric!(@same_add $word, self, b, mode)
+            }
+        }
+
         impl From<$bid> for $dpd {
             fn from(x: $bid) -> Self {
                 Self::encode(x.fields())
