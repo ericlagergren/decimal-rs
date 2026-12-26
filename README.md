@@ -388,6 +388,22 @@ nonrepeating prefix and whether the expansion terminates. `Rational`
 also supports `Sum` and `Product` over owned and borrowed values. All five
 widths use the same [Serde format](SUPPORT.md#rational-serialization).
 
+For a bounded destination and an arbitrary-precision `Rational`, use
+`from_big_rational_round` or `from_big_rational_exact`. All 21 bounded
+types support these conversions with `alloc`.
+
+```rust
+use decimal::{Fixed64, Rational, Rounding, Status};
+
+type Cents = Fixed64<2>;
+let share = Rational::new(2, 3)?;
+let (amount, flags) = Cents::from_big_rational_round(&share, Rounding::HalfEven)?;
+assert_eq!(amount.raw(), 67);
+assert!(flags.contains(Status::INEXACT));
+assert!(Cents::from_big_rational_exact(&share).is_err());
+# Ok::<(), decimal::ConversionError>(())
+```
+
 The canonical zero is 0/1. Conversion preserves numerical value and drops
 decimal scale and the sign of zero. Bounded decimal inputs have the same
 expansion limits as `to_ratio`. The signed continued fraction iterator can

@@ -2,7 +2,7 @@
 
 The rational workstream owns the kernels and their arithmetic tests. The Rust
 integration workstream owns public trait implementations, literals and text
-formats. The names below are proposed except for the first milestone.
+formats. Each section describes the implementation or proposed scope.
 
 ## R1 · Direct decimal rounding
 
@@ -32,18 +32,20 @@ widening round-trips and that the core-only path allocates nothing.
 
 ## R3 · Bounded decimal destinations
 
-After R1, expose exact and explicitly rounded conversions from `&Rational`
-to each fixed-width decimal format. For fixed scales, use R1 and check the
-destination after rounding. For runtime scales, select the finest admissible
-scale directly from exact comparisons. For BID and DPD, derive the exponent
-from the ratio and apply the destination's subnormal limit before division.
-Share quotient and remainder logic. Preserve the existing `Rational256`
-constant-expression entry points.
+Implemented for all 21 bounded decimal types with `alloc`.
+`from_big_rational_round(&ratio, mode)` returns a value and destination
+flags. `from_big_rational_exact(&ratio)` rejects loss of precision. The
+existing `Rational256` entry points still support constant evaluation.
 
-Require matching results and flags with the native path throughout its range.
-Check inputs beyond 256 bits, ties adjacent to overflow and underflow, signed
-zeros and all eight rounding modes against integer arithmetic. A promotion
-must never introduce a second rounding step.
+The widest destination has 77 coefficient digits. The [quotient helper](../../src/rational/scale.rs)
+keeps 78 digits toward zero and a bit for any remaining nonzero tail.
+The destination chooses its scale and rounds once. This also covers
+subnormals and carries across a scale boundary.
+
+Run `cargo test --locked --features alloc --test rational_destinations`.
+The tests compare all eight modes with the native path, exercise 256-bit
+range endpoints, and check large ratios against integer division and
+IEEE contexts.
 
 ## R4 · Approximation and continued fractions
 
