@@ -266,21 +266,19 @@ const fn raise<T: Layout<N>, const N: usize>(m: Pair<N>, places: usize) -> Pair<
 const fn crop<T: Layout<N>, const N: usize>(y: Exact<N>, places: i64) -> Exact<N> {
     let (p, exp) = (T::P as i64, y.exp + places);
     let short = is_zero(&y.m.1) && sub(y.m.0, T::LIMIT, false).1;
-    // Cutting at least P digits from a product of at most 2 P leaves
-    // at most P. Use the narrower remainder while the divisor fits.
-    let (m, exact) = if (short || places >= p) && places < T::CUT.len() as i64 {
+    let (m, exact) = if short && places <= p {
         let (q, rem) = split(y.m, &T::CUT[places as usize]);
         ((q, [0; N]), is_zero(&rem))
     } else if short || places >= 2 * p {
         (([0; N], [0; N]), is_zero(&y.m.0) && is_zero(&y.m.1))
-    } else if places > p {
+    } else if places >= p {
         let k = places as usize;
         let (q, rem) = split_far(y.m, &T::FAR[k - T::FIRST], &T::TEN[k]);
         ((q, [0; N]), is_zero(&rem.0) && is_zero(&rem.1))
     } else {
         // Cut the lower P digits, then append the rest above them.
-        let (high, low) = split(y.m, &T::CUT[T::P]);
-        let (q, rem) = split((low, [0; N]), &T::CUT[places as usize]);
+        let (high, low) = split_far(y.m, &T::FAR[T::P - T::FIRST], &T::TEN[T::P]);
+        let (q, rem) = split(low, &T::CUT[places as usize]);
         let m = shift::<T, N>(high, p - places);
         // The sum stays below 10^(2 P), so that the high half has room.
         let (lo, c) = add(m.0, q, false);
