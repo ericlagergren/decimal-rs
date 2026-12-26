@@ -12,8 +12,8 @@ use vstd::{
 
 use crate::{
     Value, Wide, contract,
-    encoding::Format,
     limb_math::{beyond, bounds, high},
+    limb_rounding::{counted, input},
     limbs,
 };
 
@@ -67,12 +67,14 @@ verus! {
         (v.tail ==> mag(v) >= pow(10,p))
     }
 
-    pub(super) proof fn ready(f:Format,v:Value,p:nat)
-        requires contract::format(f), f.p <= p, guarded(v,p),
-        ensures contract::round_input(f,v),
+    // A tail always follows at least one guard digit.
+    pub(super) proof fn ready(v:Value)
+        requires guarded(v,34),
+        ensures input(34,6144,mag(v),v.e as int,v.tail),
     {
-        if v.tail && v.m.digits <= p {
-            lemma_pow_increases(10,v.m.digits as nat,p);
+        if mag(v) > 0 { counted(mag(v),v.m.digits as int); }
+        if v.tail && v.m.digits <= 34 {
+            lemma_pow_increases(10,v.m.digits as nat,34);
         }
     }
 }

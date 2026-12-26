@@ -50,32 +50,32 @@ verus! {
             lemma_pow_adds(10,n,n);
             assert(q == (d*d)*(x/d)) by(nonlinear_arith)
                 requires q == x*d, x == d*(x/d);
+            lemma_pow_positive(10,n+n);
+            assert(q == (x/d)*pow(10,n+n)) by(nonlinear_arith)
+                requires q == (d*d)*(x/d), pow(10,n+n) == d*d;
             lemma_fundamental_div_mod_converse(q,pow(10,n+n),x/d,0);
         }
     }
 }
 
-use crate::{
-    Kind, Status, contract,
-    encoding::{Decoded, Format},
-};
+use crate::{Kind, Status, dispatch, encoding::Decoded};
 
 verus! {
     pub(super) open spec fn trimmed(q:u128,k:usize,x:int,j:nat) -> bool {
         0 < x <= q && j <= k && q == x*pow(10,(k-j) as nat) && (j > 0 ==> x%10 != 0)
     }
 
-    pub(super) open spec fn outcome(f:Format,neg:bool,e:int,x:int,j:nat,z:Option<(Decoded,Status)>) -> bool {
-        z.is_some() == (1-f.emax <= e-j <= contract::top(f)) &&
+    pub(super) open spec fn outcome(neg:bool,e:int,x:int,j:nat,z:Option<(Decoded,Status)>) -> bool {
+        z.is_some() == (dispatch::least() <= e-j <= dispatch::top()) &&
         (z.is_some() ==> {
             let (w,s) = z.unwrap();
             w.kind == Kind::Finite && w.neg == neg && w.coeff == x && w.exp == e-j && s.0 == 0
         })
     }
 
-    pub(super) open spec fn direct(f:Format,neg:bool,e:i64,q:u128,k:usize,
+    pub(super) open spec fn direct(neg:bool,e:i64,q:u128,k:usize,
                                    z:Option<(Decoded,Status)>) -> bool {
-        exists |x:int,j:nat| #[trigger] trimmed(q,k,x,j) && outcome(f,neg,e as int,x,j,z)
+        exists |x:int,j:nat| #[trigger] trimmed(q,k,x,j) && outcome(neg,e as int,x,j,z)
     }
 
     // If i is smaller, its quotient cannot already carry a guard
@@ -117,49 +117,64 @@ verus! {
     }
 }
 
-use crate::{Rounding, Value, fast_math, quotient_math, term_math};
+use crate::{
+    Rounding, Value,
+    limb_rounding::{self as rounding, counted, dropped, one},
+    newton, quotient_math, term_math,
+};
 
 verus! {
-    // For an exact quotient that needs no range adjustment, the
-    // wide kernel does not shift, round, signal or change the sign.
-    proof fn unchanged(f:Format,v:Value,r:Rounding,z:(Decoded,Status))
-        requires contract::format(f), f.p == 34, contract::round_input(f,v),
-            !v.tail, 0 < term_math::mag(v) < limit(), 1-f.emax <= v.e <= contract::top(f),
+    // An exact quotient that needs no range adjustment is not shifted or
+    // rounded, and raises no condition.
+    proof fn unchanged(v:Value,r:Rounding,z:(Decoded,Status))
+        requires term_math::length(term_math::mag(v),v.m.digits as int),
+            !v.tail, 0 < term_math::mag(v) < limit(), dispatch::least() <= v.e <= dispatch::top(),
             z.0.kind == Kind::Finite, z.0.neg == v.neg, z.0.coeff == term_math::mag(v),
             z.0.exp == v.e, z.1.0 == 0,
-        ensures contract::round_result(f,v,r,z),
+        ensures dispatch::rounds(v,r,z),
     {
-        fast_math::limits();
+        let (m,len) = (term_math::mag(v),v.m.digits as int);
+        short(v);
+        counted(m,len);
+        one();
+        newton::powers();
+        assert(dropped(34,6144,len,v.e as int) == 0);
+        lemma_fundamental_div_mod_converse(m,1,m,0);
+        reveal(rounding::outcome);
+    }
+
+    // At most 34 digits lie below 10^34.
+    proof fn short(v:Value)
+        requires term_math::length(term_math::mag(v),v.m.digits as int), term_math::mag(v) < limit(),
+        ensures v.m.digits <= 34,
+    {
+        newton::powers();
         if v.m.digits > 34 {
             vstd::arithmetic::power::lemma_pow_increases(10,34,(v.m.digits-1) as nat);
         }
-        vstd::arithmetic::power::lemma_pow0(10);
-        assert(contract::round_view(f,v).shift == 0);
-        lemma_fundamental_div_mod_converse(term_math::mag(v),1,term_math::mag(v),0);
     }
 
-    pub(super) proof fn agree(f:Format,a:Decoded,b:Decoded,q:u128,k:usize,v:Value,
+    pub(super) proof fn agree(a:Decoded,b:Decoded,q:u128,k:usize,v:Value,
                              mode:Rounding,z:Option<(Decoded,Status)>)
-        requires contract::format(f), f.p == 34, a.coeff > 0, b.coeff > 0,
+        requires a.coeff > 0, b.coeff > 0,
             q < limit(), a.coeff as int*pow(10,k as nat) == q as int*b.coeff,
             quotient_math::quotient(a,b,v), term_math::guarded(v,34),
-            direct(f,a.neg != b.neg,(a.exp-b.exp) as i64,q,k,z),
+            direct(a.neg != b.neg,(a.exp-b.exp) as i64,q,k,z),
             term_math::operand(a), term_math::operand(b),
-        ensures !v.tail,
-            z.is_some() == (1-f.emax <= v.e <= contract::top(f)),
-            z.is_some() ==> contract::round_result(f,v,mode,z.unwrap()),
+        ensures z.is_some() == dispatch::common(v),
+            z.is_some() ==> dispatch::rounds(v,mode,z.unwrap()),
     {
         let (x,j) = choose |x:int,j:nat| #[trigger] trimmed(q,k,x,j) &&
-            outcome(f,a.neg != b.neg,a.exp-b.exp,x,j,z);
+            outcome(a.neg != b.neg,a.exp-b.exp,x,j,z);
         let u = a.coeff as int;
         let d = b.coeff as int;
         lemma_fundamental_div_mod_converse(u*pow(10,k as nat),d,q as int,0);
         quotient_math::finish(u,d,k as nat,q as int,false,x,(k-j) as nat);
         let i = (a.exp-b.exp-v.e) as nat;
-        fast_math::limits();
+        newton::powers();
         shortest(u,d,i,j);
         shortest(u,d,j,i);
-        term_math::ready(f,v,34);
-        if z.is_some() { unchanged(f,v,mode,z.unwrap()); }
+        short(v);
+        if z.is_some() { unchanged(v,mode,z.unwrap()); }
     }
 }

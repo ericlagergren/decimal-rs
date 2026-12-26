@@ -74,7 +74,7 @@ pub(super) const fn quotient(
     }
     if a.coeff == 0 {
         #[cfg(verus_keep_ghost)]
-        proof! { shape_128(); dispatch::masks(); }
+        proof! { shape_128(); }
         let e = a.exp - b.exp;
         if e < K128::LOW || e > K128::HIGH {
             return None;
