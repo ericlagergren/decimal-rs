@@ -161,6 +161,27 @@ fn powers_beside_one() {
     }
 }
 
+/// The first correction is positive even when it is below 10^-128.
+#[test]
+fn powers_of_neighbors_of_one() {
+    let x: Bid256 = format!("1.{}1", "0".repeat(58)).parse().unwrap();
+    let y = "1.0000000001".parse().unwrap();
+    let low: Bid256 = format!("{x}0000000001").parse().unwrap();
+    assert_eq!(x.pow_round(y, Rounding::Down).0, low);
+    assert_eq!(x.pow_round(y, Rounding::Up).0, low.next_up());
+    let tiny: Bid256 = format!("1.{}1", "0".repeat(68)).parse().unwrap();
+    assert_eq!(tiny.pow_round(tiny, Rounding::Up).0, tiny.next_up());
+}
+
+/// (1+d)^(-1-d) = 1-d+d^3/2+... . The quadratic terms cancel.
+#[test]
+fn reciprocal_power_near_one() {
+    let x: Bid256 = format!("1.{}1", "0".repeat(68)).parse().unwrap();
+    let low: Bid256 = format!("0.{}", "9".repeat(69)).parse().unwrap();
+    assert_eq!(x.pow_round(-x, Rounding::Down).0, low);
+    assert_eq!(x.pow_round(-x, Rounding::Up).0, low.next_up());
+}
+
 /// The third term of (1 - 10^-70)^y decides these, near 10^-140.
 #[test]
 fn powers_beside_ten() {

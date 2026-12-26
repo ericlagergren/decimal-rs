@@ -599,20 +599,47 @@ const fn fractional_power(x: &Input, y: &Input) -> Option<Value> {
     integer_power(&Input { coeff, exp, ..*x }, a as u32, y.neg, false)
 }
 
+/// Sum (1 + d)^(-y) when both |d| and |yd| are below 10^-gap.
+/// For y close to one, the first and second corrections can cancel
+/// down to the cubic term. Keep the exact factors at their input scale
+/// and accumulate the terms with extra places before narrowing.
+const fn reciprocal_series(d: Int, yd: Int, below: bool, scale: i64, gap: i64) -> Wide {
+    // The first term is below 10^180. Each subsequent term shrinks
+    // by at least 10^30. Its product with the next factor is below
+    // 10^(180 + 154 - 30 + 1), within 1024 bits.
+    let places = 180 + gap;
+    let unit = ten(scale);
+    let mut sum = ten(places);
+    let mut term = product(yd, ten(places - scale));
+    let mut factor = yd;
+    let mut n = 1;
+    while !term.const_is_zero() {
+        sum = if below || n & 1 == 0 {
+            sum.wrapping_add(term)
+        } else {
+            sum.wrapping_sub(term)
+        };
+        // |term(n+1)| = |term(n)| (y+n)|d| / (n+1).
+        factor = factor.wrapping_add(d);
+        n += 1;
+        term = arith::by_word(quotient(product(term, factor), unit), n);
+    }
+    narrow(quotient(sum, ten(places - small::PLACES)))
+}
+
 /// A power of a base next to a power of ten, such as 99999^2.5.
 ///
 /// Write x as 10^k (1 + d). Its power is 10^(ky) (1 + yd + y(y-1)/2 d² ...).
 /// The first two terms can be a midpoint or representable, and the third is
-/// too small for the workspace of the logarithm. Compute those two exactly
-/// to 110 places. With yd below 10^-60, the others add up to less than one
-/// unit and have the sign of y(y-1), so that they only leave a tail.
+/// too small for the workspace of the logarithm. Keep the first two exactly
+/// when the rest fits below one unit and only its sign matters.
 const fn power_beside_ten(x: &Input, y: &Input, neg: bool) -> Option<Value> {
-    const PLACES: i64 = 110;
+    use crate::bounded::digits;
     let mut v = Value::new(false, x.coeff, x.exp);
     v.strip(77);
     let mut w = Value::new(false, y.coeff, y.exp);
     w.strip(77);
-    let len = crate::bounded::digits(v.m);
+    let len = digits(v.m);
     // The base lies above the lower or below the upper power of ten.
     let above = v.m.wrapping_sub(narrow(ten(len - 1)));
     let below = narrow(ten(len)).wrapping_sub(v.m);
@@ -621,11 +648,37 @@ const fn power_beside_ten(x: &Input, y: &Input, neg: bool) -> Option<Value> {
     } else {
         (below, len, true)
     };
-    let shift = PLACES + w.e - places;
-    if shift < 0 || crate::bounded::digits(d) + crate::bounded::digits(w.m) + shift > PLACES - 60 {
+    // Keep yd exactly, with guard digits even for a 77-digit destination.
+    // The result is below 1.1 * 10^154, which fits in 512 bits.
+    let scale = if places - w.e > 80 { places - w.e } else { 80 };
+    let delta = digits(d) - places;
+    let linear = delta + digits(w.m) + w.e;
+    if scale > 154 || delta >= 0 || linear >= 0 {
         return None;
     }
+    // |d| and |yd| are below 1/10. Successive terms decrease by at least
+    // a factor of ten, so the tail is smaller than |yd| * |(y-1)d|.
+    let factor = match small::near_one(w.m, w.e) {
+        Some((_, gap)) if !y.neg => delta + digits(gap) + w.e,
+        _ => 1 + if delta > linear { delta } else { linear },
+    };
+    let shift = scale + w.e - places;
+    let first = d.wrapping_mul(w.m).wrapping_mul(narrow(ten(shift)));
+    if linear + factor > -scale {
+        let gap = if delta > linear { -delta } else { -linear };
+        if y.neg && v.e + places == 0 && gap >= 30 {
+            let step = product(extend(d), ten(scale - places));
+            let m = reciprocal_series(step, extend(first), less, scale, gap);
+            return Some(Value {
+                tail: true,
+                ..Value::new(neg, m, -small::PLACES)
+            });
+        }
+        return None;
+    }
+    // For a base near one the decade is zero regardless of the exponent.
     let (a, b) = match integral(*y) {
+        _ if v.e + places == 0 => (0, 1),
         Some((_, Some(n))) => (n as i64, 1),
         Some(_) => return None,
         None => match ratio(y) {
@@ -639,8 +692,7 @@ const fn power_beside_ten(x: &Input, y: &Input, neg: bool) -> Option<Value> {
     if e % b != 0 || e.unsigned_abs() > 1 << 40 {
         return None;
     }
-    let first = d.wrapping_mul(w.m).wrapping_mul(narrow(ten(shift)));
-    let one = narrow(ten(PLACES));
+    let one = narrow(ten(scale));
     let mut m = if less ^ y.neg {
         one.wrapping_sub(first)
     } else {
@@ -650,7 +702,7 @@ const fn power_beside_ten(x: &Input, y: &Input, neg: bool) -> Option<Value> {
         m = m.wrapping_sub(Wide::ONE);
     }
     let e = if y.neg { -(e / b) } else { e / b };
-    let mut z = Value::new(neg, m, e - PLACES);
+    let mut z = Value::new(neg, m, e - scale);
     z.tail = true;
     Some(z)
 }
