@@ -135,10 +135,13 @@ pub(in crate::interchange) const fn quotient<T: Layout<N>, const N: usize>(
     b: Tagged<N>,
     r: Rounding,
 ) -> ([u64; N], Status) {
-    match (decode::<T, N>(a), decode::<T, N>(b)) {
-        (Some(x), Some(y)) => divided::<T, N>(x, y, r, a.1),
-        _ => special::quotient::<T, N>(a, b),
-    }
+    let Some(x) = decode::<T, N>(a) else {
+        return special::quotient::<T, N>(a, b);
+    };
+    let Some(y) = decode::<T, N>(b) else {
+        return special::quotient::<T, N>(a, b);
+    };
+    divided::<T, N>(x, y, r, a.1)
 }
 
 /// Divide two finite numbers.

@@ -273,7 +273,10 @@ pub(super) const fn class<T: Layout<N>, const N: usize>(bits: &[u64; N]) -> (boo
     ((high >> sign) & 1 != 0, kind)
 }
 
-/// Read the payload of a NaN, ignoring reserved bits.
+/// Read the payload of a NaN, ignoring reserved bits. Inline, the word can stay
+/// in registers. A call passes it in memory, where it is stored in limbs and
+/// loaded as one vector, which has to wait for the stores.
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) const fn payload<T: Layout<N>, const N: usize>((bits, dpd): Tagged<N>) -> [u64; N] {
     if dpd {
         read_declets::<T, N>(&bits, 0)

@@ -81,7 +81,14 @@ macro_rules! layout {
         // Each target has its faster seed.
         let narrow = cfg!(target_arch = "aarch64");
         let powers = &crate::bounded::compact::POW10;
-        if let Some(z) = divide::quotient($a.fields(), $b, $r, narrow, powers) {
+        // Decoding is a large part of the time of a special case. Test for an
+        // infinity or a NaN first, and for a zero divisor before decoding $a.
+        if $a.is_finite()
+            && $t::from_bits($raw.0).is_finite()
+            && let b = $b
+            && b.coeff != 0
+            && let Some(z) = divide::quotient($a.fields(), b, $r, narrow, powers)
+        {
             $t::result(z)
         } else {
             $a.edge_quotient($raw, $r)
