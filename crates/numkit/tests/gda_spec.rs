@@ -1039,12 +1039,9 @@ fn exceptional_conditions() {
         case(huge, "exp 1"),
         ("NaN".into(), Status::INSUFFICIENT_STORAGE)
     );
-    // Invalid context signals invalid operation.
-    let wide = Context::new_gda(9).unwrap();
-    assert_eq!(
-        case(wide, "exp 1"),
-        ("NaN".into(), invalid | Status::INVALID_CONTEXT)
-    );
+    // Wide exponent bounds by themselves do not exhaust the workspace.
+    let wide = Context::new(9).unwrap();
+    assert_eq!(case(wide, "exp 1"), ("2.71828183".into(), rounded));
 }
 
 /// The overflow result depends on the rounding mode and the sign.

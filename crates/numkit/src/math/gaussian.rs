@@ -72,9 +72,6 @@ impl Context {
 
     /// Select the working precision before any expansion of the input.
     fn gaussian(&mut self, x: &Decimal, complement: bool) -> Decimal {
-        if !self.check_math(&[x]) {
-            return Decimal::NAN;
-        }
         if let Some(q) = self.nan(&[x]) {
             return q;
         }

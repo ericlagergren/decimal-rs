@@ -46,7 +46,9 @@ pub enum Simplified<'a> {
     CompareTotal(&'a Decimal, &'a Decimal),
     /// Quantize to the second operand's exponent.
     Quantize(&'a Decimal, &'a Decimal),
-    /// Set the exponent to the second operand.
+    /// Set the exponent to the second operand. Operand rounding raises
+    /// its usual conditions even when the original exponent is fractional
+    /// and the operation signals [`Status::INVALID_OPERATION`].
     Rescale(&'a Decimal, &'a Decimal),
     /// Round to integer.
     Integral(&'a Decimal),
@@ -172,15 +174,8 @@ impl Context {
         let Ok(n) = i32::try_from(y) else {
             return self.pow(x, y).trim();
         };
-        if !(-1_999_999_997..=999_999_999).contains(&n) {
-            return self.pow(x, y).trim();
-        }
         let magnitude = n.unsigned_abs();
         let p = self.p + magnitude.ilog10() as usize + 2;
-        if p > 999_999_999 {
-            self.raise(Status::OVERFLOW);
-            return Decimal::NAN;
-        }
         let mut work = Self { p, ..Self::DEFAULT };
         let mut z = x.clone();
         for bit in (0..magnitude.ilog2()).rev() {
@@ -224,24 +219,9 @@ impl Context {
             Simplified::RemNear(x, y) => c.rem_near(&arg(x), &arg(y)),
             Simplified::Pow(x, y) => c.subset_pow(&arg(x), &arg(y)),
             Simplified::Exp(x) => c.exp(&arg(x)),
-            // The older subset dialect checks its eight-digit precision
-            // ceiling before testing the logarithm's domain.
-            Simplified::Ln(_) | Simplified::Log10(_) if c.restricted && c.p > 99_999_999 => {
-                c.raise(Status::INVALID_CONTEXT);
-                c.invalid()
-            }
             Simplified::Ln(x) | Simplified::Log10(x) if x.is_zero() => c.invalid(),
-            Simplified::Ln(x) | Simplified::Log10(x) => {
-                let a = arg(x);
-                if c.restricted && a.adjusted() > 999_999 && x.adjusted() <= 999_999 {
-                    c.raise(Status::OVERFLOW);
-                    Decimal::NAN
-                } else if matches!(op, Simplified::Ln(_)) {
-                    c.ln(&a)
-                } else {
-                    c.log10(&a)
-                }
-            }
+            Simplified::Ln(x) => c.ln(&arg(x)),
+            Simplified::Log10(x) => c.log10(&arg(x)),
             Simplified::Sqrt(x) => c.sqrt(&arg(x)),
             Simplified::Max(x, y) | Simplified::Min(x, y) => {
                 let (a, b) = (arg(x), arg(y));
@@ -257,23 +237,20 @@ impl Context {
             Simplified::CompareTotal(x, y) => Decimal::from(arg(x).total_cmp(&arg(y)) as i8),
             Simplified::Quantize(x, y) => {
                 let (a, b) = (arg(x), arg(y));
-                let e = if b.adjusted() < -999_999_999 {
-                    0
-                } else {
-                    b.exp
-                };
-                if e < c.emin {
+                if b.exp < c.emin {
                     c.invalid()
                 } else {
-                    c.quantize(&a, -e)
+                    c.quantize(&a, -b.exp)
                 }
             }
             Simplified::Rescale(x, y) => {
+                // Record input conditions first, but rounding cannot make
+                // an originally fractional exponent valid (res397–399).
                 let (a, b) = (arg(x), arg(y));
-                if !y.is_integer() {
-                    c.invalid()
-                } else {
+                if y.is_integer() {
                     c.rescale(&a, &b)
+                } else {
+                    c.invalid()
                 }
             }
             Simplified::Integral(x) => c.integral_value(&arg(x)),

@@ -66,6 +66,28 @@ fn exact_results_in_every_direction() {
     }
 }
 
+/// A base just above nine makes log_base(3) just less than one half.
+/// The deciding digit is far beyond a retry sized for 3 alone.
+#[test]
+fn log_base_retries_with_both_operands() {
+    let base = d(&format!("9.{}1", "0".repeat(180)));
+    // At p=4 the first two rounded logarithms divide to exactly 0.5.
+    // At p=7 the quotient has guard digits close to the boundary.
+    for p in [4, 7, 17, 71] {
+        let mut cx = Context::new(p).unwrap().with_rounding(Rounding::Floor);
+        let want = d(&format!("0.4{}", "9".repeat(p - 1)));
+        assert_eq!(cx.log_base(&d("3"), &base), want, "p={p}");
+        assert_eq!(cx.status(), Status::INEXACT | Status::ROUNDED);
+    }
+}
+
+#[test]
+fn log_base_accepts_a_large_base_in_a_narrow_result_context() {
+    let mut cx = Context::new(7).unwrap().with_exponents(-99, 99).unwrap();
+    assert_eq!(cx.log_base(&d("3"), &d("1e1000000")), d("4.771213e-7"));
+    assert_eq!(cx.status(), Status::INEXACT | Status::ROUNDED);
+}
+
 /// A deviation from one below all guard digits still selects the direction.
 #[test]
 fn powers_next_to_exact_values() {

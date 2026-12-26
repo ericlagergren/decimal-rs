@@ -111,8 +111,6 @@ for i in range(count):
     if words:
         p, e = pick([(7, 96), (16, 384), (25, 1536), (34, 6144), (70, 1572864)])
         low, clamp = 1 - e, 1
-        if op in ("exp", "ln", "log10") and p == 70:
-            continue
     else:
         p = pick([1, 2, 3, 7, 9, 16, 34])
         e = max(p, pick([9, 96, 384, 999]))
