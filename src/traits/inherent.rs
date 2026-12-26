@@ -290,6 +290,30 @@ macro_rules! ieee {
             /// Nearest-even polar angle in radians, discarding status flags.
             #[inline]
             pub const fn atan2(self,x:Self)->Self { self.polar_round(x,Rounding::HalfEven).0 }
+            /// Raise to a power with directed rounding and flags.
+            ///
+            /// The value and conditions follow the General Decimal Arithmetic
+            /// specification. Exact and halfway results round correctly.
+            /// Others are decided by guard digits, not by a certified bound.
+            pub const fn pow_round(self,y:Self,mode:Rounding)->(Self,Status) {
+                use elementary::Output;
+                let (x,y)=(self.fields().elementary(),y.fields().elementary());
+                let z=elementary::pow(x,y);
+                let extra=elementary::power_status(&x,&y,&z);
+                let (z,flags)=match z {
+                    Output::Finite(v)=>Self::reduction_round(v,mode),
+                    Output::Special(v)=>match Self::exact_wide(v) {
+                        Ok(z)=>(z,Status::EMPTY),
+                        Err(_)=>(Self::NAN,Status::EMPTY),
+                    },
+                    Output::Range=>(Self::NAN,Status::EMPTY),
+                };
+                // An exact fraction below the normal range still underflows.
+                let under=if flags.contains(Status::SUBNORMAL)&&extra.contains(Status::INEXACT) {
+                    Status::UNDERFLOW.0
+                } else {0};
+                (z,Status(flags.0|extra.0|under))
+            }
             radians!($t,plain);
         }
     };

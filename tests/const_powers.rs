@@ -1,5 +1,5 @@
 //! Compile on the MSRV with the ordinary const-evaluation lint budget.
-use decimal::{Bid256, ConversionError, Fixed64, Numeric, Rounding, Scaled128};
+use decimal::{Bid256, ConversionError, Fixed64, Numeric, Rounding, Scaled128, Status};
 
 #[test]
 fn exact_and_irrational() -> Result<(), ConversionError> {
@@ -12,6 +12,11 @@ fn exact_and_irrational() -> Result<(), ConversionError> {
     const LN: Result<F, ConversionError> = TWO.try_ln_round(Rounding::Ceiling);
     const EXP: Result<F, ConversionError> = THREE.try_exp();
     const BAD: Result<F, ConversionError> = THREE.try_log(&F::from_raw(100_000_000));
+    const R: Result<F, ConversionError> =
+        F::from_raw(400_000_000).try_pow_round(&F::from_raw(150_000_000), Rounding::Floor);
+    const NINES: (Bid256, Status) = Bid256::MAX.pow_round(Bid256::ZERO, Rounding::Up);
+    assert_eq!(R?.raw(), 800_000_000);
+    assert_eq!(NINES, (Bid256::ONE, Status::EMPTY));
     assert_eq!(P?.raw(), 12_500_000);
     assert_eq!(Q?.raw(), 237_841_423);
     assert_eq!(L?.raw(), 158_496_250);

@@ -34,7 +34,7 @@ use self::{
     small::Even,
 };
 use crate::{
-    Kind,
+    Kind, Status,
     bounded::{Value, Wide},
     interchange::Decoded,
     limbs,
@@ -507,10 +507,18 @@ const fn integer_power(x: &Input, n: u32, invert: bool, neg: bool) -> Option<Val
     if let Some((m, k)) = inverse {
         (v.m, v.e) = (m, -v.e - k);
     }
-    let Some(m) = exact_power(v.m, n) else {
+    // Two to a higher power has more than 153 digits. One never does.
+    if n > 512 && !v.m.const_eq(&Wide::ONE) {
+        return None;
+    }
+    let (Some(m), Some(e)) = (exact_power(v.m, n), v.e.checked_mul(n as i64)) else {
         return None;
     };
-    v.e *= n as i64;
+    // The sentinels of extreme results lie within these bounds.
+    if e.unsigned_abs() > 1 << 40 {
+        return None;
+    }
+    v.e = e;
     if invert && inverse.is_none() {
         return Some(reciprocal(neg, m, v.e, x.precision));
     }
@@ -548,6 +556,180 @@ const fn terminating(m: Wide) -> Option<(Wide, i64)> {
         Some(a) => Some((a, k as i64)),
         None => None,
     }
+}
+
+/// A fractional power that ends, such as 4^1.5 or 32^-0.2.
+///
+/// Write y as ±a / b in lowest terms. The power is rational only if x is the
+/// b-th power of a rational number. This one is again a finite decimal, and
+/// its a-th power decides every rounding. Any other power is irrational, so
+/// that its approximation can neither be exact nor lie on a midpoint.
+const fn fractional_power(x: &Input, y: &Input) -> Option<Value> {
+    let Some((a, b)) = ratio(y) else {
+        return None;
+    };
+    // Every exponent in the factorization has to be a multiple of b.
+    let (m, twos) = remove(x.coeff, 2, i64::MAX);
+    let (m, fives) = remove(m, 5, i64::MAX);
+    let (twos, fives) = (twos + x.exp, fives + x.exp);
+    if twos % b != 0 || fives % b != 0 {
+        return None;
+    }
+    let Some(root) = exact_root(m, b) else {
+        return None;
+    };
+    let (twos, fives) = (twos / b, fives / b);
+    let exp = if twos < fives { twos } else { fives };
+    let base = Wide::from_limbs_slice(&[5]);
+    let Some(five) = exact_power(base, (fives - exp) as u32) else {
+        return None;
+    };
+    // This is at most the original coefficient.
+    let coeff = root.wrapping_mul(five).wrapping_shl((twos - exp) as usize);
+    if coeff.const_eq(&Wide::ONE) {
+        let exp = if y.neg { -exp } else { exp };
+        return match exp.checked_mul(a) {
+            Some(e) if e.unsigned_abs() <= 1 << 40 => Some(Value::new(false, coeff, e)),
+            _ => None,
+        };
+    }
+    if a > 512 {
+        return None;
+    }
+    integer_power(&Input { coeff, exp, ..*x }, a as u32, y.neg, false)
+}
+
+/// A power of a base next to a power of ten, such as 99999^2.5.
+///
+/// Write x as 10^k (1 + d). Its power is 10^(ky) (1 + yd + y(y-1)/2 d² ...).
+/// The first two terms can be a midpoint or representable, and the third is
+/// too small for the workspace of the logarithm. Compute those two exactly
+/// to 110 places. With yd below 10^-60, the others add up to less than one
+/// unit and have the sign of y(y-1), so that they only leave a tail.
+const fn power_beside_ten(x: &Input, y: &Input, neg: bool) -> Option<Value> {
+    const PLACES: i64 = 110;
+    let mut v = Value::new(false, x.coeff, x.exp);
+    v.strip(77);
+    let mut w = Value::new(false, y.coeff, y.exp);
+    w.strip(77);
+    let len = crate::bounded::digits(v.m);
+    // The base lies above the lower or below the upper power of ten.
+    let above = v.m.wrapping_sub(narrow(ten(len - 1)));
+    let below = narrow(ten(len)).wrapping_sub(v.m);
+    let (d, places, less) = if crate::bounded::greater(below, above) {
+        (above, len - 1, false)
+    } else {
+        (below, len, true)
+    };
+    let shift = PLACES + w.e - places;
+    if shift < 0 || crate::bounded::digits(d) + crate::bounded::digits(w.m) + shift > PLACES - 60 {
+        return None;
+    }
+    let (a, b) = match integral(*y) {
+        Some((_, Some(n))) => (n as i64, 1),
+        Some(_) => return None,
+        None => match ratio(y) {
+            Some(q) => q,
+            None => return None,
+        },
+    };
+    let Some(e) = (v.e + places).checked_mul(a) else {
+        return None;
+    };
+    if e % b != 0 || e.unsigned_abs() > 1 << 40 {
+        return None;
+    }
+    let first = d.wrapping_mul(w.m).wrapping_mul(narrow(ten(shift)));
+    let one = narrow(ten(PLACES));
+    let mut m = if less ^ y.neg {
+        one.wrapping_sub(first)
+    } else {
+        one.wrapping_add(first)
+    };
+    if !y.neg && y.magnitude(Decoded::finite(false, 1, 0)).is_lt() {
+        m = m.wrapping_sub(Wide::ONE);
+    }
+    let e = if y.neg { -(e / b) } else { e / b };
+    let mut z = Value::new(neg, m, e - PLACES);
+    z.tail = true;
+    Some(z)
+}
+
+/// A finite fraction as a / b in lowest terms with b > 1, ignoring the sign.
+/// None if b exceeds 2^32, beyond the exponents of every format.
+const fn ratio(y: &Input) -> Option<(i64, i64)> {
+    let mut v = Value::new(false, y.coeff, y.exp);
+    v.strip(77);
+    if !matches!(y.kind, Kind::Finite) || v.e >= 0 || v.e < -32 {
+        return None;
+    }
+    let (a, twos) = remove(v.m, 2, -v.e);
+    let (a, fives) = remove(a, 5, -v.e);
+    let b = 2u128.pow((-v.e - twos) as u32) * 5u128.pow((-v.e - fives) as u32);
+    // The power of a longer numerator overflows or underflows.
+    if b > 1 << 32 || a.bit_len() > 62 {
+        return None;
+    }
+    Some((a.as_limbs()[0] as i64, b as i64))
+}
+
+/// Divide out at most `limit` factors and count them.
+const fn remove(mut m: Wide, factor: u64, limit: i64) -> (Wide, i64) {
+    let mut count = 0;
+    while count < limit {
+        let (q, r) = crate::bounded::div_small(m, factor);
+        if r != 0 {
+            break;
+        }
+        m = q;
+        count += 1;
+    }
+    (m, count)
+}
+
+/// The n-th root of a nonzero integer below 2^256 if it is an integer.
+const fn exact_root(mut m: Wide, mut n: i64) -> Option<Wide> {
+    while n % 2 == 0 && !m.const_eq(&Wide::ONE) {
+        let z = narrow(isqrt(extend(m)));
+        if !z.wrapping_mul(z).const_eq(&m) {
+            return None;
+        }
+        m = z;
+        n /= 2;
+    }
+    // Only factors of five are left. Find each fifth root bit by bit.
+    while n > 1 && !m.const_eq(&Wide::ONE) {
+        let mut z = Wide::ZERO;
+        let mut bit = m.bit_len().div_ceil(5);
+        while bit > 0 {
+            bit -= 1;
+            let next = z.wrapping_add(Wide::ONE.wrapping_shl(bit));
+            if !crate::bounded::greater(raise::<8>(next, 5), m) {
+                z = next;
+            }
+        }
+        if !raise::<8>(z, 5).const_eq(&m) {
+            return None;
+        }
+        m = z;
+        n /= 5;
+    }
+    Some(m)
+}
+
+/// Extend an exact result with zeros beyond the digits of every format. A
+/// fractional power fills the precision, even if fewer digits are enough.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "at most 99 zeros stay within the table"
+)]
+const fn filled(mut v: Value) -> Value {
+    let room = 100 - crate::bounded::digits(v.m);
+    if !v.tail && room > 0 {
+        v.m = v.m.wrapping_mul(crate::bounded::POWERS[room as usize]);
+        v.e -= room;
+    }
+    v
 }
 
 /// Digits of 1 / (m × 10^e) with a sticky tail.
@@ -641,6 +823,28 @@ pub(crate) const fn power_exceeds(x: &Input, y: &Input, top: i64) -> bool {
     least > top
 }
 
+/// Conditions of a power that its rounded value does not show.
+///
+/// The General Decimal Arithmetic specification calls every power with a
+/// fractional exponent inexact, unless an operand decides it alone.
+pub(crate) const fn power_status(x: &Input, y: &Input, z: &Output) -> Status {
+    if matches!(x.kind, Kind::Signaling) || matches!(y.kind, Kind::Signaling) {
+        return Status::INVALID_OPERATION;
+    }
+    let zero = matches!(y.kind, Kind::Finite) && y.coeff.const_is_zero();
+    if matches!(x.kind, Kind::Quiet) || matches!(y.kind, Kind::Quiet) {
+        return Status::EMPTY;
+    }
+    match z {
+        Output::Special(z) if matches!(z.kind, Kind::Quiet) => Status::INVALID_OPERATION,
+        Output::Range => Status::INSUFFICIENT_STORAGE,
+        Output::Finite(z) if !zero && !z.exact_zero() && integral(*y).is_none() => {
+            Status(Status::INEXACT.0 | Status::ROUNDED.0)
+        }
+        _ => Status::EMPTY,
+    }
+}
+
 /// Handle exact powers before using exp(y log |x|).
 pub(crate) const fn pow(x: Input, y: Input) -> Output {
     if let Some(z) = diagnostic(x, y) {
@@ -664,13 +868,15 @@ pub(crate) const fn pow(x: Input, y: Input) -> Output {
     }
     let order = x.magnitude(Decoded::finite(false, 1, 0));
     if let Some((_, Some(p))) = n
-        && p <= 512
         && let Some(z) = integer_power(&x, p, y.neg, neg)
     {
         return Output::Finite(z);
     }
     if order.is_eq() {
-        return integer(neg, 1);
+        // Only an integer power of an operand without zeros has none.
+        let one = Value::new(neg, Wide::ONE, 0);
+        let short = n.is_some() && (y.neg || x.coeff.const_eq(&Wide::ONE));
+        return Output::Finite(if short { one } else { filled(one) });
     }
     if matches!(y.kind, Kind::Infinite) {
         return if order.is_gt() ^ y.neg {
@@ -680,7 +886,15 @@ pub(crate) const fn pow(x: Input, y: Input) -> Output {
         };
     }
     if !y.neg && y.magnitude(Decoded::finite(false, 5, -1)).is_eq() {
-        return Output::Finite(x.wide().sqrt(x.precision));
+        return Output::Finite(filled(x.wide().sqrt(x.precision)));
+    }
+    if n.is_none()
+        && let Some(z) = fractional_power(&x, &y)
+    {
+        return Output::Finite(filled(z));
+    }
+    if let Some(z) = power_beside_ten(&x, &y, neg) {
+        return Output::Finite(z);
     }
     // A non-unit operand differs from one by at least 10^-77.
     if y.wide().adjusted() > 87 {
@@ -694,7 +908,21 @@ pub(crate) const fn pow(x: Input, y: Input) -> Output {
         return extreme(neg, negative ^ y.neg);
     }
     let product = scaled(product(log, extend(y.coeff)), shift - PLACES);
-    exponential(neg, negative ^ y.neg, product)
+    let below = negative ^ y.neg;
+    // Within 10^-90 of one, only the side matters to every format. The
+    // series would lose it.
+    if lt(product, ten(PLACES - 90)) {
+        let one = crate::bounded::POWERS[90];
+        let m = if below {
+            one.wrapping_sub(Wide::ONE)
+        } else {
+            one
+        };
+        let mut v = Value::new(neg, m, -90);
+        v.tail = true;
+        return Output::Finite(v);
+    }
+    exponential(neg, below, product)
 }
 
 /// The stored reciprocal must include the entire reduction window.

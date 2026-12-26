@@ -3,8 +3,8 @@
 
 use decimal::{
     Bid32, Bid64, Bid128, Bid256, Compact64, Context, Decimal, DotNetDecimal, Dpd64, Dpd128,
-    Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Rounding, Scaled96, Scaled128, Scaled256,
-    Status,
+    Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Rounding, Scaled96, Scaled128,
+    Scaled256, Status,
 };
 
 /// Parse a literal in a test.
@@ -111,4 +111,68 @@ fn powers_ignore_the_cohort() {
     let x: Bid64 = "2.000000000000000".parse().unwrap();
     let z = x.try_powi_round(30, Rounding::Floor).unwrap();
     assert_eq!(z.to_string(), "1073741824.000000");
+}
+
+/// A fractional power is rational only if its base is a perfect power. The
+/// error of the logarithm used to choose the rounding of these results.
+#[test]
+fn fractional_powers_that_end() {
+    use Rounding::{Ceiling, Down, Floor, HalfDown, HalfEven, HalfUp, Up};
+    macro_rules! check {
+        ($t:ty, $x:literal ^ $y:literal, $($mode:ident)+ => $want:literal) => {
+            let (x, y): ($t, $t) = ($x.parse().unwrap(), $y.parse().unwrap());
+            $(let z = x.try_pow_round(&y, $mode).unwrap();
+            assert_eq!(z.to_string(), $want, "{x}^{y} {:?}", $mode);)+
+        };
+    }
+    check!(Fixed64<9>, "4" ^ "1.5", Floor Ceiling HalfEven => "8.000000000");
+    check!(Fixed64<9>, "4" ^ "-1.5", Down Up => "0.125000000");
+    check!(Fixed128<18>, "32" ^ "0.2", Floor Up => "2.000000000000000000");
+    check!(Fixed128<18>, "0.00032" ^ "-1.2", Floor Up => "15625.000000000000000000");
+    check!(Fixed256<30>, "1000000" ^ "2.5", Down Up => "1000000000000000.000000000000000000000000000000");
+    check!(Numeric<38, 10>, "1.4641" ^ "0.75", Floor Ceiling => "1.3310000000");
+    check!(Bid64, "1E-300" ^ "0.35", Down Up => "1.000000000000000E-105");
+    check!(Dpd128, "65536" ^ "0.0625", Down Up => "2.000000000000000000000000000000000");
+    // Halfway: 0.125, 3.375 and 1 / 8.
+    check!(Fixed32<2>, "0.25" ^ "1.5", HalfEven HalfDown => "0.12");
+    check!(Fixed32<2>, "0.25" ^ "1.5", HalfUp => "0.13");
+    check!(Fixed32<2>, "2.25" ^ "1.5", HalfEven HalfUp => "3.38");
+    check!(Fixed32<2>, "4" ^ "-1.5", HalfEven HalfDown => "0.12");
+    // Not a perfect power, although 27^(2/3) is one of its neighbors.
+    check!(Fixed64<9>, "27" ^ "0.666666667", HalfEven => "9.000000010");
+}
+
+/// The logarithm times the exponent can vanish in the workspace.
+#[test]
+fn powers_beside_one() {
+    use Rounding::{Ceiling, Floor, HalfEven};
+    let half: Bid64 = "0.5".parse().unwrap();
+    let tiny = Bid64::MIN_POSITIVE_SUBNORMAL;
+    for (y, low, high) in [
+        (tiny, "0.9999999999999999", "1.000000000000000"),
+        (-tiny, "1.000000000000000", "1.000000000000001"),
+    ] {
+        let power = |mode| half.pow_round(y, mode);
+        let inexact = Status::INEXACT | Status::ROUNDED;
+        assert_eq!(power(Floor).0.to_string(), low);
+        assert_eq!(power(Ceiling).0.to_string(), high);
+        assert_eq!(power(HalfEven).0.to_string(), "1.000000000000000");
+        assert_eq!(power(Floor).1, inexact);
+    }
+}
+
+/// The third term of (1 - 10^-70)^y decides these, near 10^-140.
+#[test]
+fn powers_beside_ten() {
+    let nines: Bid256 = "9".repeat(70).parse().unwrap();
+    for (y, mode, last, e) in [
+        ("3", Rounding::Down, "7", 209),
+        ("3", Rounding::Up, "8", 209),
+        ("2.5", Rounding::HalfEven, "8", 174),
+        ("0.5", Rounding::HalfEven, "9", 34),
+    ] {
+        let z = nines.try_pow_round(&y.parse().unwrap(), mode).unwrap();
+        let want = format!("9.{}{last}E+{e}", "9".repeat(68));
+        assert_eq!(z, want.parse().unwrap(), "{y}");
+    }
 }
