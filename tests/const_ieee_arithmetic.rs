@@ -44,6 +44,9 @@ macro_rules! check {
         for &x in &xs {
             for &y in &xs {
                 assert_eq!((x + y).to_bits(), x.add_round(y, mode).0.to_bits());
+                assert_eq!((x - y).to_bits(), x.sub_round(y, mode).0.to_bits());
+                assert_eq!((x * y).to_bits(), x.mul_round(y, mode).0.to_bits());
+                assert_eq!((x / y).to_bits(), x.div_round(y, mode).0.to_bits());
             }
         }
         for mode in [
