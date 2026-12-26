@@ -22,8 +22,9 @@ macro_rules! interchange {
             }
         }
         impl $name {
-            /// Smallest and largest quantum exponents.
+            /// Smallest quantum exponent.
             const ETINY: i64 = <layout!(Bits256) as kernel::Layout<_>>::LOW;
+            /// Largest quantum exponent.
             const ETOP: i64 = <layout!(Bits256) as kernel::Layout<_>>::HIGH;
             const MATH: Math<layout!(Bits256), { layout!(count Bits256) }> = Math::NEW;
             /// Significant digits.
@@ -189,8 +190,9 @@ macro_rules! interchange {
             const fn from_word(word: u128) -> Self {
                 Self(narrow!($storage, word))
             }
-            /// Smallest and largest quantum exponents.
+            /// Smallest quantum exponent.
             const ETINY: i64 = <layout!($storage) as kernel::Layout<_>>::LOW;
+            /// Largest quantum exponent.
             const ETOP: i64 = <layout!($storage) as kernel::Layout<_>>::HIGH;
 
             /// Number of decimal digits retained.

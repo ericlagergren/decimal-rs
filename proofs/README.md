@@ -117,12 +117,13 @@ still require separate end-to-end verification.
 
 The [Verus harness](rounding.rs) compiles the production methods, rounding
 modes, layouts, flag constants and error variants. The conversion to a fixed
-scale checks the requested shift against a separate specification. A shift of zero cannot
-resolve an implicit fraction, so an input with a sticky tail must have an
-explicit guard digit unless overflow is already certain. When the sum of exponent and scale is nonnegative, the proof also accepts
-a sticky coefficient larger than `u128::MAX`, or a nonzero coefficient
-when the sum exceeds 38. The integer part alone then forces `Range`.
-Exact zeros take a separate path.
+scale checks the requested shift against a separate specification. A shift of
+zero cannot resolve an implicit fraction, so an input with a sticky tail must
+have an explicit guard digit unless overflow is already certain. When the sum
+of exponent and scale is nonnegative, the proof also accepts a sticky
+coefficient larger than `u128::MAX`, or a nonzero coefficient when the sum
+exceeds 38. The integer part alone then forces `Range`. Exact zeros take a
+separate path.
 
 The contract covers every i64 exponent and signed i32 scale, both
 signs, all modes and exact conversion. The specification forms the sum
@@ -151,8 +152,9 @@ lost bit and the final midpoint against a **single** mathematical division.
 It includes dispatch to the u128 path and the shortcut beyond 154 places.
 
 The specification of a fixed scale uses the full mathematical exponent, even
-when the requested shift exceeds 2^63. Verus proves that capping the shift at 155 preserves all three cut fields and
-that early range rejection agrees with the unbounded product.
+when the requested shift exceeds 2^63. Verus proves that capping the shift at
+155 preserves all three cut fields and that early range rejection agrees with
+the unbounded product.
 
 ### Limb kernel division
 
