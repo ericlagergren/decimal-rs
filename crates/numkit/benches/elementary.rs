@@ -1,7 +1,7 @@
 //! Standalone comparison of the concrete bounded math kernels.
 use std::{hint::black_box, time::Instant};
 
-use numkit::{Bid128, Bid256, Fixed128, Numeric};
+use numkit::{Bid128, Bid256, Fixed128, Numeric, Rounding};
 fn sample<T>(name: &str, mut f: impl FnMut() -> T) {
     let mut samples = [0.; 9];
     for t in &mut samples {
@@ -95,6 +95,57 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let x = input.parse::<Bid256>()?;
         sample(&format!("Bid256 {input}^{n}"), || {
             black_box(x).try_powi(black_box(n))
+        });
+    }
+    // Parse outside the samples. Include dense coefficients for the cost
+    // of rejecting the nearby-base path before falling back to logarithms.
+    for (label, input, exponent) in [
+        (
+            "below three",
+            "2.99999999999999999999999999999999999999999999999999999999999999996",
+            "8",
+        ),
+        (
+            "near midpoint",
+            "3.00000000000000000000000000000000000000000000000000000000000000000005",
+            "5",
+        ),
+        (
+            "fractional",
+            "4.00000000000000000000000000000000000000000000000000000000000000000001",
+            "1.5",
+        ),
+        (
+            "reciprocal",
+            "0.6000000000000000000000000000000000000000000000000000000000000000000002",
+            "-3",
+        ),
+        (
+            "dense",
+            "3.141592653589793238462643383279502884197169399375105820974944592307816",
+            "5",
+        ),
+        (
+            "dense negative exponent",
+            "2.718281828459045235360287471352662497757247093699959574966967627724076",
+            "-3",
+        ),
+        (
+            "dense fractional",
+            "1.414213562373095048801688724209698078569671875376948073176679737990732",
+            "1.5",
+        ),
+        (
+            "dense 50",
+            "7.7846256170344965718192603712138954391162354938415",
+            "7",
+        ),
+        ("dense 34", "1.234567891234567891234567891234567", "7"),
+    ] {
+        let x = Bid256::parse_exact(input)?;
+        let y = Bid256::parse_exact(exponent)?;
+        sample(&format!("Bid256 pow_round {label}"), || {
+            black_box(x).pow_round(black_box(y), Rounding::Ceiling)
         });
     }
     measure!(Bid128);

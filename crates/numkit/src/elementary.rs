@@ -629,6 +629,24 @@ const fn fractional_power(x: &Input, y: &Input) -> Option<Value> {
     integer_power(&Input { coeff, exp, ..*x }, a as u32, y.neg, false)
 }
 
+/// Reject coefficients without a possible run of 16 zeros or nines.
+/// Every such run contains a complete block of eight digits aligned
+/// from the units end. Inspect two blocks per division. A matching
+/// block only admits the coefficient to the exact search below.
+const fn possible_run(mut m: Wide, mut len: i64) -> bool {
+    const BLOCK: u64 = 100_000_000;
+    while len >= 8 {
+        let (q, pair) = crate::bounded::div_small(m, BLOCK * BLOCK);
+        let (lo, hi) = (pair % BLOCK, pair / BLOCK);
+        if lo == 0 || lo == BLOCK - 1 || (len >= 16 && (hi == 0 || hi == BLOCK - 1)) {
+            return true;
+        }
+        m = q;
+        len -= 16;
+    }
+    false
+}
+
 /// A power of a base beside a shorter number with an exact power, such as
 /// 9.0…01^1.5 or 0.9…9^2.000001.
 ///
@@ -646,20 +664,29 @@ const fn power_beside(x: &Input, y: &Input, neg: bool) -> Option<Value> {
     // digits, d is large enough for the regular workspace, or s^y is too long
     // to end near a boundary.
     const RUN: i64 = 16;
-    // Drop all digits first, for a number just below a power of ten.
-    let mut next = crate::bounded::digits(x.coeff);
+    let len = crate::bounded::digits(x.coeff);
+    if len <= RUN || !possible_run(x.coeff, len) {
+        return None;
+    }
+    let mut next = len;
     while next > RUN {
         let drop = next;
         next -= 1;
         let unit = narrow(ten(drop));
-        let (low, _, side) = x.wide().cut(drop);
-        let below = !matches!(side, core::cmp::Ordering::Less);
-        let short = if below {
-            low.wrapping_add(Wide::ONE)
+        // At full length the only nonzero candidate is the next decade.
+        // If rounding would give zero, the distance fails the run test.
+        let (short, base, below) = if drop == len {
+            (Wide::ONE, unit, true)
         } else {
-            low
+            let (low, _, side) = x.wide().cut(drop);
+            let below = !matches!(side, core::cmp::Ordering::Less);
+            let short = if below {
+                low.wrapping_add(Wide::ONE)
+            } else {
+                low
+            };
+            (short, short.wrapping_mul(unit), below)
         };
-        let base = short.wrapping_mul(unit);
         let d = if below {
             base.wrapping_sub(x.coeff)
         } else {
@@ -2190,8 +2217,37 @@ pub(crate) const fn log_base(x: Input, b: Input) -> Output {
 
 #[cfg(test)]
 mod power_tests {
-    use super::{Int, Value, Wide, exact_power, power_bound, reciprocal};
+    use super::{Int, Value, Wide, exact_power, possible_run, power_bound, reciprocal};
     use crate::bounded::{POWERS, digits};
+
+    // Place exactly 16 zeros or nines at every offset, including runs
+    // crossing the 16-digit divisions. The other digits are all 4s or 5s.
+    #[test]
+    fn runs_at_every_alignment() {
+        let mut delta = Wide::ZERO;
+        for &unit in POWERS.iter().take(77).skip(17) {
+            delta = delta * Wide::from(10) + Wide::from(5);
+            let base = unit * Wide::from(2);
+            for m in [base + delta, base - delta, unit - delta] {
+                assert!(possible_run(m, digits(m)), "{m}");
+            }
+        }
+    }
+
+    // Leading padding in a partial block must not trigger the slow path.
+    #[test]
+    fn dense_coefficients_skip_the_search() {
+        let mut m = Wide::ZERO;
+        for len in 1..=77 {
+            m = m * Wide::from(10) + Wide::from(3);
+            assert!(!possible_run(m, len), "{len}");
+        }
+        // Eight zeros suffice to pass the filter, but not the exact test.
+        let x = Value::new(false, Wide::from(12345678900000000u64), 0).elementary();
+        let y = Value::new(false, Wide::from(5), 0).elementary();
+        assert!(possible_run(x.coeff, 17));
+        assert!(super::power_beside(&x, &y, false).is_none());
+    }
 
     #[test]
     fn exact_power_cutoff() {

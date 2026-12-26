@@ -283,6 +283,18 @@ pub extern "C" fn exercise_decimals() {
     exercise::<Dpd128>();
     exercise::<numkit::Bid256>();
     exercise::<numkit::Dpd256>();
+    // Keep the nearby-base power series live in the allocator-free link.
+    let x = numkit::Bid256::parse_exact(black_box(
+        "3.00000000000000000000000000000000000000000000000000000000000000000005",
+    ))
+    .unwrap();
+    let _ = black_box(x.try_powi_round(black_box(5), numkit::Rounding::HalfEven));
+    // Also exercise rejection of a dense coefficient.
+    let dense = numkit::Bid256::parse_exact(black_box(
+        "3.141592653589793238462643383279502884197169399375105820974944592307816",
+    ))
+    .unwrap();
+    let _ = black_box(dense.try_powi_round(black_box(5), numkit::Rounding::Ceiling));
     if let Ok(x) = numkit::Interval::new(black_box(d64::ONE), black_box(d64::MAX)) {
         let _ = black_box(x.try_div(x));
         let _ = black_box(x.try_mul_add(x, x));
