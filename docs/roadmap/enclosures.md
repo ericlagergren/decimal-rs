@@ -6,12 +6,12 @@
 
 **Available.** For example, every value in [0.333, 0.334] rounds half-even
 to 0.33 at scale two. Extending the upper endpoint to 0.335 makes the
-answer uncertain. [`try_round_to`](../../src/interval.rs) compares the two
+answer uncertain. [`try_round_to`](../../crates/numkit/src/interval.rs) compares the two
 rounded values and their zero signs. It takes the result exponent from
 the lower endpoint. Agreement alone says nothing about exactness or the
 preferred exponent of the unknown value.
 
-[Tests](../../tests/interval_round.rs) cover eight modes, signed zeros,
+[Tests](../../crates/numkit/tests/interval_round.rs) cover eight modes, signed zeros,
 ties, range boundaries, magnitude and mignitude. Before allowing a
 runtime-scale destination, show that rounding stays monotone through
 each coefficient limit.
@@ -20,10 +20,10 @@ each coefficient limit.
 
 | Step | Status | Contract and checks |
 | --- | --- | --- |
-| N1 · Subdivision | Available | [Midpoint, radius and bisection](../../tests/interval_subdivision.rs) use bounded storage. The outward radius can overflow even when the midpoint fits. Return children only if both shrink. |
-| N2 · Decimal endpoints | Available with `alloc` | [Directed arithmetic](../../tests/enclosures.rs) uses the caller's precision and exponent limits. Check exact rational containment, square inequalities, clamping, subnormals, large exponent gaps and flags. Unique rounding with a configurable destination context remains a proposal. |
+| N1 · Subdivision | Available | [Midpoint, radius and bisection](../../crates/numkit/tests/interval_subdivision.rs) use bounded storage. The outward radius can overflow even when the midpoint fits. Return children only if both shrink. |
+| N2 · Decimal endpoints | Available with `alloc` | [Directed arithmetic](../../crates/numkit/tests/enclosures.rs) uses the caller's precision and exponent limits. Check exact rational containment, square inequalities, clamping, subnormals, large exponent gaps and flags. Unique rounding with a configurable destination context remains a proposal. |
 | N3 · Extended intervals | Proposed | Keep empty and unbounded sets separate from finite intervals. Specify decorations for validity and continuity, hulls, split division across zero and partial-domain roots. Define the tested IEEE 1788 subset explicitly. |
-| N4 · Balls | Available | [`Ball`](../../src/ball.rs) includes midpoint rounding error in its radius. Check containment through both conversions, cancellation, intervals spanning zero and narrow balls at large exponents. Relative accuracy queries remain a proposal. |
+| N4 · Balls | Available | [`Ball`](../../crates/numkit/src/ball.rs) includes midpoint rounding error in its radius. Check containment through both conversions, cancellation, intervals spanning zero and narrow balls at large exponents. Relative accuracy queries remain a proposal. |
 
 ## Accuracy contract for N5 and N6
 
@@ -51,8 +51,8 @@ Test a full period and poles just outside each endpoint.
 
 ## N7 · Roots and quadrature
 
-[Polynomial bisection](../../src/roots.rs) already returns a sign bracket
-and stopping reason. [Sample integration](../../tests/quadrature.rs)
+[Polynomial bisection](../../crates/numkit/src/roots.rs) already returns a sign bracket
+and stopping reason. [Sample integration](../../crates/numkit/tests/quadrature.rs)
 rounds a weighted expression. Proposed extensions use subdivision,
 decimal endpoints and balls to isolate roots and bound adaptive quadrature.
 Report uncertain multiple roots and exhausted subdivision explicitly.

@@ -50,7 +50,7 @@ python3 tools/kernels/inventory.py target/core-doc/doc/numkit target/alloc-doc/d
   remainder bound.
 - For decimal256, compare the previous dense core layout with 32-position
   `SparseSum` and `SparseDot` only where both fit. Both `alloc` builds use
-  adaptive storage. [Borrowed storage tests](../../tests/decimal256_storage.rs)
+  adaptive storage. [Borrowed storage tests](../../crates/numkit/tests/decimal256_storage.rs)
   exercise full capacity separately.
 - `scratch` compares decimal remainders at exponent gaps 2,097,153 and
   2,097,151. Both square repeatedly. The second also multiplies at every

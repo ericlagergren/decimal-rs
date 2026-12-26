@@ -1,0 +1,14 @@
+[workspace]
+
+[package]
+name = "rational-comparison"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+numkit = { path = "../../numkit", features = ["alloc"] }
+malachite-q = "=0.15.0"
+malachite-base = "=0.15.0"
+malachite-nz = "=0.15.0"
+num-integer = "0.1"

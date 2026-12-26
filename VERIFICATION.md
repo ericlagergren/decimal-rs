@@ -2,13 +2,13 @@
 
 Use the local suite for a change to the library. Add external references
 when changing numerical behavior. [Formal proofs](proofs/README.md) cover
-specific kernels and models. [Timing comparisons](comparison/README.md)
+specific kernels and models. [Timing comparisons](crates/comparison/README.md)
 measure selected workloads. Each answers a different question.
 
 ## Local checks
 
-Run from the repository root with Rust 1.94 or later. The root package
-is the default workspace member. Test the experimental real crate separately.
+Run from the repository root with Rust 1.94 or later. Cargo selects the
+`numkit` package there by default. Test the experimental real crate separately.
 
 ```sh
 cargo test --locked
@@ -18,7 +18,7 @@ cargo test --locked -p numkit-real
 ```
 
 For a documentation change, check relative links and build both public
-API surfaces. The [crate root](src/lib.rs) includes the README in doctests
+API surfaces. The [crate root](crates/numkit/src/lib.rs) includes the README in doctests
 with `alloc` and the [reference](SUPPORT.md) in every doctest build.
 
 ```sh
@@ -68,24 +68,45 @@ are tested at four levels. The first three suites run with `alloc` alone.
 
 | Suite | Contents |
 | --- | --- |
-| [gda_spec](tests/gda_spec.rs) | All 265 distinct worked examples in version 1.70, the conversion tables, and the result and exact flags of every exceptional condition |
-| [gda_model](tests/gda_model.rs) | One- and two-digit contexts against a second implementation written from the text, over all pairs of 120 operands, all eight rounding modes and both clamp settings |
-| [gda_native](tests/gda_native.rs) | Every operation of `InterchangeContext` on all ten IEEE types against `Context` at the boundaries of each format |
-| [dectest](tests/dectest.rs) | The published vectors and generated vectors, on `Context` and separately on the native kernels |
+| [gda_spec](crates/numkit/tests/gda_spec.rs) | All 265 distinct worked examples in version 1.70, the conversion tables, and results and flags for exceptional conditions |
+| [gda_model](crates/numkit/tests/gda_model.rs) | One- and two-digit contexts against a second implementation written from the text, over all pairs of 120 operands, all eight rounding modes and both clamp settings |
+| [gda_native](crates/numkit/tests/gda_native.rs) | Every operation of `InterchangeContext` on all ten IEEE types against `Context` at the boundaries of each format |
+| [dectest](crates/numkit/tests/dectest.rs) | The published vectors and generated vectors, on `Context` and separately on the native kernels |
 
 The [extended archive](https://speleotrove.com/decimal/dectest.zip)
 contains 65,127 vectors in 144 files. The pinned context pass executes
-all of them, checking text or words, conditions and case counts. It uses
-restricted math, the decNumber 3.68 signed integer limit for power,
-`Context::require_operand` for 141 absent operands and `new_gda` for 15
-high-precision cases. Detailed invalid conditions include the aggregate
-`INVALID_OPERATION` bit.
+all of them, checking text or words, conditions and case counts. Detailed
+invalid conditions include the aggregate `INVALID_OPERATION` bit. The 141
+absent operands go through `Context::require_operand`.
 
-The native pass selects decimal32, decimal64 and decimal128 cases with
-representable operands, excluding [operations with different semantics](SUPPORT.md#general-decimal-arithmetic).
+Only the pinned runs apply the limits of decNumber 3.68 to the context, the
+operands and integer powers. The runner's `TestContext` rejects 22 extended
+and 11 subset cases before any arithmetic. The [core tests](crates/numkit/tests/core.rs)
+exercise the public context directly. Another 15 extended and 10 subset cases
+declare a precision above `MAX_PRECISION`. The runner calculates with
+`MAX_PRECISION` and fails if it cannot show that the result is the same.
+
+The native pass runs the vectors on the BID and DPD kernels. Those with the
+limits of decimal32, decimal64 or decimal128 run in that format. All others
+run in each wider word that holds the operands and the result. It computes
+with `ZeroFiveUp`, which makes the second rounding to the precision of the
+vector safe. The context only applies that rounding and its own limits.
+At least one word runs 62,578 of the vectors, about 520,000 runs in total.
+The test pins the number of the other 2,549, which run on `Context` only.
+
+| Vectors | Reason |
+| ---: | --- |
+| 2,388 | The operands or result need more than 70 digits or the exponents of decimal256, as in 1E+999999999 + 1 |
+| 141 | An absent operand (`#`), which no word represents |
+| 20 | The context forbids the function, for limits that a fixed format does not have |
+
+The archive has no power that shows an error in the last place for a base
+with trailing zeros or for a fractional exponent with an exact result.
+[Separate tests](crates/numkit/tests/gda_native.rs) compare these with `Context`.
+
 [libmpdec.py](tools/libmpdec.py) adds two sets of 200,000 generated cases
 across 45 operations, one with varied contexts and one with all five word
-widths. The published archive has no decimal96 or decimal256 vectors.
+widths. No published vectors have the limits of decimal96 or decimal256.
 
 Two printed examples differ from the rules and vectors. The nine-digit
 square root of 0.39 is 0.624499800 and −1 precedes −1.00 in total order.
@@ -105,11 +126,9 @@ Both set `INEXACT` and `ROUNDED`.
 t = 1 − 0.99999991000000405 using the first six terms and a tail bounded
 by t⁷/(7(1−t)). Both bounds round to the same result. The pinned runner
 checks and reports the correction without editing either archive.
-To see the raw disagreement, extract both archives into one directory.
-
-```sh
-DEC_TEST_DIR=/path/to/both cargo test --locked --features alloc --release --test dectest -- --ignored --nocapture
-```
+Without its pin, a run disables the decNumber limits and fails at the first
+precision above `MAX_PRECISION`. The test context also reads the two
+out-of-range quanta in `qua530` and `qua531` as zero.
 
 ## Recorded comparisons
 
@@ -232,4 +251,4 @@ of at least 10 ms. Loop overhead and machine load affect the result.
 | Decimal divide, 1,024-digit numerator and 16-digit divisor | 584.26 |
 
 For workload definitions and other libraries, see the
-[comparison guide](comparison/README.md).
+[comparison guide](crates/comparison/README.md).

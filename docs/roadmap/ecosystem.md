@@ -4,21 +4,21 @@
 
 ## E1 · Rational serialization and iterators
 
-**Available.** [Serde](../../src/rational/integrations.rs) uses reduced
+**Available.** [Serde](../../crates/numkit/src/rational/integrations.rs) uses reduced
 fraction strings and one [binary format](../../SUPPORT.md#rational-serialization)
 across the five widths. Bounded types use stack storage. Text normalizes
 input while binary decoding rejects unreduced or nonminimal fields.
 `Rational` supports owned and borrowed `Sum` and `Product`, including
 the empty identities.
 
-Run [integration tests](../../tests/rational_integrations.rs) separately
+Run [integration tests](../../crates/numkit/tests/rational_integrations.rs) separately
 with `serde`, `alloc` and both. Include cross-width fixtures and components
 over 1,000 bits. Check the library alone with `serde` to isolate feature
 requirements from development dependencies.
 
 ## E2 · Decimal input and recurring digits
 
-**Available on `Rational`.** [Decimal parsing](../../src/rational/text/decimal.rs)
+**Available on `Rational`.** [Decimal parsing](../../crates/numkit/src/rational/text/decimal.rs)
 has its own entry points so the fraction syntax remains stable.
 `1.25e-3` gives 1/800 and `-0.1(6)` gives −1/6. `parse_decimal_with_limit`
 bounds both total input digits and mantissa digits plus absolute exponent.
@@ -28,7 +28,7 @@ bounds both total input digits and mantissa digits plus absolute exponent.
 Limit recurring expansions with `take`. `to_repeating_decimal` follows
 the first periodic remainder until it returns. It counts the leading
 zero of `0.1(6)` toward the three-digit budget and returns `Range` if
-the full answer cannot fit. [Tests](../../tests/rational_text.rs) cover
+the full answer cannot fit. [Tests](../../crates/numkit/tests/rational_text.rs) cover
 long periods, invalid cycles, promoted inputs and exponent limits.
 
 **Proposed.** Add bounded parsing with widened intermediates,
@@ -48,10 +48,10 @@ component extraction and serialization allocations across promotion.
 
 ## E4 · Ordered floating-point keys
 
-**Available as [`Finite` and `Total`](../../src/ordered.rs).** The first
+**Available as [`Finite` and `Total`](../../crates/numkit/src/ordered.rs).** The first
 rejects nonfinite values and treats 1 and 1.00 as equal. The second
 uses representation order, including zero signs and NaN diagnostics.
-[Key tests](../../tests/ordered.rs) cover equality, order, hashes and
+[Key tests](../../crates/numkit/tests/ordered.rs) cover equality, order, hashes and
 redundant encodings. Further integration checks should cover map lookups
 and validation at any deserialization boundary.
 

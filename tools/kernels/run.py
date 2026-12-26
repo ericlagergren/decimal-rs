@@ -21,6 +21,8 @@ def run(*cmd, **kwargs):
 
 def build(src, root, alloc, plans=False):
     # The same driver also measures revisions from before the crate rename.
+    if (src / 'crates/numkit/Cargo.toml').is_file():
+        src = src / 'crates/numkit'
     package = tomllib.loads((src / 'Cargo.toml').read_text())['package']['name']
     lib = root / 'target/release'
     flags = ['--features', 'alloc'] if alloc else []

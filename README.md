@@ -129,14 +129,14 @@ of digits. [Set limits on untrusted inputs](SUPPORT.md#arbitrary-precision-and-c
 
 ## Explore the library
 
-- [Run the examples](examples/README.md) to reconcile an invoice, check
+- [Run the examples](crates/numkit/examples/README.md) to reconcile an invoice, check
   Treasury prices or estimate clock drift from the included data.
 - [Look up an operation](SUPPORT.md) or [choose Cargo features](SUPPORT.md#cargo-features)
   for Serde, JSON numbers, PostgreSQL and other integrations.
-- [Try experimental real expressions](real/README.md) in the separate
+- [Try experimental real expressions](crates/real/README.md) in the separate
   `numkit-real` crate.
 - [Run the checks](VERIFICATION.md), inspect the [proofs](proofs/README.md)
-  or [compare benchmarks](comparison/README.md). The [roadmap](docs/roadmap/README.md)
+  or [compare benchmarks](crates/comparison/README.md). The [roadmap](docs/roadmap/README.md)
   separates current capabilities from proposed work.
 
 From a checkout, build the full API reference and run the sample programs'

@@ -2,7 +2,7 @@
 
 [Roadmap](README.md) · [Current arithmetic](../../SUPPORT.md#operators-rounding-and-formats)
 
-The [two encodings](../../src/interchange/mod.rs) share arithmetic.
+The [two encodings](../../crates/numkit/src/interchange/mod.rs) share arithmetic.
 For equal-width mixed inputs, preserve the encoding on the left. Changes
 to the native methods should retain checked, const and core-only callers.
 
@@ -10,7 +10,7 @@ to the native methods should retain checked, const and core-only callers.
 
 **Available.** All ten floating words have `engineering()`. It streams
 exact text with an exponent divisible by three when needed. The
-[engineering tests](../../tests/engineering.rs) exercise padding, signed
+[engineering tests](../../crates/numkit/tests/engineering.rs) exercise padding, signed
 zero and NaN diagnostics. Run them with `alloc` as well to compare the
 format boundaries with `Decimal::to_engineering_string`.
 
@@ -31,7 +31,7 @@ traps and mixed encodings. Measure stack use and report unresolved cases.
 
 ## D3 · Rounding to an increment
 
-**Available for fixed scales.** [`checked_round_to_increment`](../../src/fixed/mixed.rs)
+**Available for fixed scales.** [`checked_round_to_increment`](../../crates/numkit/src/fixed/mixed.rs)
 rounds to a positive step. Half-even uses the parity of the number of steps.
 At a step of 0.05, 1.025 rounds to 1.00 and 1.075 to 1.10.
 
@@ -45,7 +45,7 @@ steps, signed zeros, invalid steps and overflow against integer remainders.
 ## D4 · Product division at a target scale
 
 **Available for fixed scales.** `checked_mul_div_to` retains the product
-through division. [Mixed-scale tests](../../tests/mixed_scale.rs) cover the
+through division. [Mixed-scale tests](../../crates/numkit/tests/mixed_scale.rs) cover the
 existing implementation.
 
 **Proposed after D3.** Extend the operation to runtime scales and add

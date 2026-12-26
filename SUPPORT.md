@@ -38,9 +38,9 @@ The adjusted exponent locates the leading digit of a nonzero value. The
 stored exponent locates the last digit. Subnormal values extend below the
 normal range at reduced precision.
 
-With `alloc`, [`Decimal`](src/decimal/mod.rs) stores a sign, an `i64` exponent
+With `alloc`, [`Decimal`](crates/numkit/src/decimal/mod.rs) stores a sign, an `i64` exponent
 and a magnitude. Magnitudes through `u128::MAX` fit inline. Larger ones use
-[little-endian base-10¹⁹ words](src/coeff.rs). Use `coefficient_limbs` for
+[little-endian base-10¹⁹ words](crates/numkit/src/coeff.rs). Use `coefficient_limbs` for
 a borrowed view and `DecimalUint` to move a coefficient without changing
 radix. `numkit::BigInt` and `numkit::BigUint` re-export the binary integer
 types from `num-bigint` 0.5 for conversions and ratios.
@@ -52,7 +52,7 @@ Use `total_cmp` to distinguish signs of zero, exponents and NaN diagnostics.
 ### Fixed point
 
 The stored integer `n` stands for `n × 10^(-S)`. At scale −3 each unit is a
-thousand. All [fixed-point types](src/fixed/mod.rs) support numerical
+thousand. All [fixed-point types](crates/numkit/src/fixed/mod.rs) support numerical
 `Eq`, `Ord` and `Hash`.
 
 | Type | Coefficient | Scale | Bytes |
@@ -139,9 +139,9 @@ It preserves digits and ignores the formatter's precision.
 
 The last stored place and the distance to the next value can differ.
 For `1.00` in `d64`, `quantum()` gives 0.01, `spacing_up()` gives 10⁻¹⁵
-and `spacing_down()` gives 10⁻¹⁶. [`DecimalSpacing`](src/traits/spacing.rs)
+and `spacing_down()` gives 10⁻¹⁶. [`DecimalSpacing`](crates/numkit/src/traits/spacing.rs)
 counts equal values once, including both zero signs. `Decimal` uses the
-default context grid for spacing. [`DecimalInspect`](src/traits/inspect.rs)
+default context grid for spacing. [`DecimalInspect`](crates/numkit/src/traits/inspect.rs)
 counts all stored digits in `coefficient_digits()` and removes trailing
 zeros in `significant_digits()`.
 
@@ -170,7 +170,7 @@ an exact fit. `Decimal::from(0.1_f64)` preserves the binary value. Parse
 
 For wire data, `to_bits` preserves the word. `to_bid_bits` and `to_dpd_bits`
 canonicalize it. Choose `to_be_bytes` or `to_le_bytes` for transport.
-[`Dpd<T>`](src/dpd/mod.rs) compares raw bits, including redundant declets.
+[`Dpd<T>`](crates/numkit/src/dpd/mod.rs) compares raw bits, including redundant declets.
 `numeric()` views the bits as a numerical DPD value. `decode()` converts
 to canonical BID. The word types are `u32`, `u64`, `Bits96`, `u128` and `Bits256`.
 
@@ -194,10 +194,10 @@ count for ties to even, for example when rounding to a multiple of 0.05.
 For `Scaled*` and `Compact64`, `checked_mul_exact`, `checked_div_exact` and
 `rescale_exact` reject rounding.
 
-[`Rounding`](src/midpoint.rs) offers nearest with three tie rules
+[`Rounding`](crates/numkit/src/midpoint.rs) offers nearest with three tie rules
 (`HalfEven`, `HalfUp`, `HalfDown`), toward or away from zero (`Down`, `Up`),
 toward positive or negative infinity (`Ceiling`, `Floor`), and `ZeroFiveUp`.
-[`Status`](src/status.rs) distinguishes discarding digits (`ROUNDED`)
+[`Status`](crates/numkit/src/status.rs) distinguishes discarding digits (`ROUNDED`)
 from changing the value (`INEXACT`). Use `contains` to test all flags in
 a mask and `intersects` for any.
 
@@ -236,11 +236,11 @@ For `Fixed*` and `Numeric`, `allocate_evenly(count)` iterates over equal
 shares to within one unit. `allocate_into(&weights, &mut out)` accepts
 unsigned or fixed-point weights. The largest discarded fractions receive
 the leftover units, with earlier entries winning ties. With `alloc`,
-`allocate` returns a vector. See [split_bill](examples/split_bill.rs).
+`allocate` returns a vector. See [split_bill](crates/numkit/examples/split_bill.rs).
 
 ## Arbitrary precision and Context
 
-Enable `alloc`. `Decimal` keeps the input's digits. A [`Context`](src/decimal/context.rs)
+Enable `alloc`. `Decimal` keeps the input's digits. A [`Context`](crates/numkit/src/decimal/context.rs)
 selects the precision, exponent bounds, rounding, clamping and trap mask for
 each operation. Arithmetic accepts mixed `DecimalOperand` inputs and returns
 `Decimal`. Each operator inside `eval` or `eval_with` uses that context.
@@ -276,7 +276,7 @@ assert!(cx.clear_status().contains(Status::INEXACT));
 
 | Task | Methods |
 | --- | --- |
-| Change policy | `with_exponents`, `with_rounding`, `with_clamp`, `with_traps`, `with_math_limits` |
+| Change policy | `with_exponents`, `with_rounding`, `with_clamp`, `with_traps` |
 | Read and classify | `parse`, `from_ratio`, `class`, `is_normal`, `is_subnormal` |
 | Choose a scale | `round`, `quantize`, `quantize_like`, `rescale`, `reduce`, `round_to_int`, `integral_value` |
 | Compare and step | `compare`, `compare_signal`, `min`, `max`, `min_mag`, `max_mag`, `next_plus`, `next_minus`, `next_toward` |
@@ -289,9 +289,13 @@ base. `sqrt` always rounds half-even. `sqrt_round` takes a direction.
 
 ### Working storage
 
-`Context::new` accepts up to 10,000,000 digits and adjusted exponent
-bounds up to ±999,999,999,999,999,999. `new_gda` allows up to 999,999,999
-digits with decNumber math limits. Reserve this for trusted workloads.
+`Context::new` accepts 1 through `MAX_PRECISION` (10,000,000) digits.
+Default adjusted exponent bounds are ±999,999,999,999,999,999. The same
+digit limit applies to `Context::UNLIMITED`, bounded conversions and binary
+serialization of `Decimal`. Use trusted precision settings, since some
+operations allocate space for every requested digit. Transcendental
+functions raise `INSUFFICIENT_STORAGE` when they need more than 100,000
+working places.
 Exact addition of `1e9999999` and `1` can require ten million digits.
 Limit input length, exponent and requested precision before exact
 arithmetic, conversion to integers or ratios, or summing weights.
@@ -313,14 +317,15 @@ extended and simplified dialects.
 
 | Operation | BID and DPD differences |
 | --- | --- |
-| Power | `try_pow` returns no flags. Use `Decimal` and `Context` for conditions. |
+| Power | `pow_round` returns the GDA conditions. `try_pow` reports none. |
 | Square root, exp, ln, log10 | Select `HalfEven` for GDA rounding. |
 | ln and log10 of zero | Floating words raise `DIVISION_BY_ZERO`. GDA raises no condition. |
 | Nearest remainder and scale by power of ten | Use `InterchangeContext::rem_near` and `scaleb_like` for GDA limits. |
 
-Traps are deferred. Conversion syntax, impossible division, undefined
-division and invalid context also set `INVALID_OPERATION`. Insufficient
-storage has its own condition. The `DECIMAL*` presets trap all conditions except
+Traps are deferred. Conversion syntax, impossible division and undefined
+division also set `INVALID_OPERATION`. Invalid settings return
+`InvalidContext` at construction. `INVALID_CONTEXT` remains available for
+reporting a GDA condition. Insufficient storage has its own condition. The `DECIMAL*` presets trap all conditions except
 `ROUNDED`, `INEXACT` and `SUBNORMAL`. `BASIC` also leaves `LOST_DIGITS`
 untrapped. Use `with_traps(Status::EMPTY)` for extended defaults.
 For GDA-compatible exponent bounds keep Emin within one of −Emax and Emax
@@ -330,7 +335,7 @@ rules, including operand rounding before subtraction.
 
 ## Rational arithmetic
 
-[`Rational32` through `Rational256`](src/rational/mod.rs) use a signed
+[`Rational32` through `Rational256`](crates/numkit/src/rational/mod.rs) use a signed
 numerator and an unsigned denominator of the named width. Checked
 arithmetic reduces before checking the final range. Zero becomes 0/1,
 so converting a decimal loses its scale and any negative zero sign.
@@ -390,7 +395,7 @@ separately or consume the value with `into_parts`.
 
 ## Closed intervals
 
-[`Interval<T>`](src/interval.rs) includes both finite, ordered endpoints.
+[`Interval<T>`](crates/numkit/src/interval.rs) includes both finite, ordered endpoints.
 `singleton` starts from a stored value. `enclose` converts outward. For
 bounded operands, arithmetic rounds the lower endpoint down and the upper
 endpoint up. A divisor containing zero returns `DivisionByZero`, including
@@ -421,7 +426,7 @@ and `try_mignitude` return the largest and smallest absolute values.
 - With `alloc`, use `Interval<Decimal>` and the `*_with` methods to apply a
   context's precision and exponent limits. Flags accumulate and the caller's
   rounding mode survives. `from_rational` encloses a fraction directly.
-- [`Ball<T>`](src/ball.rs) stores a center and nonnegative radius. Converting
+- [`Ball<T>`](crates/numkit/src/ball.rs) stores a center and nonnegative radius. Converting
   interval results back to a ball can widen them. Use `try_interval` and
   `try_from_interval`, or `interval_with` and `from_interval_with` for `Decimal`.
 
@@ -429,17 +434,17 @@ and `try_mignitude` return the largest and smallest absolute values.
 
 | Need | Type and behavior |
 | --- | --- |
-| A numerical key | [`Finite<T>`](src/ordered.rs) rejects nonfinite floats and equates both zero signs. |
+| A numerical key | [`Finite<T>`](crates/numkit/src/ordered.rs) rejects nonfinite floats and equates both zero signs. |
 | An order including NaNs | `Total<T>` follows `total_cmp`. Redundant bits do not affect equality. Both wrappers return the original input via `into_inner`. |
-| A value and first derivative | [`Dual<T>`](src/pairs.rs) differentiates the underlying function before rounding. Seed the input with `variable`. |
+| A value and first derivative | [`Dual<T>`](crates/numkit/src/pairs.rs) differentiates the underlying function before rounding. Seed the input with `variable`. |
 | Real and imaginary parts | `Complex<T>` uses principal branches for square root and logarithm. Both pair types support decimal floats and, with `alloc`, `Rational`. Use `checked_div` for rational components. |
-| A single exact radical | [`QuadraticSurd`](src/surd.rs) represents `a + b√d` with rational inputs and nonnegative `d`. Independent radicals can produce `Inexact`. Use `enclose` for bounds. Requires `alloc`. |
-| A lazy expression with an absolute error budget | [`numkit-real`](real/README.md) is a separate experimental crate. |
+| A single exact radical | [`QuadraticSurd`](crates/numkit/src/surd.rs) represents `a + b√d` with rational inputs and nonnegative `d`. Independent radicals can produce `Inexact`. Use `enclose` for bounds. Requires `alloc`. |
+| A lazy expression with an absolute error budget | [`numkit-real`](crates/real/README.md) is a separate experimental crate. |
 
 ## Shared arithmetic
 
 Use the defining trait for a concrete method call. A generic function
-can require one trait, several bounds, or [`DecimalMath`](src/traits/number.rs)
+can require one trait, several bounds, or [`DecimalMath`](crates/numkit/src/traits/number.rs)
 for the common groups. Arithmetic on `T` normally returns `T` and
 `try_*` reports `ConversionError`. Check floating-point results for special
 values separately.
@@ -483,7 +488,7 @@ assert_eq!(distance(&dec!(3 as d64), &dec!(4 as d64))?, dec!(5 as d64));
 | `DecimalTrig` | `try_pi`, `try_sin`, `try_cos`, `try_sin_cos`, `try_tan`, `try_asin`, `try_acos`, `try_atan`, `try_atan2` in radians. `try_sin_pi` and `try_cos_pi` in half-turns |
 | `DecimalHyperbolic` | `try_sinh`, `try_cosh`, `try_tanh`, `try_asinh`, `try_acosh`, `try_atanh` |
 
-[Format-specific bounds](src/traits/capabilities.rs) add capabilities.
+[Format-specific bounds](crates/numkit/src/traits/capabilities.rs) add capabilities.
 `DecimalFloat` supplies neighbors. `DecimalEncoding` exposes `Bits` and
 `Bytes`. `DecimalInterchange` adds format limits and operations with flags.
 `DecimalFixed` exposes a signed scale and explicitly rounded arithmetic.
@@ -492,7 +497,7 @@ assert_eq!(distance(&dec!(3 as d64), &dec!(4 as d64))?, dec!(5 as d64));
 
 For a slice, `T::mean(&xs)` uses ties to even. `mean_round` takes a mode
 and reports the final flags. `mean_exact` rejects loss of precision.
-The [same convention](src/reduction/mod.rs) applies to weighted means,
+The [same convention](crates/numkit/src/reduction/mod.rs) applies to weighted means,
 norms, sums of squares, RMS and centered statistics.
 
 Means require a nonempty sample. All entries must be finite, including
@@ -556,10 +561,10 @@ to retry. For replayable inputs, slice methods use bounded workspace.
 
 ## Polynomials and samples
 
-- [`Polynomial::new`](src/polynomial.rs) borrows coefficients in descending
+- [`Polynomial::new`](crates/numkit/src/polynomial.rs) borrows coefficients in descending
   order. `try_polyval_with_derivative` returns the value and slope. Each
   Horner step rounds one fused multiply-add.
-- [`try_polyroot`](src/roots.rs) needs opposite endpoint signs or an exact
+- [`try_polyroot`](crates/numkit/src/roots.rs) needs opposite endpoint signs or an exact
   endpoint root. Check `RootBracket::stop`. Only `RootStop::Exact` certifies
   a zero. An uncertain sign, exhausted resolution or an iteration limit
   leaves a bracket. It can contain multiple roots.
@@ -584,17 +589,20 @@ as `x.ln()`, discard them.
 | `DecimalTrigRound` | `sin`, `cos`, `tan`, `sin_cos`, `sin_pi`, `cos_pi`, `asin`, `acos`, `atan`, `atan2` |
 | `DecimalHyperbolicRound` | `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` |
 
-The [word kernels](src/interchange/transcendental.rs) check error intervals
+The [word kernels](crates/numkit/src/interchange/transcendental.rs) check error intervals
 against rounding boundaries. Domain violations and signaling NaNs raise
 `INVALID_OPERATION`. Logarithmic poles raise `DIVISION_BY_ZERO`. Unresolved
 rounding gives a quiet NaN with `INSUFFICIENT_STORAGE` or `Range` from the
 nearest-even `try_*` method. The bounds lack a formal proof.
 
 Fixed-point `try_*_round` methods round the computed approximation. A
-directed result alone cannot certify an enclosure. General `pow` and
-arbitrary-base `log`, arbitrary precision and special functions also lack
-a universal correct-rounding guarantee. Use `try_erfc` directly for small
-Gaussian tails. Gamma has poles at nonpositive integers. Its arbitrary
+directed result alone cannot certify an enclosure. Powers that end
+within the working precision, such as 4^1.5 and 32^−0.2, round correctly
+in every mode, including midpoints. Other cases of `pow` and
+arbitrary-base `log`, arbitrary precision and special functions also
+lack a universal correct-rounding guarantee. Use `try_erfc` directly for
+small Gaussian tails.
+Gamma has poles at nonpositive integers. Its arbitrary
 precision series path supports up to 4,096 requested digits.
 
 ### Large radian arguments
@@ -642,7 +650,7 @@ Generic trait calls and mixed-encoding fused arithmetic run at runtime.
 
 ## Batch arithmetic
 
-[Batch methods](src/batch.rs) write into caller-owned slices. Check lengths
+[Batch methods](crates/numkit/src/batch.rs) write into caller-owned slices. Check lengths
 first. `BatchError::Length` leaves all output untouched. On
 `BatchError::Row { index, error }` only rows before `index` have changed.
 Floating-point arithmetic writes a value and flags for every row, even
@@ -671,7 +679,7 @@ bytes and can render longer rows twice.
 
 ### Vector instructions
 
-On x86-64, [the SIMD module](src/simd.rs) isolates the library's unsafe
+On x86-64, [the SIMD module](crates/numkit/src/simd.rs) isolates the library's unsafe
 intrinsics. Parsing can use AVX-512 VBMI2 for up to 32 characters after
 the sign. With `std` the crate detects support at runtime. Otherwise select
 it at compile time for compatible CPUs. The scalar path has the same
@@ -750,6 +758,12 @@ bytes and minimal unsigned magnitude bytes. Zero needs no bytes. For
 example, `Fixed64<2>` stores 123.45 as `01 fe 30 39`. Readers in this group
 can change scale or type if the destination fits exactly.
 
+`Decimal` reads and writes at most `MAX_PRECISION` digits in a coefficient
+or NaN payload. The reader rejects more than 4,152,411 coefficient bytes
+before constructing an integer. Set a message size limit in the outer format
+as well, since it may buffer bytes before calling Serde. For larger trusted
+coefficients, use `Decimal::from_parts` directly.
+
 ### Rational serialization
 
 All five rational types share one format. Text is a reduced fraction or
@@ -766,7 +780,7 @@ encodings, bad lengths and out-of-range values.
 ### JSON numbers
 
 With `serde_json`, add `#[serde(with = "numkit::json_number")]` to a field
-to emit an unquoted number. The [adapter](src/json_number.rs) accepts
+to emit an unquoted number. The [adapter](crates/numkit/src/json_number.rs) accepts
 strings and numbers directly. Use `json_number::option` for nullable fields
 and `JsonNumber<T>` for elements of a collection. Writing NaN or infinity
 fails. With `alloc` alone, `Decimal::from_json` reads a number, quoted

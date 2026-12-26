@@ -17,7 +17,7 @@ search=()
 # Cargo builds the locked dependency graph in a private directory.
 build_native_crate() {
     local revision=$1 crate=$2 dir="$scratch/$2"
-    local ruint dep array
+    local ruint dep array package
     local flags=()
     mkdir "$dir"
     git archive "$revision" | tar -xf - -C "$dir"
@@ -37,8 +37,9 @@ build_native_crate() {
     if [[ -n $array ]]; then
         flags+=(--extern "hybrid_array=$array")
     fi
+    package=$(bash tools/numkit-dir.sh "$dir")
     rustc --crate-type rlib --crate-name "$crate" --edition 2024 -Dwarnings -O \
-        "${flags[@]}" --extern ruint="$ruint" "$dir/src/lib.rs" -o "$dir/lib$crate.rlib"
+        "${flags[@]}" --extern ruint="$ruint" "$package/src/lib.rs" -o "$dir/lib$crate.rlib"
     search+=(--extern "$crate=$dir/lib$crate.rlib")
 }
 

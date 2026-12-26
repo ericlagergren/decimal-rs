@@ -7,6 +7,8 @@ import tempfile
 import tomllib
 
 root = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
+if (root / "crates/numkit/Cargo.toml").is_file():
+    root = root / "crates/numkit"
 package = tomllib.loads((root / "Cargo.toml").read_text())["package"]["name"]
 table = (root / "src/math/turns.bin").read_bytes()
 cases = {

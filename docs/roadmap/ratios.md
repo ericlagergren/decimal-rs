@@ -4,29 +4,29 @@
 
 ## R1 · Round once to a decimal scale
 
-**Available with `alloc`.** [`Rational::to_decimal_scale`](../../src/rational/scale.rs)
+**Available with `alloc`.** [`Rational::to_decimal_scale`](../../crates/numkit/src/rational/scale.rs)
 returns the value and flags. A negative input can round to negative zero.
 Negative scales select units larger than one. Absolute scale and output
 precision are limited to `MAX_PRECISION`. `decimal_places` and
 `is_terminating` inspect the denominator without expanding the fraction.
 
-The [scale tests](../../tests/rational_scale.rs) include
+The [scale tests](../../crates/numkit/tests/rational_scale.rs) include
 `1.245 + 1/(3 × 10^100)`. Half-even gives 1.25 directly at scale two.
 A 34-digit intermediate loses the excess and gives 1.24. Keep this case
 alongside all eight modes, promoted denominators and extreme scales.
 
 ## R2 · Change width and inspect components
 
-**Available.** [Width conversions](../../src/rational/convert.rs) widen via
+**Available.** [Width conversions](../../crates/numkit/src/rational/convert.rs) widen via
 `From` and narrow via `TryFrom`. Either reduced component can cause
 `ConversionError::Range`. The four bounded types use `core`. Narrowing a
 `Rational` also accepts a borrow and checks capacity before copying.
 
-[Component iterators](../../src/rational/big/components.rs) expose unsigned
+[Component iterators](../../crates/numkit/src/rational/big/components.rs) expose unsigned
 64-bit words least significant first, without high zero padding. Zero's
 numerator is empty. Check `is_sign_negative` separately. `into_parts`
 takes ownership of the signed numerator and positive denominator.
-[Width tests](../../tests/rational_width.rs) cover signed minima, full
+[Width tests](../../crates/numkit/tests/rational_width.rs) cover signed minima, full
 unsigned denominators and storage transitions. The
 [allocation counter](../../tools/noalloc/src/main.rs) checks inspection
 and conversion costs.
@@ -37,9 +37,9 @@ and conversion costs.
 `from_big_rational_round` and `from_big_rational_exact`. The latter
 rejects precision loss. The `Rational256` path remains const.
 
-The [quotient calculation](../../src/rational/scale.rs) keeps 78 digits
+The [quotient calculation](../../crates/numkit/src/rational/scale.rs) keeps 78 digits
 toward zero and a nonzero-tail bit. Even the 77-digit destination has
-a guard digit. [Destination tests](../../tests/rational_destinations.rs)
+a guard digit. [Destination tests](../../crates/numkit/tests/rational_destinations.rs)
 compare all rounding modes with native conversion, integer division
 and contexts, including subnormals, carries and 256-bit endpoints.
 
@@ -82,4 +82,4 @@ sums, products and dot products, starting with `Rational`. Follow
 `DecimalBuffer` for reuse. Preserve the previous state on a capacity error.
 Test empty identities, shape errors, cancellation, permutations and
 partition-independent merging. Compare allocations and timing for owned,
-borrowed and reused destinations on the [rational corpus](../../comparison/rational/README.md).
+borrowed and reused destinations on the [rational corpus](../../crates/comparison/rational/README.md).
