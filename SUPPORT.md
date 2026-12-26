@@ -18,8 +18,8 @@ The default build uses `core` and fixed-size integer storage. Enabling
 With `alloc`, streaming sums and dot products for decimal96 and decimal128
 also use [adaptive storage](#decimal256-resource-bounds).
 
-Cargo unifies features across dependents. The benchmark comparison package
-requests `alloc`. Use the [standalone client](tools/noalloc) to check the
+Cargo unifies features across dependents. Both `numkit-comparison` and
+`numkit-real` request `alloc`. Use the [standalone client](tools/noalloc) to check the
 default dependency independently of other workspace packages.
 
 ## Numeric types
@@ -45,7 +45,7 @@ default dependency independently of other workspace packages.
 | `Decimal` (alloc) | Inline `u128` or `BigUint`, signed exponent | Operators, generic math, configurable `Context` | Partial, `total_cmp`, `total_cmp_abs` |
 
 All twenty-two implement `Clone`, `Debug`, `Default`, `PartialEq`, `PartialOrd`,
-`FromStr`, `Display`, [`DecimalOperand` and `DecimalMath`](src/traits/number.rs).
+`FromStr`, `Display`, [`DecimalOperand` and `DecimalMath`](crates/numkit/src/traits/number.rs).
 The twenty-one fixed-width numeric types are also `Copy`. All twenty-two implement
 `LowerExp` and `UpperExp`. All fixed-width numbers support exact
 `TryFrom` conversions to and from every primitive integer width.
@@ -90,7 +90,7 @@ For constant expressions, all bounded types expose `const_try_erf` and
 `const_try_erfc`. Use the ordinary `try_erf` and `try_erfc` methods at
 runtime. The inherent `try_gamma` works in both settings.
 
-The [format-specific traits](src/traits/capabilities.rs) expose operations
+The [format-specific traits](crates/numkit/src/traits/capabilities.rs) expose operations
 whose semantics depend on the representation.
 
 - `DecimalFloat` adds `next_up`, `next_down` and `next_toward`. For
@@ -135,7 +135,7 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
 
 ## Operators, rounding and formats
 
-- [Floating-point operators](src/traits/operators.rs) on `Decimal` and the ten
+- [Floating-point operators](crates/numkit/src/traits/operators.rs) on `Decimal` and the ten
   IEEE types cover `+`, `-`, `*`, `/`, `%`, unary negation, the five compound
   assignments, `Sum` and `Product`, including borrowed inputs. Binary operators,
   assignments, fused multiply-add and their explicit rounding variants take
@@ -145,7 +145,7 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   types support signed zero, infinities,
   quiet and signaling NaNs, `abs`, `copy_sign`, `with_sign`, `is_sign_negative`,
   `is_finite`, `is_infinite`, `is_zero`, `is_nan` and `is_signaling`.
-- [BID and DPD](src/interchange/mod.rs) operators use the format precision and nearest-even
+- [BID and DPD](crates/numkit/src/interchange/mod.rs) operators use the format precision and nearest-even
   rounding. Inherent `sqrt` and `mul_add` return the same type.
   `add_round`, `sub_round`, `mul_round`, `div_round`, `mul_add_round`,
   `rem_round`, `sqrt_round`, `scaleb_round`, `quantize_round` and `round_to_int` return
@@ -159,7 +159,7 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   Raw access includes `from_bits`, `to_bits`,
   big- and little-endian bytes, `from_bid_bits`, `to_bid_bits`,
   `from_dpd_bits`, `to_dpd_bits`, `canonical` and `is_canonical`.
-- [Signed fixed point](src/fixed/mod.rs) uses `S: i16`, `SCALE`, `from_raw`
+- [Signed fixed point](crates/numkit/src/fixed/mod.rs) uses `S: i16`, `SCALE`, `from_raw`
   and `raw`. Negative scales represent multiples of powers of ten. Fixed96 checks that the supplied `i128` fits. All five have
   `checked_neg`, `checked_add`, `checked_sub`, `checked_mul`, `checked_div`
   and `checked_rem`. Multiply and divide take a rounding mode. Their
@@ -183,14 +183,14 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   `new` and explicit rescaling reject out-of-range scales. Arithmetic
   can change the preferred scale to fit. Every `u64` decodes through
   `from_bits` and `to_bits` preserves trailing zeros.
-- [Scaled96](src/fixed/scaled.rs), `Scaled128` and `Scaled256` store a signed runtime scale. Addition and
+- [Scaled96](crates/numkit/src/fixed/scaled.rs), `Scaled128` and `Scaled256` store a signed runtime scale. Addition and
   subtraction are exact and preserve the finer scale when possible.
   Use `checked_mul_exact`, `checked_div_exact` or `rescale_exact` to forbid
   rounding. `checked_mul` and `checked_div` require a mode and preserve the
   preferred scale for exact results when possible. `checked_div_to` rounds
   once at the requested output scale. Generic math uses half-even. See
   [large radian arguments](#large-radian-arguments) for reduction limits.
-- [DotNetDecimal](src/fixed/dotnet.rs) exposes `new`, `from_bits`, `to_bits`,
+- [DotNetDecimal](crates/numkit/src/fixed/dotnet.rs) exposes `new`, `from_bits`, `to_bits`,
   `coefficient`, `scale` and `is_sign_negative`. It supports signed zero and
   the five checked binary methods. It rounds to nearest even when needed
   and accepts exact literals. `checked_mul_round` and `checked_div_round`
@@ -200,7 +200,7 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   `from_f64_digits` rounds an `f64` to a number of significant digits.
 - The other fixed-point types have no binary arithmetic operators, compound
   assignments, `Sum` or `Product`. They return errors through checked methods.
-- [Dpd](src/dpd/mod.rs) wraps a `u32`, `u64`, `Bits96`, `u128` or `Bits256` word. It implements
+- [Dpd](crates/numkit/src/dpd/mod.rs) wraps a `u32`, `u64`, `Bits96`, `u128` or `Bits256` word. It implements
   `DecimalOperand` and raw equality. It supports `from_bits`, `to_bits`,
   endian byte conversions, `from_bid`, `decode`, `canonical`, `is_canonical`,
   `with_sign`, `is_sign_negative` and unary negation. Sign changes preserve
@@ -209,9 +209,9 @@ assert_eq!(d64::try_from_exact(&z)?, "5".parse::<d64>()?);
   `From` works in both directions for either matching numeric type.
   Going through BID canonicalizes the word.
 
-[Rounding](src/midpoint.rs) has eight modes, `HalfEven`, `HalfUp`, `HalfDown`,
+[Rounding](crates/numkit/src/midpoint.rs) has eight modes, `HalfEven`, `HalfUp`, `HalfDown`,
 `Down`, `Up`, `Ceiling`, `Floor` and `ZeroFiveUp`.
-[Status](src/status.rs) represents 14 conditions. It supports `contains`,
+[Status](crates/numkit/src/status.rs) represents 14 conditions. It supports `contains`,
 `intersects`, `is_empty`, union, intersection and complement.
 
 ## General Decimal Arithmetic
@@ -294,9 +294,9 @@ bypass approximation. The GDA context retains its own logarithm and
 rounding rules. General `pow`, arbitrary-base `log`, fixed-point math
 and arbitrary precision remain outside these interval checks.
 
-The [rounding code](src/interchange/transcendental.rs) tests error bounds
+The [rounding code](crates/numkit/src/interchange/transcendental.rs) tests error bounds
 against the destination's rounding boundaries. Next to a zero, an extremum
-or a pole, [short series](src/elementary/small.rs) and a 260-digit radian
+or a pole, [short series](crates/numkit/src/elementary/small.rs) and a 260-digit radian
 reduction keep relative precision instead. For an unresolved interval
 it returns a quiet NaN with `INSUFFICIENT_STORAGE`. The corresponding
 nearest-even `try_*` call returns `ConversionError::Range`. These bounds
@@ -334,7 +334,7 @@ methods return the arithmetic result and accumulate conditions until
 | Comparison and neighbors | `compare`, `compare_signal`, `min`, `max`, `min_mag`, `max_mag`, `next_plus`, `next_minus`, `next_toward` |
 | Exponents and digit operations | `logb`, `scaleb`, `shift`, `rotate`, `and`, `or`, `xor`, `invert` |
 | Series and continued fractions | `wallis`, `lentz`, `binary_split`, `binary_split_dynamic`, `Term`, `Factors` |
-| Simplified GDA | `parse_simplified`, `simplified`, [`Simplified` variants](src/decimal/simplified.rs) |
+| Simplified GDA | `parse_simplified`, `simplified`, [`Simplified` variants](crates/numkit/src/decimal/simplified.rs) |
 
 Mixed-input math and arithmetic return `Decimal`. A context can allocate even
 when both inputs are fixed-width. Some operations specify their own rounding,
@@ -358,7 +358,7 @@ also provide `to_decimal` and return flags from `round_from`.
 The [GDA suites](VERIFICATION.md#gda) exercise the context and the native
 kernels of all ten words. No published vectors have the limits of decimal96
 and decimal256, which are checked in full against libmpdec instead.
-The [fixed-width checks](comparison/fixed.md) cover encoding, arithmetic,
+The [fixed-width checks](crates/comparison/fixed.md) cover encoding, arithmetic,
 allocation and sampled math results. Transcendental functions use guard
 digits and have no universal correct-rounding guarantee. The extended functions use
 guard precision and can signal `INSUFFICIENT_STORAGE` for very large
@@ -897,7 +897,7 @@ signed zeros and flags just as their scalar counterparts do.
 
 Lengths are checked before writing. On a scalar error, `batch::BatchError::Row`
 identifies the first failure. Output at and after this index is unchanged.
-See [the module example](src/batch.rs) and `cargo bench --bench batch`.
+See [the module example](crates/numkit/src/batch.rs) and `cargo bench --bench batch`.
 
 For `Fixed32`, `Fixed64` and `Fixed128`, multiplication and rescaling run in
 small blocks without branches. So do addition and subtraction for the

@@ -2,17 +2,18 @@ name: Coefficient arithmetic
 on:
   pull_request:
     paths:
-      - src/coeff.rs
-      - src/coeff/inverse.rs
-      - src/coeff/recursive.rs
-      - src/coeff/words.rs
-      - src/coeff/ntt.rs
-      - src/coeff/convolution.rs
-      - src/coeff/wide.rs
-      - src/coeff/wide/**
+      - crates/numkit/src/coeff.rs
+      - crates/numkit/src/coeff/inverse.rs
+      - crates/numkit/src/coeff/recursive.rs
+      - crates/numkit/src/coeff/words.rs
+      - crates/numkit/src/coeff/ntt.rs
+      - crates/numkit/src/coeff/convolution.rs
+      - crates/numkit/src/coeff/wide.rs
+      - crates/numkit/src/coeff/wide/**
       - proofs/coeff_*.py
       - tools/coeff-native.rs
       - tools/copy-probe.sh
+      - tools/numkit-dir.sh
       - tools/paired.py
       - tools/coeff-probe.rs
       - tools/coeff-kernels.rs
@@ -71,12 +72,15 @@ jobs:
           lscpu | sed -n '1,25p'
           rustc -Vv
           if [[ -z "$SUITE" ]]; then
+            before=$(bash after/tools/numkit-dir.sh before)
+            after=after/crates/numkit
             SUITE=mul
             for name in divide inverse; do
               file=src/coeff/wide/$name.rs
-              if [[ -f after/$file ]] && ! cmp -s before/$file after/$file; then SUITE=$name; fi
+              if [[ -f "$after/$file" ]] && ! cmp -s "$before/$file" "$after/$file"; then SUITE=$name; fi
             done
-            if [[ -f after/src/coeff/inverse.rs ]] && ! cmp -s before/src/coeff/inverse.rs after/src/coeff/inverse.rs; then
+            file=src/coeff/inverse.rs
+            if [[ -f "$after/$file" ]] && ! cmp -s "$before/$file" "$after/$file"; then
               SUITE=inverse
             fi
           fi
@@ -85,12 +89,13 @@ jobs:
             bash after/tools/copy-probe.sh "$dir" after/tools/coeff-native.rs coeff_native
             # Use the same probe in both throwaway checkouts. No production API.
             bash after/tools/copy-probe.sh "$dir" after/tools/coeff-kernels.rs coeff_kernels
+            crate=$(bash after/tools/numkit-dir.sh "$dir")
             for backend in radix wide; do
-              cat after/tools/coeff-probe.rs >> "$dir/src/coeff/$backend.rs"
+              cat after/tools/coeff-probe.rs >> "$crate/src/coeff/$backend.rs"
             done
-            echo 'pub use radix::bench as decimal_probe;' >> "$dir/src/coeff.rs"
-            echo 'pub use wide::bench as binary_probe;' >> "$dir/src/coeff.rs"
-            echo '#[doc(hidden)] pub use coeff::{binary_probe, decimal_probe};' >> "$dir/src/lib.rs"
+            echo 'pub use radix::bench as decimal_probe;' >> "$crate/src/coeff.rs"
+            echo 'pub use wide::bench as binary_probe;' >> "$crate/src/coeff.rs"
+            echo '#[doc(hidden)] pub use coeff::{binary_probe, decimal_probe};' >> "$crate/src/lib.rs"
             (cd "$dir" && cargo build --release --features alloc --locked --example coeff_native --example coeff_kernels)
             exe="$dir/target/release/examples/coeff_kernels"
             size -A "$exe" > "$dir-size.txt"

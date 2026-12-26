@@ -1,13 +1,13 @@
 # Rational I/O and Rust integrations
 
-The Rust integration workstream owns E1–E7. E1 includes [the implementation](../../src/rational/integrations.rs)
-and [regression tests](../../tests/rational_integrations.rs). E2 is implemented for
+The Rust integration workstream owns E1–E7. E1 includes [the implementation](../../crates/numkit/src/rational/integrations.rs)
+and [regression tests](../../crates/numkit/tests/rational_integrations.rs). E2 is implemented for
 `Rational`. Its bounded extensions and E3–E7 are proposals.
 
 ## E1 · Preserve exact ratios across I/O and iterator reductions
 
 - The existing Serde visitor delegates to rational `Display`, `FromStr` and
-  the shared binary format in `src/rational/integrations.rs`. Bounded values
+  the shared binary format in `crates/numkit/src/rational/integrations.rs`. Bounded values
   use stack storage. Normalization on text input preserves the value.
   Binary decoders reject nonminimal, unreduced or out-of-range values.
 - `Rational` supports owned and borrowed `Sum` and `Product` with the usual
@@ -20,7 +20,7 @@ and [regression tests](../../tests/rational_integrations.rs). E2 is implemented 
 
 ## E2 · Decimal input, repeating digits and display
 
-Implemented for `Rational` with `alloc` in [decimal.rs](../../src/rational/text/decimal.rs).
+Implemented for `Rational` with `alloc` in [decimal.rs](../../crates/numkit/src/rational/text/decimal.rs).
 The existing integer and fraction syntax of `FromStr`, `Display` and Serde
 stays unchanged.
 
@@ -104,7 +104,7 @@ reuse exact reductions where available. Test strided views, shape errors
 and cancellation. Record which types meet each upstream trait bound.
 
 For Borsh, rkyv and Schemars use local wrapper types or opt-in impls in
-the root crate. Validate invariants when reading archives. Check golden
+the `numkit` crate. Validate invariants when reading archives. Check golden
 encodings, malformed archives and generated schemas against real JSON,
 including rational strings. Never expose a private heap representation
 as a stable wire format.

@@ -115,15 +115,15 @@ of strings. The [integration table](SUPPORT.md#integrations) lists the others.
 See the [operation matrix](SUPPORT.md) for the methods, traits, formats
 and rounding behavior of each type.
 
-The [BID](src/bid/mod.rs) and [DPD](src/dpd/mod.rs) types share the same
+The [BID](crates/numkit/src/bid/mod.rs) and [DPD](crates/numkit/src/dpd/mod.rs) types share the same
 numeric API and arithmetic kernels. `d64` and `Bid64` name the
 same type, and likewise at 32, 96, 128 and 256 bits. Choose the encoding used by
-your data, or compare the [paired benchmarks](comparison/interchange.md).
+your data, or compare the [paired benchmarks](crates/comparison/interchange.md).
 For equal widths, a single expression may mix the two encodings. The left
-operand selects the result encoding. [Mixed benchmarks](comparison/mixed.md)
+operand selects the result encoding. [Mixed benchmarks](crates/comparison/mixed.md)
 measure the cost of explicit conversion and direct arithmetic.
 
-Use [`Interval<T>`](src/interval.rs) to keep finite lower and upper bounds
+Use [`Interval<T>`](crates/numkit/src/interval.rs) to keep finite lower and upper bounds
 through a calculation. For example, dividing a dollar by three at a
 two-place fixed scale gives `[0.33, 0.34]`.
 
@@ -131,15 +131,15 @@ two-place fixed scale gives `[0.33, 0.34]`.
 
 | Task | Type | Availability |
 | --- | --- | --- |
-| Use decimal floats as map keys, treating 1 and 1.00 as equal | [`Finite<T>`](src/ordered.rs) | Default |
-| Order decimal floats by sign, quantum and NaN diagnostics | [`Total<T>`](src/ordered.rs) | Default |
-| Track a center and an absolute error bound | [`Ball<T>`](src/ball.rs) | Default |
-| Evaluate a function and its first derivative together | [`Dual<T>`](src/pairs.rs) | Default |
-| Work with real and imaginary components | [`Complex<T>`](src/pairs.rs) | Default |
-| Reuse a slice of coefficients for evaluation and root finding | [`Polynomial`](src/polynomial.rs) | Default |
+| Use decimal floats as map keys, treating 1 and 1.00 as equal | [`Finite<T>`](crates/numkit/src/ordered.rs) | Default |
+| Order decimal floats by sign, quantum and NaN diagnostics | [`Total<T>`](crates/numkit/src/ordered.rs) | Default |
+| Track a center and an absolute error bound | [`Ball<T>`](crates/numkit/src/ball.rs) | Default |
+| Evaluate a function and its first derivative together | [`Dual<T>`](crates/numkit/src/pairs.rs) | Default |
+| Work with real and imaginary components | [`Complex<T>`](crates/numkit/src/pairs.rs) | Default |
+| Reuse a slice of coefficients for evaluation and root finding | [`Polynomial`](crates/numkit/src/polynomial.rs) | Default |
 | Choose the working precision of interval or ball arithmetic | `Interval<Decimal>`, `Ball<Decimal>` | `alloc` |
-| Keep a real quadratic expression such as 1 + √2 exact | [`QuadraticSurd`](src/surd.rs) | `alloc` |
-| Request tighter decimal bounds on a lazy expression | [`Real`](real/README.md) | Experimental `numkit-real` crate |
+| Keep a real quadratic expression such as 1 + √2 exact | [`QuadraticSurd`](crates/numkit/src/surd.rs) | `alloc` |
+| Request tighter decimal bounds on a lazy expression | [`Real`](crates/real/README.md) | Experimental `numkit-real` crate |
 
 For example, a balance of 100 grows for two periods at rate `r`. Seed the
 rate with a derivative of one to measure sensitivity to the rate.
@@ -213,8 +213,8 @@ assert_eq!(Grouping::COMMA.display(&FEE).to_string(), "1,250.00");
 
 ## Runnable examples
 
-[Check U.S. Treasury bill auctions](examples/README.md#audit-treasury-bill-auctions)
-or [revalue foreign invoices using ECB rates](examples/README.md#close-foreign-receivables-in-euros).
+[Check U.S. Treasury bill auctions](crates/numkit/examples/README.md#audit-treasury-bill-auctions)
+or [revalue foreign invoices using ECB rates](crates/numkit/examples/README.md#close-foreign-receivables-in-euros).
 Both examples include public data and run offline.
 
 ```sh
@@ -222,7 +222,7 @@ cargo run --features alloc --example treasury_bills
 cargo run --example fx_close
 ```
 
-For metered billing and clock drift, see the [other batch reports](examples/README.md#other-batch-reports).
+For metered billing and clock drift, see the [other batch reports](crates/numkit/examples/README.md#other-batch-reports).
 Run these from the repository root with the included sample data.
 
 ```sh
@@ -234,15 +234,15 @@ For shorter examples, use the name in the first column with `cargo run --example
 
 | Example | Features | What it demonstrates |
 | --- | --- | --- |
-| [`split_bill`](examples/split_bill.rs) | default | Split $10 three ways and refund each person exactly what they paid. |
-| [`loan`](examples/loan.rs) | default | Round interest each month and reduce the final payment to clear the balance. |
-| [`vwap`](examples/vwap.rs) | default | Compute a volume-weighted average price from fractional fills, rounding once for the report. |
-| [`dotnet`](examples/dotnet.rs) | default | Import `System.Decimal` words into fixed cents, accepting −12.340 and rejecting −12.345. |
-| [`calibration`](examples/calibration.rs) | default | Decode a DPD sensor reading and use BID fused multiply-add to recover a signal lost to intermediate rounding. |
-| [`toolpath`](examples/toolpath.rs) | default | Measure a 3D move with the same generic function for `Fixed64<4>` and `Bid64`. |
-| [`amount`](examples/amount.rs) | `alloc` | Calculate tax on the subtotal with `Decimal` and store the total in cents. |
-| [`json_import`](examples/json_import.rs) | `alloc` | Prepare nullable JSON values for PostgreSQL `NUMERIC(20, 2)` and trap inexact conversions. |
-| [`rotation`](examples/rotation.rs) | `alloc` | Generate sine and cosine to 50 decimal places for a 15-degree rotation. |
+| [`split_bill`](crates/numkit/examples/split_bill.rs) | default | Split $10 three ways and refund each person exactly what they paid. |
+| [`loan`](crates/numkit/examples/loan.rs) | default | Round interest each month and reduce the final payment to clear the balance. |
+| [`vwap`](crates/numkit/examples/vwap.rs) | default | Compute a volume-weighted average price from fractional fills, rounding once for the report. |
+| [`dotnet`](crates/numkit/examples/dotnet.rs) | default | Import `System.Decimal` words into fixed cents, accepting −12.340 and rejecting −12.345. |
+| [`calibration`](crates/numkit/examples/calibration.rs) | default | Decode a DPD sensor reading and use BID fused multiply-add to recover a signal lost to intermediate rounding. |
+| [`toolpath`](crates/numkit/examples/toolpath.rs) | default | Measure a 3D move with the same generic function for `Fixed64<4>` and `Bid64`. |
+| [`amount`](crates/numkit/examples/amount.rs) | `alloc` | Calculate tax on the subtotal with `Decimal` and store the total in cents. |
+| [`json_import`](crates/numkit/examples/json_import.rs) | `alloc` | Prepare nullable JSON values for PostgreSQL `NUMERIC(20, 2)` and trap inexact conversions. |
+| [`rotation`](crates/numkit/examples/rotation.rs) | `alloc` | Generate sine and cosine to 50 decimal places for a 15-degree rotation. |
 
 ```sh
 cargo run --example split_bill
@@ -345,7 +345,7 @@ The generic API dispatches to the implementation for each type.
 IEEE arithmetic decodes the interchange
 fields and rounds directly to the destination format. Fixed-point products
 and fused sums use bounded integer intermediates. The elementary functions
-start with a [narrow binary kernel](comparison/elementary.md) and an error bound. If
+start with a [narrow binary kernel](crates/comparison/elementary.md) and an error bound. If
 the bound leaves the rounding open, they continue in
 a workspace with 128 fractional digits and a separate decimal exponent.
 Guard digits do not guarantee correct rounding for transcendental functions.
@@ -626,8 +626,12 @@ reference value and its exact rounding check.
 
 The [feature roadmap](docs/roadmap/README.md) tracks upcoming work and its tests.
 
-The root package is the library. The `comparison` workspace member
-keeps benchmark dependencies out of the library's dependency graph.
+Cargo commands at the workspace root default to [`numkit`](crates/numkit).
+The [`numkit-real`](crates/real) crate provides experimental real expressions.
+[`numkit-comparison`](crates/comparison) keeps benchmark dependencies out of
+the library's dependency graph. Use `cargo test --locked --workspace` to
+test all three packages.
+
 Use stable Rust for builds. The formatter uses the nightly version
 in `rust-nightly.txt` for crate-level import grouping. The linter uses the
 stable version in `rust-lint.txt`.
@@ -652,9 +656,9 @@ cargo bench --features alloc --bench decimal
 cargo doc --no-deps --all-features --open
 ```
 
-See the [before and after measurements](comparison/traits.md),
-[elementary function timings](comparison/elementary.md) and
-[fixed-width allocation checks](comparison/fixed.md).
+See the [before and after measurements](crates/comparison/traits.md),
+[elementary function timings](crates/comparison/elementary.md) and
+[fixed-width allocation checks](crates/comparison/fixed.md).
 The [verification guide](VERIFICATION.md) covers external vectors, reference
-comparisons and [benchmarks](comparison/README.md). The [proof guide](proofs/README.md) describes
+comparisons and [benchmarks](crates/comparison/README.md). The [proof guide](proofs/README.md) describes
 the Kani, Verus and Lean checks and their limits. License is BSD-3-Clause. See [LICENSE](LICENSE).

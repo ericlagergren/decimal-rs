@@ -1,7 +1,7 @@
 //! Exhaustive checks of the two production DPD tables. Compile with rustc
 //! so array bounds and integer overflow are checked during const evaluation.
 
-#[path = "../src/dpd/encoding.rs"]
+#[path = "../crates/numkit/src/dpd/encoding.rs"]
 mod encoding;
 
 use encoding::{DECODE, ENCODE};

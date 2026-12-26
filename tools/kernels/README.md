@@ -43,7 +43,7 @@ For the old core build it instantiates dense exact accumulators. For the new
 core build it instantiates SparseSum and SparseDot with the default 32 slots.
 Both alloc builds use the adaptive policy. Only bounded workloads that fit
 the sparse state are comparable. Full-capacity borrowed storage is tested
-separately in tests/decimal256_storage.rs.
+separately in crates/numkit/tests/decimal256_storage.rs.
 
 The scratch suite measures public decimal remainders at exponent gaps
 2,097,153 and 2,097,151. Both use repeated squaring. The latter also

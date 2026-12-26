@@ -2,7 +2,7 @@
 
 ## First milestone
 
-[`Interval::try_round_to`](../../src/interval.rs) returns one finite answer
+[`Interval::try_round_to`](../../crates/numkit/src/interval.rs) returns one finite answer
 when both closed endpoints round to the same number and zero sign. For
 example, [0.333, 0.334] rounds to 0.33 in cents under half-even. A wider
 interval that touches 0.335 needs refinement. The returned exponent comes
@@ -14,7 +14,7 @@ All existing interval types can be sources. Targets are the fixed scales,
 monotonicity across every coefficient limit. The same change adds
 `try_magnitude` and `try_mignitude`. A signed minimum at the far end of
 an interval must not prevent computing the nearest distance to zero.
-[Tests](../../tests/interval_round.rs) cover the eight rounding modes,
+[Tests](../../crates/numkit/tests/interval_round.rs) cover the eight rounding modes,
 ties, jumps, underflow, zero signs, overflow and magnitude limits.
 
 ## N1. Finite subdivision
@@ -25,7 +25,7 @@ The outward radius covers both distances from the rounded midpoint. It can
 overflow even when the midpoint and both children fit. Bisection only
 returns children when both are strictly smaller than the parent.
 
-The [subdivision tests](../../tests/interval_subdivision.rs) cover signed
+The [subdivision tests](../../crates/numkit/tests/interval_subdivision.rs) cover signed
 extrema, adjacent words, subnormals, scale changes and zero signs. They also
 compare integer midpoints and radii against an independent half-even rule.
 

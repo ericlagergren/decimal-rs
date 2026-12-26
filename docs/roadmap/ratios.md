@@ -6,7 +6,7 @@ formats. Each section describes the implementation or proposed scope.
 
 ## R1 · Direct decimal rounding
 
-Implemented in [scale.rs](../../src/rational/scale.rs), behind `alloc`.
+Implemented in [scale.rs](../../crates/numkit/src/rational/scale.rs), behind `alloc`.
 `Rational::decimal_places` returns the nonrepeating length and a termination
 flag. `is_terminating` reads the same flag. Neither expands the decimal.
 `to_decimal_scale(scale, mode)` returns the decimal and flags after a single
@@ -21,8 +21,8 @@ all eight modes, signed scales and extreme scale rejection.
 
 ## R2 · Component access and width changes
 
-Implemented in [convert.rs](../../src/rational/convert.rs) and
-[components.rs](../../src/rational/big/components.rs). Use `From` to widen
+Implemented in [convert.rs](../../crates/numkit/src/rational/convert.rs) and
+[components.rs](../../crates/numkit/src/rational/big/components.rs). Use `From` to widen
 and `TryFrom` to narrow between any two rational widths. Conversions keep
 the reduced fraction exactly. A numerator or denominator that does not
 fit returns `ConversionError::Range`. All bounded conversions work with
@@ -59,7 +59,7 @@ Implemented for all 21 bounded decimal types with `alloc`.
 flags. `from_big_rational_exact(&ratio)` rejects loss of precision. The
 existing `Rational256` entry points still support constant evaluation.
 
-The widest destination has 77 coefficient digits. The [quotient helper](../../src/rational/scale.rs)
+The widest destination has 77 coefficient digits. The [quotient helper](../../crates/numkit/src/rational/scale.rs)
 keeps 78 digits toward zero and a bit for any remaining nonzero tail.
 The destination chooses its scale and rounds once. This also covers
 subnormals and carries across a scale boundary.
@@ -123,4 +123,4 @@ Reuse buffers through destination methods modeled on `DecimalBuffer`.
 Test empty identities, mismatched lengths, partition and merge invariance,
 permutations and cancellation across partitions. Compare allocations and
 time for owned, borrowed and reused destinations on the
-[existing rational corpus](../../comparison/rational/README.md).
+[existing rational corpus](../../crates/comparison/rational/README.md).

@@ -29,4 +29,4 @@ def constants(precision):
 
 lines = list(constants(33100))
 assert lines == list(constants(33300))
-Path("src/elementary/constants.rs").write_text("\n".join(lines) + "\n")
+Path("crates/numkit/src/elementary/constants.rs").write_text("\n".join(lines) + "\n")

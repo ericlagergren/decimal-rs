@@ -151,11 +151,11 @@ jobs:
       - name: Verify the range reduction table
         run: |
           python3 tools/constants.py
-          git diff --exit-code -- src/elementary/constants.rs
+          git diff --exit-code -- crates/numkit/src/elementary/constants.rs
       - name: Certify all packed reciprocal digits with directed MPFR rounding
         run: |
           python3 -m pip install gmpy2==2.3.2
           python3 tools/turns.py
-          git diff --exit-code -- src/math/turns.bin
+          git diff --exit-code -- crates/numkit/src/math/turns.bin
       - run: tools/check.sh
       - run: tools/fuzz.sh 7219 24000

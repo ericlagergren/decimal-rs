@@ -30,7 +30,7 @@ if lo != hi:
 digits = lo.digits(10)
 if len(digits) != DIGITS:
     raise ArithmeticError("unexpected reciprocal length")
-Path("src/math/turns.bin").write_bytes(
+Path("crates/numkit/src/math/turns.bin").write_bytes(
     b"".join(
         int(digits[i : i + 19]).to_bytes(8, "little")
         for i in range(0, DIGITS, 19)

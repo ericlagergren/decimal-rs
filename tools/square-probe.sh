@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Apply only in a disposable checkout. Both versions get the same public shim.
 set -eu
-dir=$1
-bash "$(dirname "$0")/copy-probe.sh" "$dir" "$(dirname "$0")/square-native.rs" square_native
+dir=$(bash "$(dirname "$0")/numkit-dir.sh" "$1")
+bash "$(dirname "$0")/copy-probe.sh" "$1" "$(dirname "$0")/square-native.rs" square_native
 if [[ ! -f "$dir/src/coeff/radix/square.rs" ]]; then
     cat >> "$dir/src/coeff/radix.rs" <<'RS'
 mod square {

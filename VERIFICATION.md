@@ -54,10 +54,10 @@ three run with an ordinary `cargo test --features alloc`.
 
 | Suite | Contents |
 | --- | --- |
-| [gda_spec](tests/gda_spec.rs) | All 265 distinct worked examples in version 1.70, the conversion tables, and results and flags for exceptional conditions |
-| [gda_model](tests/gda_model.rs) | One- and two-digit contexts against a second implementation written from the text, over all pairs of 120 operands, all eight rounding modes and both clamp settings |
-| [gda_native](tests/gda_native.rs) | Every operation of `InterchangeContext` on all ten IEEE types against `Context` at the boundaries of each format |
-| [dectest](tests/dectest.rs) | The published vectors and generated vectors, on `Context` and separately on the native kernels |
+| [gda_spec](crates/numkit/tests/gda_spec.rs) | All 265 distinct worked examples in version 1.70, the conversion tables, and results and flags for exceptional conditions |
+| [gda_model](crates/numkit/tests/gda_model.rs) | One- and two-digit contexts against a second implementation written from the text, over all pairs of 120 operands, all eight rounding modes and both clamp settings |
+| [gda_native](crates/numkit/tests/gda_native.rs) | Every operation of `InterchangeContext` on all ten IEEE types against `Context` at the boundaries of each format |
+| [dectest](crates/numkit/tests/dectest.rs) | The published vectors and generated vectors, on `Context` and separately on the native kernels |
 
 `tools/check.sh` runs the last suite on the 144 files of the published
 archive. It applies per-file directives, tests string representations or
@@ -70,7 +70,7 @@ Only the two pinned archives use the runner's `TestContext` with decNumber
 limits enabled. It checks the context, operands and integer power range
 used by decNumber 3.68 before dispatching arithmetic. The runner reports
 and asserts the number of rejections at this boundary (22 extended and
-11 subset). These cases test the adapter. The [core tests](tests/core.rs)
+11 subset). These cases test the adapter. The [core tests](crates/numkit/tests/core.rs)
 exercise the public context directly.
 
 The runner counts 15 extended and 10 subset cases with precision above
@@ -101,7 +101,7 @@ total. The test pins the number of the other 2,549, by reason. They run on
 
 The archive has no power that shows an error in the last place for a base with
 trailing zeros or for a fractional exponent with an exact result.
-[Separate tests](tests/gda_native.rs) compare these with `Context`.
+[Separate tests](crates/numkit/tests/gda_native.rs) compare these with `Context`.
 
 [tools/libmpdec.py](tools/libmpdec.py) generates about 400,000 more vectors for 45
 operations with results from Python's libmpdec. Half use varied contexts and
@@ -203,7 +203,7 @@ overhead and can fluctuate with host load.
 | Decimal divide, 1,024-digit numerator and 16-digit divisor | 584.26 |
 
 These are historical single-crate results. See the updated [comparison with
-Go, rust_decimal and bigdecimal](comparison/README.md) for common workloads. Re-run on the intended target before drawing workload-level
+Go, rust_decimal and bigdecimal](crates/comparison/README.md) for common workloads. Re-run on the intended target before drawing workload-level
 conclusions. The IEEE arithmetic methods decode to a shared limb kernel
 and repack. Large coefficients can benefit from future work on power-of-ten
 reuse and allocation costs.

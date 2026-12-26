@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage from the crate root: tools/fuzz.sh [seed [case-count]]
+# Usage from the workspace root: tools/fuzz.sh [seed [case-count]]
 set -euo pipefail
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT

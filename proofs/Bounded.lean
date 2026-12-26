@@ -1,6 +1,6 @@
 import Std
 
-/- Natural-number model of src/bounded.rs. No dependence on machine-word
+/- Natural-number model of crates/numkit/src/bounded.rs. No dependence on machine-word
    division, floating-point logarithms, or a particular rounding mode. -/
 namespace Decimal.Bounded
 
