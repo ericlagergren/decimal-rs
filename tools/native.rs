@@ -26,6 +26,14 @@ impl Stream {
                 self.next() & 1 != 0,
             ),
         };
+        if digits > 38 {
+            // A decimal256 coefficient can have 70 digits.
+            let mut m = (1 + self.next() % 9).to_string();
+            for _ in 1..digits {
+                m.push(char::from(b'0' + (self.next() % 10) as u8));
+            }
+            return format!("{}{m}e{e}", if neg { "-" } else { "" });
+        }
         let low = 10u128.pow(digits - 1);
         let random = (u128::from(self.next()) << 64) | u128::from(self.next());
         // A pair starting with 1 gives a 67-digit product, a pair
@@ -196,6 +204,61 @@ fn boundary_additions() {
     cases!(Bid256, 256);
 }
 
+/// Exercise the shared division kernel, including a full dividend with
+/// a one-word divisor. Decimal128 has a separate set of cases below.
+fn division() {
+    macro_rules! cases {
+        ($ty:ident, $bits:literal) => {{
+            type A = base::$ty;
+            type B = trial::$ty;
+            for case in [
+                "full",
+                "short",
+                "mixed",
+                "equal",
+                "small_divisor",
+                "reciprocal",
+            ] {
+                let mut rng = Stream(0xd17000 + $bits);
+                let mut left = Vec::with_capacity(N);
+                let mut right = Vec::with_capacity(N);
+                for _ in 0..N {
+                    let input = match case {
+                        "short" | "mixed" => case,
+                        _ => "full",
+                    };
+                    let mut next = || rng.value(A::DIGITS as u32, input).parse::<A>().unwrap();
+                    let (x, y) = match case {
+                        "equal" => {
+                            let x = next();
+                            (x, x)
+                        }
+                        "small_divisor" => (next(), "37".parse().unwrap()),
+                        "reciprocal" => (A::ONE, next()),
+                        _ => (next(), next()),
+                    };
+                    left.push((x, y));
+                    right.push((
+                        B::from_le_bytes(x.to_le_bytes()),
+                        B::from_le_bytes(y.to_le_bytes()),
+                    ));
+                }
+                fixed_pair(
+                    &format!("{},{case},{},div", $bits, stringify!($ty)),
+                    &left,
+                    &right,
+                    |&(x, y)| (x / y).to_le_bytes(),
+                    |&(x, y)| (x / y).to_le_bytes(),
+                );
+            }
+        }};
+    }
+    cases!(Bid32, 32);
+    cases!(Bid64, 64);
+    cases!(Bid96, 96);
+    cases!(Bid256, 256);
+}
+
 /// Keep the full 34-digit case separate from exact quotients, mixed
 /// widths and short controls. The two scale choices are timed separately.
 fn division128() {
@@ -294,6 +357,7 @@ fn main() {
     numeric();
     scaled256();
     boundary_additions();
+    division();
     division128();
     width!(Bid32, Dpd32, 7, 32);
     width!(Bid64, Dpd64, 16, 64);
@@ -402,12 +466,13 @@ mod tests {
     /// Full coefficients have exactly p decimal digits at quantum zero.
     #[test]
     fn full_inputs_keep_their_width() {
-        for p in [7, 16, 34] {
+        for p in [7, 16, 25, 34, 70] {
             let mut rng = Stream(1);
             for _ in 0..N {
                 let s = rng.value(p, "full");
-                let n = s.strip_suffix("e0").unwrap().parse::<u128>().unwrap();
-                assert_eq!(n.ilog10() + 1, p);
+                let n = s.strip_suffix("e0").unwrap();
+                assert_eq!(n.len(), p as usize);
+                assert!(!n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit()));
             }
         }
     }
