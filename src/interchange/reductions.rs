@@ -406,7 +406,7 @@ impl super::Decoded {
 /// Use the native IEEE final rounding and status kernel for each encoding.
 macro_rules! ieee {
     ($t:ident,$n:literal,$m:literal $(,$storage:ident)?) => {
-        layout!($t, $n, $m, $t::FORMAT.etiny() $(,$storage)?);
+        layout!($t, $n, $m, $t::ETINY $(,$storage)?);
         impl ExactSum<$t> {
             /// Divide the exact sum by its count and round only the result.
             ///

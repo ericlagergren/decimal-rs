@@ -5,7 +5,7 @@ use ruint::Uint;
 use super::{
     Bid32, Decoded, Rounding, Status,
     divide::quotient,
-    kernel::{K128, Layout},
+    kernel::{K32, K128, Layout},
     reference::{Answer, Exact, MODES, Number, Word},
 };
 use crate::bounded::{Value, Wide, compact::POW10};
@@ -35,7 +35,7 @@ fn flags_at_transitions() {
         (99_999_995, 89, inexact | Status::OVERFLOW),
     ] {
         let x = Value::new(true, Wide::from(m), e);
-        let (z, flags) = Bid32::FORMAT.round(x, Rounding::HalfEven);
+        let (z, flags) = Decoded::round_value::<K32, _>(&x, Rounding::HalfEven);
         assert_eq!(flags, expected, "{m}e{e}");
         assert!(z.neg);
     }
@@ -101,17 +101,17 @@ fn fused_alignment() {
 #[cfg(feature = "alloc")]
 #[test]
 fn round_with_real_cuts() -> Result<(), crate::ConversionError> {
-    use super::{Bid64, Bid128, Dpd32, Dpd64, Dpd128};
+    use super::{Bid64, Bid128, Dpd32, Dpd64, Dpd128, kernel::K64};
     use crate::{BigUint, Decimal, bounded::ten};
 
     macro_rules! check {
-        ($bid:ty, $dpd:ty) => {{
-            let f = <$bid>::FORMAT;
-            let lo = f.etiny();
-            let hi = f.etop();
+        ($layout:ty, $bid:ty, $dpd:ty) => {{
+            let p = <$bid>::DIGITS;
+            let lo = <$bid>::ETINY;
+            let hi = <$bid>::ETOP;
             let one = Wide::ONE;
             let five = Wide::from(5);
-            let limit = ten(f.p);
+            let limit = ten(p);
             let cases = [
                 (Wide::ZERO, lo - 1),
                 (Wide::ZERO, hi + 1),
@@ -120,9 +120,9 @@ fn round_with_real_cuts() -> Result<(), crate::ConversionError> {
                 (limit * ten(1) - five, hi - 1),
                 (limit * ten(1) - five, hi),
                 (limit, lo - 2),
-                (ten(f.p - 1) - one, hi + 1),
-                (ten(f.p - 1), hi + 1),
-                (one, hi + f.p as i64),
+                (ten(p - 1) - one, hi + 1),
+                (ten(p - 1), hi + 1),
+                (one, hi + p as i64),
                 (ten(153) * five, lo - 154),
                 (ten(154), lo - 154),
                 (Wide::MAX, lo - 155),
@@ -141,7 +141,7 @@ fn round_with_real_cuts() -> Result<(), crate::ConversionError> {
                         }
                         let exact = Decimal::from_parts(neg, coeff, e - i64::from(tail))?;
                         for mode in MODES {
-                            let got = f.round(v, mode);
+                            let got = Decoded::round_value::<$layout, _>(&v, mode);
                             let (bid, status) = <$bid>::round_from(&exact, mode);
                             let (dpd, other) = <$dpd>::round_from(&exact, mode);
                             assert_eq!(got.1, status, "{exact} {mode:?}");
@@ -154,9 +154,9 @@ fn round_with_real_cuts() -> Result<(), crate::ConversionError> {
             }
         }};
     }
-    check!(Bid32, Dpd32);
-    check!(Bid64, Dpd64);
-    check!(Bid128, Dpd128);
+    check!(K32, Bid32, Dpd32);
+    check!(K64, Bid64, Dpd64);
+    check!(K128, Bid128, Dpd128);
     Ok(())
 }
 

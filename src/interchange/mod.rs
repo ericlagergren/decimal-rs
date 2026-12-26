@@ -5,7 +5,6 @@
 use core::{cmp::Ordering, fmt, ops, str::FromStr};
 
 pub(crate) use self::encoding::Decoded;
-use self::encoding::Format;
 #[cfg(feature = "alloc")]
 use crate::{Context, Decimal};
 use crate::{

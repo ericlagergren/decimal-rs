@@ -21,8 +21,7 @@ mathematical models.
 | Verus 0.2026.12.20.7c69201 | [Rounding](../src/midpoint.rs) | For every u128 numerator and positive divisor, either sign and every mode, rounded division matches the unbounded integer rule. Separate quotient and remainder inputs require a proper remainder. Increment overflow returns None. |
 | Verus | [Discarded digits](../src/midpoint.rs) | For any u128 and positive even divisor, `cut_compact` returns the floor quotient, inexactness and midpoint relation with a sticky bit. Both widths use the verified `with_tail` rule given a correct remainder comparison. |
 | Verus | [Wide shifts](../src/bounded/limbs.rs) | For every eight-limb input and tail, division by any positive u64 gives the exact long division identity and a proper remainder. For every nonnegative i64 shift, the decimal cut gives the floor quotient, lost bit and midpoint relation. Nonpositive shifts pass through unchanged. |
-| Verus | [Value cuts](../src/bounded/cut.rs) | Check adjusted exponent, exact zero, the significand extraction given the derived precision bound, and checked narrowing of the quotient. |
-| Verus | [Format::round](../src/interchange/rounding.rs) | For decimal32, decimal64 and decimal128 in both encodings, checks the selected quantum, carry, signed zero, clamping, directed overflow and complete status mask under the cut contract below. Only tests still use it. Production code uses the limb rounding below. |
+| Verus | [Value cuts](../src/bounded/cut.rs) | Check adjusted exponent, exact zero and checked narrowing of the quotient. |
 | Verus | [Full decimal128 division](newton.rs) | Given two 34-digit coefficients, either reciprocal seed, the Newton step and single correction yield the exact scaled quotient, remainder and decimal shift. |
 | Verus | [Shorter decimal128 division](short_division.rs) | For any two nonzero coefficients up to 34 digits, given their digit counts and decimal powers, the production kernel produces a 34-digit quotient, proper remainder and shift from 0 through 67. |
 | Verus | [Preferred exponents](preferred.rs) | The decimal128 exact shortcut removes only zeros introduced by scaling. Its exponent, coefficient, sign and flags are those of the final limb rounding on success. |
@@ -33,7 +32,7 @@ mathematical models.
 | Verus | [Limb division](../src/limbs/long_division.rs) | For every limb count up to 1,024: bit lengths and shifts. Division of 2N limbs returns the floor quotient and the shifted remainder whenever the quotient fits N limbs, through each of the one-limb, two-limb and general paths. Prepared powers of ten hold 10^k, are refused only when 10^k does not fit, and divide exactly. |
 | Verus | [Sums for means](../src/limbs/sums.rs) | For up to 2^64 terms and exponents within 2^61: a sum that accepts a term changes by exactly that term, at every finer exponent, and cannot overflow. The final difference has the exact magnitude and sign. For operands of up to 16 limbs, the quotient is the floor in its decimal unit, is at least 10^80 and fits eight limbs, and the tail tells whether it is inexact. |
 | Verus | [Limb cuts](../src/limbs/cuts.rs) | For up to 1,024 limbs: every table of powers or reciprocals that compiles is sound for its precision. A cut through a sound reciprocal returns the exact quotient and remainder for every dividend below the divisor times 10^p, for divisors of up to 2N limbs. For up to eight limbs, digit counts are exact for every value that the table of powers covers. |
-| Verus | [Final limb rounding](../src/interchange/finish/steps.rs) | For all five widths from 32 to 256 bits, every magnitude of up to 512 bits and every mode: `round` returns the quantum, coefficient, sign and complete status mask of the exact number, rounded once. This covers the tail, cuts longer than the tables, the carry, signed zeros, clamping, gradual underflow with tininess before rounding, and directed overflow. `shortened` returns the same result exactly when it applies. For 32 to 128 bits the contract implies that of `Format::round`. The result can use its own tables or those of 256 or 512 bits. |
+| Verus | [Final limb rounding](../src/interchange/finish/steps.rs) | For all five widths from 32 to 256 bits, every magnitude of up to 512 bits and every mode: `round` returns the quantum, coefficient, sign and complete status mask of the exact number, rounded once. This covers the tail, cuts longer than the tables, the carry, signed zeros, clamping, gradual underflow with tininess before rounding, and directed overflow. `shortened` returns the same result exactly when it applies. The result can use its own tables or those of 256 or 512 bits. |
 | Rust test | [Tables of the layouts](../src/interchange/kernel/layout/tests.rs) | Each power, reciprocal and limit that the limb rounding reads satisfies the statement that Verus takes for granted, in independent arithmetic of 1,088 bits. |
 | Verus | [Limb decisions](../src/limbs/decisions.rs) | For every limb count, the last decimal digit and the rounding decision of all eight modes. |
 | Verus | [Rounding in the kernel](../src/limbs/nearest.rs) | For up to eight limbs, in every rounding mode: an exact magnitude times a power of ten is rounded once to the precision, with the carry to the next power of ten, the exponent limits, and the ROUNDED, INEXACT and SUBNORMAL conditions. The digit count always selects a table entry that covers the magnitude. For any number of limbs, a quotient rounds by its remainder. |
@@ -117,33 +116,16 @@ still require separate end-to-end verification.
 ## Rounding and conversion contracts
 
 The [Verus harness](rounding.rs) compiles the production methods, rounding
-modes, format limits, flag constants and error variants. The proof checks the
-requested shift against a separate specification. A shift of zero cannot
-resolve an implicit fraction, so an input with a sticky tail must have an
-explicit guard digit unless overflow is already certain. For fixed scales,
-when the sum of exponent and scale is nonnegative, the proof also accepts
-a sticky coefficient larger than `u128::MAX`, or a nonzero coefficient
-when the sum exceeds 38. The integer part alone then forces `Range`.
-Exact zeros take a separate path.
+modes, layouts, flag constants and error variants. The conversion to a fixed
+scale checks the requested shift against a separate specification. A shift of
+zero cannot resolve an implicit fraction, so an input with a sticky tail must
+have an explicit guard digit unless overflow is already certain. When the sum
+of exponent and scale is nonnegative, the proof also accepts a sticky
+coefficient larger than `u128::MAX`, or a nonzero coefficient when the sum
+exceeds 38. The integer part alone then forces `Range`. Exact zeros take a
+separate path.
 
-For nonzero interchange inputs, the model admits 1 through 155 coefficient
-digits and exponents from `i64::MIN + 40` through `i64::MAX - 155` to leave room
-for adjusted exponent arithmetic. This covers the interchange exponent ranges.
-The proof derives a bound on the quotient from the decimal interval for the
-input coefficient. It verifies the signed output fields and **all 16 bits**
-of the returned mask using independent bit positions. In particular, the
-eight unrelated conditions and the two reserved bits stay clear.
-
-| Condition | When raised |
-| --- | --- |
-| Clamped | Exact zero outside the quantum range, nonzero rounded to zero, or an exponent folded down without overflow |
-| Rounded | Digits discarded, including zeros, or overflow |
-| Inexact | A nonzero fraction discarded, or overflow |
-| Subnormal | Nonzero magnitude tiny before rounding, even if the result rounds up to normal |
-| Underflow | Tiny before rounding and inexact |
-| Overflow | Rounded magnitude outside the finite range, including carry past the largest finite coefficient |
-
-For fixed scales, the contract covers every i64 exponent and signed i32 scale, both
+The contract covers every i64 exponent and signed i32 scale, both
 signs, all modes and exact conversion. The specification forms the sum
 of the exponent and scale in mathematical integers. The code checks both
 bounds before addition, including extreme inputs whose sum would overflow
@@ -169,12 +151,10 @@ can only affect the side of half at a tie. The proof checks the accumulated
 lost bit and the final midpoint against a **single** mathematical division.
 It includes dispatch to the u128 path and the shortcut beyond 154 places.
 
-The rounding specification derives the requested shift from the input.
-Verus checks the production cuts against this specification, including the
-quotient bound before low-word extraction. For fixed scales the specification
-uses the full mathematical exponent, even when the requested shift exceeds 2^63.
-It proves that capping the shift at 155 preserves all three cut fields and
-that early range rejection agrees with the unbounded product.
+The specification of a fixed scale uses the full mathematical exponent, even
+when the requested shift exceeds 2^63. Verus proves that capping the shift at
+155 preserves all three cut fields and that early range rejection agrees with
+the unbounded product.
 
 ### Limb kernel division
 
@@ -237,12 +217,23 @@ The specification fixes the result and the status uniquely, and
 [examples](limb_layouts.rs) evaluate it for a tie, a carry, underflow and
 overflow.
 
+The proof covers **all 16 bits** of the status with independent bit
+positions. In particular, the eight unrelated conditions and the two reserved
+bits stay clear.
+
+| Condition | When raised |
+| --- | --- |
+| Clamped | Exact zero outside the quantum range, nonzero rounded to zero, or an exponent folded down without overflow |
+| Rounded | Digits discarded, including zeros, or overflow |
+| Inexact | A nonzero fraction discarded, or overflow |
+| Subnormal | Nonzero magnitude tiny before rounding, even if the result rounds up to normal |
+| Underflow | Tiny before rounding and inexact |
+| Overflow | Rounded magnitude outside the finite range, including carry past the largest finite coefficient |
+
 The production functions are generic, and so are their proofs. They depend on
 a layout only through two predicates, `shape` and `tables`. `pairings`
 establishes these for every pair of a result and a table that the crate uses,
-and for each result with its own tables. `agrees` shows that `Format::round`
-could be replaced: its input condition and an equal limb result imply its
-contract.
+and for each result with its own tables.
 
 Verus cannot read constants that the compiler computes with loops. Five
 axioms, `entries_32` through `entries_256`, state the lengths and entries of
@@ -562,9 +553,10 @@ sign decoding. The correspondence to Rust, special values, and the
 allocating context are outside these proofs.
 
 For 256-bit coefficients, the Lean model also checks the base-2^64 product
-recurrence, nine-limb capacity and the four-digit reduction bound. It does not establish the correspondence of the
-limb loops to the model. The wide differential test compares both signs of
-the second product and all modes to unbounded arithmetic.
+recurrence, nine-limb capacity and the four-digit reduction bound. It does not
+establish the correspondence of the limb loops to the model. The wide
+differential test compares both signs of the second product and all modes to
+unbounded arithmetic.
 
 ### Checked quotient and remainder
 

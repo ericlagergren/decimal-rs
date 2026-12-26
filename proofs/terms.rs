@@ -79,7 +79,7 @@ verus! {
     }
 }
 
-use vstd::arithmetic::power::{lemma_pow_adds, lemma_pow_strictly_increases};
+use vstd::arithmetic::power::lemma_pow_adds;
 
 verus! {
     pub(super) open spec fn lead(v:Value)->int {

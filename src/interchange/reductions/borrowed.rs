@@ -81,11 +81,11 @@ macro_rules! methods {
             /// Rejects nonfinite terms and count overflow without mutation.
             pub fn push(&mut self, x: $t) -> Result<(), ConversionError> {
                 let v = x.finite_value().ok_or(ConversionError::NonFinite)?;
-                self.state.insert(v, $t::FORMAT.etiny())
+                self.state.insert(v, $t::ETINY)
             }
             /// Round the exact sum without consuming it.
             pub fn finish_round(&self, mode: Rounding) -> ($t, Status) {
-                $t::reduction_round(self.state.finish($t::FORMAT.etiny(), mode), mode)
+                $t::reduction_round(self.state.finish($t::ETINY, mode), mode)
             }
             /// Divide by the count before rounding.
             ///
@@ -103,7 +103,7 @@ macro_rules! methods {
                 let value = crate::reduction::stream_mean(
                     s.bins,
                     s.len,
-                    $t::FORMAT.etiny(),
+                    $t::ETINY,
                     s.quantum,
                     s.signs,
                     mode,
@@ -122,11 +122,11 @@ macro_rules! methods {
                     return Err(ConversionError::NonFinite);
                 }
                 self.state
-                    .insert(x.fields().product(y.fields()), 2 * $t::FORMAT.etiny())
+                    .insert(x.fields().product(y.fields()), 2 * $t::ETINY)
             }
             /// Round the exact dot product without consuming it.
             pub fn finish_round(&self, mode: Rounding) -> ($t, Status) {
-                $t::reduction_round(self.state.finish(2 * $t::FORMAT.etiny(), mode), mode)
+                $t::reduction_round(self.state.finish(2 * $t::ETINY, mode), mode)
             }
         }
     };

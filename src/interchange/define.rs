@@ -22,7 +22,10 @@ macro_rules! interchange {
             }
         }
         impl $name {
-            const FORMAT: wide::Format256 = wide::Format256;
+            /// Smallest quantum exponent.
+            const ETINY: i64 = <layout!(Bits256) as kernel::Layout<_>>::LOW;
+            /// Largest quantum exponent.
+            const ETOP: i64 = <layout!(Bits256) as kernel::Layout<_>>::HIGH;
             const MATH: Math<layout!(Bits256), { layout!(count Bits256) }> = Math::NEW;
             /// Significant digits.
             pub const DIGITS: usize = $p;
@@ -45,14 +48,14 @@ macro_rules! interchange {
             /// Signaling NaN.
             pub const SNAN: Self = Self::encode(Fields::special(false, Kind::Signaling));
             /// Largest finite number.
-            pub const MAX: Self = Self::encode(Fields::new(false, Fields::MAX, Self::EMAX - 69));
+            pub const MAX: Self = Self::encode(Fields::new(false, Fields::MAX, Self::ETOP));
             /// Smallest finite number.
             pub const MIN: Self = Self::MAX.with_sign(true);
             /// Least positive normal number.
             pub const MIN_POSITIVE: Self = Self::encode(Fields::new(
                 false,
                 wide::maximum(0).wrapping_add(Bits256::ONE),
-                Self::EMIN - 69,
+                Self::ETINY,
             ));
             /// Distance to the successor of one.
             pub const EPSILON: Self = Self::encode(Fields::finite(false, 1, -69));
@@ -187,10 +190,10 @@ macro_rules! interchange {
             const fn from_word(word: u128) -> Self {
                 Self(narrow!($storage, word))
             }
-            const FORMAT: Format = Format {
-                p: $p,
-                emax: $emax,
-            };
+            /// Smallest quantum exponent.
+            const ETINY: i64 = <layout!($storage) as kernel::Layout<_>>::LOW;
+            /// Largest quantum exponent.
+            const ETOP: i64 = <layout!($storage) as kernel::Layout<_>>::HIGH;
 
             /// Number of decimal digits retained.
             pub const DIGITS: usize = $p;
@@ -230,7 +233,7 @@ macro_rules! interchange {
             pub const MAX: Self = Self::encode(Decoded::finite(
                 false,
                 10u128.pow(Self::DIGITS as u32) - 1,
-                Self::FORMAT.etop(),
+                Self::ETOP,
             ));
 
             /// Most negative finite number.
@@ -240,7 +243,7 @@ macro_rules! interchange {
             pub const MIN_POSITIVE: Self = Self::encode(Decoded::finite(
                 false,
                 10u128.pow($p - 1),
-                Self::FORMAT.etiny(),
+                Self::ETINY,
             ));
 
             /// Distance from one to the next larger number.

@@ -1,26 +1,22 @@
-//! The final rounding for each storage width, and its agreement with the
-//! contract of the 128-bit rounding.
+//! The final rounding for each storage width.
 use vstd::{
     arithmetic::power::pow,
     array::ArrayAdditionalSpecFns,
     prelude::{
         SpecAdd, SpecEuclideanMod, SpecEuclideanOrRealDiv, SpecMul, SpecNeg, SpecOrd, SpecShl,
-        SpecSub, View, int, nat, verus,
+        SpecSub, View, int, verus,
     },
     slice::SliceAdditionalSpecFns,
 };
 
 use crate::{
-    Kind, Rounding, Status, Value,
-    contract::{flags, increment, round_input, round_result, round_view, to_infinity},
-    encoding::{Decoded, Format},
+    Rounding, Status,
+    contract::{flags, increment},
     finish::steps::{Rounded, Unrounded, round},
     kernel::{K32, K64, K96, K128, K256, Layout},
-    limb_cuts::{complete, sound_far, sound_near, tens},
-    limb_math::high,
+    limb_cuts::{sound_far, sound_near, tens},
     limb_rounding::{
-        Seen, blank, count, counted, dropped, higher, input, outcome, seen, shape, side, tables,
-        ten, unit,
+        Seen, blank, counted, dropped, input, outcome, seen, shape, side, tables, ten, unit,
     },
     limb_steps::{bit, value},
 };
@@ -98,63 +94,6 @@ pub(crate) proof fn pairings()
         pairing::<K256,K256,4,4>(), pairing::<K32,K32,1,1>(), pairing::<K64,K64,1,1>(), pairing::<K96,K96,2,2>(),
 { shape_32(); shape_64(); shape_96(); shape_128(); shape_256(); }
 
-/// The fields that a limb result stands for.
-pub(crate) open spec fn fields(z: Seen, w: Decoded) -> bool {
-    w.neg == z.neg && w.kind == (if z.infinite { Kind::Infinite } else { Kind::Finite }) && w.coeff == z.coeff
-        && w.exp == z.e
-}
-
-/// [`agrees`] for a number that is not zero.
-proof fn agrees_nonzero(f: Format, v: Value, r: Rounding, z: Seen, w: Decoded, status: Status)
-    requires round_input(f,v), high(v.m.a,0) != 0,
-    ensures input(f.p as int,f.emax as int,high(v.m.a,0),v.e as int,v.tail),
-        outcome(f.p as int,f.emax as int,v.neg,high(v.m.a,0),v.e as int,v.tail,r,z,status.0) && fields(z,w)
-            ==> round_result(f,v,r,(w,status)),
-{
-    hide(increment); hide(to_infinity); hide(flags);
-    let (p,emax,m,e,len) = (f.p as int,f.emax as int,high(v.m.a,0),v.e as int,v.m.digits as int);
-    reveal(outcome);
-    if len >= 1 { higher(0,len-1); }
-    counted(m,len);
-    crate::limb_rounding::quotient(p,emax,m,len,e);
-    crate::contract::round_cut(f,v);
-    crate::contract::power_bound(p as nat);
-    let n = dropped(p,emax,len,e);
-    let (d,limit,high) = (ten(n),ten(p),emax+1-p);
-    let (q,rest) = (m/d,m%d);
-    let view = round_view(f,v);
-    assert(view.shift == n && view.quotient == Some(q as u128));
-    assert(view.lost == (rest != 0 || v.tail) && view.half == side(rest,d,v.tail));
-    let raw = q+bit(view.lost && increment(r,v.neg,q,view.half));
-    let carry = raw == limit;
-    assert(limit/10 == ten(p-1));
-    let (c,x) = (if carry { ten(p-1) } else { raw },e+n+bit(carry));
-    // The upper limit of finish on the exponent is implied by the one on
-    // the coefficient.
-    if x >= high+p {
-        higher(p,x-high); let t = ten(x-high);
-        assert(c*t >= t) by(nonlinear_arith) requires c >= 1, t >= 1;
-    }
-}
-
-/// The contract of the limb rounding is at least that of `Format::round`.
-/// It accepts every number that `Format::round` accepts, and its result has
-/// the same fields and status.
-pub(crate) proof fn agrees(f: Format, v: Value, r: Rounding, z: Seen, w: Decoded, status: Status)
-    requires round_input(f,v),
-    ensures input(f.p as int,f.emax as int,high(v.m.a,0),v.e as int,v.tail),
-        outcome(f.p as int,f.emax as int,v.neg,high(v.m.a,0),v.e as int,v.tail,r,z,status.0) && fields(z,w)
-            ==> round_result(f,v,r,(w,status)),
-{
-    hide(increment); hide(to_infinity);
-    if high(v.m.a,0) != 0 {
-        agrees_nonzero(f,v,r,z,w,status);
-    } else {
-        reveal(outcome);
-        if v.m.digits >= 1 { higher(0,v.m.digits-1); }
-    }
-}
-
 /// The contract leaves one result and one status.
 pub(crate) proof fn unique(p: int, emax: int, neg: bool, m: int, e: int, tail: bool, r: Rounding,
     a: Seen, s: u16, b: Seen, t: u16)
@@ -176,7 +115,7 @@ fn decimal32(neg: bool, m: u64, e: i64, tail: bool, r: Rounding) -> (z: (Rounded
     round::<K32, K128, 1, 2>(x, r)
 }
 
-/// The contract decides concrete results.
+/// The contract decides concrete ties and carries.
 proof fn examples(z: Seen, s: u16)
     ensures
         // A tie of eight digits, which a tail turns into an increment.
@@ -187,6 +126,17 @@ proof fn examples(z: Seen, s: u16)
         // A carry to the next decade.
         outcome(7,96,false,99999995,0,false,Rounding::HalfEven,z,s)
             ==> z == (Seen { neg: false, infinite: false, coeff: 1000000, e: 2 }) && s == 288,
+        input(7,96,99999985,0,true), input(7,96,99999995,0,false),
+{
+    reveal(outcome); reveal_with_fuel(pow,9);
+    assert(ten(0) == 1 && ten(1) == 10 && ten(6) == 1000000 && ten(7) == 10000000 && ten(8) == 100000000);
+    counted(99999985,8); counted(99999995,8);
+    assert(dropped(7,96,8,0) == 1);
+}
+
+/// The contract decides concrete results at the exponent limits.
+proof fn limit_examples(z: Seen, s: u16)
+    ensures
         // Gradual underflow.
         outcome(7,96,true,15,-102,false,Rounding::HalfEven,z,s)
             ==> z == (Seen { neg: true, infinite: false, coeff: 2, e: -101 }) && s == 1824,
@@ -200,11 +150,13 @@ proof fn examples(z: Seen, s: u16)
         // A negative zero.
         outcome(7,96,true,0,1000,false,Rounding::Up,z,s)
             ==> z == (Seen { neg: true, infinite: false, coeff: 0, e: 90 }) && s == 1,
-        input(7,96,99999985,0,true), input(7,96,99999995,0,false), input(7,96,15,-102,false), input(7,96,1,97,false),
+        input(7,96,15,-102,false), input(7,96,1,97,false),
 {
     reveal(outcome); reveal_with_fuel(pow,9);
     assert(ten(0) == 1 && ten(1) == 10 && ten(6) == 1000000 && ten(7) == 10000000 && ten(8) == 100000000);
-    counted(99999985,8); counted(99999995,8); counted(15,2); counted(1,1);
-    assert(dropped(7,96,8,0) == 1 && dropped(7,96,2,-102) == 1 && dropped(7,96,1,96) == 0 && dropped(7,96,1,97) == 0);
+    counted(15,2); counted(1,1);
+    assert(15int/ten(1) == 1 && 15int%ten(1) == 5 && increment(Rounding::HalfEven,true,1,side(5,ten(1),false)));
+    assert(flags(false,true,true,true,false) == 1824);
+    assert(dropped(7,96,2,-102) == 1 && dropped(7,96,1,96) == 0 && dropped(7,96,1,97) == 0);
 }
 }

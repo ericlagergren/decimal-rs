@@ -7,7 +7,7 @@ use Bits256 as U;
 /// Raw 256-bit interchange word. Limb zero is least significant.
 pub use ruint::aliases::U256 as Bits256;
 
-use super::{Decoded, Format};
+use super::Decoded;
 use crate::{
     ConversionError, Kind,
     bounded::{Value, Wide, digits, product_256},
@@ -197,15 +197,6 @@ impl Fields {
         })
     }
 }
-/// Dispatch decimal256 through full-width intermediates.
-#[derive(Clone, Copy)]
-pub(super) struct Format256;
-/// Common exponent limits for both decimal256 encodings.
-pub(super) const SPEC: Format = Format {
-    p: 70,
-    emax: 1_572_864,
-};
-
 impl Fields {
     /// Widen before multiplying. Both coefficients fit in 233 bits.
     pub(super) const fn product(self, b: Self) -> Value {
@@ -214,11 +205,5 @@ impl Fields {
             product_256(self.wide().m, b.wide().m),
             self.exp + b.exp,
         )
-    }
-}
-impl Format256 {
-    /// Lowest stored exponent.
-    pub(super) const fn etiny(self) -> i64 {
-        SPEC.etiny()
     }
 }

@@ -1,21 +1,8 @@
-//! Arithmetic limits and decoded fields of the formats of up to 128 bits.
-
-#[cfg(verus_keep_ghost)]
-use vstd::prelude::{SpecAdd, SpecSub, int};
+//! Decoded fields of the formats of up to 128 bits.
 
 use crate::Kind;
 #[cfg(feature = "alloc")]
 use crate::{Decimal, Small};
-
-/// Arithmetic limits of one interchange format.
-#[derive(Copy, Clone, Debug)]
-#[cfg_attr(verus_keep_ghost, vstd::prelude::verus_verify)]
-pub(super) struct Format {
-    /// Coefficient digits.
-    pub(super) p: usize,
-    /// Largest adjusted exponent.
-    pub(super) emax: i64,
-}
 
 /// Decoded interchange fields shared by BID and DPD.
 /// Even the largest decimal128 coefficient fits in a single word.
@@ -82,25 +69,5 @@ impl Decoded {
             exp: self.exp,
             coeff: Small(self.coeff),
         }
-    }
-}
-
-impl Format {
-    /// Minimum quantum exponent of the format.
-    #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(e =>
-        requires crate::contract::format(self),
-        ensures e == 2 - self.emax as int - self.p as int,
-    ))]
-    pub(super) const fn etiny(self) -> i64 {
-        2 - self.emax - self.p as i64
-    }
-
-    /// Maximum quantum exponent of the format.
-    #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(e =>
-        requires crate::contract::format(self),
-        ensures e == self.emax as int + 1 - self.p as int,
-    ))]
-    pub(super) const fn etop(self) -> i64 {
-        self.emax + 1 - self.p as i64
     }
 }
