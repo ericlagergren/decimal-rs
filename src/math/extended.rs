@@ -490,7 +490,8 @@ impl Context {
         let op = Arg::new(&x)
             .zip(Arg::new(&b))
             .map(|(x, b)| Op::LogBase(x, b));
-        self.guarded(&[&x, &b], op, 0, |w| {
+        let args = [&Self::mantissa(&x), &Self::mantissa(&b)];
+        self.guarded(&args, op, 0, |w| {
             let a = w.ln(x.as_ref());
             let d = w.ln(b.as_ref());
             w.div(&a, &d)

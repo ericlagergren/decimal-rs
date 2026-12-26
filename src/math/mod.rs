@@ -266,6 +266,12 @@ impl Context {
         self.approximate(v, nearest)
     }
 
+    /// The operand of a logarithm as it counts for a second evaluation. The
+    /// logarithm splits off the power of ten, so leading zeros lose no places.
+    fn mantissa(x: &Decimal) -> Decimal {
+        Decimal::raw(false, x.coeff.clone(), 1 - x.precision() as i64)
+    }
+
     /// Extra places for a second evaluation within the workspace limit.
     fn retry(&self, extra: usize, args: &[&Decimal]) -> usize {
         let mut more = 2 * (extra + self.p) + 64;
@@ -561,7 +567,7 @@ impl Context {
         }
         let mut z = w.exp(&t);
         if !self.certain(&z) {
-            let w = Work::new(self.p + self.retry(extra, &[&mag, y]) + 32);
+            let w = Work::new(self.p + self.retry(extra, &[&Self::mantissa(&mag), y]) + 32);
             z = self.settle(w.exp(&w.mul(&w.ln(&mag), &w.fixed(y))));
         }
         self.approximate(z.with_sign(neg), false)

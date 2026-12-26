@@ -230,7 +230,7 @@ On the IEEE words these operations differ or need `alloc`:
 
 | Operation | IEEE words |
 | --- | --- |
-| power | Convert to `Decimal` for conditions. `try_pow` reports no conditions |
+| power | `pow_round` returns the conditions. `try_pow` reports none |
 | square-root, exp, ln, log10 | Take a rounding mode. GDA always uses `Rounding::HalfEven` |
 | ln and log10 of zero | Raise `DIVISION_BY_ZERO` as in IEEE 754. GDA raises nothing |
 | `try_rem_near`, `scaleb` with an `i32` | IEEE 754 operations without the GDA limits. Use `InterchangeContext::rem_near` and `scaleb_like` |
@@ -356,8 +356,8 @@ also provide `to_decimal` and return flags from `round_from`.
 ## Verification boundaries
 
 The [GDA suites](VERIFICATION.md#gda) exercise the context and the native
-kernels of the 32-, 64- and 128-bit words. No published vectors exist for
-decimal96 and decimal256, which are checked against libmpdec instead.
+kernels of all ten words. No published vectors have the limits of decimal96
+and decimal256, which are checked in full against libmpdec instead.
 The [fixed-width checks](comparison/fixed.md) cover encoding, arithmetic,
 allocation and sampled math results. Transcendental functions use guard
 digits and have no universal correct-rounding guarantee. The extended functions use
@@ -873,6 +873,12 @@ Use `try_exp_round(mode)`, `try_sin_cos_round(mode)` and the analogous
 `try_*_round` methods for the other fixed-point elementary functions.
 `try_pow_round`, `try_powi_round` and `try_log_round` also accept the mode
 as the last argument on BID and DPD. The integer exponent stays an i32.
+On these types `pow_round(y, mode)` also returns the conditions of the
+General Decimal Arithmetic specification.
+
+Powers that end within the working precision round correctly in every mode,
+including midpoints. This covers fractional exponents such as 4^1.5 and
+32^−0.2.
 
 These methods round the computed approximation directly to the destination.
 A directed result is **not a certified bound** on the mathematical value.

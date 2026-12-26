@@ -306,6 +306,11 @@ fn run(cx: &mut TestContext, op: &str, args: &[&str], want: &str, ext: bool) -> 
         "rotate" => c.rotate(x, y),
         _ => return None,
     };
+    deliver(c, z, op, want)
+}
+
+/// Write a result in the notation of the expected one.
+fn deliver(c: &mut Context, z: Decimal, op: &str, want: &str) -> Option<String> {
     if let Some((w, _)) = want.split_once('#').filter(|(a, _)| !a.is_empty()) {
         let mut dest = match w {
             "64" => Context::DECIMAL64,
@@ -670,13 +675,50 @@ macro_rules! no_word {
 }
 no_word!(Bits96, Bits256);
 
-/// Execute a vector in one interchange type, without a Context. None means
-/// the type cannot hold an operand exactly or IEEE 754 defines the
-/// operation differently.
-fn native<T>(case: &Case<'_>) -> Option<Native>
+/// Everything the vectors need from an interchange type. Two methods are
+/// inherent, so that generic code has to name them.
+trait Format:
+    DecimalInterchange + DecimalDivRem + DecimalExpRound + fmt::Display + Neg<Output = Self>
+{
+    fn power(self, y: Self, mode: Rounding) -> (Self, Status);
+    fn engineer(self) -> String;
+    fn exact(self) -> Decimal;
+}
+macro_rules! format_type {
+    ($($t:ty),*) => {$(
+        impl Format for $t {
+            fn power(self, y: Self, mode: Rounding) -> (Self, Status) {
+                self.pow_round(y, mode)
+            }
+            fn engineer(self) -> String {
+                self.engineering().to_string()
+            }
+            fn exact(self) -> Decimal {
+                self.into()
+            }
+        }
+    )*};
+}
+format_type!(
+    Bid32, Bid64, Bid96, Bid128, Bid256, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256
+);
+
+/// Raise the one condition where IEEE 754 differs from the specification,
+/// after checking that the kernel did.
+fn logarithm<T: Format>(x: T, f: fn(T, Rounding) -> (T, Status), mode: Rounding) -> (T, Status) {
+    let (z, flags) = f(x, mode);
+    if x.is_zero() {
+        assert_eq!(flags, Status::DIVISION_BY_ZERO);
+        return (z, Status::EMPTY);
+    }
+    (z, flags)
+}
+
+/// Execute a vector whose limits are those of the type, without a Context.
+/// None means that the type cannot hold an operand or the unclamped result.
+/// [`widened`] takes those.
+fn native<T: Format>(case: &Case<'_>) -> Option<Native>
 where
-    T: DecimalInterchange + DecimalDivRem + DecimalExpRound + fmt::Display,
-    T: Neg<Output = T>,
     T::Bits: Word,
 {
     let op = case.op.as_str();
@@ -699,9 +741,13 @@ where
     {
         return None;
     }
-    if op == "tosci" || op == "apply" && !case.args[0].contains('#') {
+    if matches!(op, "tosci" | "toeng") || op == "apply" && !case.args[0].contains('#') {
         let z = cx.parse::<T>(case.args[0]);
-        return Some((show(z), cx.status()));
+        if !case.clamp && cx.status().contains(Status::CLAMPED) && z.exponent() > 0 {
+            return None;
+        }
+        let text = if op == "toeng" { z.engineer() } else { show(z) };
+        return Some((text, cx.status()));
     }
     let mut v = [T::ZERO; 3];
     for (slot, s) in v.iter_mut().zip(case.args) {
@@ -713,13 +759,6 @@ where
         };
     }
     let [x, y, z] = v;
-    // Copying a redundant DPD word cannot be observed through BID.
-    if !dpd
-        && op.starts_with("copy")
-        && T::Bits::read(case.want).is_some_and(|w| T::from_dpd_bits(w).to_dpd_bits() != w)
-    {
-        return None;
-    }
     let value = match op {
         "add" => cx.add(x, y),
         "subtract" => cx.sub(x, y),
@@ -737,9 +776,11 @@ where
         // 754 raises division by zero for the logarithm of zero.
         "squareroot" => cx.record(x.sqrt_round(Rounding::HalfEven)),
         "exp" => cx.record(x.exp_round(Rounding::HalfEven)),
-        "ln" | "log10" if x.is_zero() => return None,
-        "ln" => cx.record(x.ln_round(Rounding::HalfEven)),
-        "log10" => cx.record(x.log10_round(Rounding::HalfEven)),
+        "ln" => cx.record(logarithm(x, T::ln_round, Rounding::HalfEven)),
+        "log10" => cx.record(logarithm(x, T::log10_round, Rounding::HalfEven)),
+        "power" => cx.record(x.power(y, case.rounding)),
+        // Only a word gets here, which the text reproduces.
+        "apply" => cx.parse(&x.to_string()),
         "quantize" => cx.quantize_like(x, y),
         "tointegral" => cx.integral_value(x),
         "tointegralx" => cx.round_to_int(x),
@@ -781,8 +822,6 @@ where
                 "issnan" => x.is_signaling(),
                 "issubnormal" => x.is_subnormal(),
                 "iszero" => x.is_zero(),
-                // Context::pow and Decimal::to_engineering_string cover these.
-                "power" | "toeng" | "apply" => return None,
                 _ => panic!("unhandled case: {}", case.line),
             };
             return Some((u8::from(bit).to_string(), cx.status()));
@@ -791,48 +830,610 @@ where
     Some((show(value), cx.status()))
 }
 
-/// Run the published vectors directly on the BID and DPD kernels.
+/// Reason why a type cannot take part in a vector.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Missing {
+    /// The type is too narrow for an operand, the result or its rounding.
+    Narrow,
+    /// A mathematical function that the limits of the context forbid.
+    Forbidden,
+    /// An absent operand, which no word represents.
+    Absent,
+}
+
+/// Decimal exponents change without touching the digits.
+trait Shifted {
+    fn shifted(&self, n: i64) -> Self;
+}
+impl Shifted for Decimal {
+    fn shifted(&self, n: i64) -> Self {
+        if n == 0 || !self.is_finite() {
+            return self.clone();
+        }
+        let sign = if self.is_sign_negative() { "-" } else { "" };
+        let text = format!("{sign}{}E{}", self.coefficient(), n - self.scale());
+        text.parse().expect("exponents of the vectors are in range")
+    }
+}
+
+/// Bring the exponents of the operands near zero where this only moves the
+/// exponent of the result, which is returned.
+fn homogeneous(op: &str, args: &mut [Decimal]) -> Option<i64> {
+    let exp = |x: &Decimal| if x.is_finite() { -x.scale() } else { 0 };
+    match op {
+        "multiply" | "divide" => {
+            let moved = [exp(&args[0]), exp(&args[1])];
+            for (x, n) in args.iter_mut().zip(moved) {
+                *x = x.shifted(-n);
+            }
+            Some(moved[0] + if op == "divide" { -moved[1] } else { moved[1] })
+        }
+        "add" | "subtract" | "compare" | "comparesig" | "comparetotal" | "comparetotmag"
+        | "max" | "min" | "maxmag" | "minmag" | "divideint" | "remainder" | "remaindernear"
+        | "quantize" | "rescale" | "plus" | "minus" | "abs" | "samequantum" => {
+            let mut finite = args
+                .iter()
+                .filter(|x| x.is_finite())
+                .map(exp)
+                .collect::<Vec<_>>();
+            finite.sort();
+            let middle = finite.first()?.midpoint(*finite.last()?);
+            for x in args {
+                *x = x.shifted(-middle);
+            }
+            Some(if op == "divideint" { 0 } else { middle })
+        }
+        _ => None,
+    }
+}
+
+/// Execute a vector on a type with more digits than its context.
+///
+/// `ZeroFiveUp` leaves an inexact result with a last digit other than 0 and
+/// 5, so that a second rounding to fewer digits cannot go wrong. The kernel
+/// computes the result. The context only rounds it and applies the limits
+/// that the specification derives from the precision and exponent bounds.
+fn widened<T: Format>(case: &Case<'_>) -> Result<Native, Missing> {
+    let op = case.op.as_str();
+    let (p, (emin, emax)) = (case.precision, case.exponents);
+    if case.args.contains(&"#") {
+        return Err(Missing::Absent);
+    }
+    let mut limits = case.context(true).unwrap();
+    let mut c = limits.inner;
+    let range = Status::OVERFLOW | Status::UNDERFLOW | Status::CLAMPED | Status::SUBNORMAL;
+    // The wide result is exact, or has a digit to spare. A result beyond the
+    // wide range is also beyond a narrower one, and `ZeroFiveUp` turns it
+    // into the largest or least number, which the context then rounds.
+    let mut beyond = Status::EMPTY;
+    if op != "scaleb" && T::EMAX > emax {
+        beyond |= Status::OVERFLOW;
+    }
+    if op != "scaleb" && T::EMIN - (T::DIGITS as i64) < emin - p as i64 {
+        beyond |= Status::UNDERFLOW | Status::SUBNORMAL;
+    }
+    let fits = |z: &T, flags: Status| {
+        !flags.intersects(range & !beyond)
+            && (!flags.intersects(range) || z.is_finite() && !z.is_zero())
+            && (T::DIGITS > p || !flags.intersects(Status::INEXACT | Status::ROUNDED))
+            && T::parse_quantum(&z.to_string()).is_ok()
+    };
+    let nan = |detail: Status| ("NaN".to_string(), detail | Status::INVALID_OPERATION);
+
+    if matches!(op, "tosci" | "toeng") {
+        let (z, flags) = match T::parse_round(case.args[0], Rounding::ZeroFiveUp) {
+            Ok(z) => z,
+            Err(_) if case.args[0].parse::<Decimal>().is_ok() => return Err(Missing::Narrow),
+            Err(_) => return Ok(nan(Status::CONVERSION_SYNTAX)),
+        };
+        if !fits(&z, flags) {
+            return Err(Missing::Narrow);
+        }
+        // The payload of a NaN in a string has to fit the context.
+        if z.is_nan() {
+            let digits = case.args[0].trim_start_matches(|c: char| !c.is_ascii_digit());
+            if digits.trim_start_matches('0').len() > p - usize::from(case.clamp) {
+                return Ok(nan(Status::CONVERSION_SYNTAX));
+            }
+        }
+        let z = if z.is_nan() {
+            z.exact()
+        } else {
+            c.round(&z.exact())
+        };
+        let text = if op == "toeng" {
+            z.to_engineering_string()
+        } else {
+            z.to_string()
+        };
+        return Ok((text, c.status() | flags & !range));
+    }
+
+    let mut args = case
+        .args
+        .iter()
+        .map(|s| operand(s).unwrap())
+        .collect::<Vec<_>>();
+    // The other operations with such a precision are forbidden.
+    if p > MAX_PRECISION && op == "multiply" {
+        limits.fit_precision(p, op, &args[0], &args[1], true);
+        c = limits.inner;
+    }
+    // Rescaling is quantizing to a power of ten.
+    if op == "rescale" && args[1].is_finite() && !args[0].is_nan() {
+        let Some(n) = args[1]
+            .is_integer()
+            .then(|| i64::try_from(&args[1]).ok())
+            .flatten()
+        else {
+            return Ok(nan(Status::EMPTY));
+        };
+        if n.unsigned_abs() > 1 << 31 {
+            return Err(Missing::Narrow);
+        }
+        args[1] = Decimal::new(1, 0).shifted(n);
+    }
+    // Move exponents that the type does not reach, and the result back.
+    let mut offset = 0;
+    if args
+        .iter()
+        .any(|x| T::parse_quantum(&x.to_string()).is_err())
+    {
+        offset = homogeneous(op, &mut args).ok_or(Missing::Narrow)?;
+    }
+    let mut v = [T::ZERO; 3];
+    for (slot, x) in v.iter_mut().zip(&args) {
+        *slot = T::parse_quantum(&x.to_string()).map_err(|_| Missing::Narrow)?;
+    }
+    let [x, y, third] = v;
+    if matches!(op, "exp" | "ln" | "log10" | "power") {
+        // An integer power within the range of decNumber has no such limits.
+        let whole =
+            i64::try_from(&y.exact()).is_ok_and(|n| (-1_999_999_997..=999_999_999).contains(&n));
+        let allowed = |z: T| {
+            !z.is_finite() || z.is_zero() || (-1_999_997..=999_999).contains(&z.exact().adjusted())
+        };
+        let limits =
+            p <= 999_999 && emax <= 999_999 && emin >= -999_999 && allowed(x) && allowed(y);
+        if !limits && !(op == "power" && whole) && !x.is_nan() && !y.is_nan() {
+            return Err(Missing::Forbidden);
+        }
+    }
+    // These depend on every digit or exponent that the context allows.
+    if matches!(
+        op,
+        "scaleb"
+            | "and"
+            | "or"
+            | "xor"
+            | "invert"
+            | "shift"
+            | "rotate"
+            | "nextplus"
+            | "nextminus"
+            | "nexttoward"
+            | "class"
+    ) && (T::DIGITS < p || T::EMAX < emax || T::EMIN > emin)
+    {
+        return Err(Missing::Narrow);
+    }
+
+    // Run once with room for the second rounding, and again in the given
+    // direction if the result is exact. It selects the sign of a zero.
+    let odd = |f: &dyn Fn(&mut InterchangeContext) -> T| {
+        let run = |mode| {
+            let mut cx = InterchangeContext::new(mode);
+            (f(&mut cx), cx.status())
+        };
+        let (z, flags) = run(Rounding::ZeroFiveUp);
+        if flags.intersects(Status::INEXACT) {
+            (z, flags)
+        } else {
+            run(case.rounding)
+        }
+    };
+    // Operations that never round, or that round to an integer or a quantum.
+    let mut cx = InterchangeContext::new(case.rounding);
+    let digits = |z: T| z.exact().precision();
+    let integer = |y: T| {
+        let y = y.exact();
+        (y.is_finite() && y.is_integer()).then(|| i64::try_from(&y).unwrap_or(i64::MAX))
+    };
+    // Keep the low p digits by pushing the others out of the word.
+    let spare = (T::DIGITS - p.min(T::DIGITS)) as i64;
+    let small = |n: i64| T::parse_quantum(&n.to_string()).unwrap();
+    let mask = |cx: &mut InterchangeContext, z: T| {
+        let z = cx.shift(z, small(spare));
+        cx.shift(z, small(-spare))
+    };
+
+    let (z, flags) = match op {
+        "add" => odd(&|cx| cx.add(x, y)),
+        "subtract" => odd(&|cx| cx.sub(x, y)),
+        "multiply" => odd(&|cx| cx.mul(x, y)),
+        "divide" => odd(&|cx| cx.div(x, y)),
+        "fma" => odd(&|cx| cx.fma(x, y, third)),
+        "abs" => odd(&|cx| cx.abs(x)),
+        "plus" => odd(&|cx| cx.plus(x)),
+        "minus" => odd(&|cx| cx.minus(x)),
+        "power" => odd(&|cx| cx.record(x.power(y, cx.rounding))),
+        "squareroot" | "exp" | "ln" | "log10" => {
+            // The specification fixes the rounding mode of these four.
+            c.rounding = Rounding::HalfEven;
+            match op {
+                "squareroot" => x.sqrt_round(Rounding::ZeroFiveUp),
+                "exp" => x.exp_round(Rounding::ZeroFiveUp),
+                "ln" => logarithm(x, T::ln_round, Rounding::ZeroFiveUp),
+                _ => logarithm(x, T::log10_round, Rounding::ZeroFiveUp),
+            }
+        }
+        "max" => (cx.max(x, y), cx.status()),
+        "min" => (cx.min(x, y), cx.status()),
+        "maxmag" => (cx.max_mag(x, y), cx.status()),
+        "minmag" => (cx.min_mag(x, y), cx.status()),
+        "compare" => (cx.compare(x, y), cx.status()),
+        "comparesig" => (cx.compare_signal(x, y), cx.status()),
+        "logb" => (cx.logb(x), cx.status()),
+        "divideint" | "remainder" | "remaindernear" => {
+            let q = cx.div_int(x, y);
+            if T::DIGITS < p && cx.status().contains(Status::DIVISION_IMPOSSIBLE) {
+                return Err(Missing::Narrow);
+            }
+            // The nearest quotient of a long dividend can round up to 10^p.
+            let up = op == "remaindernear"
+                && q.is_finite()
+                && q.exact().abs().to_string() == "9".repeat(p)
+                && cx.rem_near(x, y).to_string() != cx.rem(x, y).to_string();
+            if q.is_finite() && (digits(q) > p || up) {
+                return Ok(nan(Status::DIVISION_IMPOSSIBLE));
+            }
+            if op != "divideint" {
+                cx = InterchangeContext::new(case.rounding);
+            }
+            let z = match op {
+                "divideint" => q,
+                "remainder" => cx.rem(x, y),
+                _ => cx.rem_near(x, y),
+            };
+            (z, cx.status())
+        }
+        "quantize" | "rescale" => {
+            let z = cx.quantize_like(x, y);
+            // The specification checks the requested exponent first.
+            if x.is_finite() && y.is_finite() {
+                let exp = offset - y.exact().scale();
+                if z.is_nan() && T::DIGITS <= p {
+                    return Err(Missing::Narrow);
+                }
+                if z.is_nan() || exp < emin + 1 - p as i64 {
+                    return Ok(nan(Status::EMPTY));
+                }
+                let z = z.exact().shifted(offset);
+                if z.precision() > p || z.adjusted() > emax || exp > emax {
+                    return Ok(nan(Status::EMPTY));
+                }
+                let z = c.round(&z);
+                let text = deliver(&mut c, z, op, case.want).unwrap();
+                return Ok((text, c.status() | cx.status() & !range));
+            }
+            (z, cx.status())
+        }
+        "scaleb" => {
+            let limit = 2 * (emax + p as i64);
+            if !x.is_nan()
+                && !y.is_nan()
+                && !integer(y).is_some_and(|n| (-limit..=limit).contains(&n))
+            {
+                return Ok(nan(Status::EMPTY));
+            }
+            (cx.scaleb_like(x, y), cx.status())
+        }
+        "reduce" => {
+            // Round before removing zeros, which reports nothing.
+            let z = c.round(&x.exact());
+            let flags = c.status()
+                | if x.is_signaling() {
+                    Status::INVALID_OPERATION
+                } else {
+                    Status::EMPTY
+                };
+            let z = T::parse_quantum(&z.to_string()).map_err(|_| Missing::Narrow)?;
+            let z = cx.reduce(z).exact();
+            if z.is_finite() && z.trim().scale() != z.scale() {
+                // The type has no exponent for the short form.
+                return Err(Missing::Narrow);
+            }
+            let z = c.round(&z);
+            return Ok((deliver(&mut c, z, op, case.want).unwrap(), flags));
+        }
+        "and" | "or" | "xor" | "invert" => {
+            let z = match op {
+                "and" => cx.and(x, y),
+                "or" => cx.or(x, y),
+                "xor" => cx.xor(x, y),
+                _ => cx.invert(x),
+            };
+            (if z.is_nan() { z } else { mask(&mut cx, z) }, cx.status())
+        }
+        "shift" | "rotate" => {
+            if !x.is_nan()
+                && !y.is_nan()
+                && !integer(y).is_some_and(|n| n.unsigned_abs() <= p as u64)
+            {
+                return Ok(nan(Status::EMPTY));
+            }
+            let x = if x.is_finite() { mask(&mut cx, x) } else { x };
+            let mut z = cx.shift(x, y);
+            if x.is_finite() && !z.is_nan() {
+                z = mask(&mut cx, z);
+                if op == "rotate" {
+                    // The two halves of the coefficient do not overlap.
+                    let n = integer(y).unwrap();
+                    let other = if n > 0 { n - p as i64 } else { n + p as i64 };
+                    let rest = cx.shift(x, small(other));
+                    let rest = mask(&mut cx, rest);
+                    if n != 0 && !rest.is_zero() {
+                        z = cx.add(z, rest);
+                    }
+                }
+                let text = deliver(&mut c, z.exact(), op, case.want).unwrap();
+                return Ok((text, c.status()));
+            }
+            (z, cx.status())
+        }
+        "nextplus" | "nextminus" | "nexttoward" => {
+            // The next wide number, rounded in the same direction, is the
+            // next number of the context.
+            let up = match op {
+                "nextplus" => true,
+                "nextminus" => false,
+                _ => cx.compare(x, y).exact().is_sign_negative(),
+            };
+            let z = match op {
+                "nextplus" => cx.next_plus(x),
+                "nextminus" => cx.next_minus(x),
+                _ => cx.next_toward(x, y),
+            };
+            if z.is_nan() {
+                (z, cx.status())
+            } else if op == "nexttoward" && x.exact() == y.exact() {
+                return Ok((x.try_copy_sign(&y).unwrap().to_string(), Status::EMPTY));
+            } else {
+                c.rounding = if up {
+                    Rounding::Ceiling
+                } else {
+                    Rounding::Floor
+                };
+                let z = c.round(&z.exact());
+                // nextToward signals a step beyond the normal range even
+                // when the wider neighbor rounds to the result exactly.
+                let mut flags = Status::EMPTY;
+                if op == "nexttoward" {
+                    if z.is_infinite() {
+                        flags = Status::OVERFLOW | Status::INEXACT | Status::ROUNDED;
+                    } else if z.is_zero() || c.is_subnormal(&z) {
+                        flags = Status::UNDERFLOW
+                            | Status::SUBNORMAL
+                            | Status::INEXACT
+                            | Status::ROUNDED;
+                        if z.is_zero() {
+                            flags |= Status::CLAMPED;
+                        }
+                    }
+                }
+                return Ok((z.to_string(), flags));
+            }
+        }
+        // These do not round, whatever the precision.
+        "tointegral" | "tointegralx" | "trim" | "canonical" | "copy" | "copyabs" | "copynegate"
+        | "copysign" | "apply" => {
+            let z = match op {
+                "tointegral" => cx.integral_value(x),
+                "tointegralx" => cx.round_to_int(x),
+                "trim" if x.is_nan() => x,
+                // Zeros of an integer stay.
+                "trim" => {
+                    let z = cx.reduce(x);
+                    let whole = z.exact().scale() < 0 && x.exact().scale() >= 0;
+                    if whole { cx.quantize(z, 0) } else { z }
+                }
+                "copyabs" => x.try_abs().unwrap(),
+                "copynegate" => -x,
+                "copysign" => x.try_copy_sign(&y).unwrap(),
+                _ => x,
+            };
+            let mut z = z.exact();
+            if op == "apply" && !z.is_nan() || op.starts_with("tointegral") && z.is_nan() {
+                z = c.round(&z);
+            }
+            let text = deliver(&mut c, z, op, case.want).unwrap();
+            return Ok((text, c.status() | cx.status() & !range));
+        }
+        "comparetotal" => return Ok(((x.total_cmp(&y) as i8).to_string(), Status::EMPTY)),
+        "comparetotmag" => return Ok(((x.total_cmp_abs(&y) as i8).to_string(), Status::EMPTY)),
+        "samequantum" => return Ok((u8::from(x.same_quantum(&y)).to_string(), Status::EMPTY)),
+        "class" => {
+            // The boundary between the classes depends on the context.
+            let least = T::parse_quantum(&format!("1E{emin}")).map_err(|_| Missing::Narrow)?;
+            let magnitude = x.try_abs().unwrap();
+            let low = x.is_finite() && cx.compare(magnitude, least).is_sign_negative();
+            let name = x.class();
+            let name = if low {
+                name.replace("Normal", "Subnormal")
+            } else {
+                name.into()
+            };
+            return Ok((name, Status::EMPTY));
+        }
+        _ => panic!("unhandled case: {}", case.line),
+    };
+    if !fits(&z, flags) {
+        return Err(Missing::Narrow);
+    }
+    let compared = op.starts_with("compare");
+    let z = z.exact().shifted(if compared { 0 } else { offset });
+    let z = if compared && !z.is_nan() {
+        z
+    } else {
+        c.round(&z)
+    };
+    if flags.contains(Status::INEXACT) && c.status().contains(Status::SUBNORMAL) {
+        c.raise(Status::UNDERFLOW);
+    }
+    let text = deliver(&mut c, z, op, case.want).unwrap();
+    Ok((text, c.status() | flags & !range))
+}
+
+/// A neighbor in a wider exponent range may land exactly on a subnormal
+/// of the requested context. The step still raises all four conditions.
+#[test]
+fn next_toward_exact_subnormal() {
+    let case = Case {
+        line: "m117528",
+        id: "m117528",
+        op: "nexttoward".into(),
+        args: &["-7566111E-15", "0E-14"],
+        want: "-7.56611E-9",
+        flags: Status::UNDERFLOW | Status::SUBNORMAL | Status::INEXACT | Status::ROUNDED,
+        precision: 7,
+        exponents: (-8, 9),
+        rounding: Rounding::ZeroFiveUp,
+        clamp: false,
+        extended: true,
+    };
+    for got in [widened::<Bid32>(&case), widened::<Dpd32>(&case)] {
+        assert_eq!(got, Ok((case.want.to_string(), case.flags)));
+    }
+}
+
+#[test]
+fn extreme_integer_operands() {
+    let mut case = Case {
+        line: "minimum integer",
+        id: "min",
+        op: "rescale".into(),
+        args: &["1", "-9223372036854775808"],
+        want: "NaN",
+        flags: Status::INVALID_OPERATION,
+        precision: 7,
+        exponents: (-8, 9),
+        rounding: Rounding::HalfEven,
+        clamp: false,
+        extended: true,
+    };
+    assert_eq!(widened::<Bid128>(&case), Err(Missing::Narrow));
+    for op in ["scaleb", "shift", "rotate"] {
+        case.op = op.into();
+        assert_eq!(widened::<Bid128>(&case), Ok((case.want.into(), case.flags)));
+    }
+}
+
+/// Replace redundant declets in a published word.
+fn canonical(word: &str) -> String {
+    match word.len() {
+        9 => Bid32::from_dpd_bits(u32::read(word).unwrap())
+            .to_dpd_bits()
+            .write(),
+        17 => Bid64::from_dpd_bits(u64::read(word).unwrap())
+            .to_dpd_bits()
+            .write(),
+        33 => Bid128::from_dpd_bits(u128::read(word).unwrap())
+            .to_dpd_bits()
+            .write(),
+        _ => panic!("{word}"),
+    }
+}
+
+/// Run every published vector on the BID and DPD kernels. A vector with the
+/// limits of a format runs on that format. Every vector also runs on each
+/// wider type that holds its operands and result.
 #[test]
 #[ignore = "requires the external GDA archive"]
 fn native_words() {
     let mut failed = Failures::default();
-    let mut ran = BTreeMap::<String, usize>::new();
-    let mut skipped = BTreeMap::<String, usize>::new();
+    let (mut direct, mut wide) = (0, 0);
+    let mut missing = BTreeMap::<Missing, Vec<String>>::new();
+    let mut vectors = 0;
     visit(|case| {
-        type Run = fn(&Case<'_>) -> Option<Native>;
-        let formats: [(&str, Run); 2] = match (case.precision, case.exponents) {
-            (7, (-95, 96)) => [("Bid32 ", native::<Bid32>), ("Dpd32 ", native::<Dpd32>)],
-            (16, (-383, 384)) => [("Bid64 ", native::<Bid64>), ("Dpd64 ", native::<Dpd64>)],
-            (25, (-1535, 1536)) => [("Bid96 ", native::<Bid96>), ("Dpd96 ", native::<Dpd96>)],
-            (34, (-6143, 6144)) => [("Bid128 ", native::<Bid128>), ("Dpd128 ", native::<Dpd128>)],
-            (70, (-1572863, 1572864)) => {
-                [("Bid256 ", native::<Bid256>), ("Dpd256 ", native::<Dpd256>)]
-            }
-            _ => return,
-        };
+        // The formats implement no simplified arithmetic.
         if !case.extended {
             return;
         }
-        for (name, f) in formats {
-            let Some((got, flags)) = f(case) else {
-                *skipped.entry(case.op.clone()).or_default() += 1;
-                continue;
-            };
-            *ran.entry(case.op.clone()).or_default() += 1;
-            let want = if case.want.starts_with('#') {
-                &case.want.to_ascii_uppercase()
-            } else {
-                case.want
-            };
-            if got != want || flags != case.flags {
-                failed.add(case, name, &got, flags);
-            }
+        vectors += 1;
+        let mut ran = false;
+        let mut why = Missing::Narrow;
+        macro_rules! on {
+            ($($t:ident),*) => {$({
+                let limits = (<$t>::DIGITS, (<$t>::EMIN, <$t>::EMAX));
+                let exact = if limits == (case.precision, case.exponents) {
+                    native::<$t>(case)
+                } else {
+                    None
+                };
+                // Only the DPD word itself keeps redundant declets.
+                let dpd = exact.is_some() && <$t>::ONE.to_bits() == <$t>::ONE.to_dpd_bits();
+                let result = match exact {
+                    Some(z) => {
+                        direct += 1;
+                        Ok(z)
+                    }
+                    None => widened::<$t>(case).inspect(|_| wide += 1),
+                };
+                match result {
+                    Ok((got, flags)) => {
+                        ran = true;
+                        let want = if case.want.starts_with('#') {
+                            let want = case.want.to_ascii_uppercase();
+                            if dpd { want } else { canonical(&want) }
+                        } else if let Some((w, _)) = case.want.split_once('#') {
+                            format!("{w}#{}", operand(case.want).unwrap())
+                        } else {
+                            case.want.into()
+                        };
+                        if got != want || flags != case.flags {
+                            failed.add(case, concat!(stringify!($t), " "), &got, flags);
+                        }
+                    }
+                    Err(e) => why = why.max(e),
+                }
+            })*};
+        }
+        on!(
+            Bid32, Dpd32, Bid64, Dpd64, Bid96, Dpd96, Bid128, Dpd128, Bid256, Dpd256
+        );
+        if !ran {
+            // Another type always takes what the format itself cannot hold.
+            let pinned = env::var_os("PINNED_DEC_TEST").is_some();
+            let format = matches!(
+                (case.precision, case.exponents),
+                (7, (-95, 96)) | (16, (-383, 384)) | (34, (-6143, 6144))
+            );
+            assert!(
+                !(pinned && format) || why == Missing::Absent,
+                "{}",
+                case.line
+            );
+            missing.entry(why).or_default().push(case.line.into());
         }
     });
-    let total = ran.values().sum::<usize>();
-    eprintln!("Ran {total} native cases: {ran:?}");
-    eprintln!("Not representable or defined by IEEE 754: {skipped:?}");
+    eprintln!(
+        "Ran {vectors} vectors {direct} times in their format and {wide} times in a wider one"
+    );
+    for (why, lines) in &missing {
+        eprintln!("{why:?}: {}", lines.len());
+        if env::var_os("VERBOSE").is_some() {
+            eprintln!("{}", lines.join("\n"));
+        }
+    }
     eprintln!("Failed {:?}", failed.0);
-    assert!(total > 0);
+    if env::var_os("PINNED_DEC_TEST").is_some() {
+        // Every one of these also runs on the context, in the test above.
+        let count = |why| missing.get(&why).map_or(0, Vec::len);
+        assert_eq!(vectors, 65127);
+        assert_eq!(count(Missing::Narrow), 2388);
+        assert_eq!(count(Missing::Forbidden), 20);
+        assert_eq!(count(Missing::Absent), 141);
+    }
+    assert!(direct > 0);
     assert!(failed.0.is_empty());
 }
