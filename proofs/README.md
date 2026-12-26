@@ -363,24 +363,15 @@ It checks the decimal recurrence, shift and error bounds as well.
 The correspondence between these assertions and the Verus table predicate
 is manual.
 
-No proof connects the reducers to a rounding. The decoders that call them
-are not checked here.
+The proof stops at the quotient and remainder. It does not cover how
+[compact rounding](../src/interchange/narrow.rs), [DPD encoding](../src/interchange/codec.rs)
+or [formatting](../src/literal/format.rs) use the reducers.
 
-Kani checks the number of excess digits for compact inputs against
-the shared u128 table. For sums that need more than 18 places discarded,
-the smaller formats defer. For decimal128 at most five places can be
-discarded from a u128. Kani checks the four thresholds in the compact
-decimal128 product path against the sum cut for every such input. For
-products in the smaller formats, at most p digits can be discarded.
-Sums and smaller products share the allocation-free digit counter with
-the arbitrary-precision module.
-
-For every 35–68 digit four-limb magnitude, Kani checks the production
-decimal128 cut against the separately certified U512 powers. An independent
-limb comparison checks both ends of the resulting decimal interval. The
-proof includes magnitudes that cannot be factored into two decimal128
-coefficients. The connection to the Verus harness, table lookup and caller
-dispatch remain manual.
+Kani checks the [u128 digit count](../src/proofs.rs) against the shared
+table of powers of ten. It also checks the [four-limb digit count](../src/limbs.rs)
+for magnitudes below 10^71 and the [U512 digit count](../src/proofs/wide.rs)
+for all eight-limb inputs. The 35–68 digit product cut is a separate
+[Lean model](Bounded.lean).
 
 ### Division of two 34-digit coefficients
 
@@ -465,7 +456,8 @@ guarded quotient v of the original operands and proves:
 
 - The path returns a result exactly when `common(v)` holds. An exact quotient
   of at most 34 digits needs an exponent from Emin through Etop. A longer one
-  needs a rounded exponent from Etiny up to but excluding Etop.
+  needs an exponent from Etiny up to but excluding Etop after dropping
+  excess digits and before any rounding carry.
 - A returned result satisfies the specification of the final limb rounding,
   including sign, quantum and all status flags.
 
