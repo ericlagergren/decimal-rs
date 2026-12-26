@@ -1,72 +1,55 @@
-//! Single-rounding shortcuts for normal coefficients and overflow.
+//! Single-rounding shortcuts for normal decimal128 quotients.
 #[cfg(verus_keep_ghost)]
 use vstd::{
     arithmetic::power::pow,
     prelude::{SpecAdd, SpecEuclideanMod, SpecMul, SpecOrd, SpecSub, int, nat, proof, verus_spec},
 };
 
-use super::encoding::{Decoded as Word, Format};
-use crate::{Rounding, Status, midpoint::round_parts};
+use super::{
+    encoding::Decoded as Word,
+    kernel::{K128, Layout},
+};
+use crate::{Rounding, Status, limbs::pair, midpoint::round_parts};
 #[cfg(verus_keep_ghost)]
-use crate::{contract, fast_math as math, newton, preferred, term_math};
+use crate::{dispatch, fast_math as math, kernel::shape_128, newton, preferred, term_math};
 
-impl Format {
-    /// First coefficient that requires a carry.
-    #[inline]
-    #[cfg_attr(verus_keep_ghost, verus_spec(z =>
-        requires contract::format(self),
-        ensures z == pow(10,self.p as nat), 10 <= z, self.p <= 16 ==> z <= u64::MAX,
-    ))]
-    const fn precision_limit(self) -> u128 {
-        #[cfg(verus_keep_ghost)]
-        proof! { math::limits(); }
-        match self.p {
-            7 => 10_000_000,
-            16 => 10_000_000_000_000_000,
-            25 => 10_000_000_000_000_000_000_000_000,
-            _ => 10_000_000_000_000_000_000_000_000_000_000_000,
-        }
+/// Round a 34-digit coefficient with a known remainder. Etiny is normal at
+/// full precision. Leave room for a carry at the top. Other cases defer to
+/// the full range check on the exact input.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(z =>
+    requires newton::input(q as int), rem < d,
+    ensures z.is_some() == (dispatch::bottom() <= e < dispatch::top()),
+        z.is_some() ==> math::result(neg,e as int,q as int,rem as int,d as int,mode,z.unwrap()),
+))]
+pub(super) const fn round_reduced(
+    neg: bool,
+    e: i64,
+    q: u128,
+    rem: u128,
+    d: u128,
+    mode: Rounding,
+) -> Option<(Word, Status)> {
+    #[cfg(verus_keep_ghost)]
+    proof! { shape_128(); newton::powers(); math::masks(); }
+    if e < K128::LOW || e >= K128::HIGH {
+        return None;
     }
-
-    /// Round a p-digit coefficient with a known remainder. Etiny is
-    /// normal at full precision. Leave room for a carry at the top.
-    /// Other cases defer to the full range check on the exact input.
-    #[inline]
-    #[cfg_attr(verus_keep_ghost, verus_spec(z =>
-        requires math::reduced(self,q), rem < d,
-        ensures z.is_some() == (contract::bottom(self) <= e < contract::top(self)),
-            z.is_some() ==> math::result(self,neg,e,q,rem,d,mode,z.unwrap()),
-    ))]
-    pub(super) const fn round_reduced(
-        self,
-        neg: bool,
-        e: i64,
-        q: u128,
-        rem: u128,
-        d: u128,
-        mode: Rounding,
-    ) -> Option<(Word, Status)> {
-        if e < self.etiny() || e >= self.etop() {
-            return None;
-        }
-        #[cfg(verus_keep_ghost)]
-        proof! { math::masks(); }
-        let limit = self.precision_limit();
-        let Some(mut coeff) = round_parts(q, rem, d, neg, mode) else {
-            return None;
-        };
-        let mut exp = e;
-        if coeff == limit {
-            coeff /= 10;
-            exp += 1;
-        }
-        let flags = if rem == 0 {
-            Status::ROUNDED
-        } else {
-            Status(Status::ROUNDED.0 | Status::INEXACT.0)
-        };
-        Some((Word::finite(neg, coeff, exp), flags))
+    let limit = pair(K128::LIMIT);
+    let Some(mut coeff) = round_parts(q, rem, d, neg, mode) else {
+        return None;
+    };
+    let mut exp = e;
+    if coeff == limit {
+        coeff /= 10;
+        exp += 1;
     }
+    let flags = if rem == 0 {
+        Status::ROUNDED
+    } else {
+        Status(Status::ROUNDED.0 | Status::INEXACT.0)
+    };
+    Some((Word::finite(neg, coeff, exp), flags))
 }
 
 /// Remove at most the places introduced by division. A nonzero
@@ -109,40 +92,36 @@ const fn trim_quotient(a: u128, shift: usize) -> (u128, usize) {
     }
 }
 
-impl Format {
-    /// Round once from a proper remainder. An exact quotient can
-    /// return directly when no exponent adjustment is necessary.
-    #[inline]
-    #[cfg_attr(verus_keep_ghost, verus_spec(z =>
-        requires contract::format(self), self.p == 34,
-            term_math::operand(a), term_math::operand(b),
-            parts.2 <= 67, 0 < parts.0 < newton::limit(), parts.1 < b.coeff,
-            parts.1 > 0 ==> newton::input(parts.0 as int),
-        ensures newton::finished(self,a,b,parts,mode,z),
-    ))]
-    pub(super) const fn finish_division128(
-        self,
-        a: Word,
-        b: Word,
-        parts: (u128, u128, usize),
-        mode: Rounding,
-    ) -> Option<(Word, Status)> {
-        let (q, rem, k) = parts;
-        let neg = a.neg ^ b.neg;
-        let e = a.exp - b.exp;
-        if rem != 0 {
-            #[cfg(verus_keep_ghost)]
-            proof! { math::limits(); }
-            return self.round_reduced(neg, e - k as i64, q, rem, b.coeff, mode);
-        }
-        let (coeff, shift) = trim_quotient(q, k);
-        let exp = e - shift as i64;
-        #[cfg(verus_keep_ghost)]
-        proof! { assert(preferred::trimmed(q,k,coeff as int,shift as nat)); }
-        if exp >= 1 - self.emax && exp <= self.etop() {
-            Some((Word::finite(neg, coeff, exp), Status::EMPTY))
-        } else {
-            None
-        }
+/// Round once from a proper remainder. An exact quotient can return directly
+/// when no exponent adjustment is necessary.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(z =>
+    requires term_math::operand(a), term_math::operand(b),
+        parts.2 <= 67, 0 < parts.0 < newton::limit(), parts.1 < b.coeff,
+        parts.1 > 0 ==> newton::input(parts.0 as int),
+    ensures newton::finished(a,b,parts,mode,z),
+))]
+pub(super) const fn finish_division(
+    a: Word,
+    b: Word,
+    parts: (u128, u128, usize),
+    mode: Rounding,
+) -> Option<(Word, Status)> {
+    #[cfg(verus_keep_ghost)]
+    proof! { shape_128(); }
+    let (q, rem, k) = parts;
+    let neg = a.neg ^ b.neg;
+    let e = a.exp - b.exp;
+    if rem != 0 {
+        return round_reduced(neg, e - k as i64, q, rem, b.coeff, mode);
+    }
+    let (coeff, shift) = trim_quotient(q, k);
+    let exp = e - shift as i64;
+    #[cfg(verus_keep_ghost)]
+    proof! { assert(preferred::trimmed(q,k,coeff as int,shift as nat)); }
+    if exp >= K128::NORMAL && exp <= K128::HIGH {
+        Some((Word::finite(neg, coeff, exp), Status::EMPTY))
+    } else {
+        None
     }
 }

@@ -4,9 +4,15 @@ use ruint::Uint;
 
 use super::{
     Bid32, Decoded, Rounding, Status,
+    divide::quotient,
+    kernel::{K128, Layout},
     reference::{Answer, Exact, MODES, Number, Word},
 };
-use crate::bounded::{Value, Wide};
+use crate::bounded::{Value, Wide, compact::POW10};
+
+/// Exponent range of decimal128.
+const LOW: i64 = <K128 as Layout<2>>::LOW;
+const HIGH: i64 = <K128 as Layout<2>>::HIGH;
 
 /// Tininess is tested before a carry. Exact subnormals and zeros have
 /// distinct masks, as do overflow and lossless exponent clamping.
@@ -158,39 +164,33 @@ fn round_with_real_cuts() -> Result<(), crate::ConversionError> {
 /// the sticky tail here come from integer division.
 #[test]
 fn normal_shortcuts() {
-    use super::{Bid64, Bid128, reference::Model};
+    use super::{fast::round_reduced, reference::Model};
 
     // Compare decoded fields so encoding cannot hide a quantum difference.
     fn fields((x, flags): (Decoded, Status)) -> Answer {
         (Number::from(x), flags)
     }
 
-    for (k, f) in [
-        (32, Bid32::FORMAT),
-        (64, Bid64::FORMAT),
-        (128, Bid128::FORMAT),
-    ] {
-        let model = Model::<512, 8>::new(k);
-        let limit = 10u128.pow(f.p as u32);
-        for neg in [false, true] {
-            for mode in MODES {
-                for e in [f.etiny() - 1, f.etiny(), 0, f.etop() - 1, f.etop()] {
-                    for q in [limit / 10, limit - 5, limit - 2, limit - 1] {
-                        for (rem, d) in [(0, 10), (1, 3), (1, 2), (2, 3), (49, 100), (51, 100)] {
-                            let z = f.round_reduced(neg, e, q, rem, d, mode);
-                            if !(f.etiny()..f.etop()).contains(&e) {
-                                assert!(z.is_none());
-                                continue;
-                            }
-                            let v = Exact {
-                                neg,
-                                coeff: Uint::from(10 * q + 10 * rem / d),
-                                exp: e - 1,
-                                tail: 10 * rem % d != 0,
-                            };
-                            let expected = model.finish(v, v.exp, mode);
-                            assert_eq!(fields(z.unwrap()), expected);
+    let model = Model::<512, 8>::new(128);
+    let limit = 10u128.pow(34);
+    for neg in [false, true] {
+        for mode in MODES {
+            for e in [LOW - 1, LOW, 0, HIGH - 1, HIGH] {
+                for q in [limit / 10, limit - 5, limit - 2, limit - 1] {
+                    for (rem, d) in [(0, 10), (1, 3), (1, 2), (2, 3), (49, 100), (51, 100)] {
+                        let z = round_reduced(neg, e, q, rem, d, mode);
+                        if !(LOW..HIGH).contains(&e) {
+                            assert!(z.is_none());
+                            continue;
                         }
+                        let v = Exact {
+                            neg,
+                            coeff: Uint::from(10 * q + 10 * rem / d),
+                            exp: e - 1,
+                            tail: 10 * rem % d != 0,
+                        };
+                        let expected = model.finish(v, v.exp, mode);
+                        assert_eq!(fields(z.unwrap()), expected);
                     }
                 }
             }
@@ -277,7 +277,7 @@ fn const_division128() {
 fn divide128_rounding() {
     use super::{Bid128, Dpd128};
 
-    let (f, m) = (Bid128::FORMAT, Bid128::model());
+    let m = Bid128::model();
     let low = 10u128.pow(33);
     let max = low * 10 - 1;
     for (x, y) in [
@@ -304,11 +304,11 @@ fn divide128_rounding() {
         for (e, k) in [
             (0, 0),
             (13, -4),
-            (f.etiny(), 0),
-            (f.etiny() + 33, 0),
-            (f.etiny(), 1),
-            (f.etop(), -33),
-            (f.etop(), -34),
+            (LOW, 0),
+            (LOW + 33, 0),
+            (LOW, 1),
+            (HIGH, -33),
+            (HIGH, -34),
         ] {
             for sign in [false, true] {
                 let a = Decoded::finite(false, x, e);
@@ -318,9 +318,14 @@ fn divide128_rounding() {
                     let bid = m.expect::<Bid128>(want);
                     let dpd = m.expect::<Dpd128>(want);
                     for narrow in [false, true] {
-                        let (v, s) =
-                            f.division_dispatch(a, b, r, narrow, &crate::bounded::compact::POW10);
-                        assert_eq!((Number::from(v), s), want, "{a:?}/{b:?} {r:?} {narrow}");
+                        let z = quotient(a, b, r, narrow, &POW10);
+                        if let Some((v, s)) = z {
+                            assert_eq!((Number::from(v), s), want, "{a:?}/{b:?} {r:?} {narrow}");
+                        } else {
+                            // Only results next to the exponent limits defer.
+                            let inner = matches!(want.0, Number::Finite { exp, .. } if (Bid128::EMIN..HIGH).contains(&exp));
+                            assert!(!inner, "{a:?}/{b:?} {r:?} {narrow}");
+                        }
                     }
                     let (v, s) = Bid128::encode(a).const_div_round(Bid128::encode(b), r);
                     assert_eq!((v.raw(), s), bid, "{a:?} / {b:?} {r:?}");
@@ -342,9 +347,9 @@ fn divide128_rounding() {
 fn exact_division_preferred_exponent() {
     use super::{Bid128, Dpd128};
 
-    let (f, m) = (Bid128::FORMAT, Bid128::model());
+    let m = Bid128::model();
     let low = 10u128.pow(33);
-    let emin = 1 - f.emax;
+    let emin = Bid128::EMIN;
     for zeros in 0..=33 {
         let factor = 10u128.pow(zeros);
         let above = low + factor;
@@ -354,12 +359,12 @@ fn exact_division_preferred_exponent() {
             (below, 2 * low, 5 * below / factor, 34),
         ] {
             let places = shift - i64::from(zeros);
-            for e in [emin - 1, emin, 0, f.etop(), f.etop() + 1] {
-                let a = Decoded::finite(true, x, e.min(f.etop()));
+            for e in [emin - 1, emin, 0, HIGH, HIGH + 1] {
+                let a = Decoded::finite(true, x, e.min(HIGH));
                 let b = Decoded::finite(false, y, a.exp - e - places);
                 let mode = Rounding::HalfEven;
-                let direct = f.divide128(a, b, mode, false, &crate::bounded::compact::POW10);
-                assert_eq!(direct.is_some(), (emin..=f.etop()).contains(&e));
+                let direct = quotient(a, b, mode, false, &POW10);
+                assert_eq!(direct.is_some(), (emin..=HIGH).contains(&e));
                 if let Some((v, flags)) = direct {
                     assert_eq!(
                         (v.neg, v.coeff, v.exp, flags),
@@ -376,7 +381,7 @@ fn exact_division_preferred_exponent() {
         // Existing trailing zeros at the preferred exponent must survive.
         let a = Decoded::finite(false, factor, -3);
         let b = Decoded::finite(true, 1, 2);
-        let got = f.divide128(a, b, Rounding::Up, false, &crate::bounded::compact::POW10);
+        let got = quotient(a, b, Rounding::Up, false, &POW10);
         assert_eq!(
             got.map(|(v, s)| (v.neg, v.coeff, v.exp, s)),
             Some((true, factor, -5, Status::EMPTY))

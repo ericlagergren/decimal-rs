@@ -49,7 +49,7 @@ macro_rules! layout {
     // Decimal128 has a faster division specialized for two limbs, which is
     // also proved correct.
     (divide u128, $t:ident, $a:expr, $b:expr, $r:expr) => {
-        $t::result($t::FORMAT.divide($a.fields(), $t::operand($b), $r))
+        layout!(reciprocal_divide $t, $a, $t::operand($b), $t::raw($b), $r)
     };
     (divide $storage:ident, $t:ident, $a:expr, $b:expr, $r:expr) => {{
         if let Some(z) = kernel::quotient::<layout!($storage), _>($a.tagged(), $t::tag($b), $r) {
@@ -61,7 +61,7 @@ macro_rules! layout {
     // x86-64. On AArch64 the generic kernel wins for short coefficients.
     (same_divide u128, $t:ident, $a:expr, $b:expr, $r:expr) => {{
         if cfg!(target_arch = "x86_64") {
-            $t::result($t::FORMAT.divide($a.fields(), $b.fields(), $r))
+            layout!(reciprocal_divide $t, $a, $b.fields(), $b.tag_bits(), $r)
         } else {
             layout!(portable_divide u128, $t, $a, $b, $r)
         }
@@ -74,6 +74,16 @@ macro_rules! layout {
             $t::native(z)
         } else {
             $a.edge_quotient($b.tag_bits(), $r)
+        }
+    }};
+    (reciprocal_divide $t:ident, $a:expr, $b:expr, $raw:expr, $r:expr) => {{
+        // Each target has its faster seed.
+        let narrow = cfg!(target_arch = "aarch64");
+        let powers = &crate::bounded::compact::POW10;
+        if let Some(z) = divide::quotient($a.fields(), $b, $r, narrow, powers) {
+            $t::result(z)
+        } else {
+            $a.edge_quotient($raw, $r)
         }
     }};
     // Limbs of a word to and from the carrier of its decoded fields.
@@ -125,7 +135,6 @@ mod reciprocal;
 mod reductions;
 pub use reductions::{Accumulate, BorrowedDot, BorrowedSum, ExactDot, ExactSum};
 mod rounding;
-mod terms;
 mod transcendental;
 use transcendental::Math;
 pub use transcendental::{DecimalExpRound, DecimalHyperbolicRound, DecimalTrigRound};

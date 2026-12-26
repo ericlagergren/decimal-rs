@@ -1,11 +1,15 @@
 //! Final rounding shared by BID and DPD.
 
+#[cfg(any(test, verus_keep_ghost))]
 use core::cmp::Ordering;
 
+#[cfg(any(test, verus_keep_ghost))]
 use super::encoding::{Decoded as Word, Format};
+use crate::Status;
 #[cfg(verus_keep_ghost)]
 use crate::contract;
-use crate::{Kind, Rounding, Status, bounded::Value};
+#[cfg(any(test, verus_keep_ghost))]
+use crate::{Kind, Rounding, bounded::Value};
 
 /// All conditions raised by one rounding. Tininess is measured before
 /// rounding, including when a carry produces a normal number.
@@ -37,6 +41,8 @@ pub(super) const fn conditions(
     f
 }
 
+// Only tests round through this path. Production code uses the limb rounding.
+#[cfg(any(test, verus_keep_ghost))]
 impl Format {
     /// Round once to both the precision and exponent range. A sticky
     /// tail is always preceded by explicit guard digits.
