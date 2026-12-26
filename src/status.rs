@@ -98,8 +98,8 @@ flags! {
     /// A calculation exceeded a configured resource bound.
     INSUFFICIENT_STORAGE = 11;
 
-    /// A restricted mathematical function rejected the context. Also raises
-    /// [`Self::INVALID_OPERATION`].
+    /// GDA invalid context condition, paired with [`Self::INVALID_OPERATION`].
+    /// The context builders report invalid settings directly as errors.
     INVALID_CONTEXT = 12;
 
     /// Simplified arithmetic rounded an operand inexactly.

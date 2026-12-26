@@ -268,9 +268,18 @@ scaled!(Scaled96, wide);
 scaled!(Scaled128, wide);
 scaled!(Scaled256);
 
+/// A decimal digit takes log2(10) < 3.3219281 bits. Round up to whole
+/// bytes and do the multiplication in u64 even on 32-bit targets.
+#[cfg(feature = "alloc")]
+const DECIMAL_BYTES: usize =
+    (crate::MAX_PRECISION as u64 * 33_219_281).div_ceil(80_000_000) as usize;
+
 #[cfg(feature = "alloc")]
 impl Binary for Decimal {
     fn write<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        if self.precision() > crate::MAX_PRECISION {
+            return Err(serde::ser::Error::custom(ConversionError::Range));
+        }
         let header = Header {
             neg: self.neg,
             kind: self.kind,
@@ -289,15 +298,23 @@ impl Binary for Decimal {
 
     fn read(bytes: &[u8]) -> Result<Self, ConversionError> {
         let (header, coefficient) = Header::read(bytes)?;
-        let x = Self::from_parts(
-            header.neg,
-            crate::BigUint::from_bytes_be(coefficient),
-            header.exp,
-        )?;
-        Ok(Self {
+        // Check the borrowed slice before allocating a binary integer or
+        // converting it to decimal limbs. This also covers NaN diagnostics.
+        if coefficient.len() > DECIMAL_BYTES {
+            return Err(ConversionError::Range);
+        }
+        Self::check_exponent(header.exp)?;
+        let x = Self {
+            neg: header.neg,
             kind: header.kind,
-            ..x
-        })
+            exp: header.exp,
+            coeff: crate::BigUint::from_bytes_be(coefficient).into(),
+        };
+        // The last allowed byte can encode a few extra decimal digits.
+        if x.precision() > crate::MAX_PRECISION {
+            return Err(ConversionError::Range);
+        }
+        Ok(x)
     }
 }
 

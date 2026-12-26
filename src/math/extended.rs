@@ -83,9 +83,6 @@ impl Context {
         extra: usize,
         f: impl Fn(&mut Self) -> Decimal,
     ) -> Decimal {
-        if !self.check_math(args) {
-            return Decimal::NAN;
-        }
         if let Some(z) = self.quick(op, false) {
             return z;
         }
@@ -95,16 +92,21 @@ impl Context {
         }
         let mut work = Self { p, ..Self::DEFAULT };
         let mut z = f(&mut work);
-        // A quotient of approximations can come out even, which leaves too few
-        // digits for the rounding test. It says nothing about the true value.
-        let even = z.is_finite() && !z.is_zero() && z.precision() < self.p + 14;
-        if even || !self.certain(&z) {
+        // A quotient of approximations can have too few digits for
+        // the rounding test, even when it appears exact.
+        let short = z.is_finite()
+            && z.precision() < self.p + 14
+            && (!z.is_zero() || work.flags.contains(Status::INEXACT));
+        // A storage limit can also return NaN, which passes certain().
+        if work.flags.contains(Status::INSUFFICIENT_STORAGE) || short || !self.certain(&z) {
             let mut wide = Self {
                 p: (self.p + self.retry(extra, args)).min(99_900).max(p),
                 ..Self::DEFAULT
             };
             let second = f(&mut wide);
             if second.is_finite() {
+                // Keep the flags of the evaluation that supplied z.
+                work = wide;
                 z = self.settle(second);
             }
         }
@@ -138,9 +140,6 @@ impl Context {
             if m >> bits == crate::BigUint::from(5u8).pow(e as u32) {
                 return self.round(&Decimal::from(bits as i64 + x.exp));
             }
-        }
-        if !self.check_math(&[&x]) {
-            return Decimal::NAN;
         }
         let op = Arg::new(&x).map(|x| Op::Log(Log::Binary, x));
         if let Some(z) = self.quick(op, false) {
@@ -491,9 +490,6 @@ impl Context {
         let op = Arg::new(&x)
             .zip(Arg::new(&b))
             .map(|(x, b)| Op::LogBase(x, b));
-        if !self.check_math(&[&x, &b]) {
-            return Decimal::NAN;
-        }
         let args = [&Self::mantissa(&x), &Self::mantissa(&b)];
         self.guarded(&args, op, 0, |w| {
             let a = w.ln(x.as_ref());
@@ -568,5 +564,61 @@ impl Context {
     pub(super) fn near(&mut self, x: &Decimal, negative: bool) -> Decimal {
         let e = x.exp.min(x.adjusted() - self.p as i64) - 5;
         self.add(x, &Decimal::raw(negative, Small(1), e))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Context, Decimal, Status};
+
+    #[test]
+    fn guarded_tracks_storage_with_the_selected_result() {
+        let mut c = Context::DEFAULT;
+        let narrow = c.p + 24;
+        let one = Decimal::ONE;
+        let inexact = Status::INEXACT | Status::ROUNDED;
+
+        // A limit typically returns NaN, which the ordinary rounding
+        // test would otherwise treat as a decided result.
+        let z = c.guarded(&[&one], None, 0, |w| {
+            if w.p == narrow {
+                w.limit()
+            } else {
+                Decimal::ONE
+            }
+        });
+        assert_eq!(z, one);
+        assert_eq!(c.clear_status(), inexact);
+
+        // Force the ordinary uncertainty retry with a finite value.
+        let near = Decimal::new(10i128.pow(30) + 1, 30);
+        // A failed retry leaves the finite first result in use.
+        let z = c.guarded(&[&one], None, 0, |w| {
+            if w.p == narrow {
+                near.clone()
+            } else {
+                w.limit()
+            }
+        });
+        assert_eq!(z, one);
+        assert_eq!(c.clear_status(), inexact);
+
+        // Either evaluation can also set a sticky flag and return a
+        // finite approximation. Only the selected flags apply.
+        for fail_wide in [false, true] {
+            let z = c.guarded(&[&one], None, 0, |w| {
+                if (w.p != narrow) == fail_wide {
+                    w.raise(Status::INSUFFICIENT_STORAGE);
+                }
+                near.clone()
+            });
+            if fail_wide {
+                assert!(z.is_nan());
+                assert_eq!(c.clear_status(), Status::INSUFFICIENT_STORAGE);
+            } else {
+                assert_eq!(z, one);
+                assert_eq!(c.clear_status(), inexact);
+            }
+        }
     }
 }

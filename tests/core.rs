@@ -407,11 +407,8 @@ fn large_power_is_exact_when_it_fits() {
 }
 
 #[test]
-fn nullable_operand_and_gda_context() {
-    let mut c = Context::new_gda(999_999_999).unwrap();
-    assert!(Context::new_gda(1_000_000_000).is_err());
-    assert!(Context::new_gda(0).is_err());
-    assert!(Context::new(999_999_999).is_err());
+fn nullable_operand() {
+    let mut c = Context::DEFAULT;
     c.raise(Status::INEXACT);
     assert_eq!(
         *c.require_operand(Some(&Decimal::ONE)).unwrap(),
@@ -419,27 +416,69 @@ fn nullable_operand_and_gda_context() {
     );
     assert!(c.require_operand(None).unwrap_err().is_nan());
     assert_eq!(c.status(), Status::INEXACT | Status::INVALID_OPERATION);
-    for (n, rejected) in [
-        ("999999999", false),
-        ("1000000000", true),
-        ("-1999999997", false),
-        ("-1999999998", true),
+}
+
+#[test]
+fn context_precision_bounds() {
+    use numkit::{MAX_PRECISION, Simplified};
+
+    assert!(Context::new(0).is_err());
+    assert_eq!(Context::new(1).unwrap().precision(), 1);
+    assert!(Context::new(MAX_PRECISION + 1).is_err());
+    assert!(Context::new(usize::MAX).is_err());
+    let mut c = Context::new(MAX_PRECISION).unwrap();
+    assert_eq!(c.precision(), MAX_PRECISION);
+    assert_eq!(c.rounding, Rounding::HalfEven);
+    assert_eq!(c.exponents(), (-numkit::MAX_EXPONENT, numkit::MAX_EXPONENT));
+    assert_eq!(c.exp(&d("-Infinity")), Decimal::ZERO);
+    assert_eq!(c.ln(&Decimal::ONE), Decimal::ZERO);
+    assert_eq!(
+        c.simplified(Simplified::Log10(&Decimal::ONE)),
+        Decimal::ZERO
+    );
+    // The subset needs three extra working digits for this exponent.
+    assert_eq!(c.simplified(Simplified::Pow(&d("2"), &d("12"))), d("4096"));
+    assert_eq!(c.clear_status(), Status::EMPTY);
+    assert!(c.simplified(Simplified::Ln(&Decimal::ZERO)).is_nan());
+    assert_eq!(c.status(), Status::INVALID_OPERATION);
+}
+
+#[test]
+fn wide_math_operands() {
+    let mut c = Context::new(9).unwrap();
+    for n in [
+        "999999999",
+        "1000000000",
+        "-1999999997",
+        "-1999999998",
+        "1.1e1000000",
     ] {
-        let mut c = Context::new_gda(9).unwrap();
-        let z = c.pow(&Decimal::ONE, &d(n));
-        assert_eq!(z.is_nan(), rejected, "{n}");
-        assert_eq!(
-            c.status().contains(Status::INVALID_CONTEXT),
-            rejected,
-            "{n}"
-        );
+        assert_eq!(c.pow(&Decimal::ONE, &d(n)), Decimal::ONE, "{n}");
+        assert_eq!(c.clear_status(), Status::EMPTY, "{n}");
     }
+    for (n, want) in [
+        ("1000000000", "1.03337234E+845098040"),
+        ("1000000001", "7.23360635E+845098040"),
+    ] {
+        assert_eq!(c.pow(&d("7"), &d(n)), d(want));
+        assert_eq!(c.clear_status(), Status::INEXACT | Status::ROUNDED);
+    }
+    assert_eq!(c.log10(&d("1e-1999998")), d("-1999998"));
+    assert_eq!(c.log10(&d("1e1000000")), d("1000000"));
+    assert_eq!(c.clear_status(), Status::EMPTY);
+
+    // A representable tiny quantum is preserved, even past decNumber's input limit.
+    let x = d("1e-1000000000");
+    let z = c.simplified(numkit::Simplified::Quantize(&x, &x));
+    assert_eq!(z, x);
+    assert_eq!(z.exponent(), x.exponent());
+    assert_eq!(c.status(), Status::EMPTY);
 }
 
 #[test]
 fn simplified_dialect() {
     use numkit::Simplified;
-    let mut c = Context::new_gda(9).unwrap().with_rounding(Rounding::HalfUp);
+    let mut c = Context::new(9).unwrap().with_rounding(Rounding::HalfUp);
     let delta = d("77e-9");
     assert_eq!(
         c.simplified(Simplified::Sub(&Decimal::ONE, &delta))
@@ -468,6 +507,42 @@ fn simplified_dialect() {
         c.clear_status(),
         Status::CONVERSION_SYNTAX | Status::INVALID_OPERATION
     );
+}
+
+#[test]
+fn simplified_rescale_validates_the_original_exponent() {
+    use numkit::Simplified::Rescale;
+
+    let mut c = Context::new(2).unwrap();
+    let lost = Status::LOST_DIGITS | Status::INEXACT | Status::ROUNDED;
+    // Rounding either input raises conditions. Even an exponent that
+    // would round to an integer is invalid if originally fractional.
+    for (x, y) in [("1", "1.23"), ("1.23", "1.01"), ("1.23", "1.1")] {
+        let z = c.simplified(Rescale(&d(x), &d(y)));
+        assert!(z.is_nan());
+        assert_eq!(c.clear_status(), Status::INVALID_OPERATION | lost);
+    }
+    c.raise(Status::DIVISION_BY_ZERO);
+    assert!(c.simplified(Rescale(&Decimal::ONE, &d("1.23"))).is_nan());
+    assert_eq!(
+        c.clear_status(),
+        Status::DIVISION_BY_ZERO | Status::INVALID_OPERATION | lost
+    );
+
+    // An integral exponent still gets the normal subset input rounding.
+    assert_eq!(c.simplified(Rescale(&d("1.23"), &d("-1.00"))), d("1.2"));
+    assert_eq!(c.clear_status(), lost);
+
+    // The published GDA subset requires operand flags even on rejection.
+    let mut c = Context::new(9).unwrap();
+    for (y, flags) in [
+        ("2.000001", Status::EMPTY),
+        ("2.00100000000", Status::ROUNDED),
+        ("2.000000001", lost),
+    ] {
+        assert!(c.simplified(Rescale(&d("222"), &d(y))).is_nan());
+        assert_eq!(c.clear_status(), flags | Status::INVALID_OPERATION);
+    }
 }
 
 #[test]

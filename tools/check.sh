@@ -28,6 +28,7 @@ fi
   unzip -q dectest0.zip -d subset
 )
 python3 tools/check_ln.py
+python3 tools/check_atan2.py
 DEC_TEST_DIR="$dir/subset" PINNED_SUBSET=1 cargo test --locked --features alloc --release --test dectest -- --ignored --nocapture --exact dectest
 
 # Every operation against libmpdec, first in varied contexts and then in the

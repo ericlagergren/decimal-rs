@@ -161,6 +161,31 @@ fn powers_beside_one() {
     }
 }
 
+/// A power of ten beyond every context has no digits to round, but it still
+/// overflows or underflows. The conditions used to be lost.
+#[test]
+fn powers_of_ten_out_of_range() {
+    let lost = Status::INEXACT | Status::ROUNDED;
+    for (x, y, large) in [
+        ("1E-1322", "-845365271721587515.5", true),
+        ("1E+1322", "845365271721587515.5", true),
+        ("1E+1322", "-845365271721587515.5", false),
+        ("1E-1322", "845365271721587515.5", false),
+    ] {
+        let mut cx = Context::DEFAULT.with_rounding(Rounding::Down);
+        let z = cx.pow(&d(x), &d(y));
+        if large {
+            assert_eq!(z, d("9.999999999999999E+999999999999999999"), "{x}^{y}");
+            assert_eq!(cx.status(), lost | Status::OVERFLOW, "{x}^{y}");
+        } else {
+            assert!(z.is_zero(), "{x}^{y}");
+            assert!(cx.status().contains(lost | Status::UNDERFLOW), "{x}^{y}");
+        }
+        let z = cx.with_rounding(Rounding::HalfEven).pow(&d(x), &d(y));
+        assert_eq!(z.is_infinite(), large, "{x}^{y}");
+    }
+}
+
 /// The first correction is positive even when it is below 10^-128.
 #[test]
 fn powers_of_neighbors_of_one() {

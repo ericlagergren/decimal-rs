@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, env, fmt, fs, ops::Neg};
 use numkit::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Bits96, Bits256, Context, Decimal, DecimalDivRem,
     DecimalExpRound, DecimalInterchange, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, InterchangeContext,
-    Rounding, Status,
+    MAX_PRECISION, Rounding, Status,
 };
 
 fn operand(v: &str) -> Option<Decimal> {
@@ -28,7 +28,121 @@ fn operand(v: &str) -> Option<Decimal> {
     v.parse().ok()
 }
 
-fn run(c: &mut Context, op: &str, args: &[&str], want: &str, ext: bool) -> Option<String> {
+/// The published archives exercise decNumber's implementation limits.
+/// Apply them at the test boundary, independently of the expected answer.
+/// Generated vectors exercise the ordinary library context directly.
+struct TestContext {
+    inner: Context,
+    // Only pinned suites have a decNumber precision directive. It can
+    // exceed the public limit even when the answer has very few digits.
+    decnumber_precision: Option<usize>,
+    rejected: bool,
+}
+
+impl TestContext {
+    const DECNUMBER_MAX_PRECISION: usize = 999_999_999;
+
+    fn math_limit(&self, op: &str, x: &Decimal, y: &Decimal, ext: bool) -> Option<Status> {
+        let p = self.decnumber_precision?;
+        let c = &self.inner;
+        let invalid = Status::INVALID_CONTEXT | Status::INVALID_OPERATION;
+        match op {
+            // The subset checks its eight-digit precision limit before ln(0).
+            "ln" | "log10" if !ext && p > 99_999_999 => return Some(invalid),
+            "ln" | "log10" if !ext && x.is_zero() => return None,
+            "power" if x.is_nan() || y.is_nan() || y.is_zero() => return None,
+            "exp" | "ln" | "log10" | "power" => {}
+            _ => return None,
+        }
+
+        // Subset operands round before the operation. Preserve input flags
+        // on rejection. Accepted operations round their own original inputs.
+        let mut input = Context::new(c.precision())
+            .unwrap()
+            .with_rounding(c.rounding);
+        let (a, b);
+        let (x, y) = if ext {
+            (x, y)
+        } else {
+            a = input.round(x);
+            b = input.round(y);
+            if input.status().contains(Status::INEXACT) {
+                input.raise(Status::LOST_DIGITS);
+            }
+            if matches!(op, "ln" | "log10") && x.adjusted() <= 999_999 && a.adjusted() > 999_999 {
+                return Some(input.status() | Status::OVERFLOW);
+            }
+            (&a, &b)
+        };
+        let flags = input.status();
+
+        // decGetInt reserves different sentinels at the two ends of its
+        // range. Only powers outside this integer path use the math limits.
+        if op == "power"
+            && let Ok(n) = i64::try_from(y)
+            && (-1_999_999_997..=999_999_999).contains(&n)
+        {
+            if !ext
+                && n != 0
+                && p + n.unsigned_abs().ilog10() as usize + 2 > Self::DECNUMBER_MAX_PRECISION
+            {
+                return Some(flags | Status::OVERFLOW);
+            }
+            return None;
+        }
+        let (min, max) = c.exponents();
+        if p > 999_999 || min < -999_999 || max > 999_999 {
+            return Some(flags | invalid);
+        }
+        if [x, y].iter().any(|v| {
+            v.is_finite() && !v.is_zero() && !(-1_999_997..=999_999).contains(&v.adjusted())
+        }) {
+            return Some(flags | Status::INVALID_OPERATION);
+        }
+        None
+    }
+
+    /// Only reduce the working precision when we can prove that the result
+    /// and conditions are unchanged. Fail on new unsupported archive cases.
+    fn fit_precision(&mut self, declared: usize, op: &str, x: &Decimal, y: &Decimal, ext: bool) {
+        let work = self.inner.precision();
+        let (emin, emax) = self.inner.exponents();
+        match (ext, op) {
+            (true, "multiply") => {
+                let exp = x.exponent() + y.exponent();
+                let digits = x.precision() + y.precision();
+                assert!(x.is_finite() && y.is_finite() && !x.is_zero() && !y.is_zero());
+                assert!(digits < work && exp + digits as i64 <= emax + 1);
+                // The coefficient fits. Only Etiny can force a cut. If
+                // the working Etiny would cut too much, lower it to the
+                // larger of the declared Etiny and the product exponent.
+                // Fewer than work digits keeps that product subnormal.
+                if exp < self.inner.etiny() {
+                    let etiny = emin - declared as i64 + 1;
+                    let min = exp.max(etiny) + work as i64 - 1;
+                    self.inner = self.inner.with_exponents(min, emax).unwrap();
+                }
+            }
+            (false, "ln" | "log10") => assert!(x.is_zero()),
+            (false, "add" | "power") => {
+                // Exact integer results with no input rounding or overflow.
+                assert!(x.is_finite() && y.is_finite() && x.exponent() == 0 && y.exponent() == 0);
+                let digits = if op == "add" {
+                    x.precision().max(y.precision()) + 1
+                } else {
+                    let n = u32::try_from(y).unwrap();
+                    assert!(n > 0);
+                    x.precision().checked_mul(n as usize).unwrap()
+                };
+                assert!(digits <= work && digits as i64 <= emax + 1);
+            }
+            _ => panic!("unsupported archive precision {declared} for {op}"),
+        }
+    }
+}
+
+fn run(cx: &mut TestContext, op: &str, args: &[&str], want: &str, ext: bool) -> Option<String> {
+    let c = &mut cx.inner;
     if op == "tosci" || op == "toeng" {
         let x = if ext {
             c.parse(args[0])
@@ -54,6 +168,24 @@ fn run(c: &mut Context, op: &str, args: &[&str], want: &str, ext: bool) -> Optio
         }
         *slot = parsed?;
     }
+    if let Some(declared) = cx.decnumber_precision {
+        if declared > MAX_PRECISION {
+            assert!(operands.iter().all(|v| v.precision() <= MAX_PRECISION));
+        }
+        // A subset quantum outside decNumber's input range reads as zero.
+        if !ext && op == "quantize" && operands[1].adjusted() < -999_999_999 {
+            operands[1] = Decimal::ZERO;
+        }
+        if let Some(flags) = cx.math_limit(op, &operands[0], &operands[1], ext) {
+            cx.rejected = true;
+            cx.inner.raise(flags);
+            return Some(Decimal::NAN.to_string());
+        }
+        if declared > MAX_PRECISION {
+            cx.fit_precision(declared, op, &operands[0], &operands[1], ext);
+        }
+    }
+    let c = &mut cx.inner;
     let [x, y, third] = &operands;
     if !ext {
         use numkit::Simplified;
@@ -248,15 +380,78 @@ struct Case<'a> {
 }
 
 impl Case<'_> {
-    fn context(&self) -> Context {
-        Context::new_gda(self.precision)
-            .unwrap()
-            .with_exponents(self.exponents.0, self.exponents.1)
-            .unwrap()
+    fn context(&self, decnumber: bool) -> Result<TestContext, numkit::InvalidContext> {
+        let work = if decnumber && self.precision > MAX_PRECISION {
+            assert!(self.precision <= TestContext::DECNUMBER_MAX_PRECISION);
+            assert!(!self.clamp && !matches!(self.op.as_str(), "tosci" | "toeng"));
+            MAX_PRECISION
+        } else {
+            self.precision
+        };
+        let inner = Context::new(work)?
+            .with_exponents(self.exponents.0, self.exponents.1)?
             .with_rounding(self.rounding)
-            .with_clamp(self.clamp)
-            // CPython's additional vectors assume no limits on power.
-            .with_math_limits(env::var_os("UNRESTRICTED_MATH").is_none())
+            .with_clamp(self.clamp);
+        Ok(TestContext {
+            inner,
+            decnumber_precision: decnumber.then_some(self.precision),
+            rejected: false,
+        })
+    }
+}
+
+#[test]
+fn archive_precision_preserves_power_limits() {
+    let mut case = Case {
+        line: "",
+        id: "",
+        op: "power".into(),
+        args: &["2", "12"],
+        want: "",
+        flags: Status::EMPTY,
+        precision: TestContext::DECNUMBER_MAX_PRECISION - 3,
+        exponents: (-999_999, 999_999),
+        rounding: Rounding::HalfUp,
+        clamp: false,
+        extended: false,
+    };
+    assert!(case.context(false).is_err());
+    // Both contexts have the same working precision. Only the declared
+    // precision determines whether the three extra power digits fit.
+    for (want, flags) in [("4096", Status::EMPTY), ("NaN", Status::OVERFLOW)] {
+        let mut cx = case.context(true).unwrap();
+        assert_eq!(cx.inner.precision(), MAX_PRECISION);
+        assert_eq!(
+            run(&mut cx, &case.op, case.args, "", false).as_deref(),
+            Some(want)
+        );
+        assert_eq!(cx.inner.status(), flags);
+        case.precision += 1;
+    }
+}
+
+#[test]
+fn archive_precision_preserves_subnormal_products() {
+    let p = TestContext::DECNUMBER_MAX_PRECISION;
+    let etiny = -99 - p as i64 + 1;
+    let tiny = Status::SUBNORMAL;
+    let zero = tiny | Status::UNDERFLOW | Status::CLAMPED | Status::INEXACT | Status::ROUNDED;
+    for (exp, want, flags) in [
+        (-100, "1E-100".to_owned(), tiny),
+        (etiny, format!("1E{etiny}"), tiny),
+        (etiny - 1, format!("0E{etiny}"), zero),
+    ] {
+        let mut cx = TestContext {
+            inner: Context::new(MAX_PRECISION)
+                .unwrap()
+                .with_exponents(-99, 99)
+                .unwrap(),
+            decnumber_precision: Some(p),
+            rejected: false,
+        };
+        let got = run(&mut cx, "multiply", &["1", &format!("1e{exp}")], "", true);
+        assert_eq!(got, Some(want));
+        assert_eq!(cx.inner.status(), flags);
     }
 }
 
@@ -369,6 +564,10 @@ impl Failures {
 #[test]
 #[ignore = "requires the external GDA archive"]
 fn dectest() {
+    let decnumber =
+        env::var_os("PINNED_DEC_TEST").is_some() || env::var_os("PINNED_SUBSET").is_some();
+    let mut oversized = 0;
+    let mut rejected = 0;
     let mut tested = 0;
     let mut conditions_only = 0;
     let mut errata = 0;
@@ -386,10 +585,15 @@ fn dectest() {
             "unsupported vector: {}",
             case.line
         );
-        let mut c = case.context();
+        let mut c = case
+            .context(decnumber)
+            .unwrap_or_else(|e| panic!("{} at precision {}: {e}", case.id, case.precision));
         let Some(got) = run(&mut c, &case.op, case.args, want, case.extended) else {
             panic!("unhandled case: {}", case.line);
         };
+        oversized += usize::from(case.precision > MAX_PRECISION);
+        rejected += usize::from(c.rejected);
+        let c = c.inner;
         tested += 1;
         conditions_only += usize::from(want == "?");
         // The two archives disagree. Only accept the corrected reference
@@ -416,17 +620,19 @@ fn dectest() {
     });
     let failed = failed.0;
     eprintln!(
-        "Ran {tested} in {file_count} files ({conditions_only} flags only, {errata} errata), failed {failed:?}"
+        "Ran {tested} in {file_count} files ({conditions_only} flags only, {errata} errata, {rejected} decNumber rejections, {oversized} above MAX_PRECISION), failed {failed:?}"
     );
     if env::var_os("PINNED_DEC_TEST").is_some() {
         assert_eq!(file_count, 144);
         assert_eq!(tested, 65127);
+        assert_eq!((rejected, oversized), (22, 15));
     }
     if env::var_os("PINNED_SUBSET").is_some() {
         assert_eq!(
             (file_count, tested, conditions_only, errata),
             (32, 16164, 1361, 1)
         );
+        assert_eq!((rejected, oversized), (11, 10));
     }
     assert!(tested > 0);
     assert!(failed.is_empty());
@@ -693,7 +899,8 @@ fn widened<T: Format>(case: &Case<'_>) -> Result<Native, Missing> {
     if case.args.contains(&"#") {
         return Err(Missing::Absent);
     }
-    let mut c = case.context();
+    let mut limits = case.context(true).unwrap();
+    let mut c = limits.inner;
     let range = Status::OVERFLOW | Status::UNDERFLOW | Status::CLAMPED | Status::SUBNORMAL;
     // The wide result is exact, or has a digit to spare. A result beyond the
     // wide range is also beyond a narrower one, and `ZeroFiveUp` turns it
@@ -747,6 +954,11 @@ fn widened<T: Format>(case: &Case<'_>) -> Result<Native, Missing> {
         .iter()
         .map(|s| operand(s).unwrap())
         .collect::<Vec<_>>();
+    // The other operations with such a precision are forbidden.
+    if p > MAX_PRECISION && op == "multiply" {
+        limits.fit_precision(p, op, &args[0], &args[1], true);
+        c = limits.inner;
+    }
     // Rescaling is quantizing to a power of ten.
     if op == "rescale" && args[1].is_finite() && !args[0].is_nan() {
         let Some(n) = args[1]

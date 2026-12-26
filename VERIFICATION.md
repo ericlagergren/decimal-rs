@@ -26,7 +26,8 @@ GO_DECIMAL_DIR=/path/to/decimal-go tools/check.sh
 
 Set `DEC_TEST_ARCHIVE` to a previously downloaded zip to avoid the fetch.
 The archive hash is checked in either case. To run a different collection
-directly, set `DEC_TEST_DIR` to its extracted directory and omit `PINNED_DEC_TEST`.
+directly, set `DEC_TEST_DIR` to its extracted directory and leave both
+`PINNED_DEC_TEST` and `PINNED_SUBSET` unset.
 
 ## Coverage and results
 
@@ -53,7 +54,7 @@ three run with an ordinary `cargo test --features alloc`.
 
 | Suite | Contents |
 | --- | --- |
-| [gda_spec](tests/gda_spec.rs) | All 265 distinct worked examples in version 1.70, the conversion tables, and the result and exact flags of every exceptional condition |
+| [gda_spec](tests/gda_spec.rs) | All 265 distinct worked examples in version 1.70, the conversion tables, and results and flags for exceptional conditions |
 | [gda_model](tests/gda_model.rs) | One- and two-digit contexts against a second implementation written from the text, over all pairs of 120 operands, all eight rounding modes and both clamp settings |
 | [gda_native](tests/gda_native.rs) | Every operation of `InterchangeContext` on all ten IEEE types against `Context` at the boundaries of each format |
 | [dectest](tests/dectest.rs) | The published vectors and generated vectors, on `Context` and separately on the native kernels |
@@ -61,14 +62,25 @@ three run with an ordinary `cargo test --features alloc`.
 `tools/check.sh` runs the last suite on the 144 files of the published
 archive. It applies per-file directives, tests string representations or
 requested interchange words, and checks conditions. The detailed invalid
-operations also include the aggregate InvalidOperation bit. Restricted math
-limits are enabled for the test run. All 65,127 extended vectors run without
-skips. This includes 141 absent-operand vectors checked
-at the `Context::require_operand` adapter boundary. Normal Rust references
-cannot represent null. Fifteen high-precision vectors use the opt-in
-`Context::new_gda` range. The restricted power path follows the signed
-integer range in decNumber 3.68's `decGetInt`. The default context retains
-the wider math policy.
+operations also include the aggregate InvalidOperation bit. All 65,127
+extended vectors run, including 141 absent operands checked with
+`Context::require_operand`.
+
+Only the two pinned archives use the runner's `TestContext` with decNumber
+limits enabled. It checks the context, operands and integer power range
+used by decNumber 3.68 before dispatching arithmetic. The runner reports
+and asserts the number of rejections at this boundary (22 extended and
+11 subset). These cases test the adapter. The [core tests](tests/core.rs)
+exercise the public context directly.
+
+The runner counts 15 extended and 10 subset cases with precision above
+`MAX_PRECISION`. It keeps the declared precision for decNumber's limit
+checks and caps the working precision at `MAX_PRECISION`. For the seven
+subnormal products the coefficient fits easily. The runner adjusts Emin
+when necessary to preserve the number of digits discarded at Etiny and
+the subnormal classification. The other oversized cases check errors or
+exact integer arithmetic. The runner fails on unsupported reductions.
+Generated and unpinned vectors use the public precision limit directly.
 
 The runner fails on an unhandled operation or an unexpected count in the pinned
 archive. A second pass runs the vectors on the BID and DPD kernels. Those with
@@ -93,7 +105,8 @@ trailing zeros or for a fractional exponent with an exact result.
 
 [tools/libmpdec.py](tools/libmpdec.py) generates about 400,000 more vectors for 45
 operations with results from Python's libmpdec. Half use varied contexts and
-half use the five interchange widths. This is the only independent reference
+half use the five interchange widths, including exp, ln and log10 at
+decimal256's full exponent range. This is the only independent reference
 for decimal96 and decimal256.
 
 The document disagrees with its own rules in two examples, and the published
@@ -200,7 +213,9 @@ reuse and allocation costs.
 The separate [subset archive](https://speleotrove.com/decimal/dectest0.zip)
 contains 16,164 cases in 32 files. Together the archives have 81,291 cases.
 All execute. Of the subset cases, 1,361 specify conditions only (`?`).
-The raw reference has **one disagreement**. At 17 digits `ln0.decTest` case
+The test context also reads the two out-of-range input quanta in
+`qua530` and `qua531` as zero. With this profile the raw reference has
+**one disagreement**. At 17 digits `ln0.decTest` case
 `ln116` expects −8.9999999999999879E−8. Extended case `lnx116` and this crate
 return −8.9999999999999878E−8. Both have Inexact and Rounded set.
 
@@ -208,12 +223,9 @@ return −8.9999999999999878E−8. Both have Inexact and Rounded set.
 t = 1 − 0.99999991000000405. The sum of the first six terms is a lower
 bound. Adding t⁷/(7(1−t)) gives an upper bound. Both lie strictly inside
 the same rounding cell. The hash-pinned run explicitly reports and checks
-this correction. The original archives remain unchanged. For a strict run
-against raw data, extract both into a single directory and run
-
-```sh
-DEC_TEST_DIR=/path/to/both cargo test --features alloc --release --test dectest -- --ignored --nocapture
-```
+this correction. The original archives remain unchanged. Running either
+archive without its pin disables the decNumber checks and fails at the
+first precision above `MAX_PRECISION`.
 
 Set `DEC_SUBSET_ARCHIVE` alongside `DEC_TEST_ARCHIVE` for offline runs of
 `tools/check.sh`. Coverage here means executing the published test vectors.

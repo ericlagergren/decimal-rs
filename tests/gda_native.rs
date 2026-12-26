@@ -127,8 +127,6 @@ where
                 // Powers are slow. Take every eighth pair in one of the modes.
                 if (3 * i + j) % 64 == 8 * k {
                     let power = |c: &mut InterchangeContext| c.record(x.power(y, c.rounding));
-                    // The format has no limits on mathematical functions.
-                    let c = c.with_math_limits(false);
                     powers += 1;
                     check("pow", &args, power, |c| c.pow(a, b), cx, c);
                 }
@@ -261,7 +259,7 @@ fn exact_powers() {
                     for (k, mode) in MODES.into_iter().enumerate() {
                         if (i + j + k) % 2 == 0 {
                             let cx = InterchangeContext::new(mode);
-                            let c = general.with_rounding(mode).with_math_limits(false);
+                            let c = general.with_rounding(mode);
                             let power = |c: &mut InterchangeContext| c.record(x.power(y, mode));
                             let args = [&*a.to_string(), &*b.to_string()];
                             check("pow", &args, power, |c| c.pow(&a, &b), cx, c);
