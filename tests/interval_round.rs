@@ -119,3 +119,32 @@ fn magnitude_and_mignitude_are_independent() {
         Err(ConversionError::Range)
     );
 }
+
+#[test]
+fn minimum_coefficient_at_a_finer_scale() {
+    use decimal::Scaled128;
+
+    let small = Scaled128::new(i128::MIN, 1);
+    let large = Scaled128::new(i128::MAX, 0);
+    let crossing = Interval::new(small, large).unwrap();
+    assert_eq!(crossing.try_magnitude(), Ok(large));
+    assert_eq!(crossing.try_abs(), Interval::new(Scaled128::ZERO, large));
+
+    let negative = Interval::new(Scaled128::new(-i128::MAX, 0), small).unwrap();
+    assert_eq!(negative.try_magnitude(), Ok(large));
+    assert_eq!(negative.try_mignitude(), Err(ConversionError::Range));
+    assert_eq!(negative.try_abs(), Err(ConversionError::Range));
+
+    let beyond = Interval::new(Scaled128::new(i128::MIN, 0), large).unwrap();
+    assert_eq!(beyond.try_magnitude(), Err(ConversionError::Range));
+    assert_eq!(beyond.try_abs(), Err(ConversionError::Range));
+}
+
+#[test]
+fn tied_magnitudes_keep_the_lower_endpoints_scale() {
+    use decimal::Scaled128;
+
+    let x = Interval::new(Scaled128::new(-100, 2), Scaled128::new(1, 0)).unwrap();
+    assert_eq!(x.try_magnitude().unwrap().scale(), 2);
+    assert_eq!(x.try_abs().unwrap().bounds().1.scale(), 2);
+}
