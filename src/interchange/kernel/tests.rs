@@ -126,6 +126,76 @@ fused_matches_reference! {
     fused_densely_packed256 K256 Dpd256 Bid256;
 }
 
+/// Products on both sides of the one-word and precision cutoffs.
+#[test]
+fn short_products() {
+    macro_rules! check {
+        ($ty:ident, $layout:ident) => {{
+            let m = $ty::model();
+            let word: $ty = u64::MAX.to_string().parse().unwrap();
+            let next: $ty = (1u128 << 64).to_string().parse().unwrap();
+            let power = |e: i64| format!("1e{e}").parse::<$ty>().unwrap();
+            let a: $ty = format!("1{}", "0".repeat($layout::P / 2)).parse().unwrap();
+            let b: $ty = format!("1{}", "0".repeat($layout::P.div_ceil(2)))
+                .parse()
+                .unwrap();
+            for (x, y) in [
+                (word, -word),
+                (next, word),
+                (a, b),
+                (-$ty::ZERO, word),
+                ($ty::MIN_POSITIVE_SUBNORMAL, word),
+                (power($layout::NORMAL), word),
+                (power($layout::HIGH), word),
+                (power($layout::HIGH), power(1)),
+            ] {
+                for r in MODES {
+                    let want = m.expect::<$ty>(m.multiply(m.read(x), m.read(y), r));
+                    let (z, f) = x.mul_round(y, r);
+                    assert_eq!((z.raw(), f), want, "{x} * {y} {r:?}");
+                }
+            }
+        }};
+    }
+    check!(Bid96, K96);
+    check!(Bid128, K128);
+    check!(Bid256, K256);
+}
+
+/// Align a full product with an addend or a second product. Exercise
+/// the transition between the narrow and wide remainder tables.
+#[test]
+fn product_alignment() {
+    macro_rules! check {
+        ($ty:ident, $layout:ident) => {{
+            let m = $ty::model();
+            let digits = "9".repeat($layout::P);
+            let a: $ty = digits.parse().unwrap();
+            let p = $layout::P;
+            let end = $layout::CUT.len();
+            for gap in [1, 2, p, p + 1, p + 2, end, end + 1] {
+                let c: $ty = format!("{digits}e{gap}").parse().unwrap();
+                for r in MODES {
+                    for c in [c, -c] {
+                        let (x, y) = (m.read(a), m.read(c));
+                        let want = m.expect::<$ty>(m.fused(x, x, y, r));
+                        let (z, f) = a.mul_add_round(a, c, r);
+                        assert_eq!((z.raw(), f), want, "{a}² + {c} {r:?}");
+                        let want = m.expect::<$ty>(m.products([x, x, y, x], true, r));
+                        let (z, f) = a.mul_sub_mul_round(a, c, a, r);
+                        assert_eq!((z.raw(), f), want, "{a}² - {c} * {a} {r:?}");
+                    }
+                }
+            }
+        }};
+    }
+    check!(Bid32, K32);
+    check!(Bid64, K64);
+    check!(Bid96, K96);
+    check!(Bid128, K128);
+    check!(Bid256, K256);
+}
+
 // Assert that these cases stay in the limb kernel. The reference
 // independently selects infinity or maximum finite and flags.
 #[test]

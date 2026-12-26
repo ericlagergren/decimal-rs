@@ -273,11 +273,12 @@ the same two boundaries.
 
 The proof takes decoded operands. [`served`](limb_limits.rs) shows that the
 tables of each layout suffice, given the axioms on tables above. Verus does
-not check decoding, the sum of the exponents of a product, or the alignment
-of fused multiply-add and of sums of products. These share only the last
-step, `combine`. [Next to the exponent limits](../src/interchange/kernel/edge.rs)
-they use the final limb rounding, whose proof takes the exact magnitude for
-granted.
+not check decoding, the sum of the exponents of a product, the shortcut for
+two coefficients of one word, or the alignment of fused multiply-add and of
+sums of products. Of the proved code these use `combine` or, for two terms
+with the same sign, only the final rounding.
+[Next to the exponent limits](../src/interchange/kernel/edge.rs) they use the
+final limb rounding, whose proof takes the exact magnitude for granted.
 
 ### Exact terms and alignment
 

@@ -194,7 +194,10 @@ pub(super) const fn product<T: Layout<N>, const N: usize>(
     r: Rounding,
 ) -> Option<([u64; N], Status)> {
     let dpd = a.1;
-    let (Some(a), Some(b)) = (decode::<T, N>(a), decode::<T, N>(b)) else {
+    let Some(a) = decode::<T, N>(a) else {
+        return None;
+    };
+    let Some(b) = decode::<T, N>(b) else {
         return None;
     };
     let exp = a.exp + b.exp - T::BIAS;
@@ -202,6 +205,15 @@ pub(super) const fn product<T: Layout<N>, const N: usize>(
         return None;
     }
     let neg = a.neg != b.neg;
+    // Two one-word coefficients have an exact two-word product. Avoid
+    // widening it again if neither rounding nor subnormal flags are needed.
+    if N > 1 && limbs::is_word(&a.coeff) && limbs::is_word(&b.coeff) {
+        let coeff = limbs::unpair(a.coeff[0] as u128 * b.coeff[0] as u128);
+        if exp >= T::P as i64 - 1 && exp <= T::TOP && sub(coeff, T::LIMIT, false).1 {
+            let z = Finite { neg, exp, coeff };
+            return Some((encode::<T, N>(z, dpd), Status::EMPTY));
+        }
+    }
     let z = limbs::multiply(neg, a.coeff, b.coeff, exp, r, &T::LIMITS);
     finish::<T, N>(neg, z, r, dpd)
 }
@@ -220,7 +232,10 @@ struct Exact<const N: usize> {
 /// Decode two operands and multiply them exactly.
 #[cfg_attr(not(debug_assertions), inline(always))]
 const fn exact<T: Layout<N>, const N: usize>(a: Tagged<N>, b: Tagged<N>) -> Option<Exact<N>> {
-    let (Some(a), Some(b)) = (decode::<T, N>(a), decode::<T, N>(b)) else {
+    let Some(a) = decode::<T, N>(a) else {
+        return None;
+    };
+    let Some(b) = decode::<T, N>(b) else {
         return None;
     };
     Some(Exact {
@@ -251,19 +266,21 @@ const fn raise<T: Layout<N>, const N: usize>(m: Pair<N>, places: usize) -> Pair<
 const fn crop<T: Layout<N>, const N: usize>(y: Exact<N>, places: i64) -> Exact<N> {
     let (p, exp) = (T::P as i64, y.exp + places);
     let short = is_zero(&y.m.1) && sub(y.m.0, T::LIMIT, false).1;
-    let (m, exact) = if short && places <= p {
+    // Cutting at least P digits from a product of at most 2 P leaves
+    // at most P. Use the narrower remainder while the divisor fits.
+    let (m, exact) = if (short || places >= p) && places < T::CUT.len() as i64 {
         let (q, rem) = split(y.m, &T::CUT[places as usize]);
         ((q, [0; N]), is_zero(&rem))
     } else if short || places >= 2 * p {
         (([0; N], [0; N]), is_zero(&y.m.0) && is_zero(&y.m.1))
-    } else if places >= p {
+    } else if places > p {
         let k = places as usize;
         let (q, rem) = split_far(y.m, &T::FAR[k - T::FIRST], &T::TEN[k]);
         ((q, [0; N]), is_zero(&rem.0) && is_zero(&rem.1))
     } else {
         // Cut the lower P digits, then append the rest above them.
-        let (high, low) = split_far(y.m, &T::FAR[T::P - T::FIRST], &T::TEN[T::P]);
-        let (q, rem) = split(low, &T::CUT[places as usize]);
+        let (high, low) = split(y.m, &T::CUT[T::P]);
+        let (q, rem) = split((low, [0; N]), &T::CUT[places as usize]);
         let m = shift::<T, N>(high, p - places);
         // The sum stays below 10^(2 P), so that the high half has room.
         let (lo, c) = add(m.0, q, false);
@@ -295,15 +312,21 @@ const fn aligned<T: Layout<N>, const N: usize>(
     b_digits: i64,
 ) -> (bool, Pair<N>, Exact<N>) {
     let p = T::P as i64;
-    let (x, mut y, bound) = if a.exp < b.exp {
-        (b, a, b_digits)
+    let (x, mut y) = if a.exp < b.exp {
+        // A single addend shifted by at most P + 1 places fits without
+        // counting digits. Its high half is zero.
+        let gap = b.exp - a.exp;
+        if b_digits == p && gap <= p + 1 {
+            return (b.neg, shift::<T, N>(b.m.0, gap), a);
+        }
+        (b, a)
     } else {
-        (a, b, 2 * p)
+        (a, b)
     };
     let mut gap = x.exp - y.exp;
     let mut m = x.m;
     if gap > 0 {
-        if bound + gap > 2 * p + 1 {
+        if gap > 1 {
             let len = digits(m, T::TEN) as i64;
             if len + gap > 2 * p + 1 {
                 let most = if len > p { 1 } else { p + 2 - len };
@@ -330,6 +353,12 @@ const fn total<T: Layout<N>, const N: usize>(
     dpd: bool,
 ) -> Option<([u64; N], Status)> {
     let (neg, m, y) = aligned::<T, N>(a, b, b_digits);
+    // With like signs there is no cancellation or sign change.
+    if N > 1 && neg == y.neg {
+        let (lo, carry) = add(m.0, y.m.0, false);
+        let hi = add(m.1, y.m.1, carry).0;
+        return round::<T, N>(neg, (lo, hi), y.exp, r, dpd);
+    }
     let (neg, z) = limbs::combine(neg, m, y.neg, y.m, y.exp, r, &T::LIMITS);
     finish::<T, N>(neg, z, r, dpd)
 }
@@ -343,7 +372,10 @@ pub(super) const fn fused<T: Layout<N>, const N: usize>(
     c: Tagged<N>,
     r: Rounding,
 ) -> Option<([u64; N], Status)> {
-    let (Some(m), Some(c)) = (exact::<T, N>(a, b), decode::<T, N>(c)) else {
+    let Some(m) = exact::<T, N>(a, b) else {
+        return None;
+    };
+    let Some(c) = decode::<T, N>(c) else {
         return None;
     };
     let (p, gap) = (T::P as i64, c.exp - m.exp);
@@ -443,7 +475,10 @@ pub(super) const fn products<T: Layout<N>, const N: usize>(
     subtract: bool,
     r: Rounding,
 ) -> Option<([u64; N], Status)> {
-    let (Some(x), Some(mut y)) = (exact::<T, N>(a, b), exact::<T, N>(c, d)) else {
+    let Some(x) = exact::<T, N>(a, b) else {
+        return None;
+    };
+    let Some(mut y) = exact::<T, N>(c, d) else {
         return None;
     };
     y.neg ^= subtract;

@@ -40,6 +40,15 @@ macro_rules! check {
         let same = |a: (T, Status), b: (T, Status)| {
             assert_eq!((a.0.to_bits(), a.1), (b.0.to_bits(), b.1), "{a:?} {b:?}");
         };
+        let mode = Rounding::HalfEven;
+        for &x in &xs {
+            for &y in &xs {
+                assert_eq!((x + y).to_bits(), x.add_round(y, mode).0.to_bits());
+                assert_eq!((x - y).to_bits(), x.sub_round(y, mode).0.to_bits());
+                assert_eq!((x * y).to_bits(), x.mul_round(y, mode).0.to_bits());
+                assert_eq!((x / y).to_bits(), x.div_round(y, mode).0.to_bits());
+            }
+        }
         for mode in [
             Rounding::HalfEven,
             Rounding::HalfUp,

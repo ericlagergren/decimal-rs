@@ -284,6 +284,10 @@ name = "moments"
 harness = false
 
 [[bench]]
+name = "products"
+harness = false
+
+[[bench]]
 name = "rational"
 harness = false
 

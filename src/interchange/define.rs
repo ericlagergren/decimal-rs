@@ -371,6 +371,28 @@ macro_rules! pair {
             digits = $p, emax = $emax, context = $ctx,
         }
 
+        impl $bid {
+            #[cfg_attr(not(debug_assertions), inline(always))]
+            pub(crate) const fn add_impl(self, b: Self, mode: Rounding) -> (Self, Status) {
+                numeric!(@same_sum $word, self, b, false, mode)
+            }
+
+            #[cfg_attr(not(debug_assertions), inline(always))]
+            pub(crate) const fn sub_impl(self, b: Self, mode: Rounding) -> (Self, Status) {
+                numeric!(@same_sum $word, self, b, true, mode)
+            }
+
+            #[cfg_attr(not(debug_assertions), inline(always))]
+            pub(crate) const fn mul_impl(self, b: Self, mode: Rounding) -> (Self, Status) {
+                numeric!(@same_product $word, self, b, mode)
+            }
+
+            #[cfg_attr(not(debug_assertions), inline(always))]
+            pub(crate) fn div_impl(self, b: Self, mode: Rounding) -> (Self, Status) {
+                layout!(divide $word, Self, self, b, mode)
+            }
+        }
+
         impl From<$bid> for $dpd {
             fn from(x: $bid) -> Self {
                 Self::encode(x.fields())

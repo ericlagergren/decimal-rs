@@ -2,6 +2,22 @@
 
 /// Numeric API shared by both coefficient widths and encodings.
 macro_rules! numeric {
+    // Share the const arithmetic with BID operators while letting the compiler
+    // specialize the latter for HalfEven and discard unobserved flags.
+    (@same_sum $storage:ident, $a:ident, $b:ident, $sub:literal, $mode:ident) => {{
+        if let Some(z) = kernel::sum::<layout!($storage), _>($a.tagged(), $b.tagged(), $sub, $mode) {
+            Self::native(z)
+        } else {
+            $a.edge_sum($b.tag_bits(), $sub)
+        }
+    }};
+    (@same_product $storage:ident, $a:ident, $b:ident, $mode:ident) => {{
+        if let Some(z) = kernel::product::<layout!($storage), _>($a.tagged(), $b.tagged(), $mode) {
+            Self::native(z)
+        } else {
+            $a.edge_product($b.tag_bits(), $mode)
+        }
+    }};
     ($name:ident,$storage:ident,$fields:ident,$p:literal,$ctx:ident) => {
         impl $name {
             /// Compares representations using the decimal total order.
@@ -316,10 +332,7 @@ macro_rules! numeric {
             }
             /// Same-encoding `add_round` with explicit rounding and flags.
             pub const fn const_add_round(self, b: Self, mode: Rounding) -> (Self, Status) {
-                if let Some(z) = kernel::sum::<layout!($storage), _>(self.tagged(), b.tagged(), false, mode) {
-                    return Self::native(z);
-                }
-                self.edge_sum(b.tag_bits(), false)
+                numeric!(@same_sum $storage, self, b, false, mode)
             }
 
             /// Same-encoding `sub_round` with ties to even in constant expressions.
@@ -328,10 +341,7 @@ macro_rules! numeric {
             }
             /// Same-encoding `sub_round` with explicit rounding and flags.
             pub const fn const_sub_round(self, b: Self, mode: Rounding) -> (Self, Status) {
-                if let Some(z) = kernel::sum::<layout!($storage), _>(self.tagged(), b.tagged(), true, mode) {
-                    return Self::native(z);
-                }
-                self.edge_sum(b.tag_bits(), true)
+                numeric!(@same_sum $storage, self, b, true, mode)
             }
 
             /// Same-encoding `mul_round` with ties to even in constant expressions.
@@ -340,10 +350,7 @@ macro_rules! numeric {
             }
             /// Same-encoding `mul_round` with explicit rounding and flags.
             pub const fn const_mul_round(self, b: Self, mode: Rounding) -> (Self, Status) {
-                if let Some(z) = kernel::product::<layout!($storage), _>(self.tagged(), b.tagged(), mode) {
-                    return Self::native(z);
-                }
-                self.edge_product(b.tag_bits(), mode)
+                numeric!(@same_product $storage, self, b, mode)
             }
 
             /// Same-encoding `mul_add_round` with ties to even in constant expressions.
