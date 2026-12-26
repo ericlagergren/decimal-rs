@@ -1092,6 +1092,7 @@ impl Parts {
         }
     }
 }
+mod convert;
 #[cfg(any(feature = "alloc", feature = "serde"))]
 mod integrations;
 mod ops;

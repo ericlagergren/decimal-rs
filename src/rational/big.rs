@@ -1,4 +1,6 @@
 //! Allocation-backed rationals with inline pairs through 256 bits.
+mod components;
+
 use alloc::{borrow::Cow, boxed::Box};
 use core::{
     cmp::Ordering,
@@ -259,7 +261,7 @@ impl Rational {
     }
 
     /// Store a reduced pair in the smallest inline representation.
-    const fn inline(neg: bool, n: [u64; 4], d: [u64; 4]) -> Self {
+    pub(super) const fn inline(neg: bool, n: [u64; 4], d: [u64; 4]) -> Self {
         let [l, h, i, j] = n;
         let [u, v, k, m] = d;
         if i | j | k | m == 0 {
@@ -288,7 +290,7 @@ impl Rational {
     }
 
     /// Widen both inline representations without constructing a BigUint.
-    const fn bounded(&self) -> Option<super::Parts> {
+    pub(super) const fn bounded(&self) -> Option<super::Parts> {
         const fn wide([a, b, c, d]: [u64; 4]) -> super::Wide {
             super::Wide::from_limbs([a, b, c, d, 0, 0, 0, 0])
         }

@@ -270,6 +270,9 @@ pub extern "C" fn exercise_decimals() {
     rational!(decimal::Rational64);
     rational!(decimal::Rational128);
     rational!(decimal::Rational256);
+    let q = black_box(decimal::Rational32::from_integer(i32::MIN));
+    let wide = decimal::Rational256::from(black_box(decimal::Rational64::from(q)));
+    let _ = black_box(decimal::Rational128::try_from(black_box(wide)));
     exercise::<d32>();
     exercise::<d64>();
     exercise::<d96>();
@@ -452,6 +455,14 @@ fn main() {
     // A promoted integer already owns enough space for these updates.
     let mut acc =
         decimal::Rational::from_ratio(decimal::BigInt::from(1u8) << 1024usize, 1u8.into()).unwrap();
+    let before = counter::calls();
+    let wide = decimal::Rational256::try_from(black_box(&x)).unwrap();
+    let _ = black_box(decimal::Rational::from(black_box(wide)));
+    let _ = black_box(decimal::Rational256::try_from(black_box(&acc)));
+    let _ = black_box(black_box(&acc).numerator_limbs().fold(0, |a, b| a | b));
+    let _ = black_box(black_box(&acc).denominator_limbs().next());
+    assert_eq!(counter::calls(), before, "rational conversion allocated");
+
     let one = decimal::Rational::ONE;
     let before = counter::calls();
     acc += black_box(&one);
