@@ -61,7 +61,7 @@ history directly to work with other dates and currencies.
 ```sh
 curl -fsSL https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist.zip -o ecb.zip
 unzip -p ecb.zip eurofxref-hist.csv > rates.csv
-cargo run --quiet --example fx_close -- rates.csv examples/data/receivables.txt 2025-12-31
+cargo run --quiet --example fx_close -- rates.csv crates/numkit/examples/data/receivables.txt 2025-12-31
 ```
 
 Supply one whitespace-delimited ledger through the close date. An invoice
@@ -103,7 +103,7 @@ writing any report. Output is tab-separated and includes a header.
 [Source](usage_invoice.rs) · [Sample events](data/usage.txt) · [Expected invoice](data/invoice.tsv)
 
 ```sh
-cargo run --quiet --example usage_invoice -- examples/data/usage.txt
+cargo run --quiet --example usage_invoice -- crates/numkit/examples/data/usage.txt
 ```
 
 Each row contains an event ID, project name and nonnegative vCPU-hours.
@@ -129,7 +129,7 @@ order gives `sandbox` $0.09 and `staging` $0.08. Input order has no effect.
 [Source](clock_drift.rs) · [Sample pulses](data/pulses.txt) · [Expected report](data/drift.tsv)
 
 ```sh
-cargo run --quiet --features alloc --example clock_drift -- - < examples/data/pulses.txt
+cargo run --quiet --features alloc --example clock_drift -- - < crates/numkit/examples/data/pulses.txt
 ```
 
 Each row contains the reference timestamp and the device timestamp for the

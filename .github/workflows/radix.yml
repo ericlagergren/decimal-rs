@@ -2,18 +2,19 @@ name: Decimal radix
 on:
   pull_request:
     paths:
-      - src/coeff.rs
-      - src/coeff/inverse.rs
-      - src/coeff/recursive.rs
-      - src/coeff/words.rs
-      - src/coeff/ntt.rs
-      - src/coeff/convolution.rs
-      - src/coeff/bridge.rs
-      - src/coeff/radix.rs
-      - src/coeff/radix/**
+      - crates/numkit/src/coeff.rs
+      - crates/numkit/src/coeff/inverse.rs
+      - crates/numkit/src/coeff/recursive.rs
+      - crates/numkit/src/coeff/words.rs
+      - crates/numkit/src/coeff/ntt.rs
+      - crates/numkit/src/coeff/convolution.rs
+      - crates/numkit/src/coeff/bridge.rs
+      - crates/numkit/src/coeff/radix.rs
+      - crates/numkit/src/coeff/radix/**
       - proofs/radix_*.py
       - tools/radix-native.rs
       - tools/copy-probe.sh
+      - tools/numkit-dir.sh
       - tools/paired.py
       - tools/limb-bench.rs
       - .github/workflows/radix.yml
@@ -84,7 +85,7 @@ jobs:
           rustc -Vv
           if [[ -z "$SUITE" ]]; then
             SUITE=storage
-            if [[ -f after/src/coeff/radix/ntt.rs ]]; then SUITE=large; fi
+            if [[ -f after/crates/numkit/src/coeff/radix/ntt.rs ]]; then SUITE=large; fi
           fi
           driver=radix-native
           if [[ "$FOCUSED" == true ]]; then driver=limb-bench; fi

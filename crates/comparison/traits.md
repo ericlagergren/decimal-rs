@@ -30,10 +30,10 @@ Run each executable with `taskset -c 6`, alternating which build runs
 first on successive pairs. Input parsing and output formatting are outside
 the timed loops. Both benchmarks use `black_box`.
 
-- [fixed](../benches/fixed.rs) ran 12 pairs of processes. Each timing
+- [fixed](../numkit/benches/fixed.rs) ran 12 pairs of processes. Each timing
   doubles the batch size from 32 calls until a batch takes at least 8 ms.
   The printed results agreed after accounting for the BID type rename.
-- [interchange](../benches/interchange.rs) ran two pairs of processes.
+- [interchange](../numkit/benches/interchange.rs) ran two pairs of processes.
   Each process alternates BID and DPD order over 16 rounds, giving 32
   samples per build, case and encoding. Batches start at 128 calls and
   double up to a minimum duration of 3 ms. Equivalent inputs and results

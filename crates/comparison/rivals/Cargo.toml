@@ -7,7 +7,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-numkit = { path = "../.." }
+numkit = { path = "../../numkit" }
 decimal-scaled = { version = "=0.5.1", features = ["d76"] }
 decimax = "=0.3.0"
 fixed-num = "=0.2.0"

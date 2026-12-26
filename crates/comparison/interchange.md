@@ -8,7 +8,7 @@ For full-precision decimal128 multiplication the medians were within 2%.
 
 ## Method
 
-The [benchmark](../benches/interchange.rs) parses each input in both
+The [benchmark](../numkit/benches/interchange.rs) parses each input in both
 representations and checks canonical result words before timing. Timings
 include operand and result barriers. Parsing, equality checks and explicit
 transcoding are outside the loop. Each measurement doubles the iteration

@@ -1,6 +1,6 @@
 import Std
 
-/- Capacity of the signed decimal bins in src/interchange/reductions.rs.
+/- Capacity of the signed decimal bins in crates/numkit/src/interchange/reductions.rs.
    Bound the sum of absolute values, independently of signs or merge order. -/
 namespace Decimal.Reductions
 

@@ -8,7 +8,7 @@ CPU 2. A shared virtual host can introduce substantial timing noise.
 
 ## Timings
 
-The [same benchmark](../benches/fixed.rs) ran 16 times per build. Each
+The [same benchmark](../numkit/benches/fixed.rs) ran 16 times per build. Each
 round ran both binaries, reversing their order on alternate rounds. Each
 operation doubled its loop count from 32 until a sample took at least
 8 ms. The table reports the median elapsed nanoseconds per iteration
@@ -45,7 +45,7 @@ case intentionally spans the whole scale range. It adds the largest
 coefficient at scale zero to one unit at scale 28. The d128 add aligns
 two 34-digit coefficients ten places apart.
 
-To repeat the comparison, copy `benches/fixed.rs` and the corresponding
+To repeat the comparison, copy `crates/numkit/benches/fixed.rs` and the corresponding
 `[[bench]]` stanza into a checkout of the baseline. Build both with
 `cargo build --locked --release --bench fixed --message-format=json`.
 On versions with opt-in arbitrary precision, add `--features alloc`.
@@ -62,7 +62,7 @@ of each revision, from the repository root:
 ```sh
 cargo build --locked --release -p numkit --lib
 rustc -O --edition=2024 -Ldependency=target/release/deps \
-    --extern numkit=target/release/libnumkit.rlib comparison/natural_scales.rs
+    --extern numkit=target/release/libnumkit.rlib crates/comparison/natural_scales.rs
 ./natural_scales
 ```
 
@@ -85,7 +85,7 @@ are calls per operation. Allocator instrumentation was disabled for timing.
 | Fixed128<38> multiply, 1 × 1 | 8 | 0 |
 | Fixed128<38> sqrt, 1 | 72 | 0 |
 
-CI links a [standalone client](../tools/noalloc) without a global allocator.
+CI links a [standalone client](../../tools/noalloc) without a global allocator.
 Its own workspace isolates feature resolution. It exercises all fourteen
 fixed-width numeric types, the generic API, text, and conversions from all DPD widths.
 A host run enables `numkit/alloc` and counts calls around these operations

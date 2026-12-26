@@ -12,7 +12,7 @@ verus --crate-type lib proofs/rounding.rs --edition=2024 -- -D warnings
 for proof in proofs/*.lean; do
     lean -DwarningAsError=true "$proof"
 done
-cargo kani --features alloc --output-format terse
+cargo kani -p numkit --features alloc --output-format terse
 if [[ "${1:-}" != --alloc-only ]]; then
-    cargo kani --no-default-features --output-format terse
+    cargo kani -p numkit --no-default-features --output-format terse
 fi

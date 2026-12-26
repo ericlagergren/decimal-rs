@@ -86,7 +86,10 @@ fn check_row(row: &str) -> Result<i32> {
 fn audit(input: &str) -> Result<String> {
     let mut rows = common::rows(input);
     if rows.next().map(|(_, s)| s) != Some(HEADER) {
-        return Err("expected the six-column Treasury bill export (see examples/README.md)".into());
+        return Err(
+            "expected the six-column Treasury bill export (see crates/numkit/examples/README.md)"
+                .into(),
+        );
     }
     let (mut checked, mut long) = (0usize, 0usize);
     for (line, row) in rows {

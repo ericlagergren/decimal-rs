@@ -20,4 +20,4 @@ def constants(extra):
 
 data = constants(100)
 assert data == constants(500)
-Path("src/math/constants.bin").write_bytes(data)
+Path("crates/numkit/src/math/constants.bin").write_bytes(data)

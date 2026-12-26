@@ -1,7 +1,7 @@
 name: Rational benchmarks
 on:
   pull_request:
-    paths: ['comparison/rational/**', 'src/cancel.rs', 'src/rational/**', 'benches/rational.rs', '.github/workflows/rational.yml']
+    paths: ['crates/comparison/rational/**', 'crates/numkit/src/cancel.rs', 'crates/numkit/src/rational/**', 'crates/numkit/benches/rational.rs', '.github/workflows/rational.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,8 +29,8 @@ jobs:
           uname -sm
           lscpu
           rustc -Vv
-          if [[ -f baseline/benches/rational.rs ]]; then
-            cp benches/rational.rs baseline/benches/rational.rs
+          if [[ -f baseline/crates/numkit/benches/rational.rs ]]; then
+            cp crates/numkit/benches/rational.rs baseline/crates/numkit/benches/rational.rs
             echo "Base"
             (cd baseline && cargo bench --locked --features alloc --bench rational)
           fi
@@ -43,24 +43,24 @@ jobs:
       - name: Validate and time the same corpus against Malachite, GMP and FLINT
         run: |
           export CARGO_TARGET_DIR="$RUNNER_TEMP/rational-comparison"
-          python3 comparison/rational/generate.py > comparison/rational/corpus.tsv
-          if [[ -f baseline/benches/rational.rs ]]; then
-            mkdir -p baseline/comparison/rational
+          python3 crates/comparison/rational/generate.py > crates/comparison/rational/corpus.tsv
+          if [[ -f baseline/crates/numkit/benches/rational.rs ]]; then
+            mkdir -p baseline/crates/comparison/rational
             # Use identical inputs and timing code, but measure each
             # revision's own recursive kernel and sibling Lehmer source.
-            if [[ -f baseline/comparison/rational/src/half.rs ]]; then
-              cp baseline/comparison/rational/src/half.rs "$RUNNER_TEMP/base-half.rs"
+            if [[ -f baseline/crates/comparison/rational/src/half.rs ]]; then
+              cp baseline/crates/comparison/rational/src/half.rs "$RUNNER_TEMP/base-half.rs"
             fi
-            cp -R comparison/rational/. baseline/comparison/rational/
+            cp -R crates/comparison/rational/. baseline/crates/comparison/rational/
             if [[ -f "$RUNNER_TEMP/base-half.rs" ]]; then
-              cp "$RUNNER_TEMP/base-half.rs" baseline/comparison/rational/src/half.rs
+              cp "$RUNNER_TEMP/base-half.rs" baseline/crates/comparison/rational/src/half.rs
             fi
             echo "Base comparison"
-            (cd baseline/comparison/rational && cargo run --locked --release > raw.csv && python3 summarize.py < raw.csv)
-            (cd baseline/comparison/rational && cargo clean --release -p numkit -p rational-comparison)
+            (cd baseline/crates/comparison/rational && cargo run --locked --release > raw.csv && python3 summarize.py < raw.csv)
+            (cd baseline/crates/comparison/rational && cargo clean --release -p numkit -p rational-comparison)
           fi
           echo "Candidate comparison"
-          cd comparison/rational
+          cd crates/comparison/rational
           cargo test --release --locked
           cargo run --locked --release > raw.csv
           python3 summarize.py < raw.csv
@@ -68,6 +68,6 @@ jobs:
         with:
           name: rational-${{ matrix.runner }}
           path: |
-            comparison/rational/raw.csv
-            baseline/comparison/rational/raw.csv
+            crates/comparison/rational/raw.csv
+            baseline/crates/comparison/rational/raw.csv
           retention-days: 14

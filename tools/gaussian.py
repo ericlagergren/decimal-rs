@@ -1,4 +1,4 @@
-"""Regenerate tests/gaussian.txt using the MPFR harness on exact dyadic inputs."""
+"""Regenerate crates/numkit/tests/gaussian.txt using the MPFR harness on exact dyadic inputs."""
 import decimal
 from ctypes import byref
 from pathlib import Path
@@ -27,4 +27,4 @@ def cases():
 
 
 if __name__ == "__main__":
-    Path("tests/gaussian.txt").write_text("".join(row + "\n" for row in cases()))
+    Path("crates/numkit/tests/gaussian.txt").write_text("".join(row + "\n" for row in cases()))

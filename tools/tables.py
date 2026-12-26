@@ -64,6 +64,6 @@ def tables(precision):
 
 lines = list(tables(130))
 assert lines == list(tables(200))
-path = Path("src/elementary/tables.rs")
+path = Path("crates/numkit/src/elementary/tables.rs")
 path.write_text("\n".join(lines) + "\n")
 run(["rustfmt", "--edition", "2024", path], check=True)

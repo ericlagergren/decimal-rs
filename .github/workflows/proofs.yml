@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['src/**', 'proofs/**', 'Cargo.*', 'tools/prove.sh', '.github/workflows/proofs.yml']
+    paths: ['crates/numkit/src/**', 'crates/numkit/Cargo.toml', 'proofs/**', 'Cargo.*', 'tools/prove.sh', '.github/workflows/proofs.yml']
   pull_request:
-    paths: ['src/**', 'proofs/**', 'Cargo.*', 'tools/prove.sh', '.github/workflows/proofs.yml']
+    paths: ['crates/numkit/src/**', 'crates/numkit/Cargo.toml', 'proofs/**', 'Cargo.*', 'tools/prove.sh', '.github/workflows/proofs.yml']
 permissions:
   contents: read
 concurrency:

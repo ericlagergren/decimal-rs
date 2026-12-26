@@ -2,11 +2,12 @@ name: Coefficient squares
 on:
   pull_request:
     paths:
-      - src/coeff/radix/square.rs
-      - src/coeff/radix/ntt.rs
-      - src/coeff/convolution.rs
-      - src/coeff/recursive.rs
+      - crates/numkit/src/coeff/radix/square.rs
+      - crates/numkit/src/coeff/radix/ntt.rs
+      - crates/numkit/src/coeff/convolution.rs
+      - crates/numkit/src/coeff/recursive.rs
       - tools/copy-probe.sh
+      - tools/numkit-dir.sh
       - tools/paired.py
       - tools/square-native.rs
       - tools/square-probe.sh

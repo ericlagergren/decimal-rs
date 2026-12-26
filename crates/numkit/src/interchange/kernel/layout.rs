@@ -88,10 +88,10 @@ layouts!(4, 70, 70: K256 256);
 
 // Verus shows the bodies of these constants only to these modules.
 #[cfg(verus_keep_ghost)]
-#[path = "../../../proofs/limb_limits.rs"]
+#[path = "../../../../../proofs/limb_limits.rs"]
 mod limits;
 #[cfg(verus_keep_ghost)]
-#[path = "../../../proofs/limb_layouts.rs"]
+#[path = "../../../../../proofs/limb_layouts.rs"]
 pub(crate) mod proofs;
 
 #[cfg(test)]

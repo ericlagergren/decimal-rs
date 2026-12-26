@@ -203,12 +203,12 @@ enum Kind {
 
 // Keep the README examples executable without duplicating the crate docs.
 #[cfg(all(doctest, feature = "alloc"))]
-#[doc = include_str!("../README.md")]
+#[doc = include_str!("../../../README.md")]
 mod readme {}
 
 // The support matrix includes a fixed-only example.
 #[cfg(doctest)]
-#[doc = include_str!("../SUPPORT.md")]
+#[doc = include_str!("../../../SUPPORT.md")]
 mod support {}
 
 #[cfg(kani)]

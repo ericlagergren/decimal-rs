@@ -7,10 +7,10 @@ use malachite_nz::natural::Natural;
 
 mod backend;
 #[allow(dead_code)]
-#[path = "../../../src/cancel.rs"]
+#[path = "../../../numkit/src/cancel.rs"]
 mod cancel;
 mod half;
-#[path = "../../../src/rational/lehmer.rs"]
+#[path = "../../../numkit/src/rational/lehmer.rs"]
 mod lehmer;
 
 use std::{ffi::CString, hint::black_box, time::Instant};

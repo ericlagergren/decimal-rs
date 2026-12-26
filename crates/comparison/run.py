@@ -1,4 +1,4 @@
-"""Run from comparison/ with GO_DECIMAL_DIR pointing to the pinned module."""
+"""Run from crates/comparison/ with GO_DECIMAL_DIR pointing to the pinned module."""
 from collections import defaultdict
 from decimal import Decimal, getcontext, localcontext
 from pathlib import Path
@@ -40,7 +40,7 @@ for name, a, b, p in workloads:
             jobs.append((name, op, lib, a, b, str(p), expected))
 
 run(["cargo", "build", "--locked", "--release"], check=True)
-rust = Path(os.getenv("CARGO_TARGET_DIR", "../target")).absolute() / "release/numkit-comparison"
+rust = Path(os.getenv("CARGO_TARGET_DIR", "../../target")).absolute() / "release/numkit-comparison"
 results = defaultdict(list)
 with TemporaryDirectory() as tmp, open("samples.csv", "w", newline="") as output:
     go = Path(tmp) / "bench"
