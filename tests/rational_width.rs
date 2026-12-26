@@ -17,8 +17,7 @@ fn bounded_pairs() -> Result<(), ConversionError> {
                 let (n, d) = x.into_parts();
                 $(
                     let y = <$large>::from(x);
-                    assert_eq!(y.numerator(), n.into());
-                    assert_eq!(y.denominator(), d.into());
+                    assert_eq!(y, <$large>::new(n.into(), d.into())?);
                     assert_eq!(<$small>::try_from(y), Ok(x));
                 )*
                 let wide = Rational256::from(x);
