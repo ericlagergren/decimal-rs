@@ -5,7 +5,7 @@ use ruint::Uint;
 use super::{
     Bid32, Decoded, Rounding, Status,
     divide::quotient,
-    kernel::{K32, K64, K128, Layout},
+    kernel::{K32, K128, Layout},
     reference::{Answer, Exact, MODES, Number, Word},
 };
 use crate::bounded::{Value, Wide, compact::POW10};
@@ -101,7 +101,7 @@ fn fused_alignment() {
 #[cfg(feature = "alloc")]
 #[test]
 fn round_with_real_cuts() -> Result<(), crate::ConversionError> {
-    use super::{Bid64, Bid128, Dpd32, Dpd64, Dpd128};
+    use super::{Bid64, Bid128, Dpd32, Dpd64, Dpd128, kernel::K64};
     use crate::{BigUint, Decimal, bounded::ten};
 
     macro_rules! check {
