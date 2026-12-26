@@ -44,6 +44,15 @@ fn styles() {
     for (separator, point) in [(',', ','), ('1', '.'), (',', '-'), ('e', '.'), ('+', ',')] {
         assert_eq!(Grouping::new(separator, point), None);
     }
+    // Text with these points would parse as a thousand times the value.
+    for (separator, point) in [('\u{202f}', ' '), ('\u{202f}', '\u{a0}'), ('’', '\'')] {
+        assert_eq!(Grouping::new(separator, point), None);
+    }
+    // The other way round, the separator has no other spelling.
+    let style = Grouping::new(' ', '\u{202f}').unwrap();
+    let text = style.display(&x).to_string();
+    assert_eq!(text, "-1 234 567\u{202f}80");
+    assert_eq!(style.parse::<Cents>(&text), Ok(x));
 }
 
 #[test]

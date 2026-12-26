@@ -4,7 +4,7 @@
 //! Series use rectangular splitting: about 2 sqrt(n) full products for n
 //! terms, and word-sized multipliers for the rest. Logarithms and
 //! arctangents invert the exponential and the sine with a third-order
-//! Newton step, starting from a 300-bit result of the word kernel.
+//! Newton step, starting from a result of the word kernel.
 //! See Smith, "Efficient multiple-precision evaluation of elementary
 //! functions" (1989), and Brent and Zimmermann, "Modern Computer
 //! Arithmetic", chapter 4.
@@ -303,11 +303,14 @@ impl Work {
     }
 
     /// Working precisions for a third-order iteration, largest first.
-    /// The seed supplies 290 bits.
+    ///
+    /// The seed has 300 bits but reads only the leading 256 of its operand,
+    /// so rely on 240. A step from fewer bits than it needs loses digits at
+    /// every later one.
     fn schedule(&self) -> Vec<usize> {
         let mut steps = Vec::new();
         let mut bits = self.bits;
-        while bits > 280 {
+        while bits > 240 {
             steps.push(bits);
             bits = bits / 3 + 12;
         }
@@ -462,7 +465,37 @@ impl CubeRoot for usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{Constant, PACKED, computed, packed};
+    use num_traits::Signed;
+
+    use super::{BigInt, Constant, PACKED, Work, computed, packed};
+    use crate::Decimal;
+
+    /// The logarithm and the arctangent stay within a few units at every
+    /// width. The first Newton step depends on the width, so that a seed with
+    /// fewer correct bits than assumed shows only at some of them.
+    #[test]
+    fn inverse_functions_at_every_width() {
+        let args = ["1.21", "6.4", "9.99"].map(|x| x.parse::<Decimal>().unwrap());
+        let ratios = ["0.93", "0.37", "0.011"].map(|x| x.parse::<Decimal>().unwrap());
+        // Bits at which the iteration has one, two and three steps, and the
+        // width of a power that once lost 77 digits.
+        let widths = (32..260).chain((640..720).step_by(3)).chain([2117, 6370]);
+        for places in widths {
+            let w = Work::new(places);
+            let v = Work::new(places + 40);
+            let drop = v.bits - w.bits;
+            let check = |x: &Decimal, f: fn(&Work, &BigInt) -> BigInt| {
+                let error = (f(&v, &v.fixed(x)) >> drop) - f(&w, &w.fixed(x));
+                assert!(error.abs() <= BigInt::from(8), "{x} {places}: {error}");
+            };
+            for x in &args {
+                check(x, Work::ln_mantissa);
+            }
+            for x in &ratios {
+                check(x, Work::atan_pos);
+            }
+        }
+    }
 
     /// Two unrelated evaluations agree with the generated file.
     #[test]

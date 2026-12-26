@@ -355,6 +355,10 @@ name = "sqlx"
 required-features = ["sqlx"]
 
 [[test]]
+name = "workspace"
+required-features = ["alloc"]
+
+[[test]]
 name = "zeroize_traits"
 required-features = ["zeroize"]
 

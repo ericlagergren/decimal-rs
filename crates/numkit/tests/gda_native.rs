@@ -89,9 +89,14 @@ fn check<T: DecimalInterchange + Into<Decimal>>(
     assert_eq!(cx.status(), c.status(), "{name} {args:?} {:?}", c.rounding);
 }
 
+/// Powers are inherent methods, which generic code cannot name.
+trait Power: Sized {
+    fn power(self, y: Self, mode: Rounding) -> (Self, Status);
+}
+
 fn compare<T>(general: Context)
 where
-    T: DecimalInterchange + DecimalDivRem + Into<Decimal> + Neg<Output = T>,
+    T: DecimalInterchange + DecimalDivRem + Into<Decimal> + Neg<Output = T> + Power,
 {
     let text = literals(T::DIGITS, T::EMAX);
     let all = text
@@ -104,6 +109,7 @@ where
         })
         .collect::<Vec<_>>();
     for (k, mode) in MODES.into_iter().enumerate() {
+        let mut powers = 0;
         let cx = InterchangeContext::new(mode);
         let c = general.with_rounding(mode);
         for (i, (s, x, a)) in all.iter().enumerate() {
@@ -118,11 +124,19 @@ where
             assert_eq!(x.is_normal(), c.is_normal(a), "{s}");
             assert_eq!(x.is_subnormal(), c.is_subnormal(a), "{s}");
             for (j, (t, y, b)) in all.iter().enumerate() {
+                let (y, args) = (*y, [*s, *t]);
+                // Powers are slow. Take every eighth pair in one of the modes.
+                if (3 * i + j) % 64 == 8 * k {
+                    let power = |c: &mut InterchangeContext| c.record(x.power(y, c.rounding));
+                    // The format has no limits on mathematical functions.
+                    let c = c.with_math_limits(false);
+                    powers += 1;
+                    check("pow", &args, power, |c| c.pow(a, b), cx, c);
+                }
                 // Every pair rounds half-even and in one or two of the other modes.
                 if mode != Rounding::HalfEven && (i + j + k) % 4 != 0 {
                     continue;
                 }
-                let (y, args) = (*y, [*s, *t]);
                 macro_rules! binary {
                     ($($name:ident $other:ident)*) => {$(
                         check(stringify!($name), &args, |c| c.$name(x, y), |c| c.$other(a, b), cx, c);
@@ -138,6 +152,7 @@ where
                 }
             }
         }
+        assert!(powers > 0, "no powers tested for {mode:?}");
     }
     // Conversions share the syntax and the treatment of long exponents.
     let long = "9".repeat(60);
@@ -168,6 +183,11 @@ where
 
 macro_rules! formats {
     ($($name:ident $t:ident $context:ident;)*) => {$(
+        impl Power for $t {
+            fn power(self, y: Self, mode: Rounding) -> (Self, Status) {
+                self.pow_round(y, mode)
+            }
+        }
         #[test]
         fn $name() {
             compare::<$t>(Context::$context);
@@ -216,4 +236,45 @@ fn signals() {
         cx.status(),
         Status::DIVISION_IMPOSSIBLE | Status::INVALID_OPERATION
     );
+}
+
+/// Results that end, or that lie halfway between two numbers.
+#[test]
+fn exact_powers() {
+    fn compare<T: DecimalInterchange + Into<Decimal> + Power>(general: Context) {
+        let bases = [
+            "2", "4", "0.25", "2.25", "32", "1.21", "1000", "1E-6", "6.25", "0.2", "1.0",
+        ];
+        let powers = [
+            "0.5", "1.5", "2.5", "-0.5", "-1.5", "3.5", "0.2", "1.2", "-0.4", "0.1", "0.75",
+            "1.25", "3", "-3", "19", "-19", "31", "600", "0.3", "7.50", "-2.0", "0.0625", "12.5",
+            "40.5",
+        ];
+        for (i, x) in bases.into_iter().enumerate() {
+            for (j, y) in powers.into_iter().enumerate() {
+                // Zeros up to the full precision do not change the value.
+                for pad in [0, T::DIGITS / 2, T::DIGITS] {
+                    let mut x = T::parse_quantum(x).unwrap();
+                    let room = (T::DIGITS - x.precision()).min(pad) as i64;
+                    x = x.quantize_round(room - x.exponent(), Rounding::Down).0;
+                    let y = T::parse_quantum(y).unwrap();
+                    let (a, b): (Decimal, Decimal) = (x.into(), y.into());
+                    for (k, mode) in MODES.into_iter().enumerate() {
+                        if (i + j + k) % 2 == 0 {
+                            let cx = InterchangeContext::new(mode);
+                            let c = general.with_rounding(mode).with_math_limits(false);
+                            let power = |c: &mut InterchangeContext| c.record(x.power(y, mode));
+                            let args = [&*a.to_string(), &*b.to_string()];
+                            check("pow", &args, power, |c| c.pow(&a, &b), cx, c);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    compare::<Bid32>(Context::DECIMAL32);
+    compare::<Bid64>(Context::DECIMAL64);
+    compare::<Dpd96>(Context::DECIMAL96);
+    compare::<Dpd128>(Context::DECIMAL128);
+    compare::<Bid256>(Context::DECIMAL256);
 }

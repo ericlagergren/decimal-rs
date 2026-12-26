@@ -71,10 +71,25 @@ integer range in decNumber 3.68's `decGetInt`. The default context retains
 the wider math policy.
 
 The runner fails on an unhandled operation or an unexpected count in the pinned
-archive. A second pass sends each vector with the limits of decimal32,
-decimal64 or decimal128 directly to the BID and DPD kernels. It skips operands
-that a word cannot hold and the few operations that
-[IEEE 754 defines differently](SUPPORT.md#general-decimal-arithmetic).
+archive. A second pass runs the vectors on the BID and DPD kernels. Those with
+the limits of decimal32, decimal64 or decimal128 run in that format. All others
+run in each wider word that holds the operands and the result. It computes
+with `ZeroFiveUp`, which makes the second rounding to the precision of the
+vector safe. The context only applies that rounding and its own limits.
+
+Of the 65,127 vectors, 62,578 run on at least one word, about 520,000 runs in
+total. The test pins the number of the other 2,549, by reason. They run on
+`Context` only:
+
+| Vectors | Reason |
+| ---: | --- |
+| 2,388 | The operands or result need more than 70 digits or the exponents of decimal256, as in 1E+999999999 + 1 |
+| 141 | An absent operand (`#`), which no word represents |
+| 20 | The context forbids the function, for limits that a fixed format does not have |
+
+The archive has no power that shows an error in the last place for a base with
+trailing zeros or for a fractional exponent with an exact result.
+[Separate tests](crates/numkit/tests/gda_native.rs) compare these with `Context`.
 
 [tools/libmpdec.py](tools/libmpdec.py) generates about 400,000 more vectors for 45
 operations with results from Python's libmpdec. Half use varied contexts and
