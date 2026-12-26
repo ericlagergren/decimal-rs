@@ -15,6 +15,12 @@ macro_rules! bounded {
         assert_eq!(CMP, Ordering::Less);
         assert_eq!(MAG, Ordering::Greater);
         assert_eq!(MAG, DecimalClassify::total_cmp_abs(&T::MIN, &T::ZERO));
+        let ordered = [T::MIN, T::ZERO, T::MAX];
+        for (i, x) in ordered.iter().enumerate() {
+            for (j, y) in ordered.iter().enumerate() {
+                assert_eq!(x.total_cmp(y), i.cmp(&j));
+            }
+        }
     }};
 }
 
