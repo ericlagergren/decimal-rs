@@ -50,7 +50,7 @@ mod limbs {
             Far, Reciprocal, digits, far, is_zero, powers, reciprocals, split, split_far, sub_pair,
         },
         decisions::increments,
-        long_division::Divisor,
+        long_division::{Divisor, pair},
         product::mul_low,
         steps::{add, double, scale, sub, word},
         tables::{Limbs, Tables},
@@ -70,8 +70,6 @@ mod encoding;
 mod fast;
 #[path = "fast.rs"]
 mod fast_math;
-#[path = "../src/interchange/terms.rs"]
-mod interchange_terms;
 mod dispatch;
 #[path = "../src/interchange/divide.rs"]
 mod divide;
@@ -86,7 +84,7 @@ mod short_division;
 mod kernel {
     #[path = "layout.rs"]
     mod layout;
-    pub(crate) use layout::{K128, K256, K32, K64, K96, Layout};
+    pub(crate) use layout::{K128, K256, K32, K64, K96, Layout, proofs::shape_128};
 }
 #[path = "../src/interchange/finish"]
 mod finish {

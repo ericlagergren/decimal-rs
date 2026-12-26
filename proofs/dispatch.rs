@@ -5,9 +5,12 @@ use vstd::{
 };
 
 use crate::{
-    Kind, Rounding, Status, Value, contract,
-    encoding::{Decoded, Format},
-    newton, quotient_math, short_division, term_math,
+    Kind, Rounding, Status, Value,
+    divide::quotient,
+    encoding::Decoded,
+    limb_rounding::{Seen, input, outcome},
+    newton, quotient_math, short_division,
+    term_math::{self, mag},
 };
 
 verus! {
@@ -36,99 +39,84 @@ verus! {
         d
     }
 
+    // Etiny, Etop and Emin of decimal128, as in its layout.
+    pub(super) open spec fn bottom() -> int { -6176 }
+    pub(super) open spec fn top() -> int { 6111 }
+    pub(super) open spec fn least() -> int { -6143 }
+
     pub(super) open spec fn valid(x:Decoded) -> bool {
-        -6176 <= x.exp <= 6111 && x.coeff < newton::limit()
+        bottom() <= x.exp <= top() && x.coeff < newton::limit()
+    }
+
+    pub(super) open spec fn finite(a:Decoded,b:Decoded) -> bool {
+        a.kind == Kind::Finite && b.kind == Kind::Finite && b.coeff > 0
     }
 
     pub(super) open spec fn regular(a:Decoded,b:Decoded) -> bool {
-        a.kind == Kind::Finite && b.kind == Kind::Finite && a.coeff > 0 && b.coeff > 0
+        finite(a,b) && a.coeff > 0
     }
 
-    pub(super) open spec fn zero(f:Format,neg:bool,e:int,z:(Decoded,Status)) -> bool {
-        let lo = contract::bottom(f);
-        let hi = contract::top(f);
-        z.0.kind == Kind::Finite && z.0.neg == neg && z.0.coeff == 0 &&
-        z.0.exp == (if e < lo {lo} else if e > hi {hi} else {e}) &&
-        z.1.0 == (if lo <= e <= hi {0u16} else {1u16})
+    // A zero keeps its exponent and raises nothing, or defers.
+    pub(super) open spec fn zero(neg:bool,e:int,z:Option<(Decoded,Status)>) -> bool {
+        z.is_some() == (bottom() <= e <= top()) && (z.is_some() ==> {
+            let (w,s) = z.unwrap();
+            w.kind == Kind::Finite && w.neg == neg && w.coeff == 0 && w.exp == e && s.0 == 0
+        })
     }
 
-    pub(super) open spec fn special(f:Format,a:Decoded,b:Decoded,z:(Decoded,Status)) -> bool {
-        let (v,s) = z;
-        let neg = a.neg != b.neg;
-        let signal = a.kind == Kind::Signaling || b.kind == Kind::Signaling;
-        if signal || a.kind == Kind::Quiet || b.kind == Kind::Quiet {
-            let k = if signal {Kind::Signaling} else {Kind::Quiet};
-            let n = if a.kind == k {a} else {b};
-            v.kind == Kind::Quiet && v.coeff == n.coeff && v.neg == n.neg &&
-            v.exp == n.exp && s.0 == (if signal {64u16} else {0u16})
-        } else if a.kind == Kind::Infinite && b.kind == Kind::Infinite {
-            v.kind == Kind::Quiet && !v.neg && v.coeff == 0 && v.exp == 0 && s.0 == 64
-        } else if b.kind == Kind::Infinite {
-            v.kind == Kind::Finite && v.neg == neg && v.coeff == 0 &&
-            v.exp == contract::bottom(f) && s.0 == 1
-        } else if a.kind == Kind::Infinite || (b.coeff == 0 && a.coeff > 0) {
-            v.kind == Kind::Infinite && v.neg == neg && v.exp == 0 && v.coeff == 0 &&
-            s.0 == (if a.kind == Kind::Infinite {0u16} else {4u16})
-        } else if b.coeff == 0 {
-            v.kind == Kind::Quiet && !v.neg && v.coeff == 0 && v.exp == 0 && s.0 == 80
-        } else {
-            zero(f,neg,a.exp-b.exp,z)
-        }
-    }
-
-    pub(super) open spec fn direct(f:Format,a:Decoded,b:Decoded,r:Rounding,
+    pub(super) open spec fn direct(a:Decoded,b:Decoded,r:Rounding,
                                    z:Option<(Decoded,Status)>) -> bool {
-        exists |t:(u128,u128,usize)| #[trigger] newton::path(f,a,b,r,z,t)
+        exists |t:(u128,u128,usize)| #[trigger] newton::path(a,b,r,z,t)
     }
 
-    pub(super) open spec fn witness(f:Format,a:Decoded,b:Decoded,r:Rounding,
-                                   z:(Decoded,Status),v:Value) -> bool {
-        quotient_math::quotient(a,b,v) && term_math::guarded(v,f.p as nat) &&
-        contract::round_input(f,v) && contract::round_result(f,v,r,z)
+    pub(super) open spec fn selected(a:Decoded,b:Decoded,r:Rounding,
+                                     z:Option<(Decoded,Status)>) -> bool {
+        if regular(a,b) { direct(a,b,r,z) }
+        else if finite(a,b) { zero(a.neg != b.neg,a.exp-b.exp,z) }
+        else { z.is_none() }
     }
 
-    pub(super) open spec fn rounded(f:Format,a:Decoded,b:Decoded,r:Rounding,z:(Decoded,Status)) -> bool {
-        exists |v:Value| #[trigger] witness(f,a,b,r,z,v)
+    // The result is the final rounding of v to decimal128, with all flags.
+    pub(super) open spec fn rounds(v:Value,r:Rounding,z:(Decoded,Status)) -> bool {
+        let (w,s) = z;
+        let x = Seen { neg:w.neg, infinite:false, coeff:w.coeff as int, e:w.exp as int };
+        w.kind == Kind::Finite && outcome(34,6144,v.neg,mag(v),v.e as int,v.tail,r,x,s.0)
     }
 
-    pub(super) open spec fn selected(f:Format,a:Decoded,b:Decoded,r:Rounding,
-                                     z:(Decoded,Status)) -> bool {
-        if regular(a,b) {
-            direct(f,a,b,r,Some(z)) || (direct(f,a,b,r,None) && rounded(f,a,b,r,z))
-        } else { special(f,a,b,z) }
+    // The results that do not defer. An exact quotient of at most 34 digits
+    // keeps its exponent, which is at least Emin. Any other leaves room for
+    // a carry at Etop.
+    pub(super) open spec fn common(v:Value) -> bool {
+        let extra = v.m.digits-34;
+        if extra > 0 { bottom() <= v.e+extra < top() } else { least() <= v.e <= top() }
     }
 
-    pub(super) proof fn masks()
-        ensures Status::CLAMPED.0 == 1, Status::INVALID_OPERATION.0 == 64,
-            Status::DIVISION_BY_ZERO.0 == 4,
-            (Status::INVALID_OPERATION.0 | Status::DIVISION_UNDEFINED.0) == 80,
-    {
-        assert((1u16 << 0) == 1u16) by(bit_vector);
-        assert((1u16 << 2) == 4u16) by(bit_vector);
-        assert((1u16 << 6) == 64u16) by(bit_vector);
-        assert(((1u16 << 6) | (1u16 << 4)) == 80u16) by(bit_vector);
+    pub(super) open spec fn witness(a:Decoded,b:Decoded,r:Rounding,
+                                   z:Option<(Decoded,Status)>,v:Value) -> bool {
+        quotient_math::quotient(a,b,v) && term_math::guarded(v,34) &&
+        input(34,6144,mag(v),v.e as int,v.tail) &&
+        z.is_some() == common(v) && (z.is_some() ==> rounds(v,r,z.unwrap()))
     }
 }
 
 verus! {
     // Execute the production dispatch. A second quotient supplies a
-    // mathematical witness on the shortcut, only in this harness.
-    pub(super) fn complete(f:Format,a:Decoded,b:Decoded,r:Rounding,narrow:bool,powers:&[u128;39])
-        -> (out:(Decoded,Status))
-        requires contract::format(f), f.p == 34, valid(a), valid(b), short_division::table(powers),
-        ensures if regular(a,b) { rounded(f,a,b,r,out) } else { special(f,a,b,out) },
+    // mathematical witness, only in this harness.
+    pub(super) fn complete(a:Decoded,b:Decoded,r:Rounding,narrow:bool,powers:&[u128;39])
+        -> (out:Option<(Decoded,Status)>)
+        requires valid(a), valid(b), short_division::table(powers),
+        ensures
+            if regular(a,b) { exists |v:Value| #[trigger] witness(a,b,r,out,v) }
+            else if finite(a,b) { zero(a.neg != b.neg,a.exp-b.exp,out) }
+            else { out.is_none() },
     {
-        let out = f.division_dispatch(a,b,r,narrow,powers);
-        let z = Some(out);
+        let out = quotient(a,b,r,narrow,powers);
         if matches!(a.kind,Kind::Finite) && matches!(b.kind,Kind::Finite)
             && a.coeff != 0 && b.coeff != 0 {
             let v = Value::quotient(a,b,34);
             proof {
-                if direct(f,a,b,r,z) {
-                    let t = choose |t:(u128,u128,usize)| newton::path(f,a,b,r,z,t);
-                    newton::agree(f,a,b,t,r,v,z);
-                    assert(witness(f,a,b,r,out,v));
-                }
+                let t = choose |t:(u128,u128,usize)| newton::path(a,b,r,out,t);
+                newton::agree(a,b,t,r,v,out);
             }
         }
         out

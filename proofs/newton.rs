@@ -133,14 +133,25 @@ verus! {
 use vstd::arithmetic::power::{lemma_pow_adds, lemma_pow_positive};
 
 use crate::{
-    Rounding, Status, Value, contract,
-    encoding::{Decoded, Format},
-    fast_math, quotient_math,
+    Rounding, Status, Value, dispatch,
+    encoding::Decoded,
+    fast::finish_division,
+    fast_math,
+    limb_rounding::ten,
+    quotient_math,
     reciprocal::full_division,
     term_math,
 };
 
 verus! {
+    pub(super) proof fn powers()
+        ensures ten(33) == low(), ten(34) == limit(), pow(10,33) == low(), pow(10,34) == limit(),
+    {
+        reveal(pow);
+        assert(pow(10,33) == low()) by(compute_only);
+        assert(pow(10,34) == limit()) by(compute_only);
+    }
+
     // Extend a proper remainder by g decimal places. The resulting
     // integer and sticky bit are the inputs to the wide rounding rule.
     proof fn extend(a:int,b:int,k:nat,q:int,r:int,g:nat)
@@ -188,105 +199,82 @@ verus! {
         }
     }
 
-    pub(super) open spec fn finished(f:Format,a:Decoded,b:Decoded,parts:(u128,u128,usize),
+    pub(super) open spec fn finished(a:Decoded,b:Decoded,parts:(u128,u128,usize),
                                     mode:Rounding,z:Option<(Decoded,Status)>) -> bool {
         let (q,r,k) = parts;
         let neg = a.neg != b.neg;
         let preferred = a.exp-b.exp;
         let e = preferred-k;
         if r == 0 {
-            crate::preferred::direct(f,neg,preferred as i64,q,k,z)
+            crate::preferred::direct(neg,preferred as i64,q,k,z)
         } else {
-            z.is_some() == (contract::bottom(f) <= e < contract::top(f)) &&
-            (z.is_some() ==> fast_math::result(f,neg,e as i64,q,r,b.coeff,mode,z.unwrap()))
+            z.is_some() == (dispatch::bottom() <= e < dispatch::top()) &&
+            (z.is_some() ==> fast_math::result(neg,e,q as int,r as int,b.coeff as int,mode,z.unwrap()))
         }
     }
 
-    pub(super) open spec fn path(f:Format,a:Decoded,b:Decoded,r:Rounding,
+    pub(super) open spec fn path(a:Decoded,b:Decoded,r:Rounding,
                                    z:Option<(Decoded,Status)>,t:(u128,u128,usize)) -> bool {
         let (q,rem,k) = t;
         k <= 67 && 0 < q < limit() && rem < b.coeff &&
         (rem > 0 ==> input(q as int)) &&
         a.coeff as int*pow(10,k as nat) == q as int*b.coeff+rem &&
-        finished(f,a,b,t,r,z)
+        finished(a,b,t,r,z)
     }
 
     // Apply the same agreement theorem to a returned result, without
     // calling the optimized divider a second time.
-    pub(super) proof fn agree(f:Format,a:Decoded,b:Decoded,parts:(u128,u128,usize),
+    pub(super) proof fn agree(a:Decoded,b:Decoded,parts:(u128,u128,usize),
                               mode:Rounding,v:Value,z:Option<(Decoded,Status)>)
-        requires contract::format(f), f.p == 34, a.coeff > 0, b.coeff > 0,
+        requires a.coeff > 0, b.coeff > 0,
             term_math::operand(a), term_math::operand(b),
-            path(f,a,b,mode,z,parts),
+            path(a,b,mode,z,parts),
             quotient_math::quotient(a,b,v), term_math::guarded(v,34),
-        ensures ({
-            let e = a.exp-b.exp-parts.2;
-            contract::round_input(f,v) &&
-            z.is_some() == (if parts.1 == 0 { 1-f.emax <= v.e <= contract::top(f) }
-                            else { contract::bottom(f) <= e < contract::top(f) }) &&
-            (z.is_some() ==> contract::round_result(f,v,mode,z.unwrap()))
-        }),
+        ensures dispatch::witness(a,b,mode,z,v),
     {
         let (q,r,k) = parts;
-        term_math::ready(f,v,34);
+        term_math::ready(v);
+        powers();
         if r == 0 {
-            crate::preferred::agree(f,a,b,q,k,v,mode,z);
-        } else if z.is_some() {
-            fast_math::limits();
-            let e = (a.exp-b.exp-k) as i64;
+            crate::preferred::agree(a,b,q,k,v,mode,z);
+        } else {
+            let e = a.exp-b.exp-k;
             let j = (a.exp-b.exp-v.e) as nat;
             extra(a.coeff as int,b.coeff as int,k as nat,q as int,r as int,j);
             let g = (j-k) as nat;
             extend(a.coeff as int,b.coeff as int,k as nat,q as int,r as int,g);
-            fast_math::same_rounding(f,v,e,q,r,b.coeff,mode,z.unwrap(),g);
+            fast_math::longer(v,q as int,r as int,b.coeff as int,g);
+            if z.is_some() {
+                fast_math::same_rounding(v,e,q as int,r as int,b.coeff as int,mode,z.unwrap(),g);
+            }
         }
     }
 
     // Shorter inputs can also use this result once the scaled divider
     // supplies the Euclidean identity and coefficient bounds.
-    pub(super) fn compare(f:Format,a:Decoded,b:Decoded,parts:(u128,u128,usize),mode:Rounding)
+    pub(super) fn compare(a:Decoded,b:Decoded,parts:(u128,u128,usize),mode:Rounding)
         -> (out:(Value,Option<(Decoded,Status)>))
-        requires contract::format(f), f.p == 34, a.coeff > 0, b.coeff > 0,
+        requires a.coeff > 0, b.coeff > 0,
             term_math::operand(a), term_math::operand(b),
             parts.2 <= 67, 0 < parts.0 < limit(), parts.1 < b.coeff,
             parts.1 > 0 ==> input(parts.0 as int),
             a.coeff as int*pow(10,parts.2 as nat) == parts.0 as int*b.coeff+parts.1,
-        ensures ({
-            let e = a.exp-b.exp-parts.2;
-            let z = out.1;
-            quotient_math::quotient(a,b,out.0) && contract::round_input(f,out.0) &&
-            z.is_some() == (if parts.1 == 0 { 1-f.emax <= out.0.e <= contract::top(f) }
-                            else { contract::bottom(f) <= e < contract::top(f) }) &&
-            (z.is_some() ==> contract::round_result(f,out.0,mode,z.unwrap()))
-        }),
+        ensures dispatch::witness(a,b,mode,out.1,out.0),
     {
         let v = Value::quotient(a,b,34);
-        let z = f.finish_division128(a,b,parts,mode);
-        proof { agree(f,a,b,parts,mode,v,z); }
+        let z = finish_division(a,b,parts,mode);
+        proof { agree(a,b,parts,mode,v,z); }
         (v,z)
     }
 
     // Discharge the input contract for the production Newton divider.
-    pub(super) fn full(f:Format,a:Decoded,b:Decoded,mode:Rounding,narrow:bool)
+    pub(super) fn full(a:Decoded,b:Decoded,mode:Rounding,narrow:bool)
         -> (out:(Value,Option<(Decoded,Status)>))
-        requires contract::format(f), f.p == 34, input(a.coeff as int), input(b.coeff as int),
+        requires input(a.coeff as int), input(b.coeff as int),
             term_math::operand(a), term_math::operand(b),
-        ensures ({
-            let k = if a.coeff < b.coeff { 34nat } else { 33nat };
-            let e = a.exp-b.exp-k;
-            let exact = a.coeff as int*pow(10,k)%(b.coeff as int) == 0;
-            let z = out.1;
-            quotient_math::quotient(a,b,out.0) && contract::round_input(f,out.0) &&
-            z.is_some() == (if exact { 1-f.emax <= out.0.e <= contract::top(f) }
-                            else { contract::bottom(f) <= e < contract::top(f) }) &&
-            (z.is_some() ==> contract::round_result(f,out.0,mode,z.unwrap()))
-        }),
+        ensures dispatch::witness(a,b,mode,out.1,out.0),
     {
         let (q,r,k) = full_division(a.coeff,b.coeff,narrow);
-        proof {
-            lemma_fundamental_div_mod_converse(a.coeff as int*pow(10,k as nat),
-                                               b.coeff as int,q as int,r as int);
-        }
-        compare(f,a,b,(q,r,k),mode)
+        compare(a,b,(q,r,k),mode)
     }
 }

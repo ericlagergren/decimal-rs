@@ -22,10 +22,10 @@ mathematical models.
 | Verus | [Discarded digits](../src/midpoint.rs) | For any u128 and positive even divisor, `cut_compact` returns the floor quotient, inexactness and midpoint relation with a sticky bit. Both widths use the verified `with_tail` rule given a correct remainder comparison. |
 | Verus | [Wide shifts](../src/bounded/limbs.rs) | For every eight-limb input and tail, division by any positive u64 gives the exact long division identity and a proper remainder. For every nonnegative i64 shift, the decimal cut gives the floor quotient, lost bit and midpoint relation. Nonpositive shifts pass through unchanged. |
 | Verus | [Value cuts](../src/bounded/cut.rs) | Check adjusted exponent, exact zero, the significand extraction given the derived precision bound, and checked narrowing of the quotient. |
-| Verus | [Format::round](../src/interchange/rounding.rs) | For decimal32, decimal64 and decimal128 in both encodings, checks the selected quantum, carry, signed zero, clamping, directed overflow and complete status mask under the cut contract below. Only decimal128 division still uses it. Everything else that can meet the exponent limits uses the limb rounding below. |
+| Verus | [Format::round](../src/interchange/rounding.rs) | For decimal32, decimal64 and decimal128 in both encodings, checks the selected quantum, carry, signed zero, clamping, directed overflow and complete status mask under the cut contract below. Only tests still use it. Production code uses the limb rounding below. |
 | Verus | [Full decimal128 division](newton.rs) | Given two 34-digit coefficients, either reciprocal seed, the Newton step and single correction yield the exact scaled quotient, remainder and decimal shift. |
 | Verus | [Shorter decimal128 division](short_division.rs) | For any two nonzero coefficients up to 34 digits, given their digit counts and decimal powers, the production kernel produces a 34-digit quotient, proper remainder and shift from 0 through 67. |
-| Verus | [Preferred exponents](preferred.rs) | The decimal128 exact shortcut removes only zeros introduced by scaling. Its exponent, coefficient, sign and flags agree with the wide rounding rule on success. |
+| Verus | [Preferred exponents](preferred.rs) | The decimal128 exact shortcut removes only zeros introduced by scaling. Its exponent, coefficient, sign and flags are those of the final limb rounding on success. |
 | Verus | [Reciprocal division](../src/interchange/reciprocal.rs) | Exact 128 × 128 product and four-limb layout. Both word sizes recover the Euclidean quotient and remainder with one correction given the table and dividend bounds. |
 | Rust const evaluation (unit tests) | [Reciprocal table](../src/interchange/reciprocal.rs) | Each of the 34 wide and 18 narrow multipliers satisfies its defining inequalities. |
 | Verus | [Limb division steps](../src/limbs/steps.rs) | For every limb count N: sums, differences and products with one limb, with their carries. The word inverse for every divisor with its top bit set and the pair inverse for every such u128. The two-by-one and three-by-two quotients and one step of long division, for divisors of any length up to N limbs, return the Euclidean quotient and a proper remainder. |
@@ -39,7 +39,7 @@ mathematical models.
 | Verus | [Rounding in the kernel](../src/limbs/nearest.rs) | For up to eight limbs, in every rounding mode: an exact magnitude times a power of ten is rounded once to the precision, with the carry to the next power of ten, the exponent limits, and the ROUNDED, INEXACT and SUBNORMAL conditions. The digit count always selects a table entry that covers the magnitude. For any number of limbs, a quotient rounds by its remainder. |
 | Verus | [Sums and products in the kernel](../src/limbs/align.rs) | For up to eight limbs, in every rounding mode: the sum of two signed numbers with coefficients of at most P digits is the exact sum, rounded once, for exponents at any distance. This includes the sign of an exact zero. The product of two such coefficients is the exact product, rounded once. The tables of all five layouts meet the requirements. |
 | Kani | [Standard library](../src/limbs/steps.rs) | The specifications that the limb proofs assume: overflowing_add and overflowing_sub for every pair of u64 and u128, div_ceil by 64 for every u32, and pow for ten up to 10^19. |
-| Verus | [Normal shortcuts](../src/interchange/fast.rs) | Given a full-precision quotient and a proper remainder, the reduced paths match the wide result relation, including exponent carry and the entire mask. |
+| Verus | [Decimal128 quotient](dispatch.rs) | For every pair of operands, `divide::quotient` returns the result and status of the final limb rounding, or defers. It defers exactly for special operands, a zero divisor and results next to the exponent limits. The kernel that answers those is not proved. |
 | Verus | [Value::scaled](../src/bounded/scaled.rs) | Checks the unsigned result and exact Range/Inexact error selection, including overflow on multiplication and rounding under the same cut contract. |
 | Rust const evaluation | [DPD declets](declets.rs) | All 1,000 encodings and 1,024 decodings agree with a separate decoder driven by selector bits. Checks canonicalization of all 24 redundant encodings. |
 
@@ -303,9 +303,8 @@ exact terms of up to 78 digits, [the proof](terms.rs) checks the alignment
 quantum, signs including exact cancellation, and which fractional part is
 discarded. At most one operand loses a fraction. In that case the other has
 81 explicit digits and the result retains at least 80 even after a borrow.
-The production [rounding calls](../src/interchange/terms.rs) discharge
-the input contract for exact compact results and for quotients. Interchange
-sums, products and fused multiply-adds use the kernel above instead.
+Interchange sums, products and fused multiply-adds use the kernel above
+instead.
 
 ### Division and preferred exponent
 
@@ -330,27 +329,22 @@ return a unit at the preferred exponent under the same quotient contract.
 The sticky bit is exactly the nonzero-remainder predicate. An exact
 quotient sheds trailing zeros only up to the preferred exponent. The
 proof checks its value after stripping and the stopping condition.
-The interchange fallback calls the verified rounding method with those
-fields. For fixed scales, [the input lemmas](terms.rs) cover any target
+For fixed scales, [the input lemmas](terms.rs) cover any target
 exponent with a 39-digit budget and the 29-digit cap of the .NET fit
 loop with a 30-digit budget. They do not verify the scale-selection code.
 
-### Interchange shortcuts
+### Rounding a decimal128 quotient
 
 The [equivalence proof](fast.rs) relates a direct remainder to a wide
 coefficient that retains any positive number of additional decimal places.
 For a direct fraction `rem/d` and `t = 10^k`, the wide value retains
 `floor(rem*t/d)` extra units and records whether the division left a
 remainder. The proof derives the wide digit count, shift, lost bit and
-midpoint comparison. The two paths then share the same signed result and
-flag specification. This includes discarding only zeros in a product or
-sum. The smaller division shortcut requires a nonzero remainder.
+midpoint comparison. The result then satisfies the specification of the
+final limb rounding above.
 
-A p-digit quotient at Etiny is normal. The reduced path rejects smaller
-exponents and reserves room for a carry by rejecting Etop and above.
-For any exact magnitude at Etop with at least p+1 digits, the proof checks
-that the wide result is exactly the directed overflow result. This includes
-compact fused products that reach addition with multiple excess digits.
+A 34-digit quotient at Etiny is normal. This path rejects smaller exponents
+and reserves room for a carry by rejecting Etop and above.
 
 ### Reciprocal reduction
 
@@ -369,27 +363,15 @@ It checks the decimal recurrence, shift and error bounds as well.
 The correspondence between these assertions and the Verus table predicate
 is manual.
 
-The composition harness calls the production reducers and normal shortcut
-on an exact wide magnitude. Given the number of excess digits and matching
-table entry, it derives the dividend bound, full precision of the quotient
-and equivalence to wide rounding, including every status bit on success.
-It also checks exactly when the shortcut must defer.
+The proof stops at the quotient and remainder. It does not cover how
+[compact rounding](../src/interchange/narrow.rs), [DPD encoding](../src/interchange/codec.rs)
+or [formatting](../src/literal/format.rs) use the reducers.
 
-Kani checks the number of excess digits for compact inputs against
-the shared u128 table. For sums that need more than 18 places discarded,
-the smaller formats defer. For decimal128 at most five places can be
-discarded from a u128. Kani checks the four thresholds in the compact
-decimal128 product path against the sum cut for every such input. For
-products in the smaller formats, at most p digits can be discarded.
-Sums and smaller products share the allocation-free digit counter with
-the arbitrary-precision module.
-
-For every 35–68 digit four-limb magnitude, Kani checks the production
-decimal128 cut against the separately certified U512 powers. An independent
-limb comparison checks both ends of the resulting decimal interval. The
-proof includes magnitudes that cannot be factored into two decimal128
-coefficients. The connection to the Verus harness, table lookup and caller
-dispatch remain manual.
+Kani checks the [u128 digit count](../src/proofs.rs) against the shared
+table of powers of ten. It also checks the [four-limb digit count](../src/limbs.rs)
+for magnitudes below 10^71 and the [U512 digit count](../src/proofs/wide.rs)
+for all eight-limb inputs. The 35–68 digit product cut is a separate
+[Lean model](Bounded.lean).
 
 ### Division of two 34-digit coefficients
 
@@ -430,8 +412,8 @@ unit. The provisional quotient is therefore exact or one low.
 
 The [composition harness](newton.rs) calls `Value::quotient` and
 `full_division` on the same inputs. It checks the production
-[`finish_division128`](../src/interchange/fast.rs) against the wide
-rounding contract, including every status bit for either sign and all
+[`finish_division`](../src/interchange/fast.rs) against the specification of
+the final limb rounding, including every status bit for either sign and all
 eight modes. A nonzero remainder forces the wide quotient to retain at
 least one extra decimal place. The proof derives its guard digits and
 sticky bit from that remainder.
@@ -444,7 +426,7 @@ preferred exponent or a nonzero last digit. Comparing both shifts shows
 that the wide quotient must be exact at precisely the same exponent.
 An exact shortcut returns directly from Emin through Etop inclusive.
 An inexact shortcut uses Etiny through Etop exclusive. Outside those
-ranges the proof checks deferral to the wide path.
+ranges the proof checks that the path defers.
 
 ### Division with shorter coefficients
 
@@ -468,24 +450,32 @@ checks and the Verus input predicates is manual.
 ### Decoded decimal128 division
 
 The [dispatch harness](dispatch.rs) calls the production
-[dispatcher](../src/interchange/divide.rs) with either seed selector.
-For decimal128 it proves a result is always returned. For two finite
-nonzero words the result must satisfy the common rounding relation for
-a guarded quotient of the original operands, including sign, quantum
-and all status flags. The equal-coefficient shortcut has the Euclidean
-witness (1, 0, 0). Both other branches supply their own quotient,
-remainder and shift. The agreement theorem applies to the actual return
-value. The extra wide quotient used to check a shortcut exists only in
-the harness. A range deferral goes through the production guarded
-quotient and rounding operations.
+[quotient](../src/interchange/divide.rs) with either seed selector. For two
+finite nonzero words with exponents from Etiny through Etop it takes a
+guarded quotient v of the original operands and proves:
 
-For decimal32, decimal64, decimal96 and decimal128 the shared classifier
-handles signaling before quiet NaNs, preserves the selected payload
-and sign, and checks infinities, division by zero, signed zero and
-clamping against explicit field and mask specifications. Only two
-finite nonzero operands can pass this classifier. The outer width test,
-remaining smaller-format arithmetic and decimal256's separate dispatcher
-are outside this theorem.
+- The path returns a result exactly when `common(v)` holds. An exact quotient
+  of at most 34 digits needs an exponent from Emin through Etop. A longer one
+  needs an exponent from Etiny up to but excluding Etop after dropping
+  excess digits and before any rounding carry.
+- A returned result satisfies the specification of the final limb rounding,
+  including sign, quantum and all status flags.
+
+A zero dividend with a nonzero finite divisor returns a zero with the
+preferred exponent and no flags if that exponent is in range. It defers
+otherwise. An infinity, a NaN or a zero divisor always defers.
+
+The equal-coefficient shortcut has the Euclidean witness (1, 0, 0). Both
+other branches supply their own quotient, remainder and shift. The agreement
+theorem applies to the actual return value. The extra wide quotient used to
+check a shortcut exists only in the harness.
+
+A deferred division goes to the [limb kernel](../src/interchange/kernel/edge.rs).
+Verus does not check that kernel, including its answers for NaNs, infinities,
+division by zero and zeros outside the exponent range. Only the steps of its
+long division and its final rounding are proved. Tests compare it with an
+independent model. The dispatch in `layout!` is not checked either, nor is the
+division of the other widths.
 
 **Proof boundary.** Verus models the U512 limb accessors, zero test and
 input digit count. Kani checks those operations against the actual Rust

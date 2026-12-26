@@ -114,38 +114,20 @@ verus! {
     }
 }
 
-use crate::{
-    Rounding, Status, Value, contract,
-    encoding::{Decoded, Format},
-    newton, quotient_math, reciprocal, term_math,
-};
+use crate::{Rounding, Status, Value, dispatch, encoding::Decoded, newton, reciprocal, term_math};
 
 verus! {
     // The same production result is consumed by both BID and DPD.
     // The wide value fixes which preferred exponent is observable.
-    pub(super) fn compare(f:Format,a:Decoded,b:Decoded,da:usize,db:usize,
+    pub(super) fn compare(a:Decoded,b:Decoded,da:usize,db:usize,
                           powers:&[u128;39],mode:Rounding)
         -> (out:(Value,Option<(Decoded,Status)>,usize))
-        requires contract::format(f), f.p == 34, operand(a.coeff,da), operand(b.coeff,db),
+        requires operand(a.coeff,da), operand(b.coeff,db),
             term_math::operand(a), term_math::operand(b), table(powers),
-        ensures ({
-            let k = out.2;
-            let e = a.exp-b.exp-k;
-            let exact = a.coeff as int*pow(10,k as nat)%(b.coeff as int) == 0;
-            let z = out.1;
-            33+db <= k+da <= 34+db &&
-            quotient_math::quotient(a,b,out.0) && contract::round_input(f,out.0) &&
-            z.is_some() == (if exact { 1-f.emax <= out.0.e <= contract::top(f) }
-                            else { contract::bottom(f) <= e < contract::top(f) }) &&
-            (z.is_some() ==> contract::round_result(f,out.0,mode,z.unwrap()))
-        }),
+        ensures 33+db <= out.2+da <= 34+db, dispatch::witness(a,b,mode,out.1,out.0),
     {
         let (q,r,k) = reciprocal::scaled_division(a.coeff,b.coeff,da,db,powers);
-        proof {
-            lemma_fundamental_div_mod_converse(a.coeff as int*pow(10,k as nat),
-                                               b.coeff as int,q as int,r as int);
-        }
-        let (v,z) = newton::compare(f,a,b,(q,r,k),mode);
+        let (v,z) = newton::compare(a,b,(q,r,k),mode);
         (v,z,k)
     }
 }
