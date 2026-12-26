@@ -679,6 +679,9 @@ const fn power_beside(x: &Input, y: &Input, neg: bool) -> Option<Value> {
             exp: x.exp + drop,
             ..*x
         };
+        // `quartic_tail` needs a last term below its 90 places. That holds from
+        // 23 zeros or nines on, and 25 leave a margin. The series resolves
+        // shorter runs, where this term is above 10^-77 of the first.
         if near.exp == 0
             && short.const_eq(&Wide::ONE)
             && run >= 25
@@ -750,9 +753,12 @@ const fn whole_power(x: &Input, y: &Input, neg: bool) -> Option<Value> {
 ///
 /// An operand of 77 digits differs from one by at least 10^-77. The smallest
 /// term that can decide a rounding is a product of two such differences,
-/// 10^-154, or somewhat less if y was chosen to cancel larger terms. Ten more
-/// places absorb the rounding errors. The product of two terms below 10^-16
-/// has 298 digits at this scale, and an Int holds 308.
+/// about 10^-154. Ten more places absorb the rounding errors. The product of
+/// two terms below 10^-16 has 298 digits at this scale, and an Int holds 308.
+///
+/// An exponent y = b + c1 q + c2 q² + ... can cancel all terms up to the first
+/// one that does not fit its 77 digits. The rest is smaller than 10^-154 only
+/// if c2 = b(b-1)(4b+1)/12 is zero, for b = -1/4. See [`quartic_tail`].
 const SERIES: i64 = 165;
 
 /// Divide by 10^n. Nothing is left of any Int at 10^308, where the table of
