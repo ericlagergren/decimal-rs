@@ -17,6 +17,18 @@ an interval must not prevent computing the nearest distance to zero.
 [Tests](../../tests/interval_round.rs) cover the eight rounding modes,
 ties, jumps, underflow, zero signs, overflow and magnitude limits.
 
+## N1. Finite subdivision
+
+All 21 endpoint types support `try_midpoint`, `try_radius` and `try_bisect`
+without allocation. The mean kernel rounds once after exact accumulation.
+The outward radius covers both distances from the rounded midpoint. It can
+overflow even when the midpoint and both children fit. Bisection only
+returns children when both are strictly smaller than the parent.
+
+The [subdivision tests](../../tests/interval_subdivision.rs) cover signed
+extrema, adjacent words, subnormals, scale changes and zero signs. They also
+compare integer midpoints and radii against an independent half-even rule.
+
 ## Planned work in dependency order
 
 Each row is a separate review unit. Keep the finite interval API and its
@@ -24,7 +36,6 @@ existing domain errors stable. The new names below are proposals.
 
 | Step | Deliverable | Acceptance test |
 | --- | --- | --- |
-| N1 | Extend finite intervals with midpoint, outward radius and bisection. Compute the midpoint with a widened sum. Report a terminal split for equal or adjacent endpoints. | Opposite extrema and same-sign large values avoid intermediate overflow. Children cover their parent and each nonterminal split shrinks both children. |
 | N2 | Under `alloc`, add finite `Decimal` enclosures with explicit working precision. Use independent downward and upward contexts. Convert exact rational inputs directly with directed division. Add a context version of unique rounding. | Compare all four arithmetic operations, FMA and square root against exact rational bounds or squared inequalities. Exercise subnormals, clamp, exponent gaps and work limits. Internal flags stay local. |
 | N3 | Build a separate extended interval type for empty and unbounded sets. Add decorations recording domain validity and continuity, including ill-formed input. Define hull and split division across zero. | Check invalid, empty and entire cases, division by intervals touching and crossing zero, and partial-domain square roots. Publish the exact IEEE 1788 subset tested before claiming conformance. |
 | N4 | After N1 and N2, add a midpoint and nonnegative radius representation. Include midpoint rounding error in every outward radius. Expose conversions, containment and relative accuracy. | Round trips through endpoints preserve containment. Test cancellation, radii spanning zero, narrow balls at huge exponents and exact zero-radius inputs. |

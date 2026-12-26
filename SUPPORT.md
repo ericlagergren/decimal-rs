@@ -674,6 +674,12 @@ to the same number with the same sign in a fixed-scale or IEEE destination.
 It returns `Ok(None)` for disagreement and an error for overflow. It cannot
 infer the exactness or flags of an unknown value inside the interval.
 
+`try_midpoint` rounds the exact mean once with ties to even. `try_radius`
+rounds both distances from that midpoint upward and takes the larger one.
+It can overflow even if the midpoint fits. `try_bisect` returns two closed
+children sharing the midpoint, or `Ok(None)` when the midpoint equals an
+endpoint. Neither the midpoint nor the split requires a representable width.
+
 ## Large radian arguments
 
 For `sin`, `cos`, `tan` and `sin_cos`, fixed-width types use a 33,000-digit
