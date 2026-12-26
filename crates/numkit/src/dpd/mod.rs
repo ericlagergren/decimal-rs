@@ -29,11 +29,13 @@
 
 #[cfg(feature = "alloc")]
 use alloc::borrow::Cow;
-use core::ops;
 
 #[cfg(feature = "alloc")]
 use crate::Decimal;
-use crate::{Bid32, Bid64, Bid96, Bid128, Bid256, DecimalOperand};
+use crate::{
+    Bid32, Bid64, Bid96, Bid128, Bid256, DecimalOperand,
+    operators::{accumulate, negate, operators},
+};
 
 mod encoding;
 
@@ -172,13 +174,17 @@ macro_rules! dpd {
             }
         }
 
-        impl ops::Neg for Dpd<$t> {
-            type Output = Self;
-
-            fn neg(self) -> Self {
-                self.with_sign(!self.is_sign_negative())
-            }
+        // Results are canonical. Negation changes only the sign bit.
+        operators! {
+            [] Dpd<$t>, [];
+            + |a, b| (a.numeric() + b.numeric()).into();
+            - |a, b| (a.numeric() - b.numeric()).into();
+            * |a, b| (a.numeric() * b.numeric()).into();
+            / |a, b| (a.numeric() / b.numeric()).into();
+            % |a, b| (a.numeric() % b.numeric()).into();
         }
+        negate!([] Dpd<$t>, []; |a| a.with_sign(!a.is_sign_negative()));
+        accumulate!([] Dpd<$t>, []; $numeric::ZERO.into(), $numeric::ONE.into());
     };
 }
 

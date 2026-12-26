@@ -3,20 +3,22 @@
 //! The model below follows the text of the General Decimal Arithmetic
 //! specification. It holds every intermediate as an exact fraction and shares
 //! no code with the crate. With one or two digits and a handful of exponents,
-//! every pairing of the operands below runs in all eight rounding modes, with
+//! every pairing of the operands below runs in all ten rounding modes, with
 //! and without clamping. That reaches each boundary between normal, subnormal,
 //! overflowing and folded-down results many times over.
 #![cfg(test)]
 
 use numkit::{Context, Decimal, Rounding, Status};
 
-const MODES: [Rounding; 8] = [
+const MODES: [Rounding; 10] = [
     Rounding::Down,
     Rounding::HalfUp,
     Rounding::HalfEven,
     Rounding::Ceiling,
     Rounding::Floor,
     Rounding::HalfDown,
+    Rounding::HalfCeiling,
+    Rounding::HalfFloor,
     Rounding::Up,
     Rounding::ZeroFiveUp,
 ];
@@ -108,6 +110,8 @@ impl Limits {
             Rounding::Up => true,
             Rounding::HalfUp => twice >= whole,
             Rounding::HalfDown => twice > whole,
+            Rounding::HalfCeiling => twice > whole || twice == whole && !neg,
+            Rounding::HalfFloor => twice > whole || twice == whole && neg,
             Rounding::HalfEven => twice > whole || twice == whole && kept % 2 == 1,
             Rounding::Ceiling => !neg,
             Rounding::Floor => neg,

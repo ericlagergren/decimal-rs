@@ -72,6 +72,8 @@ fn signed_scales() -> Result<(), ConversionError> {
                     (Rounding::HalfEven, 2 * r > b || 2 * r == b && q % 2 != 0),
                     (Rounding::HalfUp, 2 * r >= b),
                     (Rounding::HalfDown, 2 * r > b),
+                    (Rounding::HalfCeiling, 2 * r > b || 2 * r == b && n > 0),
+                    (Rounding::HalfFloor, 2 * r > b || 2 * r == b && n < 0),
                     (Rounding::Down, false),
                     (Rounding::Up, true),
                     (Rounding::Ceiling, n > 0),

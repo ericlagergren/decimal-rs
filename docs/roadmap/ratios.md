@@ -13,7 +13,7 @@ precision are limited to `MAX_PRECISION`. `decimal_places` and
 The [scale tests](../../crates/numkit/tests/rational_scale.rs) include
 `1.245 + 1/(3 × 10^100)`. Half-even gives 1.25 directly at scale two.
 A 34-digit intermediate loses the excess and gives 1.24. Keep this case
-alongside all eight modes, promoted denominators and extreme scales.
+alongside all ten modes, promoted denominators and extreme scales.
 
 ## R2 · Change width and inspect components
 

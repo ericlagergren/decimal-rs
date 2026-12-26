@@ -163,6 +163,26 @@ impl ops::BitOrAssign for Status {
     }
 }
 
+impl ops::BitAndAssign for Status {
+    fn bitand_assign(&mut self, b: Self) {
+        self.0 &= b.0
+    }
+}
+
+impl ops::BitXor for Status {
+    type Output = Self;
+
+    fn bitxor(self, b: Self) -> Self {
+        Self(self.0 ^ b.0)
+    }
+}
+
+impl ops::BitXorAssign for Status {
+    fn bitxor_assign(&mut self, b: Self) {
+        self.0 ^= b.0
+    }
+}
+
 impl ops::Not for Status {
     type Output = Self;
 

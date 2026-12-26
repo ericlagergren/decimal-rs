@@ -8,10 +8,12 @@ use numkit::{
     Dpd64, Dpd128, Dpd256, Rounding, Status,
 };
 
-const MODES: [Rounding; 8] = [
+const MODES: [Rounding; 10] = [
     Rounding::HalfEven,
     Rounding::HalfUp,
     Rounding::HalfDown,
+    Rounding::HalfCeiling,
+    Rounding::HalfFloor,
     Rounding::Down,
     Rounding::Up,
     Rounding::Floor,
@@ -185,6 +187,6 @@ fn mpfr() {
         }
         assert!(parts.next().is_none());
     }
-    assert_eq!(checked, 222_912);
+    assert_eq!(checked, 278_640);
     println!("Checked {checked} results and status masks against MPFR and libmpdec");
 }

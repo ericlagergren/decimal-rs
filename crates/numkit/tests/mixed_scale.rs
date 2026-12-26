@@ -85,6 +85,8 @@ fn rational_grid() {
         Rounding::HalfEven,
         Rounding::HalfUp,
         Rounding::HalfDown,
+        Rounding::HalfCeiling,
+        Rounding::HalfFloor,
         Rounding::Down,
         Rounding::Up,
         Rounding::Floor,
@@ -108,6 +110,8 @@ fn rational_grid() {
                             Rounding::HalfEven => 2 * r > den || (2 * r == den && q % 2 != 0),
                             Rounding::HalfUp => 2 * r >= den,
                             Rounding::HalfDown => 2 * r > den,
+                            Rounding::HalfCeiling => 2 * r > den || (2 * r == den && sign > 0),
+                            Rounding::HalfFloor => 2 * r > den || (2 * r == den && sign < 0),
                         };
                     let got: Fixed64<-1> = Fixed64::<3>::from_raw(a)
                         .checked_mul_div_to(
@@ -152,6 +156,8 @@ fn natural_scales_match_full_width_ratio() {
                 Rounding::HalfEven,
                 Rounding::HalfUp,
                 Rounding::HalfDown,
+                Rounding::HalfCeiling,
+                Rounding::HalfFloor,
                 Rounding::Up,
                 Rounding::Down,
                 Rounding::Floor,
@@ -227,10 +233,12 @@ fn compact_product_matches_full_width_cut() {
             }
         }};
     }
-    const MODES: [Rounding; 8] = [
+    const MODES: [Rounding; 10] = [
         Rounding::HalfEven,
         Rounding::HalfUp,
         Rounding::HalfDown,
+        Rounding::HalfCeiling,
+        Rounding::HalfFloor,
         Rounding::Down,
         Rounding::Up,
         Rounding::Floor,

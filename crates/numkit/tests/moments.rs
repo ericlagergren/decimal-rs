@@ -138,6 +138,8 @@ fn pair_difference_oracle() {
                 Rounding::HalfEven,
                 Rounding::HalfUp,
                 Rounding::HalfDown,
+                Rounding::HalfCeiling,
+                Rounding::HalfFloor,
                 Rounding::Ceiling,
                 Rounding::Floor,
                 Rounding::ZeroFiveUp,

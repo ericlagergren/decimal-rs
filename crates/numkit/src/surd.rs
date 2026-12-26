@@ -6,7 +6,10 @@
 
 use core::ops::Neg;
 
-use crate::{Context, ConversionError, Decimal, Interval, Rational};
+use crate::{
+    Context, ConversionError, Decimal, Interval, Rational,
+    operators::{accumulate, check, operators},
+};
 
 /// An exact real number `a + b√d` with rational coefficients and `d >= 0`.
 ///
@@ -49,6 +52,23 @@ impl Neg for QuadraticSurd {
         self.conjugate()
     }
 }
+
+impl Neg for &QuadraticSurd {
+    type Output = QuadraticSurd;
+    fn neg(self) -> QuadraticSurd {
+        -self.clone()
+    }
+}
+
+// Terms with independent radicals have no exact result and panic.
+operators! {
+    [] QuadraticSurd, [];
+    + |a, b| check(a.checked_add(b));
+    - |a, b| check(a.checked_sub(b));
+    * |a, b| check(a.checked_mul(b));
+    / |a, b| check(a.checked_div(b));
+}
+accumulate!([] QuadraticSurd, []; Rational::ZERO.into(), Rational::ONE.into());
 
 impl QuadraticSurd {
     /// Construct `a + b√d`.

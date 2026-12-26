@@ -37,6 +37,8 @@ impl Offset {
         let (positive, negative) = match mode {
             Rounding::HalfEven | Rounding::HalfUp => (d / 2, d / 2),
             Rounding::HalfDown => (d / 2 - 1, d / 2 - 1),
+            Rounding::HalfCeiling => (d / 2, d / 2 - 1),
+            Rounding::HalfFloor => (d / 2 - 1, d / 2),
             Rounding::Down => (0, 0),
             Rounding::Up => (d - 1, d - 1),
             Rounding::Ceiling => (d - 1, 0),

@@ -327,6 +327,8 @@ mod contract {
                 Rounding::HalfEven => side == Ordering::Greater || (side == Ordering::Equal && q % 2 == 1),
                 Rounding::HalfUp => side != Ordering::Less,
                 Rounding::HalfDown => side == Ordering::Greater,
+                Rounding::HalfCeiling => side == Ordering::Greater || (side == Ordering::Equal && !neg),
+                Rounding::HalfFloor => side == Ordering::Greater || (side == Ordering::Equal && neg),
                 Rounding::Down => false,
                 Rounding::Up => true,
                 Rounding::Floor => neg,

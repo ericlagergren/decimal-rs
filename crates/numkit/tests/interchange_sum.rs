@@ -42,6 +42,8 @@ fn aligned_sums_and_differences() {
                         Rounding::HalfEven,
                         Rounding::HalfUp,
                         Rounding::HalfDown,
+                        Rounding::HalfCeiling,
+                        Rounding::HalfFloor,
                         Rounding::Floor,
                         Rounding::Ceiling,
                         Rounding::Down,

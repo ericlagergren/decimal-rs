@@ -96,7 +96,7 @@ cargo run --locked --manifest-path tools/noalloc/Cargo.toml --release --features
 ## Correctness checks
 
 Run `cargo test --locked --features alloc --release --test bounded`.
-[The test](../numkit/tests/bounded.rs) cycles through eight modes with seed 7219
+[The test](../numkit/tests/bounded.rs) cycles through all ten modes with seed 7219
 and 32,768 triples per standard width and encoding. It compares words and
 flags with the context path for arithmetic, FMA, remainder, roots, scaling,
 quantization and integral rounding. It also checks neighbors.

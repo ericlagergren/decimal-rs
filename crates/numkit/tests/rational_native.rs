@@ -10,10 +10,12 @@ use ruint::Uint;
 
 type U = Uint<1024, 16>;
 
-const MODES: [Rounding; 8] = [
+const MODES: [Rounding; 10] = [
     Rounding::HalfEven,
     Rounding::HalfUp,
     Rounding::HalfDown,
+    Rounding::HalfCeiling,
+    Rounding::HalfFloor,
     Rounding::Down,
     Rounding::Up,
     Rounding::Ceiling,
@@ -200,6 +202,8 @@ fn round(n: U, d: U, neg: bool, mode: Rounding) -> U {
         Rounding::HalfEven => half.is_gt() || half.is_eq() && last % 2 == 1,
         Rounding::HalfUp => half.is_ge(),
         Rounding::HalfDown => half.is_gt(),
+        Rounding::HalfCeiling => half.is_gt() || half.is_eq() && !neg,
+        Rounding::HalfFloor => half.is_gt() || half.is_eq() && neg,
         Rounding::Down => false,
         Rounding::Up => true,
         Rounding::Ceiling => !neg,

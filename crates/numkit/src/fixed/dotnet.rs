@@ -1,6 +1,6 @@
 //! Variable-scale arithmetic for the four-word decimal layout.
 
-use core::{cmp::Ordering, fmt, ops, str::FromStr};
+use core::{cmp::Ordering, fmt, str::FromStr};
 
 #[cfg(feature = "alloc")]
 use super::rescale;
@@ -25,8 +25,8 @@ use crate::{Decimal, Small};
 /// Parsing and `TryFrom` require an exact value. Arithmetic
 /// rounds to nearest with ties to even when necessary.
 ///
-/// This is the only fixed-point type with operators. They panic on
-/// overflow and zero divisors. Use the checked methods to handle errors.
+/// Operators panic on overflow and zero divisors. Use the checked methods
+/// to handle errors.
 ///
 /// # Examples
 ///
@@ -703,22 +703,6 @@ impl DotNetDecimal {
 impl fmt::Debug for DotNetDecimal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(self, f)
-    }
-}
-
-impl ops::Neg for DotNetDecimal {
-    type Output = Self;
-
-    fn neg(self) -> Self {
-        self.flip_sign()
-    }
-}
-
-impl ops::Neg for &DotNetDecimal {
-    type Output = DotNetDecimal;
-
-    fn neg(self) -> DotNetDecimal {
-        -*self
     }
 }
 

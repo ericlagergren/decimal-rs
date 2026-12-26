@@ -35,6 +35,8 @@ fn across_windows() {
             for mode in [
                 Rounding::HalfEven,
                 Rounding::HalfDown,
+                Rounding::HalfCeiling,
+                Rounding::HalfFloor,
                 Rounding::HalfUp,
                 Rounding::Up,
                 Rounding::Down,

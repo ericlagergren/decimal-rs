@@ -132,6 +132,8 @@ fn rational_oracle() {
                 Rounding::HalfEven => twice > den || (twice == den && q.bit(0)),
                 Rounding::HalfUp => twice >= den,
                 Rounding::HalfDown => twice > den,
+                Rounding::HalfCeiling => twice > den || (twice == den && !neg),
+                Rounding::HalfFloor => twice > den || (twice == den && neg),
                 Rounding::ZeroFiveUp => (&q % 5u8).is_zero(),
             };
         let z = if inc { q + if neg { -1 } else { 1 } } else { q };
@@ -158,6 +160,8 @@ fn rational_oracle() {
             Rounding::HalfEven,
             Rounding::HalfUp,
             Rounding::HalfDown,
+            Rounding::HalfCeiling,
+            Rounding::HalfFloor,
             Rounding::Up,
             Rounding::Down,
             Rounding::Floor,

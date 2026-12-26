@@ -56,6 +56,18 @@ pub enum Rounding {
     /// Choose nearest, breaking ties toward zero.
     HalfDown,
 
+    /// No IEEE 754 equivalent.
+    ///
+    /// Choose nearest, breaking ties toward positive infinity. This is
+    /// `halfCeil` in ECMA-402. Both 2.5 and 3.4 round to 3, and −2.5 to −2.
+    HalfCeiling,
+
+    /// No IEEE 754 equivalent.
+    ///
+    /// Choose nearest, breaking ties toward negative infinity. This is
+    /// `halfFloor` in ECMA-402. Both 2.5 and 1.6 round to 2, and −2.5 to −3.
+    HalfFloor,
+
     /// IEEE 754 `roundTowardZero`.
     ///
     /// Toward zero.
@@ -91,6 +103,8 @@ impl Rounding {
                 (half == Ordering::Equal && (last == 1 || last == 3 || last == 5 || last == 7 || last == 9)),
             Rounding::HalfUp => half == Ordering::Greater || half == Ordering::Equal,
             Rounding::HalfDown => half == Ordering::Greater,
+            Rounding::HalfCeiling => half == Ordering::Greater || (half == Ordering::Equal && !negative),
+            Rounding::HalfFloor => half == Ordering::Greater || (half == Ordering::Equal && negative),
             Rounding::Up => true, Rounding::Down => false,
             Rounding::Ceiling => !negative, Rounding::Floor => negative,
             Rounding::ZeroFiveUp => last % 5 == 0,
@@ -104,6 +118,12 @@ impl Rounding {
             }
             Self::HalfUp => !matches!(half, Ordering::Less),
             Self::HalfDown => matches!(half, Ordering::Greater),
+            Self::HalfCeiling => {
+                matches!(half, Ordering::Greater) || (matches!(half, Ordering::Equal) && !negative)
+            }
+            Self::HalfFloor => {
+                matches!(half, Ordering::Greater) || (matches!(half, Ordering::Equal) && negative)
+            }
             Self::Up => true,
             Self::Down => false,
             Self::Floor => negative,
@@ -124,6 +144,8 @@ impl Rounding {
             Rounding::HalfEven => twice > d || (twice == d && q % 2 == 1),
             Rounding::HalfUp => twice >= d,
             Rounding::HalfDown => twice > d,
+            Rounding::HalfCeiling => twice > d || (twice == d && !negative),
+            Rounding::HalfFloor => twice > d || (twice == d && negative),
             Rounding::Down => false, Rounding::Up => true,
             Rounding::Floor => negative, Rounding::Ceiling => !negative,
             Rounding::ZeroFiveUp => q % 5 == 0,
@@ -158,6 +180,8 @@ pub(crate) const fn round_parts(
             Rounding::HalfEven => 2*r > d || (2*r == d && q % 2 == 1),
             Rounding::HalfUp => 2*r >= d,
             Rounding::HalfDown => 2*r > d,
+            Rounding::HalfCeiling => 2*r > d || (2*r == d && !negative),
+            Rounding::HalfFloor => 2*r > d || (2*r == d && negative),
             Rounding::Down => false, Rounding::Up => true,
             Rounding::Floor => negative, Rounding::Ceiling => !negative,
             Rounding::ZeroFiveUp => q % 5 == 0,

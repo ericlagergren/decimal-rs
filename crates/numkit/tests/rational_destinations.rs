@@ -7,10 +7,12 @@ use numkit::{
     Rounding, Scaled96, Scaled128, Scaled256, Status, d32, d64, d96, d128, d256,
 };
 
-const MODES: [Rounding; 8] = [
+const MODES: [Rounding; 10] = [
     Rounding::HalfEven,
     Rounding::HalfUp,
     Rounding::HalfDown,
+    Rounding::HalfCeiling,
+    Rounding::HalfFloor,
     Rounding::Floor,
     Rounding::Ceiling,
     Rounding::Up,

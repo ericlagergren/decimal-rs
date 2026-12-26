@@ -9,10 +9,11 @@
 
 extern crate alloc;
 
-use alloc::{collections::BTreeMap, rc::Rc, vec};
+use alloc::{collections::BTreeMap, rc::Rc, vec, vec::Vec};
 use core::{
     fmt,
-    ops::{Add, Div, Mul, Neg, Sub},
+    iter::{Product, Sum},
+    ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign},
 };
 
 use numkit::{Context, ConversionError, Decimal, Interval, QuadraticSurd, Rational, Rounding};
@@ -358,5 +359,96 @@ impl Neg for Real {
     type Output = Self;
     fn neg(self) -> Self {
         self.unary(|x, _| Ok(x.clone().try_neg()?))
+    }
+}
+
+impl Neg for &Real {
+    type Output = Real;
+    fn neg(self) -> Real {
+        -self.clone()
+    }
+}
+
+/// Borrowed operands share their expressions.
+macro_rules! forward {
+    ($trait:ident, $name:ident, $assign:ident, $method:ident) => {
+        impl $trait<&Self> for Real {
+            type Output = Self;
+            fn $name(self, rhs: &Self) -> Self {
+                self.$name(rhs.clone())
+            }
+        }
+
+        impl $trait<Real> for &Real {
+            type Output = Real;
+            fn $name(self, rhs: Real) -> Real {
+                self.clone().$name(rhs)
+            }
+        }
+
+        impl $trait for &Real {
+            type Output = Real;
+            fn $name(self, rhs: Self) -> Real {
+                self.clone().$name(rhs.clone())
+            }
+        }
+
+        impl $assign for Real {
+            fn $method(&mut self, rhs: Self) {
+                *self = self.clone().$name(rhs);
+            }
+        }
+
+        impl $assign<&Self> for Real {
+            fn $method(&mut self, rhs: &Self) {
+                *self = self.clone().$name(rhs.clone());
+            }
+        }
+    };
+}
+forward!(Add, add, AddAssign, add_assign);
+forward!(Sub, sub, SubAssign, sub_assign);
+forward!(Mul, mul, MulAssign, mul_assign);
+forward!(Div, div, DivAssign, div_assign);
+
+/// Combine neighbors in rounds. The depth grows with the logarithm of the
+/// number of terms, while a left fold would soon reach the nesting limit.
+fn balanced(terms: impl Iterator<Item = Real>, op: fn(Real, Real) -> Real) -> Option<Real> {
+    let mut terms: Vec<_> = terms.collect();
+    while terms.len() > 1 {
+        let mut rest = terms.into_iter();
+        let mut next = Vec::with_capacity(rest.len().div_ceil(2));
+        while let Some(a) = rest.next() {
+            next.push(match rest.next() {
+                Some(b) => op(a, b),
+                None => a,
+            });
+        }
+        terms = next;
+    }
+    terms.pop()
+}
+
+impl Sum for Real {
+    fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
+        balanced(iter, Add::add).unwrap_or_else(|| Self::from(0))
+    }
+}
+
+impl<'a> Sum<&'a Self> for Real {
+    fn sum<I: Iterator<Item = &'a Self>>(iter: I) -> Self {
+        iter.cloned().sum()
+    }
+}
+
+impl Product for Real {
+    fn product<I: Iterator<Item = Self>>(iter: I) -> Self {
+        balanced(iter, Mul::mul).unwrap_or_else(|| Self::from(1))
+    }
+}
+
+impl<'a> Product<&'a Self> for Real {
+    fn product<I: Iterator<Item = &'a Self>>(iter: I) -> Self {
+        iter.cloned().product()
     }
 }

@@ -8,14 +8,15 @@
 
 use core::fmt;
 
-#[cfg(feature = "alloc")]
-use crate::{Context, Decimal};
 use crate::{
-    ConversionError, DecimalArithmetic, DecimalConvert, DecimalExpRound, DecimalInterchange,
+    Bid32, ConversionError, DecimalArithmetic, DecimalConvert, DecimalExpRound, DecimalInterchange,
     DecimalMean, DecimalOperand, Rounding,
     Rounding::{Ceiling, Floor},
     Status,
+    operators::{accumulate, check, negate, operators},
 };
+#[cfg(feature = "alloc")]
+use crate::{Context, Decimal};
 
 /// A pair of ordered, finite endpoints. Both endpoints are included.
 ///
@@ -39,6 +40,32 @@ pub struct Interval<T> {
     /// Greatest element.
     hi: T,
 }
+
+// Enclose every result, rounding outward. Overflow and a divisor enclosure
+// that contains zero panic.
+operators! {
+    [T: IntervalEndpoint] Interval<T>, [];
+    + |a, b| check(a.try_add(*b));
+    - |a, b| check(a.try_sub(*b));
+    * |a, b| check(a.try_mul(*b));
+    / |a, b| check(a.try_div(*b));
+}
+negate!([T: IntervalEndpoint] Interval<T>, []; |a| check(a.try_neg()));
+accumulate!([T: IntervalEndpoint] Interval<T>, []; check(Self::singleton(T::ORIGIN)), check(Self::enclose(&Bid32::ONE)));
+
+// Sums and products are exact. Quotients use the default precision.
+#[cfg(feature = "alloc")]
+operators! {
+    [] Interval<Decimal>, [];
+    + |a, b| check(a.add_with(b, &mut { Context::UNLIMITED }));
+    - |a, b| check(a.sub_with(b, &mut { Context::UNLIMITED }));
+    * |a, b| check(a.mul_with(b, &mut { Context::UNLIMITED }));
+    / |a, b| check(a.div_with(b, &mut { Context::DEFAULT }));
+}
+#[cfg(feature = "alloc")]
+negate!([] Interval<Decimal>, []; |a| check(a.clone().try_neg()));
+#[cfg(feature = "alloc")]
+accumulate!([] Interval<Decimal>, []; check(Self::singleton(Decimal::ZERO)), check(Self::singleton(Decimal::ONE)));
 
 /// Types with directed arithmetic suitable for interval endpoints.
 /// Implemented by the fixed-width numeric types, including runtime scales.
@@ -259,7 +286,7 @@ impl<T: DecimalArithmetic + DecimalConvert> Interval<T> {
     /// Between consecutive destination numbers the nearest modes switch
     /// once at the midpoint, including their tie rules. The four directed
     /// modes and [`Rounding::ZeroFiveUp`] each choose one neighbor throughout
-    /// the open gap. All eight modes preserve exact values, so rounding is
+    /// the open gap. All ten modes preserve exact values, so rounding is
     /// monotone and agreement at the closed endpoints suffices.
     ///
     /// Opposite zero signs in the destination count as disagreement. Equal

@@ -119,6 +119,8 @@ fn near_integers() -> Result {
                 Rounding::HalfEven,
                 Rounding::HalfUp,
                 Rounding::HalfDown,
+                Rounding::HalfCeiling,
+                Rounding::HalfFloor,
                 Rounding::Down,
                 Rounding::Up,
                 Rounding::Floor,

@@ -148,6 +148,8 @@ fn rounded_against_exact_context() -> Result {
             Rounding::HalfEven,
             Rounding::HalfUp,
             Rounding::HalfDown,
+            Rounding::HalfCeiling,
+            Rounding::HalfFloor,
             Rounding::Down,
             Rounding::Up,
             Rounding::Floor,

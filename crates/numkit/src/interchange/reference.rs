@@ -34,10 +34,12 @@ mod specification;
 pub(super) use operands::Case;
 
 /// Every rounding mode.
-pub(super) const MODES: [Rounding; 8] = [
+pub(super) const MODES: [Rounding; 10] = [
     Rounding::HalfEven,
     Rounding::HalfUp,
     Rounding::HalfDown,
+    Rounding::HalfCeiling,
+    Rounding::HalfFloor,
     Rounding::Down,
     Rounding::Up,
     Rounding::Floor,
@@ -150,6 +152,12 @@ fn increments(neg: bool, last: u64, discarded: Ordering, r: Rounding) -> bool {
         Rounding::Up => true,
         Rounding::HalfUp => discarded != Ordering::Less,
         Rounding::HalfDown => discarded == Ordering::Greater,
+        Rounding::HalfCeiling => {
+            discarded == Ordering::Greater || discarded == Ordering::Equal && !neg
+        }
+        Rounding::HalfFloor => {
+            discarded == Ordering::Greater || discarded == Ordering::Equal && neg
+        }
         Rounding::HalfEven => {
             discarded == Ordering::Greater || discarded == Ordering::Equal && last % 2 == 1
         }
@@ -442,7 +450,12 @@ impl<const B: usize, const L: usize> Model<B, L> {
             Rounding::Down | Rounding::ZeroFiveUp => true,
             Rounding::Ceiling => neg,
             Rounding::Floor => !neg,
-            Rounding::Up | Rounding::HalfUp | Rounding::HalfDown | Rounding::HalfEven => false,
+            Rounding::Up
+            | Rounding::HalfUp
+            | Rounding::HalfDown
+            | Rounding::HalfCeiling
+            | Rounding::HalfFloor
+            | Rounding::HalfEven => false,
         };
         let z = if finite {
             Number::finite(neg, self.nines(), self.etop())

@@ -11,7 +11,7 @@ rounded values and their zero signs. It takes the result exponent from
 the lower endpoint. Agreement alone says nothing about exactness or the
 preferred exponent of the unknown value.
 
-[Tests](../../crates/numkit/tests/interval_round.rs) cover eight modes, signed zeros,
+[Tests](../../crates/numkit/tests/interval_round.rs) cover ten modes, signed zeros,
 ties, range boundaries, magnitude and mignitude. Before allowing a
 runtime-scale destination, show that rounding stays monotone through
 each coefficient limit.
@@ -48,6 +48,16 @@ N6 extends those bounds to general powers and arbitrary-base logarithms
 with [D2](decimal.md). Include negative bases and integer exponents.
 For interval trig, inverse trig and hyperbolics, split at extrema and poles.
 Test a full period and poles just outside each endpoint.
+
+Bounded floating-point intervals already have `try_exp` and `try_ln`.
+`Interval<Decimal>` has no `exp_with` or `ln_with`, and `Ball` has neither
+function. Add both once N5 supplies certified bounds at a context's
+precision. For a ball, include the spread across the radius in the result.
+
+Until N5 and N6 land, general powers, arbitrary-base logarithms, gamma,
+the error functions and `Decimal`'s elementary functions have no universal
+correct-rounding guarantee. The [reference](../../SUPPORT.md#directed-elementary-functions)
+lists the cases that do round correctly.
 
 ## N7 · Roots and quadrature
 

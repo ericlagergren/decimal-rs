@@ -22,6 +22,8 @@ fn check<T: DecimalInterchange + core::fmt::Debug>() {
         (Rounding::HalfEven, true),
         (Rounding::HalfUp, true),
         (Rounding::HalfDown, true),
+        (Rounding::HalfCeiling, true),
+        (Rounding::HalfFloor, true),
         (Rounding::Up, true),
         (Rounding::Ceiling, true),
         (Rounding::Floor, false),

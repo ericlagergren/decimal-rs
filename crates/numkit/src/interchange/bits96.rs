@@ -1,5 +1,7 @@
 //! Native twelve-byte interchange word.
-use crate::ConversionError;
+use core::ops;
+
+use crate::{ConversionError, operators::operators};
 
 /// Raw 96-bit interchange bits for [`crate::Bid96`], [`crate::Dpd96`]
 /// and [`crate::Dpd<Bits96>`]. Every twelve-byte sequence is valid.
@@ -54,3 +56,38 @@ impl From<Bits96> for u128 {
         x.to_u128()
     }
 }
+
+operators! {
+    [] Bits96, [];
+    & |a, b| Bits96::low(a.to_u128() & b.to_u128());
+    | |a, b| Bits96::low(a.to_u128() | b.to_u128());
+    ^ |a, b| Bits96::low(a.to_u128() ^ b.to_u128());
+}
+impl ops::Not for Bits96 {
+    type Output = Self;
+    fn not(self) -> Self {
+        Self::low(!self.to_u128())
+    }
+}
+
+/// Shift within the word. The distance must be less than its width.
+macro_rules! shift {
+    ($trait:ident $name:ident $assign:ident $method:ident $op:tt) => {
+        impl ops::$trait<u32> for Bits96 {
+            type Output = Self;
+            #[track_caller]
+            fn $name(self, n: u32) -> Self {
+                assert!(n < Self::BITS, "shift distance exceeds the word");
+                Self::low(self.to_u128() $op n)
+            }
+        }
+        impl ops::$assign<u32> for Bits96 {
+            #[track_caller]
+            fn $method(&mut self, n: u32) {
+                *self = *self $op n;
+            }
+        }
+    };
+}
+shift!(Shl shl ShlAssign shl_assign <<);
+shift!(Shr shr ShrAssign shr_assign >>);

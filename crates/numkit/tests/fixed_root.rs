@@ -10,6 +10,8 @@ fn compact_roots() -> Result<(), ConversionError> {
         Rounding::HalfEven,
         Rounding::HalfUp,
         Rounding::HalfDown,
+        Rounding::HalfCeiling,
+        Rounding::HalfFloor,
         Rounding::Down,
         Rounding::Up,
         Rounding::Ceiling,

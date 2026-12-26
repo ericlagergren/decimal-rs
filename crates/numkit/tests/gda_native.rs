@@ -10,10 +10,12 @@ use numkit::{
     DecimalInterchange, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, InterchangeContext, Rounding, Status,
 };
 
-const MODES: [Rounding; 8] = [
+const MODES: [Rounding; 10] = [
     Rounding::HalfEven,
     Rounding::HalfUp,
     Rounding::HalfDown,
+    Rounding::HalfCeiling,
+    Rounding::HalfFloor,
     Rounding::Down,
     Rounding::Up,
     Rounding::Ceiling,
@@ -126,7 +128,7 @@ where
             for (j, (t, y, b)) in all.iter().enumerate() {
                 let (y, args) = (*y, [*s, *t]);
                 // Powers are slow. Take every eighth pair in one of the modes.
-                if (3 * i + j) % 64 == 8 * k {
+                if (3 * i + j) % (8 * MODES.len()) == 8 * k {
                     let power = |c: &mut InterchangeContext| c.record(x.power(y, c.rounding));
                     powers += 1;
                     check("pow", &args, power, |c| c.pow(a, b), cx, c);

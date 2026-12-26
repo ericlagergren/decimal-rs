@@ -31,9 +31,9 @@
 //! # Ok::<(), ConversionError>(())
 //! ```
 //!
-//! Checked operations report overflow and zero divisors. [`DotNetDecimal`]
-//! also offers operators that panic on those errors. To distribute whole
-//! units while preserving a total, see [`Fixed64::allocate_into`] and
+//! Checked operations report overflow and zero divisors. Operators such as
+//! `+` and `/=`, `Sum` and `Product` panic on those errors and round to nearest
+//! even. To distribute whole units while preserving a total, see [`Fixed64::allocate_into`] and
 //! [`Fixed64::allocate_evenly`].
 //!
 //! # Exchange data
@@ -61,11 +61,12 @@ pub use arrow::{ArrowDecimal, ByteOrder};
 mod cbor;
 pub use cbor::{read_cbor_decimal, write_cbor_decimal};
 mod dotnet;
-mod dotnet_ops;
+mod dotnet_convenience;
 mod fit;
 mod kernel;
 mod mixed;
 mod numeric;
+mod operators;
 mod packed;
 mod parquet;
 pub(crate) use numeric::BinCount;

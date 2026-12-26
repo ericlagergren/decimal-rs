@@ -8,13 +8,15 @@
 
 use numkit::{Context, Decimal, Rounding, Status};
 
-const MODES: [Rounding; 8] = [
+const MODES: [Rounding; 10] = [
     Rounding::Down,
     Rounding::HalfUp,
     Rounding::HalfEven,
     Rounding::Ceiling,
     Rounding::Floor,
     Rounding::HalfDown,
+    Rounding::HalfCeiling,
+    Rounding::HalfFloor,
     Rounding::Up,
     Rounding::ZeroFiveUp,
 ];
@@ -658,16 +660,16 @@ fn rounding_algorithms() {
     // Columns follow MODES. The kept digit and the discarded part select the
     // increment independently of the magnitude.
     for (s, want) in [
-        ("1.20", [12, 12, 12, 12, 12, 12, 12, 12]),
-        ("1.21", [12, 12, 12, 13, 12, 12, 13, 12]),
-        ("1.25", [12, 13, 12, 13, 12, 12, 13, 12]),
-        ("1.35", [13, 14, 14, 14, 13, 13, 14, 13]),
-        ("1.26", [12, 13, 13, 13, 12, 13, 13, 12]),
-        ("1.250001", [12, 13, 13, 13, 12, 13, 13, 12]),
-        ("1.249999", [12, 12, 12, 13, 12, 12, 13, 12]),
-        ("1.01", [10, 10, 10, 11, 10, 10, 11, 11]),
-        ("1.51", [15, 15, 15, 16, 15, 15, 16, 16]),
-        ("1.99", [19, 20, 20, 20, 19, 20, 20, 19]),
+        ("1.20", [12, 12, 12, 12, 12, 12, 12, 12, 12, 12]),
+        ("1.21", [12, 12, 12, 13, 12, 12, 12, 12, 13, 12]),
+        ("1.25", [12, 13, 12, 13, 12, 12, 13, 12, 13, 12]),
+        ("1.35", [13, 14, 14, 14, 13, 13, 14, 13, 14, 13]),
+        ("1.26", [12, 13, 13, 13, 12, 13, 13, 13, 13, 12]),
+        ("1.250001", [12, 13, 13, 13, 12, 13, 13, 13, 13, 12]),
+        ("1.249999", [12, 12, 12, 13, 12, 12, 12, 12, 13, 12]),
+        ("1.01", [10, 10, 10, 11, 10, 10, 10, 10, 11, 11]),
+        ("1.51", [15, 15, 15, 16, 15, 15, 15, 15, 16, 16]),
+        ("1.99", [19, 20, 20, 20, 19, 20, 20, 20, 20, 19]),
     ] {
         for (r, n) in MODES.into_iter().zip(want) {
             let mut c = Context::new(2).unwrap().with_rounding(r);
@@ -675,10 +677,12 @@ fn rounding_algorithms() {
             let inexact = !s.ends_with('0');
             assert!(c.status().contains(Status::ROUNDED));
             assert_eq!(c.status().contains(Status::INEXACT), inexact);
-            // Ceiling and floor exchange roles for a negative number.
+            // Ceilings and floors exchange roles for a negative number.
             let r = match r {
                 Rounding::Ceiling => Rounding::Floor,
                 Rounding::Floor => Rounding::Ceiling,
+                Rounding::HalfCeiling => Rounding::HalfFloor,
+                Rounding::HalfFloor => Rounding::HalfCeiling,
                 r => r,
             };
             let mut c = Context::new(2).unwrap().with_rounding(r);
@@ -1051,6 +1055,8 @@ fn overflow_by_rounding_mode() {
         (Rounding::HalfUp, true, true),
         (Rounding::HalfEven, true, true),
         (Rounding::HalfDown, true, true),
+        (Rounding::HalfCeiling, true, true),
+        (Rounding::HalfFloor, true, true),
         (Rounding::Up, true, true),
         (Rounding::Down, false, false),
         (Rounding::ZeroFiveUp, false, false),

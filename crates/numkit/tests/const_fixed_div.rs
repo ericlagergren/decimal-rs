@@ -3,10 +3,12 @@ use numkit::{
     Compact64, ConversionError as Error, DecimalFixed, DotNetDecimal, Fixed32, Fixed64, Fixed96,
     Fixed128, Fixed256, Numeric, Rounding, Scaled96, Scaled128, Scaled256,
 };
-const MODES: [Rounding; 8] = [
+const MODES: [Rounding; 10] = [
     Rounding::HalfEven,
     Rounding::HalfUp,
     Rounding::HalfDown,
+    Rounding::HalfCeiling,
+    Rounding::HalfFloor,
     Rounding::Floor,
     Rounding::Ceiling,
     Rounding::Up,

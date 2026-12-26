@@ -99,6 +99,8 @@ fn compare_wide_products_to_unbounded() {
             Rounding::HalfEven,
             Rounding::HalfUp,
             Rounding::HalfDown,
+            Rounding::HalfCeiling,
+            Rounding::HalfFloor,
             Rounding::Up,
             Rounding::Down,
             Rounding::Ceiling,

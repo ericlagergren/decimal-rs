@@ -3,8 +3,12 @@ import decimal as d
 import random
 import sys
 
+# The index is part of the data that tools/oracle.go exchanges. A pair holds the
+# modes for positive and negative results, since Python has no ties toward an
+# infinity.
 modes = [d.ROUND_HALF_EVEN, d.ROUND_HALF_UP, d.ROUND_DOWN, d.ROUND_UP,
-         d.ROUND_FLOOR, d.ROUND_CEILING, d.ROUND_HALF_DOWN, d.ROUND_05UP]
+         d.ROUND_FLOOR, d.ROUND_CEILING, d.ROUND_HALF_DOWN, d.ROUND_05UP,
+         (d.ROUND_HALF_UP, d.ROUND_HALF_DOWN), (d.ROUND_HALF_DOWN, d.ROUND_HALF_UP)]
 rng = random.Random(1739)
 
 
@@ -23,13 +27,23 @@ def generate():
                 yield op, p, mode, a, b, z
 
 
+def apply(c, op, x, y, z):
+    fn = dict(add=c.add, sub=c.subtract, mul=c.multiply, div=c.divide, fma=c.fma)[op]
+    a, b = d.Decimal(x), d.Decimal(y)
+    return fn(a, b, d.Decimal(z)) if op == "fma" else fn(a, b)
+
+
 def arithmetic(cases):
     for op, p, mode, x, y, z in cases:
-        c = d.Context(prec=int(p), rounding=modes[int(mode)],
+        rounding = modes[int(mode)]
+        if isinstance(rounding, tuple):
+            # Both choices agree on the sign, which cannot come from rounding.
+            down = d.Context(prec=int(p), rounding=d.ROUND_DOWN,
+                             Emin=d.MIN_EMIN, Emax=d.MAX_EMAX, traps=[])
+            rounding = rounding[apply(down, op, x, y, z).is_signed()]
+        c = d.Context(prec=int(p), rounding=rounding,
                       Emin=d.MIN_EMIN, Emax=d.MAX_EMAX, traps=[])
-        fn = dict(add=c.add, sub=c.subtract, mul=c.multiply, div=c.divide, fma=c.fma)[op]
-        a, b = d.Decimal(x), d.Decimal(y)
-        v = fn(a, b, d.Decimal(z)) if op == "fma" else fn(a, b)
+        v = apply(c, op, x, y, z)
         print(op, p, mode, x, y, z, v, str(c.flags[d.Rounded]).lower(),
               str(c.flags[d.Inexact]).lower())
 

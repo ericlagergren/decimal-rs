@@ -15,9 +15,25 @@ caller that the answer is still uncertain.
 | Area | Available now | Proposed work |
 | --- | --- | --- |
 | [Rational arithmetic](ratios.md) | R1–R3 cover decimal rounding, components, width changes and bounded destinations | R4–R7 cover approximation, binary floats, fused arithmetic and streaming |
-| [Decimal formats](decimal.md) | D1 engineering display, fixed-scale increments and product division | D2–D5 extend status reporting, scale selection and streaming |
-| [Rust and external systems](ecosystem.md) | E1 Serde and reductions, E2 recurring text for `Rational`, E4 `Finite` and `Total` | Bounded recurring text, E3 literals and traits, E5–E7 integrations |
+| [Decimal formats](decimal.md) | D1 engineering display, D6 directed ties, fixed-scale increments and product division | D2–D5 extend status reporting, scale selection and streaming. D7 adds IEEE operations |
+| [Rust and external systems](ecosystem.md) | E1 Serde and reductions, E2 recurring text for `Rational`, E4 `Finite` and `Total` | Bounded recurring text, E3 literals and traits, E5–E7 integrations, E8 trait coverage and E9 conversions |
 | [Numerical guarantees](enclosures.md) | Unique rounding, N1 subdivision, N2 decimal bounds, N4 balls and parts of N7 | Extended domains, error bounds and validated algorithms |
+| [Algorithms](algorithms.md) | Means, norms, variance, covariance, `Dual` and `Complex` | A1 compound growth and cash flows, A2 order statistics and regression, A3 pair functions |
+
+[Issue #246](https://github.com/ericlagergren/numkit/issues/246) tracks
+kernel performance separately, including squares, transform plans, prepared
+divisors and vector instructions.
+
+## Suggested order
+
+1. **Certified powers and logarithms** (N5, N6, then D2). Most other word
+   functions already check their error bounds before rounding.
+2. **Compound growth and nth roots** (A1 and the root family). Interest
+   calculations need both.
+3. **Trait coverage** (E8 and the `num-traits` part of E3). Each addition
+   is small and independent.
+
+Leave Bessel, zeta, Airy and similar functions until a caller needs them.
 
 ## Dependencies
 
@@ -33,7 +49,8 @@ caller that the answer is still uncertain.
 4. **Applications.** N7 builds on subdivision and enclosures. Keep
    quadrature error separate from decimal rounding. The
    [additional families](enclosures.md#additional-math-packages) each need
-   their own domain, resource and accuracy contract.
+   their own domain, resource and accuracy contract. A1 cash flows need
+   `compound` first. A2 regression reuses the exact covariance state.
 
 MySQL and Arrow work can proceed independently. Build higher-level query
 integrations on tested arrays. Keep optional dependencies out of core

@@ -3,9 +3,11 @@ use numkit::{
     Bid256, BorrowedDot, BorrowedSum, ConversionError, Dpd256, Rounding, SparseDot, SparseSum,
 };
 
-const MODES: [Rounding; 8] = [
+const MODES: [Rounding; 10] = [
     Rounding::HalfEven,
     Rounding::HalfDown,
+    Rounding::HalfCeiling,
+    Rounding::HalfFloor,
     Rounding::HalfUp,
     Rounding::Up,
     Rounding::Down,

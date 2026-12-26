@@ -13,7 +13,10 @@ use super::{
     karatsuba::multiply,
     magnitude::Coeff::{self, Small},
 };
-use crate::{BigInt, BigUint, ConversionError, cancel};
+use crate::{
+    BigInt, BigUint, ConversionError, cancel,
+    operators::{check, operators},
+};
 
 /// Canonical finite fraction. Both magnitudes up to 256 bits stay inline.
 /// Use checked division to handle a zero divisor without panicking.
@@ -678,6 +681,12 @@ impl Neg for Rational {
         self
     }
 }
+impl Neg for &Rational {
+    type Output = Rational;
+    fn neg(self) -> Rational {
+        -self.clone()
+    }
+}
 
 /// Forward owned and borrowed pairs to the same operation.
 macro_rules! op {
@@ -714,6 +723,12 @@ macro_rules! op {
 op!(Add, add, sum, false, add_assign);
 op!(Sub, sub, sum, true, sub_assign);
 op!(Mul, mul, product, false, mul_assign);
+
+operators! {
+    [] Rational, [];
+    / |a, b| check(a.checked_div(b));
+    % |a, b| check(a.checked_rem(b));
+}
 
 impl AddAssign<&Self> for Rational {
     fn add_assign(&mut self, rhs: &Self) {

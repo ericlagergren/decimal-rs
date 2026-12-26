@@ -63,6 +63,14 @@ fn increment_all_modes() {
     assert_eq!(Rounding::HalfEven.increment(neg, last, side), expected);
     assert_eq!(Rounding::HalfUp.increment(neg, last, side), cmp >= 0);
     assert_eq!(Rounding::HalfDown.increment(neg, last, side), cmp > 0);
+    assert_eq!(
+        Rounding::HalfCeiling.increment(neg, last, side),
+        cmp > 0 || (cmp == 0 && !neg)
+    );
+    assert_eq!(
+        Rounding::HalfFloor.increment(neg, last, side),
+        cmp > 0 || (cmp == 0 && neg)
+    );
     assert_eq!(Rounding::Ceiling.increment(neg, last, side), !neg);
     assert_eq!(Rounding::Floor.increment(neg, last, side), neg);
     assert!(Rounding::Up.increment(neg, last, side));

@@ -41,9 +41,10 @@ with `Rational`.
 **Proposed.** Use [R2](ratios.md) for component access and width changes.
 A literal such as `rat!(-2 / 3 as Rational64)` could call the const
 constructor. Test reduction, signed minima, `no_std` and compile failures
-for overflow and zero denominators. Check `num_traits::Zero` and `One`
-supertraits before adding optional implementations. Keep fallible
-bounded arithmetic explicit and avoid overlapping conversions. Compare
+for overflow and zero denominators. Fixed-point and rational operators now
+satisfy the supertraits of `num_traits::Zero`, `One`, `Num` and `CheckedAdd`.
+A scale that cannot represent one rules out `One`. Avoid overlapping
+conversions. Compare
 component extraction and serialization allocations across promotion.
 
 ## E4 · Ordered floating-point keys
@@ -86,3 +87,31 @@ integer components with `fractions.Fraction` and tuples with
 `decimal.Decimal`. Preserve shared metadata and expose precision,
 rounding and flags. Test signed zero, NaNs, large components and inexact
 traps in both directions. Import the built wheel in a clean environment.
+
+## E8 · Trait coverage
+
+**Proposed.** The scalar decimals have most integrations. The types built
+on them do not.
+
+| Traits | Missing on | What to check |
+| --- | --- | --- |
+| Serde | `Interval`, `Ball`, `Complex`, `Dual`, `Finite`, `Total`, `QuadraticSurd`, `Status`, `Rounding`, `Context` | Revalidate on input: ordered endpoints, nonnegative radius, finite keys and context limits. Fix the binary layout before release. |
+| `arbitrary`, `proptest`, `rand` | All five rational widths. The first two also on intervals and pairs | Generate reduced fractions with wide, shared and extreme components. Define the distribution before adding `rand`. |
+| `From` between word widths | Every widening BID and DPD pair, such as `d64` to `d128` | Keep the quantum, zero sign and NaN diagnostics. Leave narrowing to `DecimalConvert`. |
+| `Display` | `Complex` | Agree with a parser before fixing the format. |
+
+`num-traits` for rationals belongs to E3.
+
+## E9 · Conversions with Rust numbers
+
+**Proposed.** Bounded decimals need the `num-traits` feature to convert
+`f32` and `f64`, apart from `DotNetDecimal::from_f64_digits`. Add
+core-only conversions that report exactness and take a rounding mode.
+Distinguish the exact binary value from its shortest decimal, as
+[R5](ratios.md) does for fractions.
+
+Offer optional conversions with `rust_decimal` and `bigdecimal` to ease
+migration. `rust_decimal` shares the 96-bit coefficient and 0 to 28 scale of
+`DotNetDecimal`, so that pair should be exact both ways. Test extreme
+coefficients, every scale, negative zero and `bigdecimal` exponents beyond
+the destination.

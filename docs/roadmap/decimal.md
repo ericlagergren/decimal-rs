@@ -24,7 +24,7 @@ NaN precedence, base restrictions and integer parity on negative bases.
 
 Reuse exact roots, integer powers and powers of ten. Refine other results
 within bounded storage. If the rounding remains uncertain, return quiet
-NaN and `INSUFFICIENT_STORAGE`. Compare GDA vectors and all eight modes
+NaN and `INSUFFICIENT_STORAGE`. Compare GDA vectors and all ten modes
 with independently rounded directed MPFR bounds. Include bases adjacent
 to one, cancellation, odd negative powers, subnormals, overflow, nested
 traps and mixed encodings. Measure stack use and report unresolved cases.
@@ -68,3 +68,35 @@ Check `push`, `add_product`, `merge` and `finish_round` against integer
 sums and slice results. Test empty input, permutations, partitions, distant
 exponents and cancellation. Failed updates should preserve state, including
 on count overflow. Measure memory against input size and occupied positions.
+
+## D6 · Directed ties
+
+**Available.** [`Rounding::HalfCeiling` and `HalfFloor`](../../crates/numkit/src/midpoint.rs)
+round to nearest with ties toward positive or negative infinity, like
+`halfCeil` and `halfFloor` in JavaScript's `Intl`. Under the first, 2.5 rounds
+to 3 and −2.5 to −2. Under the second they round to 2 and −3. An exact zero
+sum stays positive and overflow gives infinity, as in the other nearest modes.
+
+[Their tests](../../crates/numkit/tests/half_directed.rs) compare every format
+with ⌊x + ½⌋ and ⌈x − ½⌉ computed on signed integers. The mode tables in the
+other suites and the [rounding proofs](../../proofs/README.md) cover all ten modes.
+
+## D7 · Remaining IEEE 754-2019 operations
+
+**Proposed.** `compound` belongs to [A1](algorithms.md). Roots, `exp10`,
+`log2p1` and half-turn trigonometry belong to the
+[additional packages](enclosures.md#additional-math-packages).
+
+| Operation | Scope and critical cases |
+| --- | --- |
+| Narrowing arithmetic | Round once from wide operands to a narrower word in core builds. For d128 inputs 1.0000000000000005 and 1E−40, rounding the sum to d128 and then d64 gives 1.000000000000000. One rounding gives 1.000000000000001. `Context::DECIMAL64` already does this with `alloc`. |
+| `minimum`, `maximum` and the `Number` variants | Supply the magnitude forms too. The first pair propagates NaN and the variants prefer a number. Order −0 below +0. Compare with the GDA `min` and `max`, which treat signaling NaNs differently. |
+| `powr` | Define the power as exp(y ln x). Unlike `pow`, negative bases, 0⁰, ∞⁰ and 1^∞ are invalid. Share the kernel from D2. |
+| Scaled products | Return a significand and a separate exponent for products of a slice, sums or differences of pairs. Test inputs whose running product overflows or underflows. |
+| NaN payloads | Read and set the payload on BID and DPD words for quiet and signaling NaNs. Only `Decimal::payload` is public today. Test the widest payload and values that do not fit. |
+
+## Open questions on fixed point
+
+- **Unsigned and wider coefficients.** All fixed types are signed and stop
+  at 256 bits. `Decimal` covers larger values with `alloc`. Add either only
+  for a concrete storage format or caller.

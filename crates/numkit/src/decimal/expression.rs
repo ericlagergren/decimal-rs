@@ -1,7 +1,7 @@
 //! Scoped arithmetic with a single checked result.
 
 use alloc::borrow::Cow;
-use core::{cell::Cell, marker::PhantomData, ops};
+use core::{cell::Cell, marker::PhantomData, mem, ops};
 
 use crate::{Context, Decimal, DecimalOperand, Status};
 
@@ -179,6 +179,26 @@ binary!(Sub, sub);
 binary!(Mul, mul);
 binary!(Div, div);
 binary!(Rem, rem);
+
+/// Assign the result of the same operator for each kind of operand.
+macro_rules! assign {
+    ($trait:ident, $op:ident, $assign:ident, $method:ident) => {
+        impl<R> ops::$assign<R> for Expression<'_>
+        where
+            Self: ops::$trait<R, Output = Self>,
+        {
+            fn $method(&mut self, rhs: R) {
+                let value = mem::replace(&mut self.value, Cow::Owned(Decimal::ZERO));
+                *self = ops::$trait::$op(Self { value, ..*self }, rhs);
+            }
+        }
+    };
+}
+assign!(Add, add, AddAssign, add_assign);
+assign!(Sub, sub, SubAssign, sub_assign);
+assign!(Mul, mul, MulAssign, mul_assign);
+assign!(Div, div, DivAssign, div_assign);
+assign!(Rem, rem, RemAssign, rem_assign);
 
 impl Context {
     /// Bind the inputs to one [`Self::eval`] scope before calling `f`.

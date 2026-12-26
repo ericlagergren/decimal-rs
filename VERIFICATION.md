@@ -80,7 +80,7 @@ are tested at four levels. The first three suites run with `alloc` alone.
 | Suite | Contents |
 | --- | --- |
 | [gda_spec](crates/numkit/tests/gda_spec.rs) | All 265 distinct worked examples in version 1.70, the conversion tables, and results and flags for exceptional conditions |
-| [gda_model](crates/numkit/tests/gda_model.rs) | One- and two-digit contexts against a second implementation written from the text, over all pairs of 120 operands, all eight rounding modes and both clamp settings |
+| [gda_model](crates/numkit/tests/gda_model.rs) | One- and two-digit contexts against a second implementation written from the text, over all pairs of 120 operands, all ten rounding modes and both clamp settings |
 | [gda_native](crates/numkit/tests/gda_native.rs) | Every operation of `InterchangeContext` on all ten IEEE types against `Context` at the boundaries of each format |
 | [dectest](crates/numkit/tests/dectest.rs) | The published vectors and generated vectors, on `Context` and separately on the native kernels |
 
@@ -161,14 +161,14 @@ overlap between the Go and Python rows.
 | Python Fraction | 80,000 | All checked fixed results and overflows agreed |
 | mpmath | 1,520 | All rounded trigonometric values matched |
 | mpmath, extended functions | 19,913 | All sixteen numeric types matched the applicable reference |
-| MPFR, directed elementary functions | 222,912 | Both encodings at 7, 16, 34 and 70 digits matched in all eight modes, including status flags |
+| MPFR, directed elementary functions | 278,640 | Both encodings at 7, 16, 34 and 70 digits matched in all ten modes, including status flags |
 
 ### How the references differ
 
 - [Python](tools/oracle.py) and [Go](tools/oracle.go) use seed 1739
   for addition, subtraction, multiplication, division and FMA. Inputs
   have 1–120 digits and results use 1, 7, 16, 34, 50 or 80. Python covers
-  eight modes and Go seven. Both scale discrepancies are exact quotients
+  all ten modes and Go seven. Both scale discrepancies are exact quotients
   at precision 80, shown below.
 - [GCC](tools/bid.c) uses 3,000 finite pairs per width, including
   noncanonical coefficients, for four operations in its default mode.
