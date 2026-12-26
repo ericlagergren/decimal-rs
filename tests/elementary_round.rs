@@ -1,5 +1,5 @@
 //! Final rounding on bounded elementary intermediates.
-use decimal::{
+use numkit::{
     ConversionError, Fixed64,
     Rounding::{Ceiling, Down, Floor, HalfEven, Up},
     Scaled128,
@@ -62,15 +62,15 @@ fn matching_defaults() -> Result<(), Box<dyn std::error::Error>> {
             assert_eq!(x.try_pow_round(&y,HalfEven),x.try_pow(&y));
         })+};
     }
-    check!(decimal::Fixed32<2>,Fixed64<2>,decimal::Fixed96<2>,decimal::Fixed128<2>,
-        decimal::Fixed256<2>,decimal::Numeric<12,2>,decimal::Compact64,decimal::Scaled96,
-        Scaled128,decimal::Scaled256,decimal::DotNetDecimal);
+    check!(numkit::Fixed32<2>,Fixed64<2>,numkit::Fixed96<2>,numkit::Fixed128<2>,
+        numkit::Fixed256<2>,numkit::Numeric<12,2>,numkit::Compact64,numkit::Scaled96,
+        Scaled128,numkit::Scaled256,numkit::DotNetDecimal);
     Ok(())
 }
 
 #[test]
 fn binary_powers() -> Result<(), ConversionError> {
-    type T = decimal::Fixed128<2>;
+    type T = numkit::Fixed128<2>;
     let two = T::from_raw(200);
     for k in 0..=120 {
         let x = T::from_raw((1i128 << k) * 100);
@@ -128,10 +128,10 @@ fn pair_matches_components() -> Result<(), Box<dyn std::error::Error>> {
         }
         check!(
             Fixed64<9>,
-            decimal::Fixed128<18>,
-            decimal::Fixed256<40>,
+            numkit::Fixed128<18>,
+            numkit::Fixed256<40>,
             Scaled128,
-            decimal::DotNetDecimal
+            numkit::DotNetDecimal
         );
     }
     Ok(())
@@ -141,7 +141,7 @@ fn pair_matches_components() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(feature = "alloc")]
 #[test]
 fn context_pair_matches_components() -> Result<(), Box<dyn std::error::Error>> {
-    use decimal::{Context, Decimal};
+    use numkit::{Context, Decimal};
     // Close to a zero of the cosine, the sine and neither.
     let quarter = "1.5707963267948966192313216916397514420985846996875529104874722961";
     let half = "3.14159265358979323846264338327950288419716939937510582097494459230781640628";

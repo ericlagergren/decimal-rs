@@ -18,7 +18,7 @@ type Int = Fixed256<0>;
 /// for nonintegers. The expansion of either zero consists of one zero.
 ///
 /// ```
-/// use decimal::{Fixed256, d64};
+/// use numkit::{Fixed256, d64};
 /// let x = "-1.25".parse::<d64>()?;
 /// assert!(x.continued_fraction()?.eq([-2, 1, 3].map(Fixed256::from_i128)));
 /// # Ok::<(), Box<dyn std::error::Error>>(())

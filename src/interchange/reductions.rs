@@ -363,7 +363,7 @@ accumulator!(
     /// use [BorrowedSum] for full capacity or [crate::SparseSum] for bounded storage.
     ///
     /// ```
-    /// use decimal::{Bid64, ExactSum, Rounding};
+    /// use numkit::{Bid64, ExactSum, Rounding};
     /// let mut sum = ExactSum::<Bid64>::new();
     /// for term in ["1e16", "1", "-1e16"] {
     ///     sum.push(term.parse()?)?;

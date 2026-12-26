@@ -2,7 +2,7 @@
 
 Median nanoseconds per operation on a shared Linux x86-64 host reporting an
 AMD EPYC 9V74. Lower is faster. [Raw batch counts and timings](samples.csv)
-are from [this arithmetic revision](https://github.com/ericlagergren/decimal-rs/commit/60bf9c748b5dc1f77b40c440a9c7cfc9410fe537).
+are from [this arithmetic revision](https://github.com/ericlagergren/numkit/commit/60bf9c748b5dc1f77b40c440a9c7cfc9410fe537).
 The last two columns are the variable-scale 96-bit magnitude and signed
 fixed-scale types in this crate. A dash means the workload is outside the
 selected type's range or precision.

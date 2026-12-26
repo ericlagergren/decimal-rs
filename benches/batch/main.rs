@@ -1,7 +1,7 @@
 //! Compare identical scalar and batch operations in caller-owned storage.
 use std::hint::black_box;
 
-use decimal::{Fixed64, Rounding};
+use numkit::{Fixed64, Rounding};
 
 mod measure;
 

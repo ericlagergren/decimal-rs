@@ -92,7 +92,7 @@ impl Context {
     /// Growth, special cases and operand conversion may still allocate.
     ///
     /// ```
-    /// use decimal::{Context, Decimal, DecimalBuffer};
+    /// use numkit::{Context, Decimal, DecimalBuffer};
     /// let mut ctx = Context::new(80)?;
     /// let mut out = Decimal::ZERO;
     /// ctx.add_into(&mut out, &Decimal::ONE, &Decimal::ONE);
@@ -100,7 +100,7 @@ impl Context {
     /// let mut buf = DecimalBuffer::default();
     /// let sum = ctx.add_into(&mut buf, &out, &Decimal::ONE);
     /// assert_eq!(sum, &Decimal::from(3));
-    /// # Ok::<(), decimal::InvalidContext>(())
+    /// # Ok::<(), numkit::InvalidContext>(())
     /// ```
     pub fn add_into<'a>(
         &mut self,

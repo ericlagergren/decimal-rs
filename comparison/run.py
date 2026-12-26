@@ -23,7 +23,7 @@ workloads = [
 ]
 jobs = []
 for name, a, b, p in workloads:
-    libs = ["decimal", "go", "bigdecimal"]
+    libs = ["numkit", "go", "bigdecimal"]
     if name in ("small", "wide", "mixed"):
         libs.extend(["rust_decimal", "net"])
     if name in ("small", "mixed"):
@@ -40,7 +40,7 @@ for name, a, b, p in workloads:
             jobs.append((name, op, lib, a, b, str(p), expected))
 
 run(["cargo", "build", "--locked", "--release"], check=True)
-rust = Path(os.getenv("CARGO_TARGET_DIR", "../target")).absolute() / "release/decimal-comparison"
+rust = Path(os.getenv("CARGO_TARGET_DIR", "../target")).absolute() / "release/numkit-comparison"
 results = defaultdict(list)
 with TemporaryDirectory() as tmp, open("samples.csv", "w", newline="") as output:
     go = Path(tmp) / "bench"
@@ -61,7 +61,7 @@ with TemporaryDirectory() as tmp, open("samples.csv", "w", newline="") as output
 for name, *_ in workloads:
     for op in ("add", "mul", "div"):
         row = [name, op]
-        for lib in ("decimal", "go", "bigdecimal", "rust_decimal", "net", "fixed64"):
+        for lib in ("numkit", "go", "bigdecimal", "rust_decimal", "net", "fixed64"):
             times = results[name, op, lib]
             row.append(f"{median(times):.2f}" if times else "—")
         if len(row) > 2 and row[2] != "—":

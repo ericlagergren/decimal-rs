@@ -1,7 +1,7 @@
 //! Compare once-rounded weighted means with independent exact products.
 use core::{fmt::Debug, str::FromStr};
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid128, Compact64, ConversionError, DecimalMath, DotNetDecimal, Dpd32, Dpd64,
     Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, InterchangeContext, Rounding, Scaled96,
     Scaled128, Scaled256, Status,
@@ -56,7 +56,7 @@ fn parity() -> Result {
     check!(
         Bid32,
         Bid64,
-        decimal::Bid96,decimal::Bid256,decimal::Dpd96,decimal::Dpd256,decimal::Numeric<5,2>,
+        numkit::Bid96,numkit::Bid256,numkit::Dpd96,numkit::Dpd256,numkit::Numeric<5,2>,
         Bid128,
         Dpd32,
         Dpd64,
@@ -73,7 +73,7 @@ fn parity() -> Result {
         DotNetDecimal
     );
     #[cfg(feature = "alloc")]
-    common::<decimal::Decimal>()?;
+    common::<numkit::Decimal>()?;
     Ok(())
 }
 #[test]
@@ -116,7 +116,7 @@ fn final_round_only() -> Result {
 #[cfg(feature = "alloc")]
 #[test]
 fn differential() -> Result {
-    use decimal::{Context, Decimal};
+    use numkit::{Context, Decimal};
     let mut seed = 65u128;
     for _ in 0..96 {
         let mut make = || {

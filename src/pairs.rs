@@ -117,7 +117,7 @@ impl PairScalar for Rational {
 /// not differentiate the rounding itself.
 ///
 /// ```
-/// use decimal::{Dual, d128, dec};
+/// use numkit::{Dual, d128, dec};
 /// let x = Dual::variable(dec!(3 as d128));
 /// let y = x * x + x;
 /// assert_eq!(y.value, dec!(12 as d128));
@@ -139,11 +139,11 @@ pub struct Dual<T> {
 /// follow the scalar formulas without special recovery of infinities.
 ///
 /// ```
-/// use decimal::{Complex, d64, dec};
+/// use numkit::{Complex, d64, dec};
 /// let z = Complex::new(dec!(3 as d64), dec!(4 as d64));
 /// assert_eq!(z.try_abs()?, dec!(5 as d64));
 /// assert_eq!(z * z.conj(), Complex::new(dec!(25 as d64), d64::ZERO));
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Complex<T> {

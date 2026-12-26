@@ -282,47 +282,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "decimal"
-version = "0.1.0"
-dependencies = [
- "arbitrary",
- "bytemuck",
- "bytes",
- "ciborium",
- "ctutils",
- "diesel",
- "hybrid-array",
- "num-bigint 0.5.1",
- "num-integer",
- "num-traits",
- "postcard",
- "postgres-types",
- "proptest",
- "rand",
- "ruint",
- "serde",
- "serde_json",
- "sqlx",
- "zeroize",
-]
-
-[[package]]
-name = "decimal-comparison"
-version = "0.0.0"
-dependencies = [
- "bigdecimal",
- "decimal",
- "rust_decimal",
-]
-
-[[package]]
-name = "decimal-real"
-version = "0.1.0"
-dependencies = [
- "decimal",
-]
-
-[[package]]
 name = "diesel"
 version = "2.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -904,6 +863,47 @@ checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
 dependencies = [
  "autocfg",
  "libm",
+]
+
+[[package]]
+name = "numkit"
+version = "0.1.0"
+dependencies = [
+ "arbitrary",
+ "bytemuck",
+ "bytes",
+ "ciborium",
+ "ctutils",
+ "diesel",
+ "hybrid-array",
+ "num-bigint 0.5.1",
+ "num-integer",
+ "num-traits",
+ "postcard",
+ "postgres-types",
+ "proptest",
+ "rand",
+ "ruint",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "zeroize",
+]
+
+[[package]]
+name = "numkit-comparison"
+version = "0.0.0"
+dependencies = [
+ "bigdecimal",
+ "numkit",
+ "rust_decimal",
+]
+
+[[package]]
+name = "numkit-real"
+version = "0.1.0"
+dependencies = [
+ "numkit",
 ]
 
 [[package]]

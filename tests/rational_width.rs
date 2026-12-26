@@ -1,6 +1,6 @@
 //! Exact width conversions and access to canonical binary components.
 
-use decimal::{ConversionError, Fixed256, Rational32, Rational64, Rational128, Rational256};
+use numkit::{ConversionError, Fixed256, Rational32, Rational64, Rational128, Rational256};
 
 #[test]
 fn bounded_pairs() -> Result<(), ConversionError> {
@@ -78,7 +78,7 @@ fn checked_narrowing() -> Result<(), ConversionError> {
 
 #[cfg(feature = "alloc")]
 mod arbitrary {
-    use decimal::{BigInt, BigUint, Rational};
+    use numkit::{BigInt, BigUint, Rational};
 
     use super::{ConversionError, Fixed256, Rational32, Rational64, Rational128, Rational256};
 

@@ -5,7 +5,7 @@
 //! These tests need no external files. The published test vectors run
 //! separately, in `dectest.rs`.
 
-use decimal::{Context, Decimal, Rounding, Status};
+use numkit::{Context, Decimal, Rounding, Status};
 
 const MODES: [Rounding; 8] = [
     Rounding::Down,
@@ -1349,7 +1349,7 @@ fn digit_operations() {
 /// Appendix A, the X3.274 subset.
 #[test]
 fn subset() {
-    use decimal::Simplified;
+    use numkit::Simplified;
     let base = context();
     for (s, want) in [
         ("0.00", "0"),

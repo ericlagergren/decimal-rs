@@ -1,7 +1,7 @@
 //! Compare all four operations to unrestricted integer cross products.
 
-use decimal::{BigInt, BigUint, ConversionError, Rational};
 use num_integer::Integer;
+use numkit::{BigInt, BigUint, ConversionError, Rational};
 
 fn check(z: Rational, n: BigInt, d: BigUint) {
     let x = z.numerator();
@@ -157,7 +157,7 @@ fn four_word_independent() -> Result<(), ConversionError> {
 
 #[test]
 fn word_cancellation_and_wide_parse() -> Result<(), ConversionError> {
-    use decimal::Rational256;
+    use numkit::Rational256;
     let a = (BigUint::from(1u8) << 191usize) + 1u8;
     let b = (BigUint::from(1u8) << 192usize) + 1u8;
     for g in [2, 3, 15, 105, 1u64 << 63, u64::MAX - 1, u64::MAX] {

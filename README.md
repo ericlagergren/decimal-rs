@@ -1,12 +1,14 @@
-# decimal
+# numkit
 
 > [!NOTE]
 > This crate is still in development and has no releases yet.
 > Backward compatibility is not guaranteed.
 
-Decimal arithmetic for Rust, with checked fixed point, decimal floating point
-and optional arbitrary precision. Choose a type for storage and a rounding
-policy for calculations. The [API guide](SUPPORT.md) compares the formats.
+Numeric types for Rust, including fixed-point and floating-point decimals,
+exact rationals, intervals, complex numbers and dual numbers. Choose a type
+for storage and a rounding policy for calculations. The [API guide](SUPPORT.md)
+compares the formats.
+
 Rust 2024, minimum Rust 1.94. CI tests Rust 1.94.0 and the latest stable
 release. Pull requests run a subset, and `main` runs every feature
 combination. The default build uses only `core`.
@@ -83,7 +85,7 @@ separated exponents. See [resource bounds](SUPPORT.md#decimal256-resource-bounds
 
 ```toml
 [dependencies]
-decimal = { git = "https://github.com/ericlagergren/decimal-rs" }
+numkit = { git = "https://github.com/ericlagergren/numkit" }
 ```
 
 Enable `alloc` to use `Decimal` and `Context` in a `no_std` build with an
@@ -96,7 +98,7 @@ Each other integration has a feature named after its package.
 Cargo combines features across dependencies. Check `cargo tree -e features`
 if another dependency enables `alloc` in an embedded build.
 
-With `alloc`, import `decimal::{BigInt, BigUint}` to use the same integer
+With `alloc`, import `numkit::{BigInt, BigUint}` to use the same integer
 types as `Decimal` and `Context`. Code that passes integers from a direct
 `num-bigint` dependency must use version 0.5. Types from 0.4 are distinct.
 
@@ -137,13 +139,13 @@ two-place fixed scale gives `[0.33, 0.34]`.
 | Reuse a slice of coefficients for evaluation and root finding | [`Polynomial`](src/polynomial.rs) | Default |
 | Choose the working precision of interval or ball arithmetic | `Interval<Decimal>`, `Ball<Decimal>` | `alloc` |
 | Keep a real quadratic expression such as 1 + √2 exact | [`QuadraticSurd`](src/surd.rs) | `alloc` |
-| Request tighter decimal bounds on a lazy expression | [`Real`](real/README.md) | Experimental `decimal-real` crate |
+| Request tighter decimal bounds on a lazy expression | [`Real`](real/README.md) | Experimental `numkit-real` crate |
 
 For example, a balance of 100 grows for two periods at rate `r`. Seed the
 rate with a derivative of one to measure sensitivity to the rate.
 
 ```rust
-use decimal::{Dual, d128, dec};
+use numkit::{Dual, d128, dec};
 let rate = Dual::variable(dec!(0.05 as d128));
 let growth = Dual::constant(d128::ONE) + rate;
 let balance = Dual::constant(dec!(100 as d128)) * growth * growth;
@@ -158,7 +160,7 @@ See the [API guide](SUPPORT.md#composite-types) for arithmetic and equality rule
 The first example uses the `alloc` feature. The next two use the default build.
 
 ```rust
-use decimal::{Context, Decimal, Rounding, Status};
+use numkit::{Context, Decimal, Rounding, Status};
 
 let mut cx = Context::new(40)?.with_rounding(Rounding::HalfEven);
 let amount = "123.4500".parse::<Decimal>()?;
@@ -170,7 +172,7 @@ assert_eq!(cents.to_string(), "17.64");
 ```
 
 ```rust
-use decimal::{Fixed64, Rounding};
+use numkit::{Fixed64, Rounding};
 
 type Cents = Fixed64<2>;
 let subtotal: Cents = "39.90".parse()?;
@@ -179,11 +181,11 @@ let total = subtotal.checked_add(tax)?;
 assert_eq!(total.raw(), 4319);
 let half = total.checked_div("2".parse()?, Rounding::HalfEven)?;
 assert_eq!(half.to_string(), "21.60");
-# Ok::<(), decimal::ConversionError>(())
+# Ok::<(), numkit::ConversionError>(())
 ```
 
 ```rust
-use decimal::{Bid64, DotNetDecimal};
+use numkit::{Bid64, DotNetDecimal};
 
 let x = "-7.50".parse::<Bid64>()?;
 assert_eq!(x.to_dpd_bits(), 0xa230_0000_0000_03d0);
@@ -197,7 +199,7 @@ Write constants with [`dec!`](SUPPORT.md#decimal-literals). A literal that does
 not fit exactly is a compile error.
 
 ```rust
-use decimal::{Fixed64, Grouping, dec};
+use numkit::{Fixed64, Grouping, dec};
 
 type Cents = Fixed64<2>;
 const FEE: Cents = dec!(1_250.00 as Cents);
@@ -206,7 +208,7 @@ let mut shares = [Cents::ZERO; 3];
 FEE.allocate_into(&[50u32, 30, 20], &mut shares)?;
 assert_eq!(shares, [dec!(625 as Cents), dec!(375 as Cents), dec!(250 as Cents)]);
 assert_eq!(Grouping::COMMA.display(&FEE).to_string(), "1,250.00");
-# Ok::<(), decimal::ConversionError>(())
+# Ok::<(), numkit::ConversionError>(())
 ```
 
 ## Runnable examples
@@ -255,7 +257,7 @@ to each operator and check the trap mask on return. In this example the
 discount rate is in percentage points. The price is per 100 of face value.
 
 ```rust
-use decimal::{Context, Decimal, Fixed64, Rounding, Status};
+use numkit::{Context, Decimal, Fixed64, Rounding, Status};
 
 let mut cx = Context::new(50)?
     .with_rounding(Rounding::HalfUp)
@@ -279,7 +281,7 @@ twelve references, arrays of references of any length and user-defined
 types that implement `EvalInputs`.
 
 ```rust
-use decimal::{Context, Decimal, Rounding};
+use numkit::{Context, Decimal, Rounding};
 
 let mut cx = Context::new(2)?.with_rounding(Rounding::HalfUp);
 let (one, eight, two) = (Decimal::ONE, Decimal::from(8), Decimal::from(2));
@@ -299,7 +301,7 @@ trait that defines it. See the [trait reference](SUPPORT.md#shared-arithmetic)
 for the full list.
 
 ```rust
-use decimal::{Context, ConversionError, Decimal, DecimalArithmetic, Fixed64, d64};
+use numkit::{Context, ConversionError, Decimal, DecimalArithmetic, Fixed64, d64};
 
 fn squared<T: DecimalArithmetic>(x: &T) -> Result<T, ConversionError> {
     x.try_mul(x)
@@ -320,7 +322,7 @@ result or `T::try_from_rounded(&x, mode)` to round once to the destination.
 The following works with default features.
 
 ```rust
-use decimal::{Bid64, DecimalConvert, Dpd64, Fixed64, Rounding};
+use numkit::{Bid64, DecimalConvert, Dpd64, Fixed64, Rounding};
 
 let unit_price = "1.245".parse::<Bid64>()?;
 let units = "3".parse::<Dpd64>()?;
@@ -373,7 +375,7 @@ to compile.
 Trait calls and arbitrary-precision operations run at runtime.
 
 ```rust
-use decimal::{ConversionError, Fixed64, Rounding};
+use numkit::{ConversionError, Fixed64, Rounding};
 
 type F = Fixed64<4>;
 const TWO: F = F::from_raw(20_000);
@@ -394,7 +396,7 @@ For example, divide a charge into thirds and compute the price of two
 shares before rounding to cents.
 
 ```rust
-use decimal::{Fixed64, Rational64, Rounding, Status};
+use numkit::{Fixed64, Rational64, Rounding, Status};
 
 type Cents = Fixed64<2>;
 let charge = Cents::from_raw(100).to_rational()?;
@@ -403,7 +405,7 @@ let amount = charge.checked_mul(ratio)?;
 let (due, flags) = Cents::from_rational_round(amount, Rounding::HalfEven)?;
 assert_eq!(due.raw(), 67);
 assert!(flags.contains(Status::INEXACT));
-# Ok::<(), decimal::ConversionError>(())
+# Ok::<(), numkit::ConversionError>(())
 ```
 
 Exact operations never approximate on overflow. Fixed-width arithmetic
@@ -425,7 +427,7 @@ For a bounded destination and an arbitrary-precision `Rational`, use
 types support these conversions with `alloc`.
 
 ```rust
-use decimal::{Fixed64, Rational, Rounding, Status};
+use numkit::{Fixed64, Rational, Rounding, Status};
 
 type Cents = Fixed64<2>;
 let share = Rational::new(2, 3)?;
@@ -433,7 +435,7 @@ let (amount, flags) = Cents::from_big_rational_round(&share, Rounding::HalfEven)
 assert_eq!(amount.raw(), 67);
 assert!(flags.contains(Status::INEXACT));
 assert!(Cents::from_big_rational_exact(&share).is_err());
-# Ok::<(), decimal::ConversionError>(())
+# Ok::<(), numkit::ConversionError>(())
 ```
 
 The canonical zero is 0/1. Conversion preserves numerical value and drops
@@ -448,7 +450,7 @@ Recover a short ratio from a measured decimal, for example when choosing
 a gear ratio with a limited denominator.
 
 ```rust
-use decimal::{Fixed256, d64};
+use numkit::{Fixed256, d64};
 
 let x = "3.141592653589793".parse::<d64>()?;
 let int = Fixed256::<0>::from_i128;
@@ -472,7 +474,7 @@ Pass coefficients in descending order. For example, the calibration
 curve `2x² − 3x + 1` at `x = 1.5` has value 1 and slope 3.
 
 ```rust
-use decimal::{DecimalPolynomial, d64};
+use numkit::{DecimalPolynomial, d64};
 
 let x = "1.5".parse::<d64>()?;
 let c = ["2".parse()?, "-3".parse()?, d64::ONE];
@@ -567,7 +569,7 @@ For two products, use `checked_mul_add_mul`. For a stream of products,
 use [`ExactDot`](SUPPORT.md#streaming-accumulation).
 
 ```rust
-use decimal::{ConversionError, ExactDot, Fixed64, Rounding};
+use numkit::{ConversionError, ExactDot, Fixed64, Rounding};
 
 type Cents = Fixed64<2>;
 let x = Cents::from_raw(5);

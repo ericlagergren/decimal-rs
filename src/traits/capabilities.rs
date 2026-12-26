@@ -122,7 +122,7 @@ pub trait DecimalFloat: DecimalRound {
 /// trait is sealed so equal word types imply equal precision and range.
 ///
 /// ```
-/// use decimal::{Bid64, DecimalEncoding, Dpd64};
+/// use numkit::{Bid64, DecimalEncoding, Dpd64};
 ///
 /// fn wire<T: DecimalEncoding>(x: T) -> T::Bits {
 ///     x.to_dpd_bits()
@@ -165,7 +165,7 @@ pub trait DecimalEncoding: crate::interchange::Sealed + Copy {
 /// result encoding. Each operand is decoded directly into the shared kernel.
 ///
 /// ```
-/// use decimal::{Bid64, DecimalInterchange, Rounding, Status};
+/// use numkit::{Bid64, DecimalInterchange, Rounding, Status};
 ///
 /// fn divide<T: DecimalInterchange>(x: T, y: T) -> (T, Status) {
 ///     x.div_round(y, Rounding::Floor)
@@ -220,7 +220,7 @@ pub trait DecimalInterchange:
     /// specification. The sign of a NaN is ignored.
     ///
     /// ```
-    /// use decimal::{Bid64, DecimalInterchange};
+    /// use numkit::{Bid64, DecimalInterchange};
     /// assert_eq!(Bid64::ONE.class(), "+Normal");
     /// assert_eq!((-Bid64::MIN_POSITIVE_SUBNORMAL).class(), "-Subnormal");
     /// ```

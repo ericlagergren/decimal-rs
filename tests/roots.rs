@@ -1,5 +1,5 @@
 //! Root enclosures and stopping conditions.
-use decimal::{ConversionError, DecimalPolynomialRoot, Dpd64, Fixed32, Fixed64, RootStop, d64};
+use numkit::{ConversionError, DecimalPolynomialRoot, Dpd64, Fixed32, Fixed64, RootStop, d64};
 type Result = core::result::Result<(), Box<dyn std::error::Error>>;
 
 #[test]
@@ -9,8 +9,8 @@ fn bracket_and_budget() -> Result {
         let r = d64::try_polyroot(&c, d64::ONE, "2".parse()?, n)?;
         let lo = r.lower.to_ratio()?;
         let hi = r.upper.to_ratio()?;
-        let two = decimal::Fixed256::from_i128(2);
-        use decimal::Rounding::HalfEven;
+        let two = numkit::Fixed256::from_i128(2);
+        use numkit::Rounding::HalfEven;
         assert!(
             lo.0.checked_mul(lo.0, HalfEven)?
                 < two.checked_mul(lo.1.checked_mul(lo.1, HalfEven)?, HalfEven)?
@@ -65,7 +65,7 @@ fn endpoints_and_invalid_inputs() -> Result {
 #[cfg(feature = "alloc")]
 #[test]
 fn beyond_default_precision() -> Result {
-    use decimal::Decimal;
+    use numkit::Decimal;
     let lo = "1.00000000000000000001".parse()?;
     let hi = "1.00000000000000000003".parse()?;
     let r = Decimal::try_polyroot(

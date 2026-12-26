@@ -2,7 +2,7 @@
 
 use core::{fmt::Debug, str::FromStr};
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid128, ConversionError, DecimalArithmetic, DecimalClassify, DecimalFixed,
     DecimalFloat, DecimalInterchange, DecimalMath, DecimalRoots, DotNetDecimal, Dpd32, Dpd64,
     Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Rounding, Scaled96, Scaled128, Status,
@@ -82,15 +82,15 @@ fn shared_contract() {
     common::<Fixed128<18>>();
     common::<Fixed256<60>>();
     common::<DotNetDecimal>();
-    common::<decimal::Bid96>();
-    common::<decimal::Bid256>();
-    common::<decimal::Dpd96>();
-    common::<decimal::Dpd256>();
-    common::<decimal::Scaled256>();
-    common::<decimal::Compact64>();
-    common::<decimal::Numeric<12, 4>>();
+    common::<numkit::Bid96>();
+    common::<numkit::Bid256>();
+    common::<numkit::Dpd96>();
+    common::<numkit::Dpd256>();
+    common::<numkit::Scaled256>();
+    common::<numkit::Compact64>();
+    common::<numkit::Numeric<12, 4>>();
     #[cfg(feature = "alloc")]
-    common::<decimal::Decimal>();
+    common::<numkit::Decimal>();
 }
 
 fn rounded<T: DecimalInterchange>(x: T, y: T) -> (T, Status) {
@@ -222,7 +222,7 @@ fn fixed_limits() {
 #[cfg(feature = "alloc")]
 #[test]
 fn exact_operators() {
-    use decimal::{Context, Decimal};
+    use numkit::{Context, Decimal};
     let n = |s: &str| s.parse::<Decimal>().unwrap();
     let x = n("9999999999999999999999999999999999999999");
     assert_eq!(&x + &x, n("19999999999999999999999999999999999999998"));
@@ -282,7 +282,7 @@ fn deserialize_fixed() {
 #[cfg(feature = "alloc")]
 #[test]
 fn rounding_near_midpoints() {
-    use decimal::{Context, Decimal};
+    use numkit::{Context, Decimal};
 
     let n = |s: &str| s.parse::<Decimal>().unwrap();
     let mut c = Context::new(3).unwrap();

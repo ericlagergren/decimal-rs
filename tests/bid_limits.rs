@@ -1,6 +1,6 @@
 //! Raw BID words at the two different coefficient cutoffs.
 
-use decimal::{Bid32, Bid64, Bid128};
+use numkit::{Bid32, Bid64, Bid128};
 
 #[test]
 fn finite_coefficient_limit_preserves_sign_and_quantum() {

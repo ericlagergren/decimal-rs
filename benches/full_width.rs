@@ -2,7 +2,7 @@
 //! Prices and full-width products have different representability constraints.
 use std::{hint::black_box, time::Instant};
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Compact64, ConversionError, DotNetDecimal, Dpd64, Fixed32, Fixed64, Fixed96,
     Fixed128, Fixed256, Rounding, Scaled96, Scaled128, Scaled256,
 };
@@ -79,7 +79,7 @@ fn square_roots() -> Result<(), ConversionError> {
                         "short" => (next(&mut seed) % 99999 + 1).to_string(),
                         _ => {
                             let mut s = (next(&mut seed) % 9 + 1).to_string();
-                            for _ in 1..decimal::$ty::DIGITS {
+                            for _ in 1..numkit::$ty::DIGITS {
                                 s.push(char::from(b'0' + (next(&mut seed) % 10) as u8));
                             }
                             s
@@ -88,7 +88,7 @@ fn square_roots() -> Result<(), ConversionError> {
                     if case != "square" && i % 2 == 0 {
                         text.push_str("e-1");
                     }
-                    let x = decimal::$ty::parse_exact(&text)?;
+                    let x = numkit::$ty::parse_exact(&text)?;
                     inputs.push((x, x));
                 }
                 let name = format!("{}/sqrt/{case}", stringify!($ty));
@@ -109,7 +109,7 @@ fn main() -> Result<(), ConversionError> {
     // Time repeated finalization of a sparse summary separately
     // from constructing it. Counts are per query, not per row.
     for (name, gap) in [("variance/dense", 0), ("variance/sparse", 300)] {
-        let mut state = decimal::ExactVariance::<decimal::Bid256, 64>::new();
+        let mut state = numkit::ExactVariance::<numkit::Bid256, 64>::new();
         for i in -2..=2 {
             let value = format!(
                 "{}{}e{}",
@@ -117,13 +117,13 @@ fn main() -> Result<(), ConversionError> {
                 "1234567890".repeat(7),
                 i * gap
             );
-            state.push(decimal::Bid256::parse_exact(&value)?)?;
+            state.push(numkit::Bid256::parse_exact(&value)?)?;
         }
         let mut times = [0u128; 11];
         for time in &mut times {
             let start = Instant::now();
             for _ in 0..64 {
-                let _ = black_box(black_box(&state).variance(decimal::Population::Sample)?);
+                let _ = black_box(black_box(&state).variance(numkit::Population::Sample)?);
             }
             *time = start.elapsed().as_nanos();
         }

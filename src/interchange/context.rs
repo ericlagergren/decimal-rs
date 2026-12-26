@@ -10,11 +10,11 @@ use crate::{DecimalInterchange, Rounding, Status};
 ///
 /// The remaining operations of the General Decimal Arithmetic specification,
 /// such as [`Self::max`], [`Self::shift`] and [`Self::next_toward`], follow
-/// that document. [Support](https://github.com/ericlagergren/decimal-rs/blob/main/SUPPORT.md#general-decimal-arithmetic)
+/// that document. [Support](https://github.com/ericlagergren/numkit/blob/main/SUPPORT.md#general-decimal-arithmetic)
 /// lists the few differences between the two standards.
 ///
 /// ```
-/// use decimal::{Bid64, InterchangeContext, Rounding, Status};
+/// use numkit::{Bid64, InterchangeContext, Rounding, Status};
 /// let mut cx = InterchangeContext::new(Rounding::Floor);
 /// cx.traps = Status::DIVISION_BY_ZERO;
 /// let x = cx.div(Bid64::ONE, Bid64::ZERO);
@@ -103,7 +103,7 @@ impl InterchangeContext {
     /// Reports new conditions selected by the parent trap mask.
     ///
     /// ```
-    /// use decimal::{Bid64, InterchangeContext, Rounding, Status};
+    /// use numkit::{Bid64, InterchangeContext, Rounding, Status};
     /// let mut cx = InterchangeContext::new(Rounding::Floor);
     /// cx.traps = Status::DIVISION_BY_ZERO;
     /// let result = cx.checked(|c| c.record(Bid64::ZERO.ln_round(c.rounding)));

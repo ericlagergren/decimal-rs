@@ -2,7 +2,7 @@
 
 use core::fmt::Debug;
 
-use decimal::{
+use numkit::{
     Bid32, Bid128, Bid256, Bits96, Compact64, DotNetDecimal, Dpd, Dpd96, Dpd256, Fixed96, Fixed256,
     Numeric, Scaled96, Scaled256,
 };

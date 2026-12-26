@@ -1,7 +1,7 @@
 //! Exact quotients, sign conventions, and independently representable outputs.
 use core::{fmt::Debug, str::FromStr};
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid128, Compact64, ConversionError, DecimalDivRem, DecimalMath, DotNetDecimal,
     Dpd32, Dpd64, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Scaled96, Scaled128,
     Scaled256,
@@ -55,7 +55,7 @@ fn all_formats() -> Result {
     signs::<Scaled256>()?;
     signs::<DotNetDecimal>()?;
     #[cfg(feature = "alloc")]
-    signs::<decimal::Decimal>()?;
+    signs::<numkit::Decimal>()?;
     Ok(())
 }
 
@@ -128,7 +128,7 @@ fn extreme_scales() -> Result {
 #[cfg(feature = "alloc")]
 #[test]
 fn wide_against_big_integers() -> Result {
-    use decimal::{Context, Decimal};
+    use numkit::{Context, Decimal};
     let mut seed = 1777u64;
     let mut sample = || {
         let words = core::array::from_fn(|_| {
@@ -157,7 +157,7 @@ fn wide_against_big_integers() -> Result {
 #[cfg(feature = "alloc")]
 #[test]
 fn remainder_survives_quotient_overflow() -> Result {
-    use decimal::{Context, Decimal, Status};
+    use numkit::{Context, Decimal, Status};
 
     // 10^6 is 1 modulo 7. The exponent is 5 modulo 6, so the
     // residue is 5, even though the quotient is far too large.

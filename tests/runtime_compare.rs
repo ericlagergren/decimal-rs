@@ -1,7 +1,7 @@
 //! Order after scaling, including cases where only one expansion fits.
 use core::cmp::Ordering;
 
-use decimal::{Compact64, Scaled96, Scaled128, Scaled256};
+use numkit::{Compact64, Scaled96, Scaled128, Scaled256};
 
 #[test]
 fn compare_against_wide() {

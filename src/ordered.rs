@@ -20,7 +20,7 @@ use crate::{
 /// rounding. Each result is checked for finiteness.
 ///
 /// ```
-/// use decimal::{ConversionError, Finite, d64};
+/// use numkit::{ConversionError, Finite, d64};
 /// let price = "1.00".parse::<Finite<d64>>()?;
 /// assert_eq!(price, Finite::new(d64::ONE)?);
 /// assert_eq!(price.to_string(), "1.00");
@@ -180,7 +180,7 @@ impl<T: DecimalFloat + DecimalInspect> Hash for Finite<T> {
 /// Use [`Finite`] for numerical keys that exclude NaNs and infinities.
 ///
 /// ```
-/// use decimal::{Total, d64};
+/// use numkit::{Total, d64};
 /// assert!(Total::new(-d64::ZERO) < Total::new(d64::ZERO));
 /// assert_eq!(Total::new(d64::NAN), Total::new(d64::NAN));
 /// ```

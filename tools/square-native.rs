@@ -1,7 +1,7 @@
 //! Native square benchmarks. The sibling script adds a temporary slice adapter.
 use std::{hint::black_box, time::Instant};
 
-use decimal::{Context, Decimal, square_probe};
+use numkit::{Context, Decimal, square_probe};
 
 fn measure<T>(n: usize, mut f: impl FnMut() -> T) -> (T, f64) {
     let value = black_box(f());
@@ -52,7 +52,7 @@ fn main() {
                         continue;
                     }
                     let (_, ns) = measure(n, || {
-                        decimal::force(kind as u8, &mut z, black_box(&a), &mut scratch)
+                        numkit::force(kind as u8, &mut z, black_box(&a), &mut scratch)
                     });
                     assert_eq!(z, want);
                     times[kind] = ns;
@@ -138,8 +138,8 @@ fn main() {
     for n in [
         128usize, 4095, 4096, 4097, 4100, 4101, 5119, 5120, 5121, 6143, 6144, 6145, 8192, 8193,
     ] {
-        let x = decimal::BigUint::new((0..2 * n).map(|_| next() as u32 | 1).collect());
-        let (v, ns) = measure(n, || decimal::binary_square(black_box(&x)));
+        let x = numkit::BigUint::new((0..2 * n).map(|_| next() as u32 | 1).collect());
+        let (v, ns) = measure(n, || numkit::binary_square(black_box(&x)));
         assert_eq!(v, &x * &x);
         println!("binary,{n},{n},{ns:.3},{:x}", hash(v.iter_u64_digits()));
     }

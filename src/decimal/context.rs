@@ -30,7 +30,7 @@ impl core::error::Error for InvalidContext {}
 /// # Examples
 ///
 /// ```
-/// use decimal::{Context, Decimal, Status};
+/// use numkit::{Context, Decimal, Status};
 ///
 /// let mut ctx = Context::new(4)?;
 /// ctx.traps = Status::INEXACT;
@@ -40,7 +40,7 @@ impl core::error::Error for InvalidContext {}
 /// assert_eq!(ctx.check(), Err(Status::INEXACT));
 /// assert_eq!(ctx.clear_status(), Status::ROUNDED | Status::INEXACT);
 /// assert_eq!(ctx.check(), Ok(()));
-/// # Ok::<(), decimal::InvalidContext>(())
+/// # Ok::<(), numkit::InvalidContext>(())
 /// ```
 #[derive(Copy, Clone, Debug)]
 pub struct Context {
@@ -93,7 +93,7 @@ impl Context {
     /// `Context::DECIMAL64.with_traps(Status::EMPTY)`.
     ///
     /// ```
-    /// use decimal::{Context, Decimal, Status};
+    /// use numkit::{Context, Decimal, Status};
     ///
     /// let mut ctx = Context::BASIC;
     /// let one = Decimal::ONE;

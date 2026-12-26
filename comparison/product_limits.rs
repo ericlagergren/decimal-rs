@@ -1,7 +1,7 @@
 //! Standalone consumer. Build against each release rlib with rustc -O --edition=2024.
 use std::{hint::black_box, time::Instant};
 
-use decimal::{Fixed64, Fixed128, Rounding};
+use numkit::{Fixed64, Fixed128, Rounding};
 
 fn sample<T>(label: &str, f: impl Fn() -> T) {
     let mut n = 1024;
@@ -33,8 +33,8 @@ fn main() {
         )
     });
     sample("32/19/19/19/mul", || {
-        black_box(decimal::Fixed32::<19>::from_raw(-12345)).checked_mul(
-            black_box(decimal::Fixed32::<19>::from_raw(37)),
+        black_box(numkit::Fixed32::<19>::from_raw(-12345)).checked_mul(
+            black_box(numkit::Fixed32::<19>::from_raw(37)),
             black_box(Rounding::HalfEven),
         )
     });

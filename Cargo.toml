@@ -11,7 +11,7 @@ default-members = ["."]
 authors = ["Eric Lagergren"]
 edition = "2024"
 license = "BSD-3-Clause"
-repository = "https://github.com/ericlagergren/decimal-rs"
+repository = "https://github.com/ericlagergren/numkit"
 rust-version = "1.94"
 
 [workspace.lints.rust]
@@ -37,9 +37,9 @@ unwrap_used = "warn"
 wildcard_imports = "deny"
 
 [package]
-name = "decimal"
+name = "numkit"
 version = "0.1.0"
-description = "Arbitrary-precision decimal arithmetic, IEEE decimal floating point and fixed point"
+description = "Fixed-point, floating-point and arbitrary-precision decimals, rationals, intervals and complex numbers"
 keywords = [
 	"decimal",
 	"arithmetic",

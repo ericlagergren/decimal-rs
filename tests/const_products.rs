@@ -1,7 +1,7 @@
 //! Compile each concrete operation in a mandatory constant context.
 use core::cmp::Ordering;
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid128, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64, Dpd128, Fixed32,
     Fixed64, Fixed96, Fixed128, Fixed256, Rounding, Scaled96, Scaled128, Scaled256, Status,
 };
@@ -81,7 +81,7 @@ fn full_width_alignment() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn compare_wide_products_to_unbounded() {
-    use decimal::Decimal;
+    use numkit::Decimal;
     let mut seed = 989u64;
     let mut sample = || {
         let words = core::array::from_fn(|_| {

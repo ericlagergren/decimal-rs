@@ -110,12 +110,12 @@ impl Context {
     /// Bound the iterator if the sequence might diverge.
     ///
     /// ```
-    /// use decimal::{Context, Decimal, Term};
+    /// use numkit::{Context, Decimal, Term};
     ///
     /// let mut ctx = Context::new(8)?;
     /// let ones = core::iter::repeat_n(Term { a: Decimal::ONE, b: Decimal::ONE }, 80);
     /// assert_eq!(ctx.wallis(ones).unwrap().to_string(), "1.6180340");
-    /// # Ok::<(), decimal::InvalidContext>(())
+    /// # Ok::<(), numkit::InvalidContext>(())
     /// ```
     pub fn wallis(&mut self, terms: impl IntoIterator<Item = Term>) -> Option<Decimal> {
         let mut iter = terms.into_iter();
@@ -193,7 +193,7 @@ impl Context {
     /// caller's context.
     ///
     /// ```
-    /// use decimal::{Context, Decimal, Factors};
+    /// use numkit::{Context, Decimal, Factors};
     ///
     /// let mut ctx = Context::DEFAULT;
     /// let sum = ctx.binary_split(1..5, |i| Factors {

@@ -2,13 +2,13 @@
 
 use core::{fmt::Debug, str::FromStr};
 
-use decimal::{
+use numkit::{
     Compact64, ConversionError, DecimalArithmetic, DecimalConvert, DecimalMath, DotNetDecimal, Dpd,
     Dpd32, Dpd64, Dpd96, Dpd128, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96,
     Scaled128, Scaled256, d32, d64, d96, d128,
 };
 #[cfg(feature = "alloc")]
-use decimal::{Context, Decimal, Rounding, Status};
+use numkit::{Context, Decimal, Rounding, Status};
 
 fn arithmetic<T>()
 where
@@ -55,8 +55,8 @@ fn same_type_math() {
     arithmetic::<Dpd64>();
     arithmetic::<Dpd96>();
     arithmetic::<Dpd128>();
-    arithmetic::<decimal::Bid256>();
-    arithmetic::<decimal::Dpd256>();
+    arithmetic::<numkit::Bid256>();
+    arithmetic::<numkit::Dpd256>();
     arithmetic::<Fixed32<4>>();
     arithmetic::<Fixed64<4>>();
     arithmetic::<Fixed96<8>>();
@@ -165,8 +165,8 @@ fn floating_operators() {
     check!(Dpd64);
     check!(Dpd96);
     check!(Dpd128);
-    check!(decimal::Bid256);
-    check!(decimal::Dpd256);
+    check!(numkit::Bid256);
+    check!(numkit::Dpd256);
 }
 
 #[test]
@@ -179,7 +179,7 @@ fn const_interchange_and_fixed() {
     const SUM: Result<Fixed64<2>, ConversionError> =
         Fixed64::from_raw(2).checked_add(Fixed64::from_raw(5));
     #[cfg(feature = "alloc")]
-    const CTX: Result<Context, decimal::InvalidContext> = Context::new(17);
+    const CTX: Result<Context, numkit::InvalidContext> = Context::new(17);
     #[cfg(feature = "alloc")]
     assert_eq!(CTX.unwrap().precision(), 17);
     assert_eq!(SUM.unwrap().raw(), 7);

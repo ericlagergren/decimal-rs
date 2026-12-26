@@ -15,12 +15,12 @@ use crate::{DecimalOperand, literal::Buffer};
 /// database and has no currency symbols.
 ///
 /// ```
-/// use decimal::{Fixed64, Grouping};
+/// use numkit::{Fixed64, Grouping};
 /// let x: Fixed64<2> = Grouping::COMMA.parse("1,234,567.80")?;
 /// assert_eq!(Grouping::PERIOD.display(&x).to_string(), "1.234.567,80");
 /// assert_eq!(Grouping::INDIAN.display(&x).to_string(), "12,34,567.80");
 /// assert_eq!(format!("{:>10.0}", Grouping::COMMA.display(&x)), " 1,234,568");
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Grouping {

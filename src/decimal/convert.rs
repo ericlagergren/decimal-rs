@@ -91,13 +91,13 @@ impl From<f32> for Decimal {
 /// represent one tenth exactly, parse the decimal literal.
 ///
 /// ```
-/// use decimal::Decimal;
+/// use numkit::Decimal;
 ///
 /// let literal: Decimal = "0.1".parse()?;
 /// let binary = Decimal::from(0.1_f64);
 /// assert_ne!(literal, binary);
 /// assert_eq!(binary.to_f64(), (0.1, true));
-/// # Ok::<(), decimal::ParseError>(())
+/// # Ok::<(), numkit::ParseError>(())
 /// ```
 impl From<f64> for Decimal {
     fn from(x: f64) -> Self {

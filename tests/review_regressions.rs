@@ -1,7 +1,7 @@
 //! Wrong results found by differential review against exact references.
 #![allow(clippy::unwrap_used, reason = "literals in this file are valid")]
 
-use decimal::{Bid32, Context, Decimal, Rounding, Scaled256, Status};
+use numkit::{Bid32, Context, Decimal, Rounding, Scaled256, Status};
 
 /// Parse a literal in a test.
 fn d(s: &str) -> Decimal {

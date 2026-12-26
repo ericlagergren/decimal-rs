@@ -1,5 +1,5 @@
 //! Exact arithmetic, component boundaries and const evaluation.
-use decimal::{ConversionError, Fixed256, Rational32, Rational64, Rational128, Rational256};
+use numkit::{ConversionError, Fixed256, Rational32, Rational64, Rational128, Rational256};
 
 #[test]
 fn endpoints() -> Result<(), ConversionError> {
@@ -96,7 +96,7 @@ fn all_words() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn promotion() -> Result<(), ConversionError> {
-    use decimal::{BigInt, BigUint, Rational as R};
+    use numkit::{BigInt, BigUint, Rational as R};
     let n = BigInt::from(1u8) << 1024usize;
     let d = BigUint::from(1u8) << 1024usize;
     let a = R::from_ratio(&n + 1u8, d.clone())?;
@@ -120,7 +120,7 @@ fn promotion() -> Result<(), ConversionError> {
 
 #[test]
 fn decimal_roundtrip() -> Result<(), ConversionError> {
-    use decimal::{Fixed64, Rounding, Status, d64};
+    use numkit::{Fixed64, Rounding, Status, d64};
     type Cents = Fixed64<2>;
     const X: Result<Rational256, ConversionError> = Cents::from_raw(-125).to_rational();
     assert_eq!(Cents::from_rational_exact(X?)?.raw(), -125);
@@ -153,7 +153,7 @@ fn decimal_roundtrip() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn repeating() -> Result<(), Box<dyn std::error::Error>> {
-    use decimal::{Context, Decimal, ExactDivisionError, Rational, Status};
+    use numkit::{Context, Decimal, ExactDivisionError, Rational, Status};
     let x: Decimal = "-1.250".parse()?;
     let y = x.to_rational()?;
     assert_eq!(y, Rational::new(-5, 4)?);
@@ -200,7 +200,7 @@ fn closed_intervals() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn recover_third() -> Result<(), ConversionError> {
-    use decimal::Rational as R;
+    use numkit::Rational as R;
     assert_eq!(
         R::simplest_between(&R::new(3333, 10000)?, &R::new(3334, 10000)?)?,
         R::new(1, 3)?
@@ -211,7 +211,7 @@ fn recover_third() -> Result<(), ConversionError> {
 
 #[test]
 fn bounded_oracle() -> Result<(), ConversionError> {
-    use decimal::RationalRounding::{Ceiling, Floor, Nearest};
+    use numkit::RationalRounding::{Ceiling, Floor, Nearest};
     type R = Rational32;
     for n in -14i32..=14 {
         for d in 1..=11 {
@@ -255,7 +255,7 @@ fn bounded_oracle() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn big_bounds() -> Result<(), ConversionError> {
-    use decimal::{
+    use numkit::{
         Rational as R,
         RationalRounding::{Ceiling, Nearest},
     };
@@ -268,7 +268,7 @@ fn big_bounds() -> Result<(), ConversionError> {
 
 #[test]
 fn powers_and_rounding() -> Result<(), ConversionError> {
-    use decimal::Rounding;
+    use numkit::Rounding;
     type R = Rational128;
     let x = R::new(-5, 2)?;
     assert_eq!(x.checked_powi(-3)?, R::new(-8, 125)?);
@@ -299,7 +299,7 @@ fn powers_and_rounding() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn large_roots() -> Result<(), ConversionError> {
-    use decimal::Rational as R;
+    use numkit::Rational as R;
     let x = R::new(-11, 7)?.checked_powi(111)?;
     assert_eq!(x.checked_powi(3)?.cbrt_exact()?, x);
     assert_eq!(&x.trunc() + x.fract(), x);
@@ -310,7 +310,7 @@ fn large_roots() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn large_powers() -> Result<(), ConversionError> {
-    use decimal::Rational as R;
+    use numkit::Rational as R;
     // The recurrence through reduced products, for widths around each
     // storage boundary and both parities and signs of the exponent.
     for (n, d) in [(1, 2), (-3, 2), (12, 35), (-10_007, 9_973), (i128::MIN, 81)] {
@@ -358,13 +358,13 @@ fn text_roundtrip() -> Result<(), ConversionError> {
         assert!(bad.parse::<Rational64>().is_err());
     }
     #[cfg(feature = "alloc")]
-    assert_eq!("-42/7".parse::<decimal::Rational>()?.to_string(), "-6");
+    assert_eq!("-42/7".parse::<numkit::Rational>()?.to_string(), "-6");
     Ok(())
 }
 
 #[test]
 fn bounded_context() -> Result<(), ConversionError> {
-    use decimal::{
+    use numkit::{
         RationalContext as C,
         RationalRounding::{Ceiling, Nearest},
         Status,
@@ -394,7 +394,7 @@ fn bounded_context() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn full_context() -> Result<(), ConversionError> {
-    use decimal::{
+    use numkit::{
         Rational, RationalContext,
         RationalRounding::{Ceiling, Floor, Nearest},
     };
@@ -423,7 +423,7 @@ fn full_context() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn wide_gcd_oracle() -> Result<(), ConversionError> {
-    use decimal::{BigInt, BigUint, Rational};
+    use numkit::{BigInt, BigUint, Rational};
     let mut seed = 8312u64;
     let mut word = || {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -526,7 +526,7 @@ fn native_products_match_wide() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn promoted_assignment() -> Result<(), ConversionError> {
-    use decimal::{BigInt, BigUint, Rational};
+    use numkit::{BigInt, BigUint, Rational};
     let p = BigInt::from(1u8) << 512usize;
     let d = BigUint::from(1u8) << 511usize;
     let mut x = Rational::from_ratio(&p + 1u8, d.clone())?;
@@ -553,7 +553,7 @@ fn promoted_assignment() -> Result<(), ConversionError> {
 
 #[test]
 fn decimal_denominators() -> Result<(), ConversionError> {
-    use decimal::Fixed128;
+    use numkit::Fixed128;
     const EXACT: Result<Rational256, ConversionError> =
         Fixed128::<38>::from_raw(-125).to_rational();
     assert_eq!(EXACT?, Rational128::new(-1, 10u128.pow(38) / 125)?.widen());
@@ -573,7 +573,7 @@ fn decimal_denominators() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn decimal_ratio_oracle() -> Result<(), ConversionError> {
-    use decimal::{Decimal, Rational};
+    use numkit::{Decimal, Rational};
     for n in [i128::MIN, -5, 0, 1, 25, 1 << 117, i128::MAX] {
         for scale in [-39, -1, 0, 1, 18, 37, 38, 39, 62, 183] {
             let x = Decimal::new(n, scale);
@@ -592,7 +592,7 @@ fn decimal_ratio_oracle() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn promoted_exact_cofactors() -> Result<(), ConversionError> {
-    use decimal::{BigInt, BigUint, Rational};
+    use numkit::{BigInt, BigUint, Rational};
     for bits in [255usize, 511, 512, 1024, 4096] {
         let n = (BigUint::from(1u8) << bits) - 1u8;
         let target = Rational::from_ratio(BigInt::from(-1), n.clone())?;
@@ -610,7 +610,7 @@ fn promoted_exact_cofactors() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn shared_components_after_reciprocal() -> Result<(), ConversionError> {
-    use decimal::{BigInt, BigUint, Rational};
+    use numkit::{BigInt, BigUint, Rational};
     for bits in [128usize, 1535, 1536, 4096, 6144, 6145] {
         let p = (BigUint::from(1u8) << bits) - 1u8;
         let a = Rational::from_ratio(BigInt::from(-2), p.clone())?;
@@ -631,7 +631,7 @@ fn shared_components_after_reciprocal() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn matched_crosses() -> Result<(), ConversionError> {
-    use decimal::{BigInt, BigUint, Rational};
+    use numkit::{BigInt, BigUint, Rational};
     for k in [60usize, 120, 127, 128, 129, 255, 256, 1024, 4096] {
         let n = BigUint::from(1u8) << k;
         let d = &n + 1u8;
@@ -661,7 +661,7 @@ fn matched_crosses() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn inline_shared_products() -> Result<(), ConversionError> {
-    use decimal::{BigInt, BigUint, Rational};
+    use numkit::{BigInt, BigUint, Rational};
     let w = 1u128 << 64;
     for d in [1, w - 1, w, w + 1, u128::MAX] {
         for a in [0, 1, w - 1, w, w + 1, u128::MAX] {
@@ -684,7 +684,7 @@ fn inline_shared_products() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn promoted_common_denominator_products() -> Result<(), ConversionError> {
-    use decimal::{BigInt, BigUint, Rational};
+    use numkit::{BigInt, BigUint, Rational};
     for bits in [960usize, 961, 1024, 1025, 1985, 2048, 3841, 4096, 4097] {
         let d = (BigUint::from(1u8) << bits) - 1u8;
         let a = &d - 1u8;
@@ -703,7 +703,7 @@ fn promoted_common_denominator_products() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn promoted_product_edges() -> Result<(), ConversionError> {
-    use decimal::{BigInt, BigUint, Rational};
+    use numkit::{BigInt, BigUint, Rational};
     for k in [1856usize, 1857, 2048, 2049, 3712, 3713, 3840, 4096, 4097] {
         let p = BigUint::from(1u8) << k;
         let a = &p - &p / 7919u32;
@@ -722,7 +722,7 @@ fn promoted_product_edges() -> Result<(), ConversionError> {
 fn paired_product_and_general_constructor_agree() -> Result<(), ConversionError> {
     use std::collections::HashSet;
 
-    use decimal::{BigInt, BigUint, Rational};
+    use numkit::{BigInt, BigUint, Rational};
 
     for bits in [960usize, 961, 992, 993, 1024, 1025] {
         let d = (BigUint::from(1u8) << bits) - 1u8;
@@ -751,7 +751,7 @@ fn paired_product_and_general_constructor_agree() -> Result<(), ConversionError>
 fn inline_pair_boundaries() -> Result<(), ConversionError> {
     use std::hash::{DefaultHasher, Hash, Hasher};
 
-    use decimal::{BigInt, BigUint, Rational};
+    use numkit::{BigInt, BigUint, Rational};
 
     let hash = |v: &Rational| {
         let mut h = DefaultHasher::new();
@@ -787,7 +787,7 @@ fn inline_pair_boundaries() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn promoted_decimal_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
-    use decimal::{BigUint, Decimal, Rational};
+    use numkit::{BigUint, Decimal, Rational};
 
     for bits in [127usize, 128, 232, 256, 2048, 4096, 8192] {
         let n = (BigUint::from(1u8) << bits) + 1u8;

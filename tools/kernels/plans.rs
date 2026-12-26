@@ -2,7 +2,7 @@
 #[cfg(count)]
 use std::sync::atomic::Ordering::Relaxed;
 
-use decimal::{Context, Decimal, DecimalBuffer, DecimalUint};
+use numkit::{Context, Decimal, DecimalBuffer, DecimalUint};
 
 #[cfg(count)]
 use super::counter;

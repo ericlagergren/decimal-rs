@@ -85,14 +85,14 @@ impl FusedIterator for Digits {}
 /// and no digit. NaN payloads are never interpreted as coefficients.
 ///
 /// ```
-/// use decimal::d64;
+/// use numkit::d64;
 /// let x = "0.01200".parse::<d64>()?;
 /// assert_eq!(x.digits().collect::<Vec<_>>(), [1, 2, 0, 0]);
 /// assert_eq!(x.fractional_digits(), 5);
 /// assert_eq!(x.significant_digits(), 2);
 /// assert_eq!(x.digit_at(-3), Some(2));
 /// assert!(x.fits_precision_scale(2, 3));
-/// # Ok::<(), decimal::ParseError>(())
+/// # Ok::<(), numkit::ParseError>(())
 /// ```
 pub trait DecimalInspect {
     /// Digits from most to least significant.

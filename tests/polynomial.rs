@@ -1,7 +1,7 @@
 //! Fused evaluation, rounding and derivative independence.
 use core::{fmt::Debug, str::FromStr};
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DecimalMath,
     DecimalPolynomial, DotNetDecimal, Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, Fixed32, Fixed64,
     Fixed96, Fixed128, Fixed256, InterchangeContext, Numeric, Rounding, Scaled96, Scaled128,
@@ -35,7 +35,7 @@ fn all_formats() -> Result {
         Fixed32<2>,Fixed64<2>,Fixed96<2>,Fixed128<2>,Fixed256<2>,Numeric<9,2>,
         Compact64,Scaled96,Scaled128,Scaled256,DotNetDecimal);
     #[cfg(feature = "alloc")]
-    check::<decimal::Decimal>()?;
+    check::<numkit::Decimal>()?;
     Ok(())
 }
 
@@ -82,7 +82,7 @@ fn ieee_flags_and_constants() -> Result {
 #[cfg(feature = "alloc")]
 #[test]
 fn context_rounds_constants_but_keeps_unrounded_lead_for_fma() -> Result {
-    use decimal::{Context, Decimal};
+    use numkit::{Context, Decimal};
     let mut cx = Context::new(2)?;
     let lead = "1.234".parse::<Decimal>()?;
     assert_eq!(
@@ -126,9 +126,9 @@ fn nan_arguments_of_constants() -> Result {
             check!(InterchangeContext::default(), Dpd64, s.parse::<Dpd64>()?);
             #[cfg(feature = "alloc")]
             check!(
-                decimal::Context::DEFAULT,
-                decimal::Decimal,
-                &s.parse::<decimal::Decimal>()?
+                numkit::Context::DEFAULT,
+                numkit::Decimal,
+                &s.parse::<numkit::Decimal>()?
             );
         }
     }

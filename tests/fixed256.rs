@@ -1,5 +1,5 @@
 //! Full-width fixed-point boundary and differential tests.
-use decimal::{
+use numkit::{
     ConversionError, DecimalArithmetic, DecimalConvert, Fixed64, Fixed256, Rounding, Scaled128,
     d128,
 };
@@ -88,7 +88,7 @@ fn extreme_scales() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn full_precision_conversion() -> Result<(), ConversionError> {
-    use decimal::Decimal;
+    use numkit::Decimal;
     let min: Fixed256<0> = MIN.parse()?;
     assert_eq!(Fixed256::<0>::try_from(&Decimal::from(min))?, min);
     let tie: Decimal = format!("{MAX}.5").parse().unwrap();
@@ -107,8 +107,8 @@ fn full_precision_conversion() -> Result<(), ConversionError> {
 #[cfg(feature = "alloc")]
 #[test]
 fn rational_oracle() {
-    use decimal::BigInt;
     use num_traits::{Signed, Zero};
+    use numkit::BigInt;
 
     // Decode the public words independently. All expected results use exact
     // signed integer fractions, including the fused addend.
@@ -242,7 +242,7 @@ fn tiny_exact_ratios_preserve_the_destination_scale() -> Result<(), ConversionEr
 /// Preserve the input quantum whenever it fits in the destination.
 #[test]
 fn exact_interchange_quantum() -> Result<(), ConversionError> {
-    use decimal::{Bid64, Dpd128};
+    use numkit::{Bid64, Dpd128};
 
     for text in ["0.00", "1.20", "-20.00"] {
         let x = text.parse::<Fixed256<2>>()?;

@@ -1,5 +1,5 @@
 //! Compact word layout and checked arithmetic at both scale boundaries.
-use decimal::{
+use numkit::{
     Compact64 as D, ConversionError as Error, DecimalConvert,
     Rounding::{Ceiling, HalfEven},
     Scaled96,

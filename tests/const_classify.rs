@@ -1,5 +1,5 @@
 //! Concrete classification must work without a trait import in const contexts.
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid96, Bid128, Bid256, Compact64, ConversionError, DotNetDecimal, Dpd32, Dpd64,
     Dpd96, Dpd128, Dpd256, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Numeric, Scaled96,
     Scaled128, Scaled256,
@@ -17,10 +17,10 @@ fn classify_every_width() {
                 assert!(X.same_quantum(&X) && X.precision() == 1 && X.adjusted() == X.exponent());
             };
             for x in [T::MIN,T::MAX,X] {
-                assert_eq!(x.exponent(), decimal::DecimalClassify::exponent(&x));
-                assert_eq!(x.adjusted(), decimal::DecimalClassify::adjusted(&x));
-                assert_eq!(x.is_integer(), decimal::DecimalClassify::is_integer(&x));
-                assert_eq!(x.same_quantum(&X), decimal::DecimalClassify::same_quantum(&x,&X));
+                assert_eq!(x.exponent(), numkit::DecimalClassify::exponent(&x));
+                assert_eq!(x.adjusted(), numkit::DecimalClassify::adjusted(&x));
+                assert_eq!(x.is_integer(), numkit::DecimalClassify::is_integer(&x));
+                assert_eq!(x.same_quantum(&X), numkit::DecimalClassify::same_quantum(&x,&X));
             }
         })+};
     }
@@ -45,7 +45,7 @@ fn signs_and_quantum() -> Result<(), ConversionError> {
             const KEEP: Result<T, ConversionError> = T::MIN.checked_copy_sign(T::MIN);
             const ABS: Result<T, ConversionError> = T::MIN.checked_abs();
             assert_eq!(KEEP, Ok(T::MIN));
-            assert_eq!(ABS, decimal::DecimalArithmetic::try_abs(&T::MIN));
+            assert_eq!(ABS, numkit::DecimalArithmetic::try_abs(&T::MIN));
             assert_eq!(T::MAX.checked_copy_sign(T::MIN), T::MAX.checked_neg());
         })+};
     }

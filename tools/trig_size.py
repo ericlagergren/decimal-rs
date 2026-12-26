@@ -4,8 +4,10 @@ import os
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 root = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
+package = tomllib.loads((root / "Cargo.toml").read_text())["package"]["name"]
 table = (root / "src/math/turns.bin").read_bytes()
 cases = {
     "add": ("Bid256::ONE", "x+x", False),
@@ -27,14 +29,14 @@ name = "trig-size"
 version = "0.0.0"
 edition = "2024"
 [dependencies]
-decimal = {{ path = '{root}', features = ["alloc"] }}
+numkit = {{ package = '{package}', path = '{root}', features = ["alloc"] }}
 [profile.release]
 strip = true
 """)
     for name, (value, expr, _) in cases.items():
         (path / f"src/bin/{name}.rs").write_text(f"""
 #![allow(unused)]
-use decimal::*;
+use numkit::*;
 use std::hint::black_box;
 fn main() {{
     let r = Rounding::HalfEven;

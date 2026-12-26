@@ -3,8 +3,8 @@
 use core::mem::size_of;
 
 #[cfg(feature = "alloc")]
-use decimal::Decimal;
-use decimal::{
+use numkit::Decimal;
+use numkit::{
     Bid32, Bid64, Bid128, ConversionError, DotNetDecimal, Dpd, Fixed64, Fixed96, Fixed128,
     Rounding, Status,
 };
@@ -189,7 +189,7 @@ fn declet_round_trips() {
 
 #[test]
 fn interchange_limits() {
-    use decimal::prelude::{d32, d64, d128};
+    use numkit::prelude::{d32, d64, d128};
 
     assert_eq!((d32::DIGITS, d32::EMIN, d32::EMAX), (7, -95, 96));
     assert_eq!((d64::DIGITS, d64::EMIN, d64::EMAX), (16, -383, 384));

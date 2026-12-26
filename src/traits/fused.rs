@@ -19,12 +19,12 @@ use crate::{Context, Decimal};
 /// Use a context for a specific precision or to inspect flags.
 ///
 /// ```
-/// use decimal::{DecimalFused, Fixed64};
+/// use numkit::{DecimalFused, Fixed64};
 /// type Cents = Fixed64<2>;
 /// let x = Cents::from_raw(5);
 /// let y = Cents::from_raw(10);
 /// assert_eq!(x.try_mul_add_mul(&y, &x, &y)?.raw(), 1);
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 pub trait DecimalFused: Sized {
     /// Compare `self * b` with `c * d` exactly, even outside the result range.

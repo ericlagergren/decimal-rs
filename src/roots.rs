@@ -41,7 +41,7 @@ pub struct RootBracket<T> {
 /// uses exact arithmetic subject to expansion limits.
 ///
 /// ```
-/// use decimal::{DecimalPolynomialRoot, RootStop, d64};
+/// use numkit::{DecimalPolynomialRoot, RootStop, d64};
 /// let c = [d64::ONE, d64::ZERO, "-2".parse()?];
 /// let r = d64::try_polyroot(&c, d64::ONE, "2".parse()?, 64)?;
 /// assert_ne!(r.stop, RootStop::Limit);

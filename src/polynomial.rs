@@ -9,12 +9,12 @@ use crate::{
 /// Leading zeros are retained so evaluation preserves the supplied rounding steps.
 ///
 /// ```
-/// use decimal::{Polynomial, d64};
+/// use numkit::{Polynomial, d64};
 /// let coefficients = [d64::ONE, d64::ZERO, -d64::ONE];
 /// let p = Polynomial::new(&coefficients);
 /// assert_eq!(p.degree(), Some(2));
 /// assert_eq!(p.evaluate(&d64::ONE)?, d64::ZERO);
-/// # Ok::<(), decimal::ConversionError>(())
+/// # Ok::<(), numkit::ConversionError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Polynomial<'a, T> {

@@ -9,12 +9,12 @@
 //! Mixed scales can round directly to a different output scale.
 //!
 //! ```
-//! use decimal::{Fixed64, Rounding};
+//! use numkit::{Fixed64, Rounding};
 //! let price: Fixed64<4> = "1.2300".parse()?;
 //! let units: Fixed64<3> = "1.004".parse()?;
 //! let cents: Fixed64<2> = price.checked_mul_to(units, Rounding::HalfEven)?;
 //! assert_eq!(cents.raw(), 123);
-//! # Ok::<(), decimal::ConversionError>(())
+//! # Ok::<(), numkit::ConversionError>(())
 //! ```
 //!
 //! [`DotNetDecimal`] stores its scale alongside the coefficient.
@@ -24,7 +24,7 @@
 //! # Examples
 //!
 //! ```
-//! use decimal::{ConversionError, Fixed64, Rounding};
+//! use numkit::{ConversionError, Fixed64, Rounding};
 //!
 //! type Cents = Fixed64<2>;
 //!

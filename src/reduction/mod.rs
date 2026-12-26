@@ -30,12 +30,12 @@ type Rounded<T> = Result<(T, Status), ConversionError>;
 /// for exact calls.
 ///
 /// ```
-/// use decimal::{Fixed64, Rounding};
+/// use numkit::{Fixed64, Rounding};
 /// type Cents = Fixed64<2>;
 /// let xs = [Cents::from_raw(2), Cents::from_raw(3)];
 /// assert_eq!(Cents::mean(&xs)?.raw(),2);
 /// assert_eq!(Cents::mean_round(&xs,Rounding::Ceiling)?.0.raw(),3);
-/// # Ok::<(),decimal::ConversionError>(())
+/// # Ok::<(),numkit::ConversionError>(())
 /// ```
 pub trait DecimalMean: Sized {
     /// Arithmetic mean with ties to even.

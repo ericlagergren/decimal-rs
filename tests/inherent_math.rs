@@ -1,24 +1,24 @@
 //! This client deliberately imports no operation traits.
-use decimal::{ConversionError, Rounding, Status};
+use numkit::{ConversionError, Rounding, Status};
 
 #[test]
 fn constants() -> Result<(), Box<dyn std::error::Error>> {
-    type C = decimal::Fixed64<3>;
+    type C = numkit::Fixed64<3>;
     const PI: Result<C, ConversionError> = C::try_pi();
     const E: Result<C, ConversionError> = C::try_e_round(Rounding::Ceiling);
     assert_eq!(PI?.raw(), 3142);
     assert_eq!(E?.raw(), 2719);
     assert_eq!(C::try_pi_round(Rounding::Floor)?.raw(), 3141);
-    assert_eq!(decimal::Fixed32::<12>::try_e(), Err(ConversionError::Range));
-    const UPPER: (decimal::Dpd64, Status) = decimal::Dpd64::pi_round(Rounding::Up);
+    assert_eq!(numkit::Fixed32::<12>::try_e(), Err(ConversionError::Range));
+    const UPPER: (numkit::Dpd64, Status) = numkit::Dpd64::pi_round(Rounding::Up);
     assert_eq!(UPPER.0, "3.141592653589794".parse()?);
     assert_eq!(UPPER.1, Status::ROUNDED | Status::INEXACT);
-    assert_eq!(decimal::d64::E, "2.718281828459045".parse()?);
-    assert_eq!(decimal::d64::PI, "3.141592653589793".parse()?);
-    assert_eq!(decimal::d64::ONE.ln(), decimal::d64::ZERO);
+    assert_eq!(numkit::d64::E, "2.718281828459045".parse()?);
+    assert_eq!(numkit::d64::PI, "3.141592653589793".parse()?);
+    assert_eq!(numkit::d64::ONE.ln(), numkit::d64::ZERO);
     assert_eq!(
-        decimal::d64::ZERO.sin_cos(),
-        (decimal::d64::ZERO, decimal::d64::ONE)
+        numkit::d64::ZERO.sin_cos(),
+        (numkit::d64::ZERO, numkit::d64::ONE)
     );
     Ok(())
 }
@@ -53,12 +53,12 @@ fn all_formats() -> Result<(), Box<dyn std::error::Error>> {
             }
         })+};
     }
-    check!(decimal::d32,decimal::d64,decimal::d96,decimal::d128,decimal::d256,
-        decimal::Dpd32,decimal::Dpd64,decimal::Dpd96,decimal::Dpd128,decimal::Dpd256,
-        decimal::Fixed32<2>,decimal::Fixed64<2>,decimal::Fixed96<2>,decimal::Fixed128<2>,
-        decimal::Fixed256<2>,decimal::Numeric<12,2>,decimal::Compact64,decimal::Scaled96,
-        decimal::Scaled128,decimal::Scaled256,decimal::DotNetDecimal);
+    check!(numkit::d32,numkit::d64,numkit::d96,numkit::d128,numkit::d256,
+        numkit::Dpd32,numkit::Dpd64,numkit::Dpd96,numkit::Dpd128,numkit::Dpd256,
+        numkit::Fixed32<2>,numkit::Fixed64<2>,numkit::Fixed96<2>,numkit::Fixed128<2>,
+        numkit::Fixed256<2>,numkit::Numeric<12,2>,numkit::Compact64,numkit::Scaled96,
+        numkit::Scaled128,numkit::Scaled256,numkit::DotNetDecimal);
     #[cfg(feature = "alloc")]
-    check!(decimal::Decimal);
+    check!(numkit::Decimal);
     Ok(())
 }

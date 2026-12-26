@@ -14,12 +14,12 @@ impl Rational {
     /// This inspects only the reduced denominator, without generating digits.
     ///
     /// ```
-    /// use decimal::Rational;
+    /// use numkit::Rational;
     ///
     /// assert_eq!(Rational::new(1, 8)?.decimal_places(), (3, true));
     /// assert_eq!(Rational::new(1, 6)?.decimal_places(), (1, false));
     /// assert_eq!(Rational::new(1, 3)?.decimal_places(), (0, false));
-    /// # Ok::<(), decimal::ConversionError>(())
+    /// # Ok::<(), numkit::ConversionError>(())
     /// ```
     pub fn decimal_places(&self) -> (u64, bool) {
         if self.is_integer() {
@@ -55,13 +55,13 @@ impl Rational {
     /// number of digits in the rounded coefficient exceeds [`MAX_PRECISION`].
     ///
     /// ```
-    /// use decimal::{Rational, Rounding, Status};
+    /// use numkit::{Rational, Rounding, Status};
     ///
     /// let share = Rational::new(2, 3)?;
     /// let (cents, flags) = share.to_decimal_scale(2, Rounding::HalfEven)?;
     /// assert_eq!(cents.to_string(), "0.67");
     /// assert_eq!(flags, Status::INEXACT | Status::ROUNDED);
-    /// # Ok::<(), decimal::ConversionError>(())
+    /// # Ok::<(), numkit::ConversionError>(())
     /// ```
     pub fn to_decimal_scale(
         &self,

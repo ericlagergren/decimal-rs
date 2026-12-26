@@ -1,6 +1,6 @@
 //! Compare direct roots at the destination quantum with the wide backend.
 
-use decimal::{
+use numkit::{
     ConversionError, DecimalConvert, Fixed32, Fixed64, Fixed96, Fixed128, Fixed256, Rounding,
 };
 
@@ -69,37 +69,37 @@ fn constants() {
         ($($t:ty),*) => {$({
             const TWO: $t = <$t>::ONE.const_mul_add_mul(<$t>::ONE, <$t>::ONE, <$t>::ONE);
             const ROOT: $t = TWO.sqrt();
-            const LOWER: ($t, decimal::Status) = TWO.sqrt_round(Rounding::Floor);
+            const LOWER: ($t, numkit::Status) = TWO.sqrt_round(Rounding::Floor);
             const CHECKED: Result<$t, ConversionError> = TWO.try_sqrt();
             assert_eq!(CHECKED, Ok(ROOT));
             assert!(LOWER.0 <= ROOT);
-            assert_eq!(LOWER.1, decimal::Status::INEXACT | decimal::Status::ROUNDED);
+            assert_eq!(LOWER.1, numkit::Status::INEXACT | numkit::Status::ROUNDED);
             assert_eq!(Ok(ROOT), "1.4142135623730950488016887242096980785696718753769480731766797379907324784621".parse::<$t>());
         })*};
     }
     ieee!(
-        decimal::d32,
-        decimal::d64,
-        decimal::d96,
-        decimal::d128,
-        decimal::d256,
-        decimal::Dpd32,
-        decimal::Dpd64,
-        decimal::Dpd96,
-        decimal::Dpd128,
-        decimal::Dpd256
+        numkit::d32,
+        numkit::d64,
+        numkit::d96,
+        numkit::d128,
+        numkit::d256,
+        numkit::Dpd32,
+        numkit::Dpd64,
+        numkit::Dpd96,
+        numkit::Dpd128,
+        numkit::Dpd256
     );
     macro_rules! fixed {
         ($($t:ty),*) => {$({
             const ROOT: Result<$t, ConversionError> = <$t>::MAX.try_sqrt();
             const FLOOR: Result<$t, ConversionError> = <$t>::MAX.try_sqrt_round(Rounding::Floor);
             assert!(ROOT.is_ok());
-            assert_eq!(ROOT, decimal::DecimalRoots::try_sqrt(&<$t>::MAX));
-            assert_eq!(FLOOR, decimal::DecimalFixed::try_sqrt_round(&<$t>::MAX,Rounding::Floor));
+            assert_eq!(ROOT, numkit::DecimalRoots::try_sqrt(&<$t>::MAX));
+            assert_eq!(FLOOR, numkit::DecimalFixed::try_sqrt_round(&<$t>::MAX,Rounding::Floor));
         })*};
     }
-    fixed!(Fixed32<2>,Fixed64<2>,Fixed96<3>,Fixed128<8>,Fixed256<76>,decimal::Numeric<76,64>,
-           decimal::Scaled96,decimal::Scaled128,decimal::Scaled256,decimal::Compact64,decimal::DotNetDecimal);
+    fixed!(Fixed32<2>,Fixed64<2>,Fixed96<3>,Fixed128<8>,Fixed256<76>,numkit::Numeric<76,64>,
+           numkit::Scaled96,numkit::Scaled128,numkit::Scaled256,numkit::Compact64,numkit::DotNetDecimal);
     const NEG: Result<Fixed64<2>, ConversionError> = Fixed64::from_raw(-1).try_sqrt();
     assert_eq!(NEG, Err(ConversionError::NonFinite));
 }
@@ -107,7 +107,7 @@ fn constants() {
 #[cfg(feature = "alloc")]
 #[test]
 fn full_width_integer_oracle() -> Result<(), ConversionError> {
-    use decimal::BigUint;
+    use numkit::BigUint;
     let mut seed = 21u64;
     for _ in 0..256 {
         let mut words = [0; 4];
@@ -159,22 +159,22 @@ fn cube_roots() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(ROOT?.raw(), -200);
     assert_eq!(DOWN?.raw(), -126);
     assert_eq!(UP?.raw(), -125);
-    const X: decimal::Dpd128 = decimal::Dpd128::NEG_INFINITY.cbrt();
-    assert_eq!(X, decimal::Dpd128::NEG_INFINITY);
-    const NEG_ZERO: decimal::Bid256 = decimal::Bid256::ZERO.with_sign(true).cbrt();
+    const X: numkit::Dpd128 = numkit::Dpd128::NEG_INFINITY.cbrt();
+    assert_eq!(X, numkit::Dpd128::NEG_INFINITY);
+    const NEG_ZERO: numkit::Bid256 = numkit::Bid256::ZERO.with_sign(true).cbrt();
     assert!(NEG_ZERO.is_sign_negative() && NEG_ZERO.is_zero());
     let (nan, flags) = "-sNaN42"
-        .parse::<decimal::d64>()?
+        .parse::<numkit::d64>()?
         .cbrt_round(Rounding::HalfEven);
     assert_eq!(nan.to_string(), "-NaN42");
-    assert_eq!(flags, decimal::Status::INVALID_OPERATION);
+    assert_eq!(flags, numkit::Status::INVALID_OPERATION);
     Ok(())
 }
 
 #[test]
 #[cfg(feature = "alloc")]
 fn cube_integer_oracle() -> Result<(), ConversionError> {
-    use decimal::BigUint;
+    use numkit::BigUint;
     for s in 0..255 {
         let mut words = [0u64; 4];
         let mut n = (BigUint::from(1u8) << 255usize) - 1u8;

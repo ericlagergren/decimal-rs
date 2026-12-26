@@ -1,6 +1,6 @@
 //! Cross-encoding arithmetic, storage and single-rounding conversions.
 
-use decimal::{
+use numkit::{
     Bid32, Bid64, Bid128, ConversionError, DecimalConvert, DecimalEncoding, DecimalInterchange,
     Dpd32, Dpd64, Dpd128, Fixed64, Fixed256, Rounding, Status,
 };
@@ -139,7 +139,7 @@ fn rounded_destinations() {
 #[cfg(feature = "alloc")]
 #[test]
 fn compare_with_context() {
-    use decimal::Decimal;
+    use numkit::Decimal;
 
     for input in [
         "0E+9999",
