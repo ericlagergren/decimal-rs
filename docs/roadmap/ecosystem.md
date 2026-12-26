@@ -1,8 +1,8 @@
 # Rational I/O and Rust integrations
 
 The Rust integration workstream owns E1–E7. E1 includes [the implementation](../../src/rational/integrations.rs)
-and [regression tests](../../tests/rational_integrations.rs). The remaining APIs
-are proposals.
+and [regression tests](../../tests/rational_integrations.rs). E2 is implemented for
+`Rational`. Its bounded extensions and E3–E7 are proposals.
 
 ## E1 · Preserve exact ratios across I/O and iterator reductions
 
@@ -20,28 +20,35 @@ are proposals.
 
 ## E2 · Decimal input, repeating digits and display
 
-Use [R1](ratios.md) for `decimal_places` and signed-scale conversion.
-Split into three reviews.
+Implemented for `Rational` with `alloc` in [decimal.rs](../../src/rational/text/decimal.rs).
+The existing integer and fraction syntax of `FromStr`, `Display` and Serde
+stays unchanged.
 
-1. Add `parse_decimal` to the rational types. Keep `FromStr` and Serde's
-   existing integer or fraction grammar stable. Parse a sign, integer part,
-   fractional suffix, optional parenthesized repetend and signed exponent.
-   For digits `A.B(C)` with lengths b and c, add
-   `C / ((10^c - 1) × 10^b)` to `A.B`, then apply sign and exponent.
-   Cap input digits and expansion work before exponentiation. Reject empty
-   cycles and unmatched delimiters. Test `1.25e-3`, `0.(9)`, `-0.1(6)`,
-   leading zeros in the cycle and oversized exponents.
-2. Implement a lazy decimal digit iterator over a remainder. After the
-   nonrepeating prefix, compare with the first periodic remainder to mark
-   a full cycle using constant additional state. Use widened temporaries
-   for bounded division. Test denominator maxima, exact integers and
-   agreement with integer long division. Keep the sign separate.
-3. Provide a repeating display adapter with explicit maximum work and
-   output digits. Return a limit error if the period cannot be completed.
-   Keep ordinary `Display` as the canonical ratio. Add fixed, scientific
-   and percent adapters with explicit rounding. Round once from the ratio.
-   Require round trips through the exact grammar for all small signed
-   fractions and exercise the limit with a long period such as `1/100019`.
+- `parse_decimal` reads an optional sign, decimal digits with an optional
+  point, a parenthesized repeating block after the point and a signed
+  exponent introduced by `e` or `E`. Only the digits are required. For
+  example, `1.25e-3` gives 1/800 and `-0.1(6)` gives −1/6.
+- `parse_decimal_with_limit` caps both the number of input digits and the
+  number of mantissa digits plus the magnitude of the exponent. Use a small
+  application limit for untrusted input. Both parsers cap work at
+  `MAX_PRECISION` digits before constructing large powers of ten.
+- `decimal_digits()` streams the fractional digits of the absolute value.
+  Use `.take(n)` for a finite sample. Recurring streams never end.
+- `to_repeating_decimal(max_digits)` writes the integer part, the
+  nonrepeating prefix and one minimal period. The total digit count includes
+  the leading zero for proper fractions. For example, 1/6 fits three digits
+  as `0.1(6)`. The method uses [R1](ratios.md) to locate the first periodic
+  remainder, then stops at its first return. It reports `ConversionError::Range`
+  when a full result cannot fit. No table of prior remainders is needed.
+
+Run `cargo test --locked --features alloc --test rational_text` for exact
+round trips, long periods, promoted components, malformed cycles and
+exponent limits.
+
+Planned follow-ups are widened intermediate arithmetic for bounded
+rationals, digit streaming without allocation, and fixed, scientific and
+percent formatting adapters with one explicit rounding decision. Check
+denominator maxima and signed minima against the arbitrary-precision API.
 
 ## E3 · Rust literals, traits and component access
 
