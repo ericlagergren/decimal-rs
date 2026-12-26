@@ -304,9 +304,13 @@ impl Work {
 
     /// Working precisions for a third-order iteration, largest first.
     ///
-    /// The seed has 300 bits but reads only the leading 256 of its operand,
-    /// so rely on 240. A step from fewer bits than it needs loses digits at
-    /// every later one.
+    /// A step triples the number of correct bits. It starts from a third of
+    /// the bits that it has to deliver, and 12 more for rounding errors.
+    ///
+    /// The seed has 300 bits but reads only the leading 256 of its operand.
+    /// An operand of up to ten has four of them before the point, which
+    /// leaves 252 correct places. Rely on 240. A step from fewer bits than it
+    /// needs falls short, and each later one triples the loss.
     fn schedule(&self) -> Vec<usize> {
         let mut steps = Vec::new();
         let mut bits = self.bits;
@@ -477,15 +481,20 @@ mod tests {
     fn inverse_functions_at_every_width() {
         let args = ["1.21", "6.4", "9.99"].map(|x| x.parse::<Decimal>().unwrap());
         let ratios = ["0.93", "0.37", "0.011"].map(|x| x.parse::<Decimal>().unwrap());
-        // Bits at which the iteration has one, two and three steps, and the
-        // width of a power that once lost 77 digits.
+        // The seed is too short if repeated division by three ends just above
+        // the limit of the schedule. That happens around 210, 670, 2050 and
+        // 6200 places. Test all widths at the first of these, from the 32
+        // guard digits that every workspace has, and some at the others.
         let widths = (32..260).chain((640..720).step_by(3)).chain([2117, 6370]);
         for places in widths {
             let w = Work::new(places);
+            // With 40 more places, the error of the reference does not show.
             let v = Work::new(places + 40);
             let drop = v.bits - w.bits;
             let check = |x: &Decimal, f: fn(&Work, &BigInt) -> BigInt| {
                 let error = (f(&v, &v.fixed(x)) >> drop) - f(&w, &w.fixed(x));
+                // The largest error found is 3 units. The rounding test
+                // of the context allows for 10^12.
                 assert!(error.abs() <= BigInt::from(8), "{x} {places}: {error}");
             };
             for x in &args {

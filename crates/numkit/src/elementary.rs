@@ -74,7 +74,7 @@ impl crate::interchange::Fields {
             kind: x.kind,
             coeff: x.wide().m,
             exp: x.exp,
-            precision: 77,
+            precision: COEFFICIENT,
         }
     }
 }
@@ -111,7 +111,7 @@ impl Value {
             kind: Kind::Finite,
             exp: x.e,
             coeff: x.m,
-            precision: 77,
+            precision: COEFFICIENT,
         }
     }
 }
@@ -191,6 +191,28 @@ pub(crate) enum Output {
 /// two scaled significands and the 160-digit reduction window fit in
 /// 1024 bits. The decimal exponent stays separate for unbounded shifts.
 const PLACES: i64 = 128;
+
+/// Digits of the longest coefficient of any type. Fixed and scaled types
+/// store a signed integer of 256 bits, and 2^255 is about 5.8 × 10^76. The
+/// longest IEEE format has 70 digits. A number also has at most this many
+/// trailing zeros to strip.
+const COEFFICIENT: i64 = 77;
+
+/// Digits of the longest exact power. The rounding step takes a coefficient
+/// of 512 bits, which holds every number of 154 digits. One digit stays free,
+/// so that adding a carry or a small distance cannot overflow. Rounding
+/// looks at no more than 78 digits: a coefficient and one for a midpoint.
+const LONGEST: i64 = 153;
+
+/// Digits of an exact result that has to fill the precision of its format.
+/// Any length above the 78 that rounding looks at gives the same result, and
+/// up to 154 fit. This one leaves a margin on both sides.
+const FILLED: i64 = 100;
+
+/// Bound on the exponent of a power, about 10^12. Those of the formats end
+/// near 1.6 million, and `extreme` uses 10^10. An i64 holds the sum of
+/// millions of such exponents, so that later steps cannot overflow.
+const FARTHEST: u64 = 1 << 40;
 
 /// A domain error in floating-point arithmetic.
 const INVALID: Output = Output::Special(crate::interchange::Fields::special(false, Kind::Quiet));
@@ -408,11 +430,11 @@ const fn raise<const N: usize>(m: Wide, n: u32) -> Wide {
 
 /// An exact power of a nonzero integer, if it has at most 153 digits.
 const fn exact_power(m: Wide, n: u32) -> Option<Wide> {
-    use crate::bounded::{POWERS, greater};
+    use crate::bounded::greater;
+    const LIMIT: Wide = narrow(ten(LONGEST));
     if n == 0 {
         return Some(Wide::ONE);
     }
-    let limit = POWERS[153];
     // The power is below 2^most and at least 2^least.
     let most = m.bit_len() as u64 * n as u64;
     let least = m.bit_len().saturating_sub(1) as u64 * n as u64;
@@ -422,7 +444,7 @@ const fn exact_power(m: Wide, n: u32) -> Option<Wide> {
     if most <= 256 {
         return Some(raise::<4>(m, n));
     }
-    if least >= limit.bit_len() as u64 {
+    if least >= LIMIT.bit_len() as u64 {
         return None;
     }
     let z = if most <= 512 {
@@ -446,7 +468,7 @@ const fn exact_power(m: Wide, n: u32) -> Option<Wide> {
         }
         z
     };
-    if greater(limit, z) { Some(z) } else { None }
+    if greater(LIMIT, z) { Some(z) } else { None }
 }
 
 /// Multiply out a power with a small integer exponent. Unlike an
@@ -457,12 +479,14 @@ pub(crate) const fn small_power(x: &Input, y: &Input, digits: u64) -> Option<Val
     // 1234 / 4096 is just above the decimal logarithm of two.
     let bits = x.coeff.bit_len() as u64;
     let [n, ..] = y.coeff.as_limbs();
-    // A reciprocal also needs a division, which short formats notice.
-    let digits = if y.neg && digits <= 77 {
+    // A reciprocal also needs a division, which short formats notice. Their
+    // limit is at most the length of a coefficient.
+    let digits = if y.neg && digits <= COEFFICIENT as u64 {
         digits / 2
     } else {
         digits
     };
+    // See `integer_power` for the limit of 512.
     if y.exp >= 0 && (*n > 512 || bits * *n * 1234 / 4096 > digits) {
         return None;
     }
@@ -506,21 +530,21 @@ const fn multiplied(x: &Input, y: &Input, digits: u64) -> Option<Value> {
 const fn integer_power(x: &Input, n: u32, invert: bool, neg: bool) -> Option<Value> {
     use crate::bounded::{POWERS, digits};
     let mut v = Value::new(neg, x.coeff, x.exp);
-    v.strip(77);
+    v.strip(COEFFICIENT);
     let zeros = v.e - x.exp;
     let inverse = if invert { terminating(v.m) } else { None };
     if let Some((m, k)) = inverse {
         (v.m, v.e) = (m, -v.e - k);
     }
-    // Two to a higher power has more than 153 digits. One never does.
+    // Two to the 512th has 155 digits, more than an exact power may have, and
+    // every other base is larger. One is short to any power.
     if n > 512 && !v.m.const_eq(&Wide::ONE) {
         return None;
     }
     let (Some(m), Some(e)) = (exact_power(v.m, n), v.e.checked_mul(n as i64)) else {
         return None;
     };
-    // The sentinels of extreme results lie within these bounds.
-    if e.unsigned_abs() > 1 << 40 {
+    if e.unsigned_abs() > FARTHEST {
         return None;
     }
     v.e = e;
@@ -528,9 +552,8 @@ const fn integer_power(x: &Input, n: u32, invert: bool, neg: bool) -> Option<Val
         return Some(reciprocal(neg, m, v.e, x.precision));
     }
     v.m = m;
-    // The zeros select the exponent of a floating result. No format holds
-    // 100 digits, so more of them would only be rounded off.
-    let room = 100 - digits(m);
+    // The zeros select the exponent of a floating result.
+    let room = FILLED - digits(m);
     if !invert && zeros > 0 && room > 0 {
         let pad = zeros * n as i64;
         let pad = if pad < room { pad } else { room };
@@ -594,136 +617,289 @@ const fn fractional_power(x: &Input, y: &Input) -> Option<Value> {
     if coeff.const_eq(&Wide::ONE) {
         let exp = if y.neg { -exp } else { exp };
         return match exp.checked_mul(a) {
-            Some(e) if e.unsigned_abs() <= 1 << 40 => Some(Value::new(false, coeff, e)),
+            Some(e) if e.unsigned_abs() <= FARTHEST => Some(Value::new(false, coeff, e)),
             _ => None,
         };
     }
+    // The base of this power is at least two, and `integer_power` explains
+    // the limit.
     if a > 512 {
         return None;
     }
     integer_power(&Input { coeff, exp, ..*x }, a as u32, y.neg, false)
 }
 
-/// Sum (1 + d)^(-y) when both |d| and |yd| are below 10^-gap.
-/// For y close to one, the first and second corrections can cancel
-/// down to the cubic term. Keep the exact factors at their input scale
-/// and accumulate the terms with extra places before narrowing.
-const fn reciprocal_series(d: Int, yd: Int, below: bool, scale: i64, gap: i64) -> Wide {
-    // The first term is below 10^180. Each subsequent term shrinks
-    // by at least 10^30. Its product with the next factor is below
-    // 10^(180 + 154 - 30 + 1), within 1024 bits.
-    let places = 180 + gap;
-    let unit = ten(scale);
-    let mut sum = ten(places);
-    let mut term = product(yd, ten(places - scale));
-    let mut factor = yd;
-    let mut n = 1;
-    while !term.const_is_zero() {
-        sum = if below || n & 1 == 0 {
-            sum.wrapping_add(term)
+/// A power of a base beside a shorter number with an exact power, such as
+/// 9.0…01^1.5 or 0.9…9^2.000001.
+///
+/// Write the base as s (1 + d) for the shorter number s. Then
+///
+/// x^y = s^y (1 + yd + y(y-1)/2 d² + ...).
+///
+/// The first two terms can end exactly on a representable number or on a
+/// midpoint. The third then decides the rounding. It is about d², or 10^-138
+/// for a last digit of decimal256, which the 128 places of the regular
+/// workspace do not show. Sum the series itself instead.
+const fn power_beside(x: &Input, y: &Input, neg: bool) -> Option<Value> {
+    // Digits that have to be 0 or 9 after the shorter number. This puts d
+    // below 10^-16, so that the series converges quickly. With fewer such
+    // digits, d is large enough for the regular workspace, or s^y is too long
+    // to end near a boundary.
+    const RUN: i64 = 16;
+    // Drop all digits first, for a number just below a power of ten.
+    let mut next = crate::bounded::digits(x.coeff);
+    while next > RUN {
+        let drop = next;
+        next -= 1;
+        let unit = narrow(ten(drop));
+        let (low, _, side) = x.wide().cut(drop);
+        let below = !matches!(side, core::cmp::Ordering::Less);
+        let short = if below {
+            low.wrapping_add(Wide::ONE)
         } else {
-            sum.wrapping_sub(term)
+            low
         };
-        // |term(n+1)| = |term(n)| (y+n)|d| / (n+1).
-        factor = factor.wrapping_add(d);
-        n += 1;
-        term = arith::by_word(quotient(product(term, factor), unit), n);
+        let base = short.wrapping_mul(unit);
+        let d = if below {
+            base.wrapping_sub(x.coeff)
+        } else {
+            x.coeff.wrapping_sub(base)
+        };
+        let run = drop - crate::bounded::digits(d);
+        // A number that ends in zero was already tried without it.
+        if short.const_is_zero()
+            || d.const_is_zero()
+            || run < RUN
+            || crate::bounded::last_digit(short) == 0
+        {
+            continue;
+        }
+        // A repeating reciprocal, as in 3.0…01^-3, gets all digits that fit.
+        // `reciprocal` returns one more than the precision.
+        let near = Input {
+            coeff: short,
+            exp: x.exp + drop,
+            precision: LONGEST - 1,
+            ..*x
+        };
+        // `quartic_tail` needs a last term below its 90 places. That holds from
+        // 23 zeros or nines on, and 25 leave a margin. The series resolves
+        // shorter runs, where this term is above 10^-77 of the first.
+        if near.exp == 0
+            && short.const_eq(&Wide::ONE)
+            && run >= 25
+            && let Some(v) = quartic_tail(d, drop, below, y)
+        {
+            return Some(v);
+        }
+        if let Some(v) = whole_power(&near, y, neg) {
+            return moved(v, d, base, below, y);
+        }
     }
-    narrow(quotient(sum, ten(places - small::PLACES)))
+    None
 }
 
-/// A power of a base next to a power of ten, such as 99999^2.5.
+/// For x = 1 + q and y = -1/4 - 5q/32 the quadratic and cubic terms
+/// both cancel. The log of x^y / (1 - q/4) starts with 35q^4/3072.
+/// Later coefficients have magnitude below one, so the remainder is
+/// bounded by |q|^5 / (1 - |q|). For |q| < 10^-25 the correction is
+/// positive and below 10^-100, even when q is negative.
+const fn quartic_tail(d: Wide, drop: i64, below: bool, y: &Input) -> Option<Value> {
+    if !y.neg || y.top() != -1 {
+        return None;
+    }
+    // Both operands have at most 77 decimal places here. At 90 places
+    // even q/4 is exact. Check 32|y| = 8 + 5q before setting the tail.
+    let q = product(extend(d), ten(90 - drop));
+    let five = product(q, word(5));
+    let eight = product(ten(90), word(8));
+    let rhs = if below {
+        eight.wrapping_sub(five)
+    } else {
+        eight.wrapping_add(five)
+    };
+    let lhs = product(extend(y.coeff), product(word(32), ten(90 + y.exp)));
+    if !lhs.const_eq(&rhs) {
+        return None;
+    }
+    let step = arith::by_word(q, 4);
+    let m = if below {
+        ten(90).wrapping_add(step)
+    } else {
+        ten(90).wrapping_sub(step)
+    };
+    Some(Value {
+        tail: true,
+        ..Value::new(false, narrow(m), -90)
+    })
+}
+
+/// An exact power of a base with few digits, or the first digits of its
+/// reciprocal.
+const fn whole_power(x: &Input, y: &Input, neg: bool) -> Option<Value> {
+    if x.exp == 0 && x.coeff.const_eq(&Wide::ONE) {
+        return Some(Value::new(neg, Wide::ONE, 0));
+    }
+    match integral(*y) {
+        Some((_, Some(n))) => integer_power(x, n, y.neg, neg),
+        // With an exponent above 2^32, only a power of ten can still be exact,
+        // and it is out of range.
+        Some((_, None)) => None,
+        None => fractional_power(x, y),
+    }
+}
+
+/// Decimal places of the binomial series.
 ///
-/// Write x as 10^k (1 + d). Its power is 10^(ky) (1 + yd + y(y-1)/2 d² ...).
-/// The first two terms can be a midpoint or representable, and the third is
-/// too small for the workspace of the logarithm. Keep the first two exactly
-/// when the rest fits below one unit and only its sign matters.
-const fn power_beside_ten(x: &Input, y: &Input, neg: bool) -> Option<Value> {
-    use crate::bounded::digits;
-    let mut v = Value::new(false, x.coeff, x.exp);
-    v.strip(77);
-    let mut w = Value::new(false, y.coeff, y.exp);
-    w.strip(77);
-    let len = digits(v.m);
-    // The base lies above the lower or below the upper power of ten.
-    let above = v.m.wrapping_sub(narrow(ten(len - 1)));
-    let below = narrow(ten(len)).wrapping_sub(v.m);
-    let (d, places, less) = if crate::bounded::greater(below, above) {
-        (above, len - 1, false)
+/// An operand of 77 digits differs from one by at least 10^-77. The smallest
+/// term that can decide a rounding is a product of two such differences,
+/// about 10^-154. Ten more places absorb the rounding errors. The product of
+/// two terms below 10^-16 has 298 digits at this scale, and an Int holds 308.
+///
+/// An exponent y = b + c1 q + c2 q² + ... can cancel all terms up to the first
+/// one that does not fit its 77 digits. The rest is smaller than 10^-154 only
+/// if c2 = b(b-1)(4b+1)/12 is zero, for b = -1/4. See [`quartic_tail`].
+const SERIES: i64 = 165;
+
+/// Divide by 10^n. Nothing is left of any Int at 10^308, where the table of
+/// `ten` ends, but a tiny operand can ask for more than a million.
+const fn lower(m: Int, n: i64) -> Int {
+    if n > 308 {
+        Int::ZERO
     } else {
-        (below, len, true)
-    };
-    // Keep yd exactly, with guard digits even for a 77-digit destination.
-    // The result is below 1.1 * 10^154, which fits in 512 bits.
-    let scale = if places - w.e > 80 { places - w.e } else { 80 };
-    let delta = digits(d) - places;
-    let linear = delta + digits(w.m) + w.e;
-    if scale > 154 || delta >= 0 || linear >= 0 {
-        return None;
+        quotient(m, ten(n))
     }
-    // |d| and |yd| are below 1/10. Successive terms decrease by at least
-    // a factor of ten, so the tail is smaller than |yd| * |(y-1)d|.
-    let factor = match small::near_one(w.m, w.e) {
-        Some((_, gap)) if !y.neg => delta + digits(gap) + w.e,
-        _ => 1 + if delta > linear { delta } else { linear },
-    };
-    let shift = scale + w.e - places;
-    let first = d.wrapping_mul(w.m).wrapping_mul(narrow(ten(shift)));
-    if linear + factor > -scale {
-        let gap = if delta > linear { -delta } else { -linear };
-        if y.neg && v.e + places == 0 && gap >= 30 {
-            let step = product(extend(d), ten(scale - places));
-            let m = reciprocal_series(step, extend(first), less, scale, gap);
-            return Some(Value {
-                tail: true,
-                ..Value::new(neg, m, -small::PLACES)
-            });
+}
+
+/// The relative error r of 1 + yq as an approximation of (1 + q)^y, or
+///
+/// (y-1)q/2 + (y-1)(y-2)q²/6 + (y-1)(y-2)(y-3)q³/24 + ...
+///
+/// so that the power is 1 + yq (1 + r). Take and return magnitudes with
+/// [`SERIES`] places, all below 10^-16, and the signs of q and y. The second
+/// result tells whether r is negative.
+const fn binomial(q: Int, yq: Int, below: bool, reciprocal: bool) -> (Int, bool) {
+    let mut sum = Int::ZERO;
+    let mut term = Int::ZERO;
+    // The first term is larger than the sum of the others and has the sign of
+    // r. Track whether the current one has the opposite sign.
+    let (mut minus, mut opposite) = (false, false);
+    let mut k = 1;
+    loop {
+        // Each term is the last one times (y-k)q / (k+1). It loses 16 digits
+        // or more, so that the eleventh is zero at the latest.
+        let kq = product(q, word(k));
+        let (factor, negative) = if reciprocal {
+            (yq.wrapping_add(kq), !below)
+        } else if lt(yq, kq) {
+            (kq.wrapping_sub(yq), !below)
+        } else {
+            (yq.wrapping_sub(kq), below)
+        };
+        // Do not multiply the first factor by one, or 10^165, which would
+        // not fit.
+        let m = if k == 1 {
+            minus = negative;
+            factor
+        } else {
+            opposite ^= negative;
+            quotient(product(term, factor), ten(SERIES))
+        };
+        k += 1;
+        term = arith::by_word(m, k);
+        if term.const_is_zero() {
+            return (sum, minus);
         }
+        sum = if opposite {
+            sum.wrapping_sub(term)
+        } else {
+            sum.wrapping_add(term)
+        };
+    }
+}
+
+/// Multiply v by (1 ± d / base)^y. None unless the quotient and its product
+/// with y are below 10^-16.
+///
+/// A repeating v has a tail, and y is then negative. The result is low by
+/// less than two units of its last digit, near 10^-152. This must not take it
+/// below a boundary where the first two terms end, so the third has to be
+/// larger. They end there only if d makes up for the factors of the base
+/// other than 2 and 5, which keeps d away from 10^-77. The smallest third
+/// term found is 32 units, for 0.5625…045^-0.5 in `Scaled256`.
+///
+/// With q for the signed quotient, the result is v + vyq (1 + r). The product
+/// vyq is exact up to one division, and only r is approximate.
+const fn moved(v: Value, d: Wide, base: Wide, below: bool, y: &Input) -> Option<Value> {
+    // Digits of the numerator of vyq, a little below the capacity of an Int.
+    // Its factors have at most 153 + 77 + 61, since d is below base / 10^16.
+    const NUMERATOR: i64 = 300;
+    // Digits of vyq to multiply by r, which has up to 149 at its scale.
+    const LEADING: i64 = 150;
+    let digits = crate::bounded::digits;
+    let width = digits(base);
+    let size = digits(d) + digits(y.coeff);
+    let length = digits(v.m);
+    let room = LONGEST - length;
+    // The first sum is an upper bound for the exponent of yq.
+    if size + y.exp - width + 1 > -16 || room < 0 {
         return None;
     }
-    // For a base near one the decade is zero regardless of the exponent.
-    let (a, b) = match integral(*y) {
-        _ if v.e + places == 0 => (0, 1),
-        Some((_, Some(n))) => (n as i64, 1),
-        Some(_) => return None,
-        None => match ratio(y) {
-            Some(q) => q,
-            None => return None,
-        },
-    };
-    let Some(e) = (v.e + places).checked_mul(a) else {
-        return None;
-    };
-    if e % b != 0 || e.unsigned_abs() > 1 << 40 {
-        return None;
-    }
-    let one = narrow(ten(scale));
-    let mut m = if less ^ y.neg {
-        one.wrapping_sub(first)
+    let base = extend(base);
+    let dy = product(extend(d), extend(y.coeff));
+
+    let q = quotient(product(extend(d), ten(SERIES)), base);
+    let shift = SERIES + y.exp;
+    let yq = if shift < 0 {
+        lower(quotient(dy, base), -shift)
     } else {
-        one.wrapping_add(first)
+        quotient(product(dy, ten(shift)), base)
     };
-    if !y.neg && y.magnitude(Decoded::finite(false, 1, 0)).is_lt() {
-        m = m.wrapping_sub(Wide::ONE);
-    }
-    let e = if y.neg { -(e / b) } else { e / b };
-    let mut z = Value::new(neg, m, e - scale);
-    z.tail = true;
-    Some(z)
+    let (r, minus) = binomial(q, yq, below, y.neg);
+
+    // The base has at most 78 digits, which leaves more than 220 here.
+    let zeros = NUMERATOR - length - size;
+    let first = quotient(product(product(dy, extend(v.m)), ten(zeros)), base);
+    let cut = NUMERATOR - width - LEADING;
+    let rest = quotient(product(lower(first, cut), r), ten(SERIES - cut));
+    let change = if minus {
+        first.wrapping_sub(rest)
+    } else {
+        first.wrapping_add(rest)
+    };
+    // Bring both to the scale of a value with as many digits as fit.
+    let change = narrow(lower(change, zeros - y.exp - room));
+    let m = v.m.wrapping_mul(narrow(ten(room)));
+    // The power is irrational or too long, so that a tail always remains.
+    Some(Value {
+        m: if below ^ y.neg {
+            m.wrapping_sub(change).wrapping_sub(Wide::ONE)
+        } else {
+            m.wrapping_add(change)
+        },
+        e: v.e - room,
+        tail: true,
+        ..v
+    })
 }
 
 /// A finite fraction as a / b in lowest terms with b > 1, ignoring the sign.
-/// None if b exceeds 2^32, beyond the exponents of every format.
+///
+/// None if b exceeds 2^32. A base with a rational power has exponents that
+/// are multiples of b in its factorization, and those of the formats end near
+/// 1.6 million. The limit is above that, and small enough for the products
+/// here: b has at most 32 decimal places, and 10^32 fits in 128 bits.
 const fn ratio(y: &Input) -> Option<(i64, i64)> {
     let mut v = Value::new(false, y.coeff, y.exp);
-    v.strip(77);
+    v.strip(COEFFICIENT);
     if !matches!(y.kind, Kind::Finite) || v.e >= 0 || v.e < -32 {
         return None;
     }
     let (a, twos) = remove(v.m, 2, -v.e);
     let (a, fives) = remove(a, 5, -v.e);
     let b = 2u128.pow((-v.e - twos) as u32) * 5u128.pow((-v.e - fives) as u32);
-    // The power of a longer numerator overflows or underflows.
+    // The numerator has to fit an i64. No power with a longer one is both
+    // exact and within the range of a format.
     if b > 1 << 32 || a.bit_len() > 62 {
         return None;
     }
@@ -781,7 +957,7 @@ const fn exact_root(mut m: Wide, mut n: i64) -> Option<Wide> {
     reason = "at most 99 zeros stay within the table"
 )]
 const fn filled(mut v: Value) -> Value {
-    let room = 100 - crate::bounded::digits(v.m);
+    let room = FILLED - crate::bounded::digits(v.m);
     if !v.tail && room > 0 {
         v.m = v.m.wrapping_mul(crate::bounded::POWERS[room as usize]);
         v.e -= room;
@@ -950,10 +1126,11 @@ pub(crate) const fn pow(x: Input, y: Input) -> Output {
     {
         return Output::Finite(filled(z));
     }
-    if let Some(z) = power_beside_ten(&x, &y, neg) {
+    if let Some(z) = power_beside(&x, &y, neg) {
         return Output::Finite(z);
     }
-    // A non-unit operand differs from one by at least 10^-77.
+    // A base other than one differs from it by at least 10^-77, and so does its
+    // logarithm. With y at 10^88 or more, the power is beyond 10^±10^10.
     if y.wide().adjusted() > 87 {
         return extreme(neg, order.is_lt() ^ y.neg);
     }
@@ -966,8 +1143,10 @@ pub(crate) const fn pow(x: Input, y: Input) -> Output {
     }
     let product = scaled(product(log, extend(y.coeff)), shift - PLACES);
     let below = negative ^ y.neg;
-    // Within 10^-90 of one, only the side matters to every format. The
-    // series would lose it.
+    // Rounding looks at 78 digits, so that a power within 10^-90 of one only
+    // has to be on the correct side. Below that limit the 128 places keep too
+    // few digits of the distance, and none at all in the end. Above it they
+    // keep at least 38.
     if lt(product, ten(PLACES - 90)) {
         let one = crate::bounded::POWERS[90];
         let m = if below {
@@ -1201,7 +1380,7 @@ pub(crate) const fn trig(op: Trig, x: Input) -> Output {
     }
     let (q, a) = reduce(x);
     let (sn, s, cn, mut c) = series(x.neg, q, a);
-    if x.precision == 77
+    if x.precision == COEFFICIENT
         && near_axis(a)
         && let Some(offset) = axis_offset(x)
     {
@@ -1347,12 +1526,12 @@ pub(crate) const fn atan2(y: Input, x: Input) -> Output {
     } else if yi || x.coeff.const_is_zero() {
         PI.wrapping_shr(1)
     } else {
-        let v = if x.precision == 77 {
+        let v = if x.precision == COEFFICIENT {
             Value::guarded_quotient(y.wide(), x.wide(), 84)
         } else {
             Value::quotient(y.compact(), x.compact(), 84)
         };
-        if x.precision == 77 && !x.neg && v.adjusted() >= -45 && v.adjusted() < -16 {
+        if x.precision == COEFFICIENT && !x.neg && v.adjusted() >= -45 && v.adjusted() < -16 {
             // Extend the quotient beyond the first correction term.
             let v = Value::guarded_quotient(y.wide(), x.wide(), 150);
             let t = small::fixed(v.m, v.e);
@@ -1632,7 +1811,7 @@ pub(crate) const fn exp_m1(x: Input) -> Output {
     match exp(x) {
         // Work at the original precision during cancellation. The
         // compact sum kernel would retain only 81 leading places.
-        Output::Finite(v) if x.precision == 77 && v.e >= -153 && v.e <= 0 => {
+        Output::Finite(v) if x.precision == COEFFICIENT && v.e >= -153 && v.e <= 0 => {
             let one = narrow(ten(-v.e));
             let m = if crate::bounded::greater(one, v.m) {
                 one.wrapping_sub(v.m)
@@ -1659,7 +1838,7 @@ pub(crate) const fn ln_1p(x: Input) -> Output {
     if x.coeff.const_is_zero() || x.wide().adjusted() < -45 {
         return Output::Finite(x.wide());
     }
-    if x.wide().adjusted() > if x.precision == 77 { 80 } else { 41 } {
+    if x.wide().adjusted() > if x.precision == COEFFICIENT { 80 } else { 41 } {
         return ln(x);
     }
     let a = scaled(extend(x.coeff), x.exp);
@@ -1708,7 +1887,7 @@ const fn hyperbolic(x: Input, cosine: bool) -> Output {
         return INVALID;
     };
     if lt(
-        product(ONE, word(if x.precision == 77 { 92 } else { 50 })),
+        product(ONE, word(if x.precision == COEFFICIENT { 92 } else { 50 })),
         a,
     ) {
         // Multiplying the significand by five and lowering the exponent
@@ -1787,7 +1966,7 @@ const fn inverse_hyperbolic(x: Input, cosine: bool) -> Output {
         // Factor out |x| before squaring. At 77 digits the inverse
         // square can still affect the result even beyond 10^24.
         let log = decades(x, false).1;
-        if x.precision < 77 || x.wide().adjusted() > 40 {
+        if x.precision < COEFFICIENT || x.wide().adjusted() > 40 {
             return result(x.neg, log.wrapping_add(LN2), 0);
         }
         let inv = div(ONE, scaled(extend(x.coeff), x.exp));
@@ -1887,7 +2066,7 @@ pub(crate) const fn sin_cos(x: Input) -> (Output, Output) {
         return (trig(Trig::Sin, x), trig(Trig::Cos, x));
     }
     let (q, a) = reduce(x);
-    if is_small(x) || (x.precision == 77 && near_axis(a)) {
+    if is_small(x) || (x.precision == COEFFICIENT && near_axis(a)) {
         return (trig(Trig::Sin, x), trig(Trig::Cos, x));
     }
     let (sn, s, cn, c) = series(x.neg, q, a);

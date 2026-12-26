@@ -598,7 +598,9 @@ nearest-even `try_*` method. The bounds lack a formal proof.
 Fixed-point `try_*_round` methods round the computed approximation. A
 directed result alone cannot certify an enclosure. Powers that end
 within the working precision, such as 4^1.5 and 32^−0.2, round correctly
-in every mode, including midpoints. Other cases of `pow` and
+in every mode, including midpoints. The fixed-width `pow` also resolves
+bases next to a short number with a rational power, as in 3.000…01^5
+and 3.000…01^−3. Other cases of `pow` and
 arbitrary-base `log`, arbitrary precision and special functions also
 lack a universal correct-rounding guarantee. Use `try_erfc` directly for
 small Gaussian tails.
