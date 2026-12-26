@@ -1,5 +1,5 @@
 //! GDA engineering notation on native interchange words.
-use decimal::prelude::*;
+use decimal::{Dpd32, Dpd64, Dpd96, Dpd128, Dpd256, d32, d64, d96, d128, d256};
 
 #[test]
 fn decimal_point_and_exponent() -> Result<(), decimal::ParseError> {
