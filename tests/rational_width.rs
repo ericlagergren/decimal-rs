@@ -81,7 +81,7 @@ fn checked_narrowing() -> Result<(), ConversionError> {
 mod arbitrary {
     use decimal::{BigInt, BigUint, Rational};
 
-    use super::*;
+    use super::{ConversionError, Fixed256, Rational32, Rational64, Rational128, Rational256};
 
     #[test]
     fn all_widths() -> Result<(), ConversionError> {

@@ -2,7 +2,7 @@
 
 The rational workstream owns the kernels and their arithmetic tests. The Rust
 integration workstream owns public trait implementations, literals and text
-formats. R1 and R2 are implemented. R3 through R7 are proposed.
+formats. Each section describes the implementation or proposed scope.
 
 ## R1 · Direct decimal rounding
 
