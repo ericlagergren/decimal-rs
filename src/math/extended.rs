@@ -74,15 +74,16 @@ impl Context {
 
     /// Try a word kernel first. Otherwise use extra precision for
     /// cancellation, and never leak internal Inexact or Rounded conditions
-    /// to the caller.
+    /// to the caller. A second evaluation needs places for the digits of every
+    /// operand in `args`.
     fn guarded(
         &mut self,
-        x: &Decimal,
+        args: &[&Decimal],
         op: Option<Op>,
         extra: usize,
         f: impl Fn(&mut Self) -> Decimal,
     ) -> Decimal {
-        if !self.check_math(&[x]) {
+        if !self.check_math(args) {
             return Decimal::NAN;
         }
         if let Some(z) = self.quick(op, false) {
@@ -94,9 +95,12 @@ impl Context {
         }
         let mut work = Self { p, ..Self::DEFAULT };
         let mut z = f(&mut work);
-        if !self.certain(&z) {
+        // A quotient of approximations can come out even, which leaves too few
+        // digits for the rounding test. It says nothing about the true value.
+        let even = z.is_finite() && !z.is_zero() && z.precision() < self.p + 14;
+        if even || !self.certain(&z) {
             let mut wide = Self {
-                p: (self.p + self.retry(extra, &[x])).min(99_900).max(p),
+                p: (self.p + self.retry(extra, args)).min(99_900).max(p),
                 ..Self::DEFAULT
             };
             let second = f(&mut wide);
@@ -184,7 +188,7 @@ impl Context {
             return self.near(&-Decimal::ONE, false);
         }
         let op = Arg::new(&x).map(|x| Op::Exp(Exp::MinusOne, x));
-        self.guarded(&x, op, Self::cancellation(&x, 2), |w| {
+        self.guarded(&[&x], op, Self::cancellation(&x, 2), |w| {
             let a = w.exp(x.as_ref());
             w.sub(&a, &Decimal::ONE)
         })
@@ -210,7 +214,7 @@ impl Context {
             return self.near(&x, true);
         }
         let op = Arg::new(&x).map(|x| Op::Log(Log::PlusOne, x));
-        self.guarded(&x, op, Self::cancellation(&x, 2), |w| {
+        self.guarded(&[&x], op, Self::cancellation(&x, 2), |w| {
             let a = w.add(&Decimal::ONE, x.as_ref());
             w.ln(&a)
         })
@@ -246,7 +250,7 @@ impl Context {
         }
         let op = if cosine { Exp::Cosh } else { Exp::Sinh };
         let op = Arg::new(x).map(|x| Op::Exp(op, x));
-        self.guarded(x, op, Self::cancellation(x, 3), |w| {
+        self.guarded(&[x], op, Self::cancellation(x, 3), |w| {
             let p = w.exp(x);
             let q = w.exp(&-x);
             let a = if cosine { w.add(&p, &q) } else { w.sub(&p, &q) };
@@ -274,7 +278,7 @@ impl Context {
             return self.near(&Decimal::ONE.with_sign(x.neg), !x.neg);
         }
         let op = Arg::new(&x).map(|x| Op::Exp(Exp::Tanh, x));
-        self.guarded(&x, op, Self::cancellation(&x, 3), |w| {
+        self.guarded(&[&x], op, Self::cancellation(&x, 3), |w| {
             let a = w.mul(&x.abs(), &Decimal::from(-2));
             let b = w.exp(&a);
             let p = w.sub(&Decimal::ONE, &b);
@@ -327,7 +331,7 @@ impl Context {
             Inverse::Asinh
         };
         let op = Arg::new(x).map(|x| Op::Inverse(op, x));
-        self.guarded(x, op, loss, |w| {
+        self.guarded(&[x], op, loss, |w| {
             let z = if a.adjusted() > w.p as i64 {
                 let l = w.ln(&a);
                 let r = w.ln(&Decimal::from(2));
@@ -369,7 +373,7 @@ impl Context {
             return self.near(&x, x.neg);
         }
         let op = Arg::new(&x).map(|x| Op::Inverse(Inverse::Atanh, x));
-        self.guarded(&x, op, Self::cancellation(&x, 3), |w| {
+        self.guarded(&[&x], op, Self::cancellation(&x, 3), |w| {
             let p = w.add(&Decimal::ONE, &a);
             let q = w.sub(&Decimal::ONE, &a);
             let r = w.div(&p, &q);
@@ -446,7 +450,7 @@ impl Context {
         };
         let op = if cosine { Trig::Cos } else { Trig::Sin };
         let op = Arg::new(x).map(|x| Op::HalfTurns(op, x));
-        self.guarded(x, op, extra, |work| {
+        self.guarded(&[x], op, extra, |work| {
             let pi = work.pi();
             let angle = work.mul(&pi, &f);
             let z = if direct_cos {
@@ -487,7 +491,7 @@ impl Context {
         let op = Arg::new(&x)
             .zip(Arg::new(&b))
             .map(|(x, b)| Op::LogBase(x, b));
-        self.guarded(&x, op, 0, |w| {
+        self.guarded(&[&x, &b], op, 0, |w| {
             let a = w.ln(x.as_ref());
             let d = w.ln(b.as_ref());
             w.div(&a, &d)
