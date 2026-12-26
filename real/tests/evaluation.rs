@@ -34,6 +34,25 @@ fn adaptive_cancellation() -> Result {
 }
 
 #[test]
+fn widths_meet_the_requested_tolerance() -> Result {
+    let root = Real::from(2).sqrt();
+    let huge = Real::try_from(Decimal::new(1, -40))?;
+    // The first two straddle a grid point, so rounding them to the grid
+    // would double the width. The last needs more than the initial precision.
+    for (x, digits) in [
+        (root.clone() * root.clone(), 3),
+        (Real::from(1).exp().ln(), 20),
+        (huge * root, 5),
+    ] {
+        let y = x.enclose(digits)?;
+        assert!(!y.is_singleton());
+        let (lo, hi) = y.as_bounds();
+        assert!(hi - lo <= Decimal::new(1, i32::try_from(digits)?), "{y}");
+    }
+    Ok(())
+}
+
+#[test]
 fn limits_and_domains() -> Result {
     assert_eq!(Real::from(-1).sqrt().enclose(4), Err(RealError::Domain));
     assert_eq!(
