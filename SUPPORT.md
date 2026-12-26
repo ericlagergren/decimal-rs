@@ -75,7 +75,7 @@ thousand. All [fixed-point types](crates/numkit/src/fixed/mod.rs) support numeri
 
 ## Cargo features
 
-The [manifest](Cargo.toml) enables no features by default. All 21 bounded
+The [manifest](crates/numkit/Cargo.toml) enables no features by default. All 21 bounded
 decimal types, raw DPD, the four bounded rational types and the generic
 decimal traits work with `core`. Cargo combines feature requests. Inspect
 `cargo tree -e features` in your application or build the
@@ -85,7 +85,7 @@ decimal traits work with `core`. Cargo combines feature requests. Inspect
 | --- | --- |
 | `alloc` | `Decimal`, `Context`, `Rational`, `QuadraticSurd`, adaptive accumulators and extended radian reduction in `no_std` |
 | `std` | `alloc` and standard-library support in the integer dependencies |
-| `large-dpd-tables` | Two extra decode tables totaling 8 KiB for DPD64, DPD96 and DPD128 |
+| `large-dpd-tables` | Two extra decode tables totaling 8 KiB for DPD64, DPD96, DPD128 and DPD256 |
 | `serde` | [Strings and binary encodings](#serde-representation) for decimals and rationals |
 | `serde_json` | [JSON number adapters](#json-numbers), `serde` and `alloc` |
 | `postgres-types`, `diesel`, `sqlx` | PostgreSQL NUMERIC through the chosen driver, each enabling `std` |

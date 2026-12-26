@@ -57,8 +57,17 @@ tools/check.sh
 | Optional input | How to supply it |
 | --- | --- |
 | Cached archives | Set `DEC_TEST_ARCHIVE` and `DEC_SUBSET_ARCHIVE` to the two ZIP files. The script verifies both hashes. |
-| A different extracted collection | Set `DEC_TEST_DIR` and run the dectest command below without either pinned flag. |
+| A different extracted collection | Use the context test command below. |
 | Go arithmetic | Set `GO_DECIMAL_DIR` to [this checkout](https://github.com/ericlagergren/decimal/commit/df48761585dd48483bb0b93da7df27f2c4372c8a) or `GO_ORACLE` to previously generated results. The recorded run used Go 1.24.2. |
+
+To test a separate collection, point `DEC_TEST_DIR` at the directory of
+`.decTest` files. Leave `PINNED_DEC_TEST` and `PINNED_SUBSET` unset.
+The `--exact` filter selects the context test so the collection need
+not contain any native interchange cases.
+
+```sh
+DEC_TEST_DIR=/path/to/cases cargo test --locked --features alloc --test dectest -- --ignored --exact dectest --nocapture
+```
 
 ## GDA
 
@@ -104,9 +113,10 @@ The archive has no power that shows an error in the last place for a base
 with trailing zeros or for a fractional exponent with an exact result.
 [Separate tests](crates/numkit/tests/gda_native.rs) compare these with `Context`.
 
-[libmpdec.py](tools/libmpdec.py) adds two sets of 200,000 generated cases
-across 45 operations, one with varied contexts and one with all five word
-widths. No published vectors have the limits of decimal96 or decimal256.
+[libmpdec.py](tools/libmpdec.py) samples 45 operations in two runs of
+200,000 iterations each. The first varies the context and skips
+one-digit `nextToward` cases. The second covers all five word widths.
+No published vectors have the limits of decimal96 or decimal256.
 
 Two printed examples differ from the rules and vectors. The nine-digit
 square root of 0.39 is 0.624499800 and −1 precedes −1.00 in total order.

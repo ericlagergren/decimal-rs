@@ -29,7 +29,16 @@ The [later samples](later.csv) used [24ed1d1](https://github.com/ericlagergren/n
 ## Repeat with fresh binaries
 
 Build `add.rs` against each checkout as a Rust 2024 release client with
-default features. Keep both executables. The recorded run used Rust
+default features. The historical checkouts call the package `decimal`.
+Use the name imported by `add.rs` in the client's `Cargo.toml` and set
+`path` to the root of each checkout.
+
+```toml
+[dependencies]
+numkit = { package = "decimal", path = "/path/to/checkout" }
+```
+
+Keep both executables. The recorded run used Rust
 1.100.1 on Linux x86-64, AMD EPYC 9V74. [run.py](run.py) pins CPU 6.
 
 ```sh

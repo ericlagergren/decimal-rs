@@ -36,6 +36,7 @@ Rust 1.100.1, release defaults and one virtual CPU on a shared AMD EPYC
 9V74 x86-64 host. Small differences can reflect scheduling.
 
 ```sh
+mkdir -p target
 taskset -c 2 cargo bench --locked --bench interchange > target/interchange.csv
 ```
 
