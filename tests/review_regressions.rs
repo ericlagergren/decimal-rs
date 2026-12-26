@@ -231,6 +231,37 @@ fn atan2_long_operands() {
     }
 }
 
+/// The seed of the logarithm and the arctangent has fewer correct bits than
+/// the iteration assumed. At some precisions the last digits were wrong.
+#[test]
+fn seed_of_long_inverses() {
+    type Function = fn(&mut Context, &Decimal) -> Decimal;
+    let functions: [(Function, &str); 3] = [
+        (|c, x| c.ln(x), "6.4"),
+        (|c, x| c.log10(x), "6.4"),
+        (|c, x| c.atan(x), "0.37"),
+    ];
+    for (f, x) in functions {
+        let mut cx = Context::new(6350).unwrap();
+        let wide = f(&mut Context::new(6390).unwrap(), &d(x));
+        assert_eq!(f(&mut cx, &d(x)), cx.round(&wide), "{x}");
+    }
+}
+
+/// The second evaluation of these powers has about 6350 places.
+#[test]
+fn exact_powers_of_small_bases() {
+    for (p, mode, x, y, want) in [
+        (16, Rounding::Down, "1.21E-2070", "1.5", "1.331E-3105"),
+        (7, Rounding::Ceiling, "6.4E-2059", "-0.5", "1.25E+1029"),
+        (70, Rounding::Ceiling, "1.6E-599", "-2.5", "9.765625E+1496"),
+        (16, Rounding::Down, "1.024E-2067", "1.2", "4.096E-2481"),
+    ] {
+        let mut cx = Context::new(p).unwrap().with_rounding(mode);
+        assert_eq!(cx.pow(&d(x), &d(y)), d(want), "{x}^{y}");
+    }
+}
+
 /// A second evaluation covers the digits of the base as well.
 #[test]
 fn log_long_base() {
