@@ -1,23 +1,25 @@
 # Run the examples
 
-All 13 programs run from the repository root with the included inputs.
+Run these programs from the repository root with the included inputs.
 Start with a short calculation or jump to a complete report. The commands
 that use `alloc` also work with `std`.
 
 ```sh
-cargo run --locked --example split_bill
-cargo run --locked --features alloc --example amount
+cargo run --locked --example rounding
+cargo run --locked --features alloc --example decimal_context
 cargo test --locked --features alloc --examples
 ```
 
 | Example | Feature | Question |
 | --- | --- | --- |
+| [rounding](rounding.rs) | Default | How do division and conversion handle a half-cent tie? |
 | [split_bill](split_bill.rs) | Default | Who pays the extra cent and how do you reverse the split? |
 | [loan](loan.rs) | Default | How does monthly interest rounding affect the last payment? |
 | [vwap](vwap.rs) | Default | How do you keep fractional fills exact until reporting an average price? |
 | [dotnet](dotnet.rs) | Default | Which four-word .NET values fit exactly in cents? |
 | [calibration](calibration.rs) | Default | How can a fused multiply-add recover a small sensor residual? |
 | [toolpath](toolpath.rs) | Default | How can one function measure a 3D move in fixed or floating point? |
+| [decimal_context](decimal_context.rs) | `alloc` | How do you round a quotient, check the result and trap inexact division? |
 | [amount](amount.rs) | `alloc` | How do you calculate tax on a subtotal before storing cents? |
 | [json_import](json_import.rs) | `alloc` | How do you reject rounding when importing nullable JSON for `NUMERIC(20, 2)`? |
 | [rotation](rotation.rs) | `alloc` | How do you get a 15-degree rotation to 50 places? |
