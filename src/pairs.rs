@@ -209,6 +209,37 @@ impl<T: PairScalar> Mul for Dual<T> {
     }
 }
 
+/// Return (a*b ± c*d) / 10^e and e. Scale the products together so that
+/// a small component can still contribute when its partner is large.
+/// A zero product must not determine the scale of a nonzero one.
+fn scaled_products<T: PairScalar>(a: T, b: T, c: T, d: T, subtract: bool) -> (T, i32) {
+    fn exponents<T: PairScalar>(x: &T, y: &T) -> Option<(i32, i32)> {
+        if *x == T::PAIR_ZERO || *y == T::PAIR_ZERO {
+            return None;
+        }
+        let ey = T::pair_exponent(y, y);
+        Some((T::pair_exponent(x, x) + ey, ey))
+    }
+
+    let left = exponents(&a, &b);
+    let right = exponents(&c, &d);
+    let e = left.max(right).map_or(0, |(sum, _)| sum);
+    // Normalize the second factor and put the remaining shift on the
+    // first. Each product has magnitude below 10^4 before fusion.
+    let align = |x: T, y: T, scale: Option<(i32, i32)>| match scale {
+        Some((_, ey)) => (x.pair_scale(ey - e), y.pair_scale(-ey)),
+        None => (x, y),
+    };
+    let (a, b) = align(a, b, left);
+    let (c, d) = align(c, d, right);
+    let z = if subtract {
+        T::difference_products(&a, &b, &c, &d)
+    } else {
+        T::sum_products(&a, &b, &c, &d)
+    };
+    (z, e)
+}
+
 impl<T: PairScalar + Div<Output = T>> Div for Dual<T> {
     type Output = Self;
     fn div(self, rhs: Self) -> Self {
@@ -216,13 +247,12 @@ impl<T: PairScalar + Div<Output = T>> Div for Dual<T> {
         if rhs.derivative == T::PAIR_ZERO {
             return Self::new(value, self.derivative / rhs.value);
         }
-        // Fuse the determinant to retain cancellation even when u/v
-        // repeats. Factor out the divisor exponent before multiplying.
+        // Keep the determinant and denominator at independent scales.
         let e = T::pair_exponent(&rhs.value, &rhs.value);
         let v = rhs.value.clone().pair_scale(-e);
-        let u = self.value.pair_scale(-e);
-        let slope = T::difference_products(&self.derivative, &v, &u, &rhs.derivative);
-        Self::new(value, slope / v / rhs.value)
+        let (slope, k) =
+            scaled_products(self.derivative, rhs.value, self.value, rhs.derivative, true);
+        Self::new(value, (slope / v.clone() / v).pair_scale(k - 2 * e))
     }
 }
 
@@ -338,14 +368,19 @@ impl<T: PairScalar + Div<Output = T>> Div for Complex<T> {
         if rhs.re == T::PAIR_ZERO && rhs.im != T::PAIR_ZERO {
             return Self::new(self.im / rhs.im.clone(), -self.re / rhs.im);
         }
-        let (a, x) = self.normalize();
-        let (b, y) = rhs.normalize();
+        let (b, y) = rhs.clone().normalize();
         let norm = b.norm_sqr();
-        let re = T::sum_products(&a.re, &b.re, &a.im, &b.im);
-        let im = T::difference_products(&a.im, &b.re, &a.re, &b.im);
+        let (re, x) = scaled_products(
+            self.re.clone(),
+            rhs.re.clone(),
+            self.im.clone(),
+            rhs.im.clone(),
+            false,
+        );
+        let (im, z) = scaled_products(self.im, rhs.re, self.re, rhs.im, true);
         Self::new(
-            (re / norm.clone()).pair_scale(x - y),
-            (im / norm).pair_scale(x - y),
+            (re / norm.clone()).pair_scale(x - 2 * y),
+            (im / norm).pair_scale(z - 2 * y),
         )
     }
 }
@@ -399,14 +434,33 @@ impl<T: DecimalArithmetic + DecimalExp + DecimalTrig> Complex<T> {
     }
 }
 
-impl<T: DecimalRoots + DecimalTrig + DecimalExp> Complex<T> {
+impl<T: DecimalRoots + DecimalTrig + DecimalExp + DecimalArithmetic> Complex<T> {
     /// Principal logarithm, with imaginary part given by [`Complex::try_arg`].
+    /// Factor out the larger component when the modulus overflows or is
+    /// small enough that subnormal rounding could distort its logarithm.
     ///
     /// # Errors
     ///
-    /// Propagates scalar hypotenuse, logarithm and angle errors.
+    /// Propagates scalar arithmetic, hypotenuse, logarithm and angle errors.
     pub fn try_ln(&self) -> Result<Self, ConversionError> {
-        Ok(Self::new(self.try_abs()?.try_ln()?, self.try_arg()?))
+        let r = self.try_abs()?;
+        // Keep the direct formula near the unit circle to avoid cancellation.
+        // Every subnormal IEEE modulus squares to zero in its own format.
+        let re = if self.re.is_finite()
+            && self.im.is_finite()
+            && !self.re.is_zero()
+            && !self.im.is_zero()
+            && (r.is_infinite() || (r.adjusted() < 0 && r.try_mul(&r)?.is_zero()))
+        {
+            let (a, b) = (self.re.try_abs()?, self.im.try_abs()?);
+            let (hi, lo) = if a >= b { (a, b) } else { (b, a) };
+            let ratio = lo.try_div(&hi)?;
+            let one = hi.try_powi(0)?;
+            hi.try_ln()?.try_add(&one.try_hypot(&ratio)?.try_ln()?)?
+        } else {
+            r.try_ln()?
+        };
+        Ok(Self::new(re, self.try_arg()?))
     }
 }
 

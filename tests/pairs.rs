@@ -59,6 +59,26 @@ fn principal_branches() -> Result {
 }
 
 #[test]
+fn dual_division_scales_each_product() {
+    let x = Dual::new(d32::ZERO, d32::MAX);
+    let ten = dec!(10 as d32);
+    assert_eq!((x / Dual::variable(ten)).derivative, d32::MAX / ten);
+
+    let tiny = Dual::constant(dec!(1e-100 as d32));
+    let divisor = Dual::new(dec!(1e10 as d32), dec!(1e96 as d32));
+    assert_eq!((tiny / divisor).derivative, dec!(-1e-24 as d32));
+}
+
+#[test]
+fn complex_division_preserves_small_components() {
+    let x = Complex::new(dec!(1e90 as d32), d32::ZERO);
+    let y = Complex::new(dec!(1e10 as d32), dec!(1e-100 as d32));
+    let want = Complex::new(dec!(1e80 as d32), dec!(-1e-30 as d32));
+    assert_eq!(x / y, want);
+    assert_eq!(x / y.conj(), want.conj());
+}
+
+#[test]
 fn extreme_exponents() -> Result {
     for x in [Dpd128::MAX, Dpd128::MIN_POSITIVE_SUBNORMAL] {
         let z = Complex::new(x, x);
@@ -103,5 +123,26 @@ fn decimal_pairs() -> Result {
     let z = Complex::new(D::from(3), D::from(4));
     let t = z.try_sqrt()?;
     assert_eq!(t.clone() * t, z);
+    Ok(())
+}
+
+#[test]
+fn complex_log_at_range_limits() -> Result {
+    // ln(x * sqrt(2)), allowing one ulp for the rounded intermediates.
+    for (x, expected) in [
+        (d32::MAX, dec!(223.6973 as d32)),
+        (d32::MIN_POSITIVE_SUBNORMAL, dec!(-232.2145 as d32)),
+    ] {
+        let z = Complex::new(x, -x);
+        let log = z.try_ln()?;
+        assert!((log.re - expected).abs() <= dec!(0.0001 as d32));
+        assert_eq!(log.im, z.try_arg()?);
+    }
+    let z = Complex::new(d32::INFINITY, d32::ONE);
+    assert_eq!(z.try_ln()?.re, d32::INFINITY);
+    assert_eq!(
+        Complex::new(d32::ZERO, -d32::ZERO).try_ln()?.re,
+        d32::NEG_INFINITY
+    );
     Ok(())
 }
